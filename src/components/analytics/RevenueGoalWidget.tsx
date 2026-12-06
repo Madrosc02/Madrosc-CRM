@@ -3,14 +3,14 @@ import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { useApp } from '../../contexts/AppContext';
 
 const RevenueGoalWidget: React.FC = () => {
-    const { customers } = useApp();
-    const MONTHLY_GOAL = 5000000; // 50 Lakhs default
+    const { customers, userSettings } = useApp();
+    const MONTHLY_GOAL = userSettings?.monthlyRevenueTarget || 5000000;
 
     const currentSales = useMemo(() => {
         return customers.reduce((sum, c) => sum + (c.salesThisMonth || 0), 0);
     }, [customers]);
 
-    const percentage = Math.min(100, Math.round((currentSales / MONTHLY_GOAL) * 100));
+    const percentage = MONTHLY_GOAL > 0 ? Math.min(100, Math.round((currentSales / MONTHLY_GOAL) * 100)) : 0;
     const remaining = Math.max(0, MONTHLY_GOAL - currentSales);
 
     const data = [

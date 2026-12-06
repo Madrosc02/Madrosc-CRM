@@ -1,19 +1,35 @@
 // components/UpcomingTasks.tsx
 import React, { useState } from 'react';
 import { useApp } from '../contexts/AppContext';
+import { useToast } from '../contexts/ToastContext';
 import { Task } from '../types';
 import TableSkeleton from './skeletons/TableSkeleton';
 
 const TaskItem: React.FC<{ task: Task }> = ({ task }) => {
-    const { toggleTaskComplete } = useApp();
-    const isOverdue = new Date(task.dueDate) < new Date() && !task.completed;
+    const { toggleTaskComplete, customers } = useApp();
+    const { addToast } = useToast();
+    const due = new Date(task.dueDate);
+    const hasValidDate = !Number.isNaN(due.getTime());
+    const isOverdue = hasValidDate && due < new Date() && !task.completed;
+    const customerName =
+        task.customerName ||
+        customers.find(c => c.id === task.customerId)?.firmName ||
+        'Customer';
+
+    const handleToggle = async () => {
+        try {
+            await toggleTaskComplete(task.id);
+        } catch {
+            addToast('Failed to update task.', 'error');
+        }
+    };
 
     return (
         <div className="flex items-start space-x-3 p-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 transition-colors">
             <input
                 type="checkbox"
                 checked={task.completed}
-                onChange={() => toggleTaskComplete(task.id)}
+                onChange={handleToggle}
                 className="mt-1 form-checkbox h-5 w-5 text-[var(--primary-light)] dark:text-[var(--primary-dark)] border-gray-300 rounded focus:ring-[var(--primary-light)] dark:focus:ring-[var(--primary-dark)] dark:bg-gray-600 dark:border-gray-500"
             />
             <div className="flex-1">
@@ -21,10 +37,10 @@ const TaskItem: React.FC<{ task: Task }> = ({ task }) => {
                     {task.task}
                 </p>
                 <p className="text-xs text-[var(--text-secondary-light)] dark:text-[var(--text-secondary-dark)]">
-                    For: <span className="font-semibold text-[var(--text-primary-light)] dark:text-[var(--text-primary-dark)]">{task.customerName}</span>
+                    For: <span className="font-semibold text-[var(--text-primary-light)] dark:text-[var(--text-primary-dark)]">{customerName}</span>
                 </p>
                 <p className={`text-xs font-semibold ${isOverdue ? 'text-red-500' : 'text-[var(--text-secondary-light)] dark:text-[var(--text-secondary-dark)]'}`}>
-                    Due: {new Date(task.dueDate).toLocaleDateString()}
+                    Due: {hasValidDate ? due.toLocaleDateString() : 'No valid date'}
                 </p>
             </div>
         </div>
@@ -40,14 +56,23 @@ const UpcomingTasks: React.FC = () => {
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
 
-    const overdueTasks = tasks.filter(t => new Date(t.dueDate) < todayStart && !t.completed);
-    const todayTasks = tasks.filter(t => new Date(t.dueDate) >= todayStart && new Date(t.dueDate) <= todayEnd && !t.completed);
-    const upcomingTasks = tasks.filter(t => new Date(t.dueDate) > todayEnd && !t.completed);
+    const overdueTasks = tasks.filter(t => {
+        const d = new Date(t.dueDate);
+        return !t.completed && !Number.isNaN(d.getTime()) && d < todayStart;
+    });
+    const todayTasks = tasks.filter(t => {
+        const d = new Date(t.dueDate);
+        return !t.completed && !Number.isNaN(d.getTime()) && d >= todayStart && d <= todayEnd;
+    });
+    const upcomingTasks = tasks.filter(t => {
+        const d = new Date(t.dueDate);
+        return !t.completed && (Number.isNaN(d.getTime()) || d > todayEnd);
+    });
 
     const TABS = {
-        overdue: { label: 'Overdue', data: overdueTasks, color: 'border-red-500 text-red-500' },
-        today: { label: 'Today', data: todayTasks, color: 'border-blue-500 text-blue-500' },
-        upcoming: { label: 'Upcoming', data: upcomingTasks, color: 'border-green-500 text-green-500' },
+        overdue: { label: 'Overdue', data: overdueTasks, color: 'border-red-500 text-red-500', badgeClass: 'bg-red-500 text-white' },
+        today: { label: 'Today', data: todayTasks, color: 'border-blue-500 text-blue-500', badgeClass: 'bg-blue-500 text-white' },
+        upcoming: { label: 'Upcoming', data: upcomingTasks, color: 'border-green-500 text-green-500', badgeClass: 'bg-green-500 text-white' },
     };
 
     const currentTasks = TABS[activeTab].data;
@@ -73,7 +98,7 @@ const UpcomingTasks: React.FC = () => {
                                 } whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm flex items-center gap-2`}
                         >
                             {tab.label}
-                            {tab.data.length > 0 && <span className={`px-2 py-0.5 text-xs rounded-full ${activeTab === key ? tab.color.replace('border-', 'bg-').replace('text-', 'text-white dark:text-gray-900') : 'bg-gray-200 dark:bg-gray-600'}`}>{tab.data.length}</span>}
+                            {tab.data.length > 0 && <span className={`px-2 py-0.5 text-xs rounded-full ${activeTab === key ? tab.badgeClass : 'bg-gray-200 dark:bg-gray-600'}`}>{tab.data.length}</span>}
                         </button>
                     ))}
                 </nav>

@@ -24,16 +24,35 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
     openInvoiceModal,
     setShowAICallPrep
 }) => {
-    const { invoices } = useApp();
+    const { invoices, tasks, remarks, customers } = useApp();
     const [isCollapsed, setIsCollapsed] = useState(true);
     const aiActions = useAIActions(customer, invoices);
 
+    const customerPendingTasks = customer
+        ? tasks.filter(t => t.customerId === customer.id && !t.completed).length
+        : 0;
+    const customerInvoicesCount = customer
+        ? invoices.filter(i => i.customerId === customer.id).length
+        : 0;
+
+    const recentInteractions = remarks.slice(0, 5).map(r => {
+        const matchedCustomer = customers.find(c => c.id === r.customerId);
+        const parsedTime = new Date(r.timestamp);
+        return {
+            id: r.id,
+            title: matchedCustomer?.firmName || matchedCustomer?.name || 'Customer',
+            remark: r.remark,
+            team: r.user || 'Sales Team',
+            date: Number.isNaN(parsedTime.getTime()) ? '' : parsedTime.toLocaleDateString()
+        };
+    });
+
     const quickActions = [
-        { icon: '📄', label: 'Upload Invoice', count: 'AI Scan', onClick: openInvoiceModal },
-        { icon: '⚡', label: 'Quick Actions', count: '8 pending', onClick: openQuickActions },
-        { icon: '🎯', label: 'Goals', count: '3 pending', onClick: openGoals },
-        { icon: '✓', label: 'Tasks', count: '5 pending', onClick: openTasks },
-        { icon: '📈', label: 'Sales History', count: 'View', onClick: openSalesHistory },
+        { icon: '📄', label: 'Upload Invoice', count: `${customerInvoicesCount} saved`, onClick: openInvoiceModal },
+        { icon: '⚡', label: 'Quick Actions', count: 'Sale / Payment', onClick: openQuickActions },
+        { icon: '🎯', label: 'Goals', count: 'View targets', onClick: openGoals },
+        { icon: '✓', label: 'Tasks', count: `${customerPendingTasks} pending`, onClick: openTasks },
+        { icon: '📈', label: 'Sales History', count: 'View ledger', onClick: openSalesHistory },
     ];
 
     if (isCollapsed) {
@@ -73,7 +92,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                     {aiActions.map((action, idx) => (
                         <div key={idx} className={`${action.priorityBg} border rounded-xl p-4 group-hover:shadow-md transition-shadow duration-300 relative overflow-hidden`}>
                             <div className={`absolute top-0 right-0 w-8 h-8 ${action.priorityIconBg} rounded-bl-xl flex items-center justify-center translate-x-2 -translate-y-2 group-hover:translate-x-0 group-hover:translate-y-0 transition-transform`}>
-                                <i className={`fas fa-Bot ${action.iconColor} text-[10px]`}></i>
+                                <Bot className={`w-3.5 h-3.5 ${action.iconColor}`} />
                             </div>
                             <p className={`text-[10px] font-black tracking-wider ${action.priorityColor} mb-2`}>{action.priority}</p>
                             <p className="text-sm font-semibold text-slate-900 leading-tight">{action.title}</p>
@@ -126,24 +145,25 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
             <div className="flex-1 flex flex-col pb-6">
                 <h3 className="text-sm font-bold text-slate-900 mb-3">Recent Team Interactions</h3>
                 <div className="space-y-2 flex-1">
-                    {[
-                        { name: 'rjsfh', team: 'Sales Team', time: '11/23/2025, 11:01:40 PM' },
-                        { name: 'ad', team: 'Sales Team', time: '11/23/2025, 11:01:13 PM' },
-                        { name: 'adfcdgfgv', team: 'Sales Team', time: '11/23/2025, 10:34:04 PM' },
-                    ].map((item, index) => (
-                        <div key={index} className="p-3 bg-white hover:bg-slate-50 rounded-xl transition-all duration-200 cursor-pointer border border-slate-100 shadow-sm hover:shadow-md group">
-                            <div className="flex items-center justify-between mb-1">
-                                <div className="flex items-center gap-2">
-                                    <div className="w-6 h-6 rounded-full bg-purple-100 flex items-center justify-center text-purple-600 font-bold text-[10px]">
-                                        {index + 1}
+                    {recentInteractions.length === 0 ? (
+                        <p className="text-xs text-slate-400 italic">No recent team interactions.</p>
+                    ) : (
+                        recentInteractions.map((item, index) => (
+                            <div key={item.id || index} className="p-3 bg-white hover:bg-slate-50 rounded-xl transition-all duration-200 border border-slate-100 shadow-sm hover:shadow-md group">
+                                <div className="flex items-center justify-between mb-1">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                        <div className="w-6 h-6 rounded-full bg-purple-100 flex items-center justify-center text-purple-600 font-bold text-[10px] shrink-0">
+                                            {index + 1}
+                                        </div>
+                                        <p className="text-xs font-bold text-slate-900 truncate">{item.title}</p>
                                     </div>
-                                    <p className="text-xs font-bold text-slate-900">{item.name}</p>
+                                    <span className="text-[9px] text-slate-400 font-medium group-hover:text-purple-500 shrink-0 ml-2">{item.date}</span>
                                 </div>
-                                <span className="text-[9px] text-slate-400 font-medium group-hover:text-purple-500">{item.time.split(',')[0]}</span>
+                                <p className="text-[11px] text-slate-600 ml-8 line-clamp-2">{item.remark}</p>
+                                <p className="text-[10px] font-bold text-slate-400 ml-8 mt-1 uppercase tracking-wider">{item.team}</p>
                             </div>
-                            <p className="text-[10px] font-bold text-slate-400 ml-8 uppercase tracking-wider">{item.team}</p>
-                        </div>
-                    ))}
+                        ))
+                    )}
                 </div>
             </div>
         </div>

@@ -3,10 +3,20 @@ import { NavLink } from 'react-router-dom';
 import { BarChart3, Calendar, LogOut, Moon, Sun, Phone, Users, Package, FileText, Settings, Shield } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
+import { useApp } from '../../contexts/AppContext';
 
 export function Sidebar() {
   const { signOut, userRole } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const { customers, remarks } = useApp();
+
+  const todayStr = new Date().toDateString();
+  const interactionsToday = remarks.filter(r => {
+    const d = new Date(r.timestamp);
+    return !Number.isNaN(d.getTime()) && d.toDateString() === todayStr;
+  }).length;
+  const activeClients = customers.filter(c => (c.salesThisMonth || 0) > 0).length;
+  const activeRate = customers.length > 0 ? Math.round((activeClients / customers.length) * 100) : 0;
 
   const navItems = [
     { name: 'Dashboard', path: '/dashboard', icon: Calendar },
@@ -15,7 +25,7 @@ export function Sidebar() {
     { name: 'Clients', path: '/clients', icon: Users },
     { name: 'Products', path: '/products', icon: Package },
     { name: 'Reports', path: '/reports', icon: FileText },
-    ...(userRole === 'admin' ? [{ name: 'Settings', path: '/settings', icon: Settings }] : []),
+    { name: 'Settings', path: '/settings', icon: Settings },
     ...(userRole === 'admin' ? [{ name: 'Admin Panel', path: '/admin', icon: Shield }] : []),
   ];
 
@@ -42,17 +52,17 @@ export function Sidebar() {
         </p>
         <div className="space-y-3.5">
           <div>
-            <p className="text-slate-400 text-[10px] font-medium mb-0.5">Calls Made</p>
+            <p className="text-slate-400 text-[10px] font-medium mb-0.5">Interactions Today</p>
             <div className="flex items-baseline gap-2">
-                <p className="text-2xl font-extrabold text-white leading-none">24</p>
-                <p className="text-[10px] font-bold text-indigo-400 flex items-center"><i className="fas fa-arrow-up mr-0.5 text-[8px]"></i>+17%</p>
+                <p className="text-2xl font-extrabold text-white leading-none">{interactionsToday}</p>
+                <p className="text-[10px] font-bold text-indigo-400 flex items-center">Logged</p>
             </div>
           </div>
           <div>
-            <p className="text-slate-400 text-[10px] font-medium mb-0.5">Conversion</p>
+            <p className="text-slate-400 text-[10px] font-medium mb-0.5">Active Clients</p>
             <div className="flex items-baseline gap-2">
-                <p className="text-2xl font-extrabold text-white leading-none">18%</p>
-                <p className="text-[10px] font-bold text-indigo-400 flex items-center"><i className="fas fa-arrow-up mr-0.5 text-[8px]"></i>+5%</p>
+                <p className="text-2xl font-extrabold text-white leading-none">{activeRate}%</p>
+                <p className="text-[10px] font-bold text-indigo-400 flex items-center">{activeClients}/{customers.length}</p>
             </div>
           </div>
         </div>

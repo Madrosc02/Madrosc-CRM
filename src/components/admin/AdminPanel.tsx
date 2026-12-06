@@ -15,7 +15,7 @@ interface UserRoleData {
 }
 
 const AdminPanel: React.FC = () => {
-    const { userRole } = useAuth();
+    const { userRole, user: currentUser } = useAuth();
     const [users, setUsers] = useState<UserRoleData[]>([]);
     const [loading, setLoading] = useState(true);
     const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -131,7 +131,7 @@ const AdminPanel: React.FC = () => {
             }
 
             if (!roleUpdated) {
-                console.warn('Could not confirm role update automatically. The trigger might be delayed.');
+                throw new Error('User account was created, but role provisioning timed out. Please refresh and approve manually.');
             }
 
             // Close modal, reset form, and refresh
@@ -243,7 +243,12 @@ const AdminPanel: React.FC = () => {
                                     </td>
                                 </tr>
                             ) : (
-                                users.map(user => (
+                                users.map(user => {
+                                    const status = user.status || 'approved';
+                                    const role = user.role || 'user';
+                                    const isSelf = currentUser?.id === user.user_id;
+                                    const joinedDate = user.created_at ? new Date(user.created_at) : null;
+                                    return (
                                     <tr key={user.id} className="hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors">
                                         <td className="px-6 py-4 text-gray-900 dark:text-gray-100">
                                             {user.email || 'No email'}
@@ -253,33 +258,33 @@ const AdminPanel: React.FC = () => {
                                         </td>
                                         <td className="px-6 py-4">
                                             <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${
-                                                user.status === 'approved' 
+                                                status === 'approved' 
                                                     ? 'bg-green-100 text-green-800 border-green-200 dark:bg-green-900/30 dark:text-green-400 dark:border-green-800' 
-                                                    : user.status === 'pending'
+                                                    : status === 'pending'
                                                     ? 'bg-yellow-100 text-yellow-800 border-yellow-200 dark:bg-yellow-900/30 dark:text-yellow-400 dark:border-yellow-800'
                                                     : 'bg-red-100 text-red-800 border-red-200 dark:bg-red-900/30 dark:text-red-400 dark:border-red-800'
                                             }`}>
-                                                {user.status.charAt(0).toUpperCase() + user.status.slice(1)}
+                                                {status.charAt(0).toUpperCase() + status.slice(1)}
                                             </span>
                                         </td>
                                         <td className="px-6 py-4">
                                             <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${
-                                                user.role === 'admin' 
+                                                role === 'admin' 
                                                     ? 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-900/30 dark:text-purple-400 dark:border-purple-800' 
                                                     : 'bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:border-blue-800'
                                             }`}>
-                                                {user.role.charAt(0).toUpperCase() + user.role.slice(1)}
+                                                {role.charAt(0).toUpperCase() + role.slice(1)}
                                             </span>
                                         </td>
                                         <td className="px-6 py-4 text-gray-500 dark:text-gray-400">
-                                            {new Date(user.created_at).toLocaleDateString()}
+                                            {joinedDate && !Number.isNaN(joinedDate.getTime()) ? joinedDate.toLocaleDateString() : '—'}
                                         </td>
                                         <td className="px-6 py-4 text-right space-x-2">
                                             {actionLoading === user.id ? (
                                                 <Spinner className="w-5 h-5 inline-block" />
                                             ) : (
                                                 <>
-                                                    {user.status === 'pending' && (
+                                                    {status === 'pending' && (
                                                         <>
                                                             <button 
                                                                 onClick={() => updateUser(user.id, { status: 'approved' })}
@@ -295,8 +300,17 @@ const AdminPanel: React.FC = () => {
                                                             </button>
                                                         </>
                                                     )}
+
+                                                    {status === 'rejected' && (
+                                                        <button 
+                                                            onClick={() => updateUser(user.id, { status: 'approved' })}
+                                                            className="text-xs font-medium px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-md transition-colors"
+                                                        >
+                                                            Re-approve
+                                                        </button>
+                                                    )}
                                                     
-                                                    {user.status === 'approved' && user.role === 'user' && (
+                                                    {status === 'approved' && role === 'user' && (
                                                         <button 
                                                             onClick={() => updateUser(user.id, { role: 'admin' })}
                                                             className="text-xs font-medium px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-md transition-colors"
@@ -305,7 +319,7 @@ const AdminPanel: React.FC = () => {
                                                         </button>
                                                     )}
                                                     
-                                                    {user.status === 'approved' && user.role === 'admin' && (
+                                                    {status === 'approved' && role === 'admin' && !isSelf && (
                                                         <button 
                                                             onClick={() => updateUser(user.id, { role: 'user' })}
                                                             className="text-xs font-medium px-3 py-1.5 bg-slate-600 hover:bg-slate-700 text-white rounded-md transition-colors"
@@ -314,7 +328,7 @@ const AdminPanel: React.FC = () => {
                                                         </button>
                                                     )}
 
-                                                    {user.status === 'approved' && (
+                                                    {status === 'approved' && !isSelf && (
                                                         <button 
                                                             onClick={() => updateUser(user.id, { status: 'rejected' })}
                                                             className="text-xs font-medium px-3 py-1.5 bg-red-100 hover:bg-red-200 text-red-700 dark:bg-red-900/30 dark:hover:bg-red-900/50 dark:text-red-400 rounded-md transition-colors ml-2"
@@ -336,7 +350,8 @@ const AdminPanel: React.FC = () => {
                                             )}
                                         </td>
                                     </tr>
-                                ))
+                                    );
+                                })
                             )}
                         </tbody>
                     </table>

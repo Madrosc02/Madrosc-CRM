@@ -1,8 +1,9 @@
-// @ts-nocheck
+
 import React, { useState, useEffect } from 'react';
 import { Customer, Remark, Goal } from '../../types';
 import { MapPin, User, Copy, RotateCw, Phone, Target } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { useToast } from '../../contexts/ToastContext';
 
 interface ClientCardProps {
     currentCustomer: Customer | undefined;
@@ -14,21 +15,55 @@ export const ClientCard: React.FC<ClientCardProps> = ({
     customerRemarks,
     handleCallNow
 }) => {
-    const { getGoalsForCustomer } = useApp();
+    const { getGoalsForCustomer, retryLoadData } = useApp();
+    const { addToast } = useToast();
     const [activeGoal, setActiveGoal] = useState<Goal | null>(null);
 
     useEffect(() => {
-        if (currentCustomer) {
-            getGoalsForCustomer(currentCustomer.id).then(goals => {
-                const ongoing = goals.find(g => g.status === 'InProgress');
-                setActiveGoal(ongoing || null);
-            });
+        if (!currentCustomer) {
+            setActiveGoal(null);
+            return;
         }
-    }, [currentCustomer, getGoalsForCustomer]);
+        let cancelled = false;
+        getGoalsForCustomer(currentCustomer.id)
+            .then(({ goals }) => {
+                if (!cancelled) {
+                    const ongoing = (goals || []).find(g => g.status === 'InProgress');
+                    setActiveGoal(ongoing || null);
+                }
+            })
+            .catch(() => {
+                if (!cancelled) setActiveGoal(null);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [currentCustomer?.id, getGoalsForCustomer]);
 
-    const lastInteractionDate = customerRemarks.length > 0
-        ? new Date(customerRemarks[0].timestamp).toLocaleDateString()
-        : 'Never';
+    const parsedLastDate = customerRemarks.length > 0 ? new Date(customerRemarks[0].timestamp) : null;
+    const lastInteractionDate =
+        parsedLastDate && !Number.isNaN(parsedLastDate.getTime())
+            ? parsedLastDate.toLocaleDateString()
+            : 'Never';
+
+    const handleCopyDetails = async () => {
+        if (!currentCustomer) return;
+        const details = [
+            currentCustomer.firmName || currentCustomer.name,
+            currentCustomer.personName ? `Contact: ${currentCustomer.personName}` : '',
+            currentCustomer.contact ? `Phone: ${currentCustomer.contact}` : '',
+            currentCustomer.email ? `Email: ${currentCustomer.email}` : '',
+            `${currentCustomer.district}, ${currentCustomer.state}`
+        ]
+            .filter(Boolean)
+            .join(' | ');
+        try {
+            await navigator.clipboard.writeText(details);
+            addToast('Client details copied!', 'success');
+        } catch {
+            addToast('Could not copy to clipboard.', 'error');
+        }
+    };
 
     return (
         <div className="bg-gradient-to-r from-slate-600 via-slate-500 to-slate-400 rounded-3xl p-8 text-white mb-6 shadow-lg">
@@ -69,12 +104,16 @@ export const ClientCard: React.FC<ClientCardProps> = ({
                     <div className="text-2xl font-bold mt-1">{lastInteractionDate}</div>
                     <div className="flex gap-3 mt-6 justify-end">
                         <button 
+                            type="button"
+                            onClick={retryLoadData}
                             className="w-10 h-10 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors backdrop-blur-sm"
                             title="Refresh Data"
                         >
                             <RotateCw className="w-4 h-4" />
                         </button>
                         <button 
+                            type="button"
+                            onClick={handleCopyDetails}
                             className="w-10 h-10 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors backdrop-blur-sm"
                             title="Copy Details"
                         >

@@ -16,29 +16,37 @@ export const LocationInsights: React.FC<LocationInsightsProps> = ({ city, state 
     const query = city || state;
 
     useEffect(() => {
+        let cancelled = false;
         const fetchData = async () => {
-            if (!query) return;
+            if (!query) {
+                setWeather(null);
+                setNews([]);
+                setLoading(false);
+                return;
+            }
 
             setLoading(true);
+            setWeather(null);
             try {
                 // 1. Get Coordinates & Weather
                 const coords = await locationService.getCoordinates(query);
-                if (coords) {
+                if (!cancelled && coords) {
                     const weatherData = await locationService.getWeather(coords.lat, coords.lon);
-                    setWeather(weatherData);
+                    if (!cancelled) setWeather(weatherData);
                 }
 
                 // 2. Get News
                 const newsData = await locationService.getNews(query);
-                setNews(newsData);
+                if (!cancelled) setNews(newsData);
             } catch (error) {
                 console.error("Failed to load location insights", error);
             } finally {
-                setLoading(false);
+                if (!cancelled) setLoading(false);
             }
         };
 
         fetchData();
+        return () => { cancelled = true; };
     }, [query]);
 
 
@@ -90,17 +98,17 @@ export const LocationInsights: React.FC<LocationInsightsProps> = ({ city, state 
                         )}
                     </div>
 
-                    {/* Growth Box */}
+                    {/* Territory Box */}
                     <div className="bg-white/10 rounded-2xl p-4 backdrop-blur-sm border border-white/10">
                         <div className="flex items-center gap-2 mb-2 text-white/80">
                             <div className="w-4 h-4 flex items-center justify-center">
-                                <i className="fas fa-chart-line text-xs"></i>
+                                <i className="fas fa-map-marker-alt text-xs"></i>
                             </div>
-                            <span className="text-xs font-medium">Growth</span>
+                            <span className="text-xs font-medium">Region</span>
                         </div>
                         <div>
-                            <p className="text-2xl font-bold mb-0.5">+24%</p>
-                            <p className="text-xs text-white/80">This quarter</p>
+                            <p className="text-lg font-bold mb-0.5 truncate" title={query}>{query}</p>
+                            <p className="text-xs text-white/80">{state && city ? state : 'Active Territory'}</p>
                         </div>
                     </div>
                 </div>
@@ -119,11 +127,14 @@ export const LocationInsights: React.FC<LocationInsightsProps> = ({ city, state 
                         </div>
                     ) : news.length > 0 ? (
                         <div className="space-y-3">
-                            {news.slice(0, 2).map((item) => (
+                            {news.slice(0, 2).map((item) => {
+                                const hasExternalUrl = Boolean(item.url && item.url !== '#');
+                                return (
                                 <a
                                     key={item.id}
-                                    href={item.url}
-                                    onClick={(e) => e.preventDefault()}
+                                    href={hasExternalUrl ? item.url : undefined}
+                                    target={hasExternalUrl ? '_blank' : undefined}
+                                    rel={hasExternalUrl ? 'noopener noreferrer' : undefined}
                                     className="block group cursor-pointer"
                                 >
                                     <p className="text-sm font-semibold text-white leading-snug mb-1 group-hover:text-white/90 transition-colors line-clamp-2">
@@ -135,7 +146,8 @@ export const LocationInsights: React.FC<LocationInsightsProps> = ({ city, state 
                                     </div>
                                     <div className="h-px w-full bg-white/10 mt-3 group-last:hidden"></div>
                                 </a>
-                            ))}
+                                );
+                            })}
                         </div>
                     ) : (
                         <div className="text-center text-xs text-white/60 py-2">No recent news</div>

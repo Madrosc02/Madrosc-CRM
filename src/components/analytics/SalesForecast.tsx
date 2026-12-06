@@ -1,4 +1,4 @@
-// @ts-nocheck
+
 import React, { useEffect, useState } from 'react';
 import { generateSalesForecast, ForecastData } from '../../services/forecastService';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Cell } from 'recharts';
@@ -77,7 +77,7 @@ const SalesForecast: React.FC<SalesForecastProps> = ({ sales }) => {
         generateData();
     }, [sales]);
 
-    if (loading || !forecast) {
+    if (loading) {
         return (
             <div className="card-base p-6 animate-pulse">
                 <div className="h-6 bg-gray-200 dark:bg-gray-700 rounded w-1/3 mb-4"></div>
@@ -90,6 +90,17 @@ const SalesForecast: React.FC<SalesForecastProps> = ({ sales }) => {
             </div>
         );
     }
+
+    if (!forecast) {
+        return (
+            <div className="card-base p-6 text-center text-slate-500 dark:text-slate-400">
+                <h3 className="text-lg font-bold text-slate-700 dark:text-slate-200 mb-1">AI Sales Forecast</h3>
+                <p className="text-sm">Record sales transactions to generate a revenue forecast.</p>
+            </div>
+        );
+    }
+
+    const currentMonthLabel = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][new Date().getMonth()];
 
     return (
         <div className="card-base p-6">
@@ -138,9 +149,9 @@ const SalesForecast: React.FC<SalesForecastProps> = ({ sales }) => {
                                 borderRadius: '0.5rem',
                                 color: 'var(--text-primary-light)'
                             }}
-                            formatter={(value: number) => [`₹${value.toLocaleString()}`, 'Revenue']}
+                            formatter={(value: any) => [`₹${Number(value || 0).toLocaleString()}`, 'Revenue']}
                         />
-                        <ReferenceLine x="Sep" stroke="var(--text-secondary-light)" strokeDasharray="3 3" />
+                        <ReferenceLine x={currentMonthLabel} stroke="var(--text-secondary-light)" strokeDasharray="3 3" />
                         <Bar dataKey="amount" radius={[4, 4, 0, 0]}>
                             {historicalData.map((entry, index) => (
                                 <Cell

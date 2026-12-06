@@ -15,6 +15,10 @@ const SettingsPage: React.FC = () => {
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (!Number.isFinite(revenueTarget) || revenueTarget < 0) {
+            setMessage({ type: 'error', text: 'Please enter a valid non-negative revenue target.' });
+            return;
+        }
         setIsSaving(true);
         setMessage(null);
         try {
@@ -59,8 +63,8 @@ const SettingsPage: React.FC = () => {
                                     min="0"
                                     step="1000"
                                     required
-                                    value={revenueTarget}
-                                    onChange={(e) => setRevenueTarget(Number(e.target.value))}
+                                    value={Number.isFinite(revenueTarget) ? revenueTarget : ''}
+                                    onChange={(e) => setRevenueTarget(e.target.value === '' ? 0 : Number(e.target.value))}
                                     className="block w-full pl-8 pr-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg shadow-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand focus:border-brand sm:text-sm"
                                     placeholder="e.g. 100000"
                                 />

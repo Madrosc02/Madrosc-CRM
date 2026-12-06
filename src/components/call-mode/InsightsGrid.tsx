@@ -24,8 +24,9 @@ export const InsightsGrid: React.FC<InsightsGridProps> = ({ customer, invoices }
         
         customerInvoices.forEach(inv => {
             const invDate = new Date(inv.date);
-            
-            inv.items.forEach(item => {
+            if (Number.isNaN(invDate.getTime())) return;
+
+            (inv.items || []).forEach(item => {
                 // Total stats
                 if (!stats[item.productName]) {
                     stats[item.productName] = { quantity: 0, amount: 0 };

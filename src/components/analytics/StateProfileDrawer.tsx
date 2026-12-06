@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { Customer } from '../../types';
+import { useApp } from '../../contexts/AppContext';
 
 interface StateProfileDrawerProps {
     isOpen: boolean;
@@ -9,17 +10,20 @@ interface StateProfileDrawerProps {
 }
 
 const StateProfileDrawer: React.FC<StateProfileDrawerProps> = ({ isOpen, onClose, stateName, customers }) => {
-    
+    const { openDetailModal } = useApp();
+
     const metrics = useMemo(() => {
         let revenue = 0;
         let prevRevenue = 0;
+        let activeCount = 0;
         customers.forEach(c => {
             revenue += c.salesThisMonth || 0;
             prevRevenue += c.avg6MoSales || 0;
+            if ((c.salesThisMonth || 0) > 0) activeCount += 1;
         });
         const growth = prevRevenue > 0 ? ((revenue - prevRevenue) / prevRevenue) * 100 : 0;
         const aov = customers.length > 0 ? revenue / customers.length : 0;
-        return { revenue, growth, aov, count: customers.length };
+        return { revenue, growth, aov, count: customers.length, activeCount };
     }, [customers]);
 
     const topCustomers = useMemo(() => {
@@ -72,7 +76,7 @@ const StateProfileDrawer: React.FC<StateProfileDrawerProps> = ({ isOpen, onClose
                                         {metrics.count}
                                     </div>
                                     <div className="text-xs mt-1 text-slate-500 font-medium">
-                                        Active this month
+                                        {metrics.activeCount} active this month
                                     </div>
                                 </div>
                                 <div className="col-span-2 p-4 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex justify-between items-center">
@@ -93,7 +97,11 @@ const StateProfileDrawer: React.FC<StateProfileDrawerProps> = ({ isOpen, onClose
                                 <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 mb-3 uppercase tracking-wider">Top Customers</h3>
                                 <div className="space-y-2 border border-slate-100 dark:border-slate-800 rounded-xl overflow-hidden">
                                     {topCustomers.map((c, i) => (
-                                        <div key={c.id} className="p-3 bg-white dark:bg-slate-900 flex items-center justify-between border-b border-slate-50 dark:border-slate-800/50 last:border-0 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer">
+                                        <div
+                                            key={c.id}
+                                            onClick={() => openDetailModal(c)}
+                                            className="p-3 bg-white dark:bg-slate-900 flex items-center justify-between border-b border-slate-50 dark:border-slate-800/50 last:border-0 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
+                                        >
                                             <div className="flex items-center gap-3 min-w-0">
                                                 <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-xs font-bold text-slate-600 dark:text-slate-400 shrink-0">
                                                     {i + 1}

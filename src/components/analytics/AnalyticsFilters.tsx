@@ -75,9 +75,11 @@ const AnalyticsFilters: React.FC = () => {
                     className="text-[12px] font-bold text-slate-700 bg-transparent outline-none cursor-pointer appearance-none pr-4 relative z-10"
                 >
                     <option value="all">All Customers</option>
-                    {[...customers].sort((a,b) => a.name.localeCompare(b.name)).map(c => (
-                        <option key={c.id} value={c.id}>{c.name}</option>
-                    ))}
+                    {[...customers]
+                        .sort((a, b) => (a.firmName || a.name || '').localeCompare(b.firmName || b.name || ''))
+                        .map(c => (
+                            <option key={c.id} value={c.id}>{c.firmName || c.name}</option>
+                        ))}
                 </select>
                 <i className="fas fa-chevron-down text-[10px] text-slate-400 -ml-3 z-0"></i>
             </div>

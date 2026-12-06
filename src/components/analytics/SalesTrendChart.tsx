@@ -1,10 +1,17 @@
-// @ts-nocheck
+
 import React, { useMemo, useState } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { useApp } from '../../contexts/AppContext';
-import { Sale } from '../../types';
 
 type DatePreset = '7d' | '1m' | '3m' | '6m' | '1y' | 'custom';
+
+const parseLocalDate = (dateStr: string): Date => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
+    if (match) {
+        return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    }
+    return new Date(dateStr);
+};
 
 const SalesTrendChart: React.FC = () => {
     const { sales, isAnalyticsLoading } = useApp();
@@ -14,13 +21,18 @@ const SalesTrendChart: React.FC = () => {
 
     const getDateRange = (): { start: Date; end: Date } => {
         const end = new Date();
-        let start = new Date();
+        end.setHours(23, 59, 59, 999);
+        const start = new Date();
+        start.setHours(0, 0, 0, 0);
 
         if (selectedPreset === 'custom' && customStartDate && customEndDate) {
-            return {
-                start: new Date(customStartDate),
-                end: new Date(customEndDate)
-            };
+            const s = parseLocalDate(customStartDate);
+            s.setHours(0, 0, 0, 0);
+            const e = parseLocalDate(customEndDate);
+            e.setHours(23, 59, 59, 999);
+            if (!Number.isNaN(s.getTime()) && !Number.isNaN(e.getTime())) {
+                return s <= e ? { start: s, end: e } : { start: e, end: s };
+            }
         }
 
         switch (selectedPreset) {
@@ -33,11 +45,12 @@ const SalesTrendChart: React.FC = () => {
             case '3m':
                 start.setMonth(end.getMonth() - 3);
                 break;
-            case '6m':
-                start.setMonth(end.getMonth() - 6);
-                break;
             case '1y':
                 start.setFullYear(end.getFullYear() - 1);
+                break;
+            case '6m':
+            default:
+                start.setMonth(end.getMonth() - 6);
                 break;
         }
 
@@ -46,64 +59,65 @@ const SalesTrendChart: React.FC = () => {
 
     const chartData = useMemo(() => {
         const { start, end } = getDateRange();
-        const diffTime = Math.abs(end.getTime() - start.getTime());
-        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+        const diffTime = Math.max(0, end.getTime() - start.getTime());
+        const diffDays = Math.max(1, Math.ceil(diffTime / (1000 * 60 * 60 * 24)));
 
         // Determine aggregation level
         let aggregation: 'daily' | 'weekly' | 'monthly' = 'monthly';
         if (diffDays <= 30) aggregation = 'daily';
         else if (diffDays <= 90) aggregation = 'weekly';
 
-        const dataMap: { [key: string]: number } = {};
+        const dataMap: Record<string, { label: string; value: number }> = {};
 
         // Initialize periods
         if (aggregation === 'monthly') {
-            const months = Math.ceil(diffDays / 30);
+            const months = Math.max(1, Math.ceil(diffDays / 30));
             for (let i = months - 1; i >= 0; i--) {
                 const d = new Date(end.getFullYear(), end.getMonth() - i, 1);
-                const monthName = d.toLocaleString('default', { month: 'short' });
-                dataMap[monthName] = 0;
+                const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+                const label = d.toLocaleString('en-US', { month: 'short', year: '2-digit' });
+                dataMap[key] = { label, value: 0 };
             }
         } else if (aggregation === 'weekly') {
-            const weeks = Math.ceil(diffDays / 7);
+            const weeks = Math.max(1, Math.ceil(diffDays / 7));
             for (let i = weeks - 1; i >= 0; i--) {
-                const d = new Date(end);
-                d.setDate(d.getDate() - (i * 7));
                 const weekLabel = `Week ${weeks - i}`;
-                dataMap[weekLabel] = 0;
+                dataMap[weekLabel] = { label: weekLabel, value: 0 };
             }
         } else {
             // Daily
             for (let i = diffDays - 1; i >= 0; i--) {
-                const d = new Date(end);
-                d.setDate(d.getDate() - i);
-                const dayLabel = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                dataMap[dayLabel] = 0;
+                const d = new Date(end.getFullYear(), end.getMonth(), end.getDate() - i);
+                const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+                dataMap[key] = { label, value: 0 };
             }
         }
 
         // Aggregate sales
+        const totalWeeks = Math.max(1, Math.ceil(diffDays / 7));
         sales.forEach(sale => {
-            const saleDate = new Date(sale.date);
+            const saleDate = parseLocalDate(sale.date);
+            if (Number.isNaN(saleDate.getTime())) return;
             if (saleDate >= start && saleDate <= end) {
                 let key: string;
                 if (aggregation === 'monthly') {
-                    key = saleDate.toLocaleString('default', { month: 'short' });
+                    key = `${saleDate.getFullYear()}-${String(saleDate.getMonth() + 1).padStart(2, '0')}`;
                 } else if (aggregation === 'weekly') {
                     const weeksDiff = Math.floor((end.getTime() - saleDate.getTime()) / (7 * 24 * 60 * 60 * 1000));
-                    const totalWeeks = Math.ceil(diffDays / 7);
-                    key = `Week ${totalWeeks - weeksDiff}`;
+                    const weekNum = Math.max(1, Math.min(totalWeeks, totalWeeks - weeksDiff));
+                    key = `Week ${weekNum}`;
                 } else {
-                    key = saleDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+                    key = `${saleDate.getFullYear()}-${String(saleDate.getMonth() + 1).padStart(2, '0')}-${String(saleDate.getDate()).padStart(2, '0')}`;
                 }
 
                 if (dataMap[key] !== undefined) {
-                    dataMap[key] += sale.amount;
+                    dataMap[key].value += Number(sale.amount) || 0;
                 }
             }
         });
 
-        return Object.entries(dataMap).map(([name, value]) => ({ name, value }));
+        return Object.values(dataMap).map(({ label, value }) => ({ name: label, value }));
     }, [sales, selectedPreset, customStartDate, customEndDate]);
 
     const presetButtons: { label: string; value: DatePreset }[] = [
@@ -200,7 +214,7 @@ const SalesTrendChart: React.FC = () => {
                                 boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)'
                             }}
                             itemStyle={{ color: 'var(--text-primary)' }}
-                            formatter={(value: number) => [`₹${value.toLocaleString('en-IN')}`, 'Sales']}
+                            formatter={(value: any) => [`₹${Number(value || 0).toLocaleString('en-IN')}`, 'Sales']}
                         />
                         <Bar dataKey="value" radius={[4, 4, 0, 0]} barSize={40}>
                             {chartData.map((_, index) => (

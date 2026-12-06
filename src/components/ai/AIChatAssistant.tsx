@@ -3,30 +3,16 @@ import { useApp } from '../../contexts/AppContext';
 import { chatWithAI } from '../../services/geminiService';
 import Spinner from '../ui/Spinner';
 import MarkdownRenderer from '../ui/MarkdownRenderer';
-import { Sale } from '../../types';
 
 const AIChatAssistant: React.FC = () => {
-    const { customers, tasks, getAllSales } = useApp();
+    const { customers, tasks, sales } = useApp();
     const [isOpen, setIsOpen] = useState(false);
     const [messages, setMessages] = useState<{ role: 'user' | 'ai'; content: string }[]>([
         { role: 'ai', content: "Hi! I'm your CRM Assistant. Ask me anything about your customers, sales, or tasks." }
     ]);
     const [input, setInput] = useState('');
     const [isLoading, setIsLoading] = useState(false);
-    const [sales, setSales] = useState<Sale[]>([]);
     const messagesEndRef = useRef<HTMLDivElement>(null);
-
-    useEffect(() => {
-        const loadSales = async () => {
-            try {
-                const data = await getAllSales();
-                setSales(data);
-            } catch (e) { console.error("Failed to load sales for chat context"); }
-        };
-        if (isOpen && sales.length === 0) {
-            loadSales();
-        }
-    }, [isOpen, getAllSales, sales.length]);
 
     const scrollToBottom = () => {
         messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });

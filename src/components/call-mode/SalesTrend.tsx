@@ -39,7 +39,7 @@ export const SalesTrend: React.FC<SalesTrendProps> = ({ customer, invoices }) =>
             // Calculate real sales for this specific month/year
             const monthSales = customerInvoices.reduce((sum, inv) => {
                 const invDate = new Date(inv.date);
-                if (invDate.getMonth() === mIndex && invDate.getFullYear() === targetYear) {
+                if (!Number.isNaN(invDate.getTime()) && invDate.getMonth() === mIndex && invDate.getFullYear() === targetYear) {
                     return sum + (inv.totalAmount || 0);
                 }
                 return sum;
@@ -82,11 +82,15 @@ export const SalesTrend: React.FC<SalesTrendProps> = ({ customer, invoices }) =>
         },
         {
             label: 'Last Order',
-            value: customer.daysSinceLastOrder ? `${customer.daysSinceLastOrder} Days` : 'Never',
+            value: customer.daysSinceLastOrder === 0
+                ? 'Today'
+                : customer.daysSinceLastOrder != null
+                    ? `${customer.daysSinceLastOrder} Days`
+                    : 'Never',
             icon: '📦',
-            bgColor: (customer.daysSinceLastOrder || 0) > 30 ? 'from-amber-50 to-orange-100' : 'from-green-50 to-emerald-100',
-            borderColor: (customer.daysSinceLastOrder || 0) > 30 ? 'border-amber-200' : 'border-green-200',
-            textColor: (customer.daysSinceLastOrder || 0) > 30 ? 'text-amber-700' : 'text-green-700',
+            bgColor: (customer.daysSinceLastOrder ?? 0) > 30 ? 'from-amber-50 to-orange-100' : 'from-green-50 to-emerald-100',
+            borderColor: (customer.daysSinceLastOrder ?? 0) > 30 ? 'border-amber-200' : 'border-green-200',
+            textColor: (customer.daysSinceLastOrder ?? 0) > 30 ? 'text-amber-700' : 'text-green-700',
         },
         {
             label: 'Customer Tier',

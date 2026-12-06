@@ -17,24 +17,30 @@ interface OverallPerformanceTableProps {
 
 const OverallPerformanceTable: React.FC<OverallPerformanceTableProps> = ({ sales, loading }) => {
     const performanceData = useMemo(() => {
-        const monthlyData: { [key: string]: { sales: number; orders: number } } = {};
+        const monthlyData: Record<string, { label: string; sales: number; orders: number }> = {};
         sales.forEach(sale => {
-            const monthYear = new Date(sale.date).toLocaleString('default', { month: 'short', year: '2-digit' });
-            if (!monthlyData[monthYear]) {
-                monthlyData[monthYear] = { sales: 0, orders: 0 };
+            const d = new Date(sale.date);
+            if (Number.isNaN(d.getTime())) return;
+            const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+            if (!monthlyData[key]) {
+                monthlyData[key] = {
+                    label: d.toLocaleString('en-US', { month: 'short', year: '2-digit' }),
+                    sales: 0,
+                    orders: 0
+                };
             }
-            monthlyData[monthYear].sales += sale.amount;
-            monthlyData[monthYear].orders++;
+            monthlyData[key].sales += Number(sale.amount) || 0;
+            monthlyData[key].orders++;
         });
-        
-        const sortedMonths = Object.keys(monthlyData).sort((a,b) => new Date(`01 ${a}`).getTime() - new Date(`01 ${b}`).getTime());
-        
+
+        const sortedKeys = Object.keys(monthlyData).sort();
+
         let lastMonthSales = 0;
-        const tableData = sortedMonths.map((month, index) => {
-            const data = monthlyData[month];
+        const tableData = sortedKeys.map((key, index) => {
+            const data = monthlyData[key];
             const change = index > 0 && lastMonthSales > 0 ? ((data.sales - lastMonthSales) / lastMonthSales) * 100 : 0;
             lastMonthSales = data.sales;
-            return { month, ...data, change };
+            return { month: data.label, sales: data.sales, orders: data.orders, change };
         });
 
         return tableData.reverse();

@@ -53,7 +53,7 @@ export function generateSmartAlerts(
     // 3. Opportunity: Upsell Potential (Gold Tier Candidates)
     // Customers with high sales but not Gold tier
     const upgradeCandidates = customers.filter(c =>
-        c.tier !== 'Gold' && c.avg6MoSales > 100000
+        c.tier !== 'Gold' && c.tier !== 'Platinum' && c.avg6MoSales > 100000
     );
     if (upgradeCandidates.length > 0) {
         alerts.push({

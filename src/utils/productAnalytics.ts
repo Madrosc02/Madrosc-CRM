@@ -23,7 +23,15 @@ export interface ProductMetrics {
   buyers: BuyerInfo[];
 }
 
-const normalizeName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+const normalizeName = (name: string) => (name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+const parseLocalDate = (dateStr: string): Date => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
+  if (match) {
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  }
+  return new Date(dateStr);
+};
 
 export function calculateProductMetrics(
   products: Product[], 
@@ -51,20 +59,26 @@ export function calculateProductMetrics(
   });
 
   // Filter invoices by date range if provided
-  const filteredInvoices = dateRange 
+  const parsedEnd = dateRange?.end ? parseLocalDate(dateRange.end) : null;
+  const parsedStart = dateRange?.start ? parseLocalDate(dateRange.start) : null;
+
+  const filteredInvoices = dateRange && parsedStart && parsedEnd && !Number.isNaN(parsedStart.getTime()) && !Number.isNaN(parsedEnd.getTime())
     ? invoices.filter(inv => {
-        const d = new Date(inv.date);
-        const start = new Date(dateRange.start);
-        const end = new Date(dateRange.end);
-        // Set hours to include the full end day
+        const d = parseLocalDate(inv.date);
+        if (Number.isNaN(d.getTime())) return false;
+        const start = new Date(parsedStart);
+        start.setHours(0, 0, 0, 0);
+        const end = new Date(parsedEnd);
         end.setHours(23, 59, 59, 999);
         return d >= start && d <= end;
       })
     : invoices;
 
-  const now = new Date();
-  const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-  const sixtyDaysAgo = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
+  const anchorDate = parsedEnd && !Number.isNaN(parsedEnd.getTime())
+    ? new Date(parsedEnd.getFullYear(), parsedEnd.getMonth(), parsedEnd.getDate(), 23, 59, 59, 999)
+    : new Date();
+  const thirtyDaysAgo = new Date(anchorDate.getTime() - 30 * 24 * 60 * 60 * 1000);
+  const sixtyDaysAgo = new Date(anchorDate.getTime() - 60 * 24 * 60 * 60 * 1000);
 
   // Temporary structures for calculations
   const productMargins: { [id: string]: number[] } = {};
@@ -82,19 +96,21 @@ export function calculateProductMetrics(
 
   const findProduct = (invoiceItemName: string) => {
     const norm = normalizeName(invoiceItemName);
+    if (!norm) return undefined;
     // Exact match first
-    let match = productLookup.find(p => p.normalizedName === norm);
+    let match = productLookup.find(p => p.normalizedName && p.normalizedName === norm);
     if (match) return match;
     // Includes match
-    match = productLookup.find(p => norm.includes(p.normalizedName) || p.normalizedName.includes(norm));
+    match = productLookup.find(p => p.normalizedName && (norm.includes(p.normalizedName) || p.normalizedName.includes(norm)));
     return match;
   };
 
   // Process all filtered invoices
   filteredInvoices.forEach(invoice => {
-    const invDate = new Date(invoice.date);
-    
-    invoice.items.forEach(item => {
+    const invDate = parseLocalDate(invoice.date);
+    if (Number.isNaN(invDate.getTime())) return;
+
+    (invoice.items || []).forEach(item => {
       const product = findProduct(item.productName);
       if (!product) return; // Unmatched product
       
@@ -148,11 +164,11 @@ export function calculateProductMetrics(
 
   // Determine earliest invoice date to calculate monthly average accurately
   const earliestDate = filteredInvoices.reduce((min, inv) => {
-    const d = new Date(inv.date);
-    return d < min ? d : min;
-  }, now);
-  
-  const daysActive = Math.max(1, (now.getTime() - earliestDate.getTime()) / (1000 * 60 * 60 * 24));
+    const d = parseLocalDate(inv.date);
+    return !Number.isNaN(d.getTime()) && d < min ? d : min;
+  }, anchorDate);
+
+  const daysActive = Math.max(1, (anchorDate.getTime() - earliestDate.getTime()) / (1000 * 60 * 60 * 24));
   const monthsActive = daysActive / 30;
 
   // Finalize metrics

@@ -34,15 +34,15 @@ const AddCustomerModal: React.FC = () => {
         }
     }, [formData.state]);
 
-    // Check for monopoly territory conflicts
+    // Check for monopoly territory conflicts (must match both state AND district)
     useEffect(() => {
-        if (formData.monopolyStatus === 'Monopoly' && formData.district) {
+        if (formData.monopolyStatus === 'Monopoly' && formData.state && formData.district) {
             const existingMonopoly = customers.find(
-                c => c.district === formData.district && c.monopolyStatus === 'Monopoly'
+                c => c.state === formData.state && c.district === formData.district && c.monopolyStatus === 'Monopoly'
             );
             if (existingMonopoly) {
                 setTerritoryWarning(
-                    `⚠️ Warning: ${existingMonopoly.firmName} already has monopoly in ${formData.district} district!`
+                    `⚠️ Warning: ${existingMonopoly.firmName} already has monopoly in ${formData.district}, ${formData.state}!`
                 );
             } else {
                 setTerritoryWarning('');
@@ -50,7 +50,7 @@ const AddCustomerModal: React.FC = () => {
         } else {
             setTerritoryWarning('');
         }
-    }, [formData.monopolyStatus, formData.district, customers]);
+    }, [formData.monopolyStatus, formData.state, formData.district, customers]);
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
         const { name, value } = e.target;
@@ -175,7 +175,7 @@ const AddCustomerModal: React.FC = () => {
                                 <label className="block text-sm font-medium mb-1">District <span className="text-red-500">*</span></label>
                                 <select name="district" value={formData.district} onChange={handleChange} className="input-style" disabled={!formData.state} required>
                                     <option value="">Select District</option>
-                                    {districts.sort().map(district => <option key={district} value={district}>{district}</option>)}
+                                    {[...districts].sort().map(district => <option key={district} value={district}>{district}</option>)}
                                 </select>
                                 {errors.district && <p className="text-red-500 text-xs mt-1">{errors.district}</p>}
                             </div>
@@ -186,6 +186,7 @@ const AddCustomerModal: React.FC = () => {
                             <div>
                                 <label className="block text-sm font-medium mb-1">Tier</label>
                                 <select name="tier" value={formData.tier} onChange={handleChange} className="input-style">
+                                    <option value="Platinum">Platinum</option>
                                     <option value="Bronze">Bronze</option>
                                     <option value="Silver">Silver</option>
                                     <option value="Gold">Gold</option>

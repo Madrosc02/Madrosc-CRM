@@ -1,7 +1,6 @@
-import React, { useEffect, useState, useMemo } from 'react';
-import { useApp } from '../../contexts/AppContext';
+import React, { useMemo, useState } from 'react';
 import { Sale } from '../../types';
-import { scaleLinear } from 'd3-scale';
+import { useTheme } from '../../contexts/ThemeContext';
 
 interface CohortData {
     cohort: string; // "YYYY-MM"
@@ -16,18 +15,18 @@ interface CohortAnalysisProps {
 }
 
 const CohortAnalysis: React.FC<CohortAnalysisProps> = ({ sales, loading: externalLoading }) => {
-    const { getAllSales } = useApp();
-    const [loading, setLoading] = useState(false);
+    const { theme } = useTheme();
     const [mode, setMode] = useState<'retention' | 'revenue'>('retention');
 
     const cohorts = useMemo(() => {
-        if (sales.length === 0) return [];
+        const validSales = sales.filter(s => !Number.isNaN(new Date(s.date).getTime()));
+        if (validSales.length === 0) return [];
 
         // 1. Determine Acquisition Date for each customer
         const customerAcquisition: Record<string, string> = {}; // customerId -> "YYYY-MM"
 
         // Sort sales by date asc
-        const sortedSales = [...sales].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+        const sortedSales = [...validSales].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
         sortedSales.forEach(sale => {
             if (!customerAcquisition[sale.customerId]) {
@@ -37,7 +36,6 @@ const CohortAnalysis: React.FC<CohortAnalysisProps> = ({ sales, loading: externa
         });
 
         // 2. Group sales into Cohort Buckets
-        // Map<CohortMonth, Map<MonthIndex, Set<CustomerId> | TotalRevenue>>
         const cohortMap = new Map<string, {
             size: Set<string>,
             activity: Map<number, { activeCustomers: Set<string>, revenue: number }>
@@ -55,20 +53,19 @@ const CohortAnalysis: React.FC<CohortAnalysisProps> = ({ sales, loading: externa
             const cohort = cohortMap.get(acquisitionMonthStr)!;
             cohort.size.add(customerId);
 
-            // Calculate month difference
-            const acquisitionDate = new Date(acquisitionMonthStr + "-01");
+            // Calculate month difference using local year/month
+            const [acqY, acqM] = acquisitionMonthStr.split('-').map(Number);
             const saleDate = new Date(sale.date);
 
-            // Difference in months
-            const monthDiff = (saleDate.getFullYear() - acquisitionDate.getFullYear()) * 12 + (saleDate.getMonth() - acquisitionDate.getMonth());
+            const monthDiff = (saleDate.getFullYear() - acqY) * 12 + (saleDate.getMonth() - (acqM - 1));
 
-            if (monthDiff >= 0 && monthDiff <= 11) { // Limit to 12 months for display
+            if (monthDiff >= 0 && monthDiff <= 11) {
                 if (!cohort.activity.has(monthDiff)) {
                     cohort.activity.set(monthDiff, { activeCustomers: new Set(), revenue: 0 });
                 }
                 const monthActivity = cohort.activity.get(monthDiff)!;
                 monthActivity.activeCustomers.add(customerId);
-                monthActivity.revenue += sale.amount;
+                monthActivity.revenue += Number(sale.amount) || 0;
             }
         });
 
@@ -114,12 +111,10 @@ const CohortAnalysis: React.FC<CohortAnalysisProps> = ({ sales, loading: externa
 
     const maxRevenue = useMemo(() => Math.max(...cohorts.flatMap(c => c.revenue), 1), [cohorts]);
 
-    if (loading || externalLoading) return <div className="h-64 flex items-center justify-center">Loading analysis...</div>;
+    if (externalLoading) return <div className="h-64 flex items-center justify-center">Loading analysis...</div>;
     if (cohorts.length === 0) return null;
 
-    // Detect dark mode roughly for rendering raw colors if needed
-    // Assuming standard implementation where dark mode relies on a 'dark' class on HTML
-    const isDark = document.documentElement.classList.contains('dark');
+    const isDark = theme === 'dark';
 
     return (
         <div className="card-base p-6 border-t-4 border-t-indigo-500 bg-white dark:bg-[#1e293b]">
@@ -174,7 +169,10 @@ const CohortAnalysis: React.FC<CohortAnalysisProps> = ({ sales, loading: externa
                         {cohorts.map((row) => (
                             <tr key={row.cohort} className="group">
                                 <td className="py-2 px-3 font-bold text-gray-800 dark:text-gray-200 bg-gray-50 dark:bg-gray-800/50 rounded-l-md border border-gray-100 dark:border-gray-800 border-r-0">
-                                    {new Date(row.cohort + "-01").toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
+                                    {(() => {
+                                        const [y, m] = row.cohort.split('-').map(Number);
+                                        return new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+                                    })()}
                                 </td>
                                 <td className="py-2 px-3 text-center font-semibold text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800/50 border border-gray-100 dark:border-gray-800 border-x-0">
                                     <div className="flex items-center justify-center gap-1">

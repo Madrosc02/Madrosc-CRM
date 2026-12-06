@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 
 interface AnalyticsControlBarProps {
     dateRange: { start: string, end: string };
@@ -8,6 +8,9 @@ interface AnalyticsControlBarProps {
     stateFilter: string;
     setStateFilter: (state: string) => void;
     availableStates: string[];
+    searchQuery: string;
+    setSearchQuery: (q: string) => void;
+    onExport: () => void;
 }
 
 const AnalyticsControlBar: React.FC<AnalyticsControlBarProps> = ({
@@ -17,22 +20,23 @@ const AnalyticsControlBar: React.FC<AnalyticsControlBarProps> = ({
     setTierFilter,
     stateFilter,
     setStateFilter,
-    availableStates
+    availableStates,
+    searchQuery,
+    setSearchQuery,
+    onExport
 }) => {
-    const [searchQuery, setSearchQuery] = useState('');
-
     return (
         <div className="sticky top-0 z-40 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 p-4 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 mb-6 shadow-sm flex flex-col md:flex-row gap-4 items-center justify-between">
             
-            {/* Ask Data AI Search */}
+            {/* Filter Search */}
             <div className="relative w-full md:max-w-md">
                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <i className="fas fa-sparkles text-indigo-500"></i>
+                    <i className="fas fa-search text-indigo-500"></i>
                 </div>
                 <input
                     type="text"
                     className="block w-full pl-10 pr-3 py-2 border border-slate-200 dark:border-slate-700 rounded-xl leading-5 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm transition-all"
-                    placeholder="Ask your data... (e.g. 'Show top customers in May')"
+                    placeholder="Filter analytics by client, state, or district..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                 />
@@ -66,6 +70,7 @@ const AnalyticsControlBar: React.FC<AnalyticsControlBarProps> = ({
                     <option value="Gold">Gold</option>
                     <option value="Silver">Silver</option>
                     <option value="Bronze">Bronze</option>
+                    <option value="Dead">Dead</option>
                 </select>
 
                 <select 
@@ -79,7 +84,12 @@ const AnalyticsControlBar: React.FC<AnalyticsControlBarProps> = ({
                     ))}
                 </select>
 
-                <button className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg p-2 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" title="Export Dashboard">
+                <button
+                    type="button"
+                    onClick={onExport}
+                    className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg p-2 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+                    title="Export Filtered Analytics CSV"
+                >
                     <i className="fas fa-file-export"></i>
                 </button>
             </div>

@@ -9,13 +9,17 @@ interface ChurnRiskDashboardProps {
 }
 
 const ChurnRiskDashboard: React.FC<ChurnRiskDashboardProps> = ({ sales, loading }) => {
-    const { customers, remarks } = useApp();
+    const { customers, remarks, openDetailModal } = useApp();
     const [showAll, setShowAll] = useState(false);
 
     const riskData = useMemo(() => {
         if (!customers || !sales || !remarks) return [];
         return analyzeChurnRisks(customers, sales, remarks);
     }, [customers, sales, remarks]);
+
+    if (loading) {
+        return <div className="h-48 rounded-xl bg-slate-100 dark:bg-slate-800/50 animate-pulse" />;
+    }
 
     if (!riskData) return null;
 
@@ -109,7 +113,14 @@ const ChurnRiskDashboard: React.FC<ChurnRiskDashboardProps> = ({ sales, loading 
                                     {risk.daysSinceLastOrder} days ago
                                 </div>
                             </div>
-                            <button className="px-3 py-1.5 bg-white dark:bg-gray-800 border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 rounded-lg text-sm font-medium hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors shadow-sm">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const cust = customers.find(c => c.id === risk.customerId);
+                                    if (cust) openDetailModal(cust, 'actions');
+                                }}
+                                className="px-3 py-1.5 bg-white dark:bg-gray-800 border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 rounded-lg text-sm font-medium hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors shadow-sm"
+                            >
                                 <i className="fas fa-phone-alt mr-1.5"></i> Recover
                             </button>
                         </div>

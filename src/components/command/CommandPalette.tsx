@@ -1,6 +1,6 @@
-// @ts-nocheck
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../../contexts/AppContext';
+import { Customer } from '../../types';
 import { interpretNaturalLanguageSearch } from '../../services/geminiService';
 import debounce from 'lodash.debounce';
 import Spinner from '../ui/Spinner';
@@ -42,36 +42,55 @@ const CommandPalette: React.FC = () => {
         },
     ], [closeCommandPalette, openAddCustomerModal, openAddTaskModal]);
 
-    const runAiSearch = useCallback(debounce(async (query: string, customerList: any[]) => {
-        if (query.split(' ').length < 3) { // Heuristic: only trigger AI for longer queries
-             setAiSearchResults(null);
-             return;
-        }
-        setIsAiSearching(true);
-        const resultIds = await interpretNaturalLanguageSearch(query, customerList);
-        setAiSearchResults(resultIds);
-        setIsAiSearching(false);
-    }, 1000), [customers]);
+    const runAiSearch = useMemo(
+        () =>
+            debounce(async (query: string, customerList: Customer[]) => {
+                if (query.trim().split(/\s+/).length < 3) {
+                    setAiSearchResults(null);
+                    return;
+                }
+                setIsAiSearching(true);
+                try {
+                    const resultIds = await interpretNaturalLanguageSearch(query, customerList);
+                    setAiSearchResults(resultIds.length > 0 ? resultIds : null);
+                } finally {
+                    setIsAiSearching(false);
+                }
+            }, 1000),
+        []
+    );
 
     useEffect(() => {
-        if (searchTerm) {
+        if (isCommandPaletteOpen && searchTerm.trim()) {
             runAiSearch(searchTerm, customers);
         } else {
+            runAiSearch.cancel();
             setAiSearchResults(null);
             setIsAiSearching(false);
         }
-    }, [searchTerm, customers, runAiSearch]);
+        return () => {
+            runAiSearch.cancel();
+        };
+    }, [isCommandPaletteOpen, searchTerm, customers, runAiSearch]);
 
 
     const filteredItems = useMemo(() => {
-        if (aiSearchResults) {
+        const searchLower = searchTerm.toLowerCase();
+
+        if (!searchLower) {
+            return [...actions];
+        }
+
+        const filteredActions = actions.filter(a => a.name.toLowerCase().includes(searchLower));
+
+        if (aiSearchResults && aiSearchResults.length > 0) {
             const customerMap = new Map(customers.map(c => [c.id, c]));
-            return aiSearchResults
+            const aiCustomers = aiSearchResults
                 .map(id => customerMap.get(id))
                 .filter((c): c is NonNullable<typeof c> => c !== undefined)
                 .map(c => ({
                     id: c.id,
-                    name: c.name,
+                    name: c.firmName || c.name,
                     description: `${c.district}, ${c.state}`,
                     icon: 'fa-user',
                     action: () => {
@@ -79,19 +98,17 @@ const CommandPalette: React.FC = () => {
                         openDetailModal(c);
                     }
                 }));
-        }
-
-        const searchLower = searchTerm.toLowerCase();
-
-        if (!searchLower) {
-            return [...actions];
+            return [...filteredActions, ...aiCustomers];
         }
 
         const filteredCustomers = customers
-            .filter(c => (c.name || '').toLowerCase().includes(searchLower) || (c.contact || '').includes(searchLower))
+            .filter(c =>
+                (c.firmName || c.name || '').toLowerCase().includes(searchLower) ||
+                (c.contact || '').includes(searchLower)
+            )
             .map(c => ({
                 id: c.id,
-                name: c.name,
+                name: c.firmName || c.name,
                 description: `${c.district}, ${c.state}`,
                 icon: 'fa-user',
                 action: () => {
@@ -99,8 +116,6 @@ const CommandPalette: React.FC = () => {
                     openDetailModal(c);
                 }
             }));
-        
-        const filteredActions = actions.filter(a => a.name.toLowerCase().includes(searchLower));
 
         return [...filteredActions, ...filteredCustomers];
 
@@ -128,9 +143,11 @@ const CommandPalette: React.FC = () => {
                 closeCommandPalette();
             } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
+                if (filteredItems.length === 0) return;
                 setSelectedIndex(prev => (prev > 0 ? prev - 1 : filteredItems.length - 1));
             } else if (e.key === 'ArrowDown') {
                 e.preventDefault();
+                if (filteredItems.length === 0) return;
                 setSelectedIndex(prev => (prev < filteredItems.length - 1 ? prev + 1 : 0));
             } else if (e.key === 'Enter') {
                 e.preventDefault();

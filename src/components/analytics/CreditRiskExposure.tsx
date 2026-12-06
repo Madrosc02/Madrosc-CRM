@@ -117,36 +117,37 @@ const CreditRiskExposure: React.FC<CreditRiskExposureProps> = ({ customers }) =>
                             dx={-10}
                         />
                         <Tooltip content={<CustomTooltip />} cursor={{ strokeDasharray: '3 3', stroke: '#cbd5e1' }} />
-                        <Scatter name="Clients" data={data} onClick={(dataPoint: any) => openDetailModal(dataPoint?.payload?.customer || dataPoint?.customer, 'invoices')}>
+                        <Scatter
+                            name="Clients"
+                            data={data}
+                            onClick={(dataPoint: any) => {
+                                const c = dataPoint?.payload?.customer || dataPoint?.customer;
+                                if (c) openDetailModal(c, 'invoices');
+                            }}
+                        >
                             {data.map((entry, index) => {
                                 let color = '#3b82f6'; // blue
                                 let strokeColor = '#2563eb';
-                                let radius = 60; // area
-                                
+
                                 if (entry.riskRatio > 1.5) {
                                     color = '#ef4444'; // red
                                     strokeColor = '#dc2626';
-                                    radius = 120; // make high risk dots larger
-                                }
-                                else if (entry.riskRatio > 0.8) {
+                                } else if (entry.riskRatio > 0.8) {
                                     color = '#f59e0b'; // orange
                                     strokeColor = '#d97706';
-                                    radius = 80;
-                                }
-                                else if (entry.x > 50000 && entry.riskRatio < 0.2) {
+                                } else if (entry.x > 50000 && entry.riskRatio < 0.2) {
                                     color = '#10b981'; // green
                                     strokeColor = '#059669';
-                                    radius = 90;
                                 }
 
                                 return (
-                                    <Cell 
-                                        key={`cell-${index}`} 
-                                        fill={color} 
+                                    <Cell
+                                        key={`cell-${index}`}
+                                        fill={color}
                                         fillOpacity={0.7}
                                         stroke={strokeColor}
                                         strokeWidth={2}
-                                        className="cursor-pointer hover:opacity-100 transition-opacity" 
+                                        className="cursor-pointer hover:opacity-100 transition-opacity"
                                     />
                                 );
                             })}

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Customer } from '../types';
 import { useApp } from '../contexts/AppContext';
+import { buildWhatsAppUrl } from '../utils';
 
 interface BulkActionModalProps {
     selectedCustomers: Customer[];
@@ -15,33 +16,33 @@ const BulkActionModal: React.FC<BulkActionModalProps> = ({ selectedCustomers, on
     const [sendStatuses, setSendStatuses] = useState<Record<string, 'pending' | 'sent'>>({});
 
     useEffect(() => {
-        if (selectedCustomers.length > 0) {
-            const initialStatuses: Record<string, 'pending' | 'sent'> = {};
-            selectedCustomers.forEach(c => initialStatuses[c.id] = 'pending');
-            setSendStatuses(initialStatuses);
-        }
+        setSendStatuses(prev => {
+            const nextStatuses: Record<string, 'pending' | 'sent'> = {};
+            selectedCustomers.forEach(c => {
+                nextStatuses[c.id] = prev[c.id] || 'pending';
+            });
+            return nextStatuses;
+        });
     }, [selectedCustomers]);
 
     if (!isBulkActionModalOpen) return null;
 
-    const generateMessage = (customer: Customer) => {
+    const generateMessageText = (customer: Customer) => {
         let msg = messageTemplate;
         msg = msg.replace(/\[Name\]/gi, customer.personName || customer.firmName);
-        msg = msg.replace(/\[Balance\]/gi, customer.outstandingBalance.toLocaleString('en-IN'));
+        msg = msg.replace(/\[Balance\]/gi, (customer.outstandingBalance ?? 0).toLocaleString('en-IN'));
         msg = msg.replace(/\[Firm\]/gi, customer.firmName);
-        return encodeURIComponent(msg);
+        return msg;
     };
 
     const handleSendWhatsApp = (customer: Customer) => {
-        const cleanPhone = customer.contact.replace(/\D/g, '');
-        if (!cleanPhone) {
+        const url = buildWhatsAppUrl(customer.contact, generateMessageText(customer));
+        if (!url) {
             alert(`No valid phone number for ${customer.name}`);
             return;
         }
-        const message = generateMessage(customer);
-        const url = `https://wa.me/91${cleanPhone}?text=${message}`;
-        window.open(url, '_blank');
-        
+        window.open(url, '_blank', 'noopener,noreferrer');
+
         setSendStatuses(prev => ({ ...prev, [customer.id]: 'sent' }));
     };
 
@@ -106,7 +107,7 @@ const BulkActionModal: React.FC<BulkActionModalProps> = ({ selectedCustomers, on
                                                         {c.firmName}
                                                     </p>
                                                     <p className="text-xs text-slate-500 truncate">
-                                                        Bal: ₹{c.outstandingBalance.toLocaleString('en-IN')}
+                                                        Bal: ₹{(c.outstandingBalance ?? 0).toLocaleString('en-IN')}
                                                     </p>
                                                 </div>
                                                 <button

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import React, { useState } from 'react';
 import { Customer, Remark } from '../../types';
 import { useApp } from '../../contexts/AppContext';
@@ -51,7 +50,19 @@ export const CustomerRemarks: React.FC<{ customer: Customer, remarks: Remark[], 
         try {
             await addRemark(customer.id, newRemark);
             addToast('Remark added!', 'success');
-            await generateTaskFromRemark(newRemark);
+            const detectedTask = await generateTaskFromRemark(newRemark);
+            if (detectedTask?.task && detectedTask?.dueDate) {
+                const parsedDue = new Date(detectedTask.dueDate);
+                if (!Number.isNaN(parsedDue.getTime())) {
+                    await addTask({
+                        customerId: customer.id,
+                        customerName: customer.firmName || customer.name,
+                        task: detectedTask.task,
+                        dueDate: parsedDue.toISOString()
+                    });
+                    addToast(`Task auto-created: "${detectedTask.task}"`, 'info');
+                }
+            }
 
             setNewRemark('');
             onRemarkAdded();
@@ -85,11 +96,15 @@ export const CustomerRemarks: React.FC<{ customer: Customer, remarks: Remark[], 
 
     const handleCreateTaskFromSummary = async (actionItem: { task: string; dueDate: string }) => {
         try {
+            const parsedDate = new Date(actionItem.dueDate);
+            const safeDate = Number.isNaN(parsedDate.getTime())
+                ? new Date(Date.now() + 24 * 60 * 60 * 1000)
+                : parsedDate;
             await addTask({
                 customerId: customer.id,
-                customerName: customer.name,
+                customerName: customer.firmName || customer.name,
                 task: actionItem.task,
-                dueDate: new Date(actionItem.dueDate).toISOString()
+                dueDate: safeDate.toISOString()
             });
             addToast(`Task "${actionItem.task}" created!`, 'success');
         } catch (e) {

@@ -79,13 +79,15 @@ export function segmentCustomers(customers: Customer[], sales: Sale[]): Customer
             segments.champions.push(customer);
         } else if (R >= 3 && F >= 3 && M >= 3) {
             segments.loyal.push(customer);
-        } else if (R >= 4 && F <= 2 && M >= 3) {
+        } else if (R >= 4) {
             segments.potentialLoyalist.push(customer);
+        } else if (R === 3) {
+            segments.needsAttention.push(customer);
         } else if (R === 2 && F >= 3 && M >= 3) {
             segments.atRisk.push(customer);
         } else if (R === 2 && F === 2 && M >= 2) {
             segments.needsAttention.push(customer);
-        } else if (R === 2 && F <= 2 && M <= 2) {
+        } else if (R === 2) {
             segments.aboutToSleep.push(customer);
         } else if (R === 1 && F >= 2) {
             segments.hibernating.push(customer);
@@ -95,7 +97,7 @@ export function segmentCustomers(customers: Customer[], sales: Sale[]): Customer
     });
 
     const calculateRevenue = (custs: Customer[]) =>
-        custs.reduce((sum, c) => sum + c.salesThisMonth, 0);
+        custs.reduce((sum, c) => sum + (c.salesThisMonth || 0), 0);
 
     return [
         {

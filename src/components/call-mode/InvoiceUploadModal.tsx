@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { UploadCloud, FileText, CheckCircle2, AlertCircle, Loader2, X } from 'lucide-react';
 import { extractInvoiceData, ParsedInvoiceData } from '../../utils/PdfParser';
 import { useApp } from '../../contexts/AppContext';
@@ -18,12 +18,28 @@ export const InvoiceUploadModal: React.FC<InvoiceUploadModalProps> = ({ isOpen, 
     const [isSaving, setIsSaving] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
+    const resetState = () => {
+        setFile(null);
+        setParsedData(null);
+        setError(null);
+        setIsScanning(false);
+        setIsSaving(false);
+        if (fileInputRef.current) {
+            fileInputRef.current.value = '';
+        }
+    };
+
+    useEffect(() => {
+        resetState();
+    }, [isOpen, customerId]);
+
     if (!isOpen) return null;
 
     const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const selectedFile = e.target.files?.[0];
         if (selectedFile) {
-            if (selectedFile.type !== 'application/pdf') {
+            const isPdf = selectedFile.type === 'application/pdf' || selectedFile.type === 'application/x-pdf' || selectedFile.name.toLowerCase().endsWith('.pdf');
+            if (!isPdf) {
                 setError('Please upload a valid PDF file.');
                 return;
             }
@@ -52,6 +68,10 @@ export const InvoiceUploadModal: React.FC<InvoiceUploadModalProps> = ({ isOpen, 
 
     const handleApprove = async () => {
         if (!parsedData || !file) return;
+        if (!customerId) {
+            setError('No customer selected. Please select a customer and try again.');
+            return;
+        }
         setIsSaving(true);
         try {
             // Upload the PDF physically to storage first
@@ -127,7 +147,7 @@ export const InvoiceUploadModal: React.FC<InvoiceUploadModalProps> = ({ isOpen, 
                                 <h4 className="font-semibold">Error Scanning File</h4>
                                 <p className="text-sm mt-1">{error}</p>
                                 <button 
-                                    onClick={() => { setFile(null); setError(null); }}
+                                    onClick={resetState}
                                     className="mt-3 text-sm font-medium bg-white px-3 py-1.5 rounded border border-red-200 hover:bg-red-50"
                                 >
                                     Try Another File
@@ -192,7 +212,7 @@ export const InvoiceUploadModal: React.FC<InvoiceUploadModalProps> = ({ isOpen, 
 
                             <div className="flex items-center justify-end gap-3 mt-6 pt-6 border-t border-slate-100">
                                 <button 
-                                    onClick={() => setParsedData(null)}
+                                    onClick={resetState}
                                     className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg font-medium transition-colors"
                                     disabled={isSaving}
                                 >

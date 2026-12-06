@@ -16,16 +16,16 @@ export function analyzeRevenueOpportunities(customers: Customer[]): RevenueOppor
     const opportunities: RevenueOpportunity[] = [];
 
     customers.forEach(customer => {
-        // 1. Tier Upgrade Opportunities
-        // Thresholds: Silver (50k), Gold (100k), Platinum (200k) - Example values
-        // We look for customers within 20% of the next threshold
-        const avgSales = customer.avg6MoSales;
+        const displayName = customer.firmName || customer.name;
+        const avgSales = customer.avg6MoSales || 0;
+        const currentSales = customer.salesThisMonth || 0;
 
-        if (customer.tier !== 'Platinum') {
+        // 1. Tier Upgrade Opportunities (exclude 'Dead' accounts from low-difficulty upgrades)
+        if (customer.tier !== 'Platinum' && customer.tier !== 'Dead') {
             let nextTier = '';
             let threshold = 0;
 
-            if (customer.tier === 'Dead' || customer.tier === 'Bronze') {
+            if (customer.tier === 'Bronze') {
                 nextTier = 'Silver';
                 threshold = 50000;
             } else if (customer.tier === 'Silver') {
@@ -42,44 +42,45 @@ export function analyzeRevenueOpportunities(customers: Customer[]): RevenueOppor
                     id: `upgrade-${customer.id}`,
                     type: 'tier-upgrade',
                     title: `Upgrade to ${nextTier}`,
-                    description: `${customer.name} is only ₹${(gap / 1000).toFixed(1)}k away from ${nextTier} tier.`,
+                    description: `${displayName} is only ₹${(gap / 1000).toFixed(1)}k away from ${nextTier} tier.`,
                     potentialRevenue: gap,
                     difficulty: 'Low',
                     action: 'Pitch Volume Discount',
-                    customerName: customer.name,
+                    customerName: displayName,
                     customerId: customer.id
                 });
             }
         }
 
-        // 2. Reactivation (High Value Lost Customers)
-        // High historic average but no sales recently (but not yet "Dead" in system or just manually marked)
-        if (customer.avg6MoSales > 50000 && customer.salesThisMonth === 0 && customer.daysSinceLastOrder > 45 && customer.daysSinceLastOrder < 90) {
+        // 2. Reactivation (High Value Lost / Dead Customers)
+        if (
+            (customer.tier === 'Dead' && avgSales > 0) ||
+            (avgSales > 50000 && currentSales === 0 && (customer.daysSinceLastOrder || 0) > 45 && (customer.daysSinceLastOrder || 0) < 90)
+        ) {
             opportunities.push({
                 id: `reactivate-${customer.id}`,
                 type: 'reactivation',
                 title: 'Win-Back High Value',
-                description: `Reactivate ${customer.name} to restore ₹${(customer.avg6MoSales / 1000).toFixed(1)}k monthly revenue.`,
-                potentialRevenue: customer.avg6MoSales,
-                difficulty: 'Medium',
+                description: `Reactivate ${displayName} to restore ₹${(avgSales / 1000).toFixed(1)}k monthly revenue.`,
+                potentialRevenue: avgSales,
+                difficulty: customer.tier === 'Dead' ? 'High' : 'Medium',
                 action: 'Schedule Visit',
-                customerName: customer.name,
+                customerName: displayName,
                 customerId: customer.id
             });
         }
 
         // 3. Consistency (Erratic Ordering)
-        // If sales this month is much lower than average (but not zero)
-        if (customer.salesThisMonth > 0 && customer.salesThisMonth < customer.avg6MoSales * 0.5) {
+        if (currentSales > 0 && currentSales < avgSales * 0.5) {
             opportunities.push({
                 id: `consistency-${customer.id}`,
                 type: 'consistency',
                 title: 'Boost Order Volume',
-                description: `${customer.name} is ordering 50% below their average this month.`,
-                potentialRevenue: customer.avg6MoSales - customer.salesThisMonth,
+                description: `${displayName} is ordering 50% below their average this month.`,
+                potentialRevenue: avgSales - currentSales,
                 difficulty: 'Low',
                 action: 'Check Stock',
-                customerName: customer.name,
+                customerName: displayName,
                 customerId: customer.id
             });
         }

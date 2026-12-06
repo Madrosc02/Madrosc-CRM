@@ -1,37 +1,48 @@
-// @ts-nocheck
-import React, { useState } from 'react';
+
+import React, { useState, useRef, useEffect } from 'react';
 import { Customer, Remark } from '../../types';
 import { MessageCircle, Sparkles } from 'lucide-react';
 import { cn } from '../../utils';
 import { useApp } from '../../contexts/AppContext';
 import { useToast } from '../../contexts/ToastContext';
+import { useAIActions } from '../../hooks/useAIActions';
 
 interface ChatPanelProps {
     customer: Customer | undefined;
     customerRemarks: Remark[];
     setShowAICallPrep: (show: boolean) => void;
     remarkText: string;
-    setRemarkText: (text: string) => void;
+    setRemarkText: React.Dispatch<React.SetStateAction<string>>;
     callDuration: number;
+    onViewDetails?: () => void;
 }
 
 const baseButtonClasses = "inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 h-9 px-4 py-2";
 
-export const ChatPanel: React.FC<ChatPanelProps> = ({ customer, customerRemarks, setShowAICallPrep, remarkText, setRemarkText, callDuration }) => {
-    const { addRemark, addTask } = useApp();
+export const ChatPanel: React.FC<ChatPanelProps> = ({ customer, customerRemarks, setShowAICallPrep, remarkText, setRemarkText, callDuration, onViewDetails }) => {
+    const { addRemark, addTask, invoices } = useApp();
     const { addToast } = useToast();
     const [isRecording, setIsRecording] = useState(false);
+    const recognitionRef = useRef<any>(null);
+    const aiActions = useAIActions(customer, invoices);
+
+    useEffect(() => {
+        return () => {
+            recognitionRef.current?.stop();
+        };
+    }, []);
 
     const handleVoiceRecord = () => {
-        const SpeechRecognition = window.SpeechRecognition || (window as any).webkitSpeechRecognition;
+        const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
         if (!SpeechRecognition) {
             addToast('Speech recognition is not supported in this browser.', 'error');
             return;
         }
 
         if (isRecording) {
+            recognitionRef.current?.stop();
             setIsRecording(false);
-            return; // Will stop on its own or we can just let it timeout
+            return;
         }
 
         const recognition = new SpeechRecognition();
@@ -45,8 +56,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ customer, customerRemarks,
             setRemarkText((prev) => prev ? `${prev} ${transcript}` : transcript);
         };
         recognition.onerror = () => setIsRecording(false);
-        recognition.onend = () => setIsRecording(false);
+        recognition.onend = () => {
+            setIsRecording(false);
+            recognitionRef.current = null;
+        };
 
+        recognitionRef.current = recognition;
         recognition.start();
     };
 
@@ -89,9 +104,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ customer, customerRemarks,
             <div className="bg-white rounded-xl p-6 shadow-sm border border-slate-200">
                 <div className="flex items-center justify-between mb-4">
                     <h3 className="font-semibold text-slate-900">Interaction History</h3>
-                    <button className="text-purple-600 text-sm font-medium hover:underline">
-                        View Details →
-                    </button>
+                    {onViewDetails && (
+                        <button type="button" onClick={onViewDetails} className="text-purple-600 text-sm font-medium hover:underline">
+                            View Details →
+                        </button>
+                    )}
                 </div>
                 <div className="space-y-3 max-h-[300px] overflow-y-auto custom-scrollbar pr-2">
                     {customerRemarks.length === 0 ? (
@@ -127,10 +144,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ customer, customerRemarks,
                 />
                 <div className="flex items-center justify-between mt-3">
                     <div className="flex gap-2">
-                        <button className="text-purple-600 hover:bg-purple-50 p-2 rounded transition-colors">
+                        <button type="button" onClick={() => setShowAICallPrep(true)} title="Open AI Call Prep" className="text-purple-600 hover:bg-purple-50 p-2 rounded transition-colors">
                             <span>✨</span>
                         </button>
-                        <button onClick={handleVoiceRecord} className={`p-2 rounded transition-colors ${isRecording ? 'text-red-500 bg-red-50 animate-pulse' : 'text-slate-500 hover:bg-slate-50'}`}>
+                        <button type="button" onClick={handleVoiceRecord} title={isRecording ? 'Stop Recording' : 'Voice Input'} className={`p-2 rounded transition-colors ${isRecording ? 'text-red-500 bg-red-50 animate-pulse' : 'text-slate-500 hover:bg-slate-50'}`}>
                             <span>🎤</span>
                         </button>
                     </div>
@@ -175,17 +192,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ customer, customerRemarks,
                 </div>
                 <p className="text-xs text-slate-500 mb-4">Powered by predictive intelligence</p>
                 <div className="space-y-4">
-                    <div className="bg-red-50 border border-red-200 rounded-lg p-4 hover:bg-red-100 transition-colors">
-                        <div className="text-xs font-bold text-red-600 uppercase mb-2 tracking-wider">HIGH PRIORITY</div>
-                        <h4 className="font-semibold text-slate-900 mb-2">Follow up on pending order from last week</h4>
-                        <p className="text-xs text-slate-600">Customer showed strong interest in Antibiotic range</p>
-                        <div className="text-xs text-slate-500 mt-2 font-medium">🕐 Suggested: Today, 2:00 PM</div>
-                    </div>
-                    <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 hover:bg-amber-100 transition-colors">
-                        <div className="text-xs font-bold text-amber-700 uppercase mb-2 tracking-wider">MEDIUM PRIORITY</div>
-                        <h4 className="font-semibold text-slate-900 mb-2">Introduce new Cardio product line</h4>
-                        <p className="text-xs text-slate-600">Customer has history of ordering similar products</p>
-                    </div>
+                    {aiActions.map((action, idx) => (
+                        <div key={idx} className={`${action.priorityBg} border rounded-lg p-4 transition-colors`}>
+                            <div className={`text-xs font-bold ${action.priorityColor} uppercase mb-2 tracking-wider`}>{action.priority} PRIORITY</div>
+                            <h4 className="font-semibold text-slate-900 mb-2">{action.title}</h4>
+                            <p className="text-xs text-slate-600">{action.desc}</p>
+                            <div className="text-xs text-slate-500 mt-2 font-medium">🕐 Suggested: {action.suggested}</div>
+                        </div>
+                    ))}
                 </div>
             </div>
         </div>

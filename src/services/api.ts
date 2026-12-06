@@ -200,6 +200,10 @@ export const bulkAddCustomers = async (newCustomersData: Omit<Customer, 'id' | '
         monopoly_status: c.monopolyStatus,
         state: c.state,
         district: c.district,
+        sales_this_month: Number(c.salesThisMonth) || 0,
+        avg_6_mo_sales: Number(c.avg6MoSales) || 0,
+        outstanding_balance: Number(c.outstandingBalance) || 0,
+        days_since_last_order: Number(c.daysSinceLastOrder) || 0,
         tags: c.tags || [],
         last_updated: new Date().toISOString(),
         avatar: `https://i.pravatar.cc/150?u=${Math.random()}`
@@ -626,8 +630,10 @@ export const updateUserSettings = async (target: number): Promise<UserSettings> 
 
     const { data, error } = await supabase
         .from('user_settings')
-        .update({ monthly_revenue_target: target, updated_at: new Date().toISOString() })
-        .eq('user_id', user.id)
+        .upsert(
+            { user_id: user.id, monthly_revenue_target: target, updated_at: new Date().toISOString() },
+            { onConflict: 'user_id' }
+        )
         .select()
         .single();
 
@@ -668,21 +674,40 @@ export const addHistoricalSnapshot = async (snapshotData: Omit<HistoricalSnapsho
 // --- INVOICE & PAYMENT API ---
 
 export const uploadInvoicePdf = async (file: File): Promise<string> => {
-    const fileExt = file.name.split('.').pop();
-    const fileName = `${Math.random()}.${fileExt}`;
+    const fileExt = file.name.split('.').pop() || 'pdf';
+    const fileName = `${Date.now()}_${Math.random().toString(36).slice(2)}.${fileExt}`;
     const filePath = `invoices/${fileName}`;
 
-    const { error: uploadError, data } = await supabase.storage
+    const { error: uploadError } = await supabase.storage
         .from('invoice_pdfs')
         .upload(filePath, file);
 
     if (uploadError) throw uploadError;
 
-    const { data: { publicUrl } } = supabase.storage
-        .from('invoice_pdfs')
-        .getPublicUrl(filePath);
+    // Return storage path; the bucket is private so signed URLs are generated on demand when viewing.
+    return filePath;
+};
 
-    return publicUrl;
+export const getInvoicePdfUrl = async (pdfUrlOrPath: string): Promise<string> => {
+    if (!pdfUrlOrPath) throw new Error('No PDF path available');
+
+    let storagePath = pdfUrlOrPath;
+    const marker = '/invoice_pdfs/';
+    const markerIdx = pdfUrlOrPath.indexOf(marker);
+    if (markerIdx !== -1) {
+        storagePath = pdfUrlOrPath.slice(markerIdx + marker.length).split('?')[0];
+    } else if (pdfUrlOrPath.startsWith('http://') || pdfUrlOrPath.startsWith('https://')) {
+        return pdfUrlOrPath;
+    }
+
+    const { data, error } = await supabase.storage
+        .from('invoice_pdfs')
+        .createSignedUrl(storagePath, 3600);
+
+    if (error || !data?.signedUrl) {
+        throw error || new Error('Failed to generate signed URL');
+    }
+    return data.signedUrl;
 };
 
 const mapInvoiceItem = (dbData: any): InvoiceItem => ({
@@ -721,7 +746,7 @@ export const addInvoiceRecord = async (invoice: Omit<Invoice, 'id' | 'createdAt'
         p_invoice_no: invoice.invoiceNo,
         p_date: invoice.date,
         p_total_amount: invoice.totalAmount,
-        p_pdf_url: invoice.pdfUrl,
+        p_pdf_url: invoice.pdfUrl ?? null,
         p_items: itemsJson,
         p_remark: remarkText
     });
@@ -774,8 +799,8 @@ export const addPaymentRecord = async (payment: Omit<Payment, 'id' | 'createdAt'
         p_customer_id: payment.customerId,
         p_amount: payment.amount,
         p_date: payment.date,
-        p_payment_mode: payment.paymentMode,
-        p_reference_no: payment.referenceNo,
+        p_payment_mode: payment.paymentMode ?? null,
+        p_reference_no: payment.referenceNo ?? null,
         p_remark: remarkText
     });
 
@@ -838,7 +863,7 @@ const mapProduct = (data: any): Product => ({
     packing: data.packing,
     segment: data.segment,
     hsnCode: data.hsn_code,
-    gstPercentage: data.gst_percentage ? Number(data.gst_percentage) : undefined,
+    gstPercentage: data.gst_percentage !== null && data.gst_percentage !== undefined ? Number(data.gst_percentage) : undefined,
     manufacturer: data.manufacturer,
     status: data.status,
     createdAt: data.created_at,

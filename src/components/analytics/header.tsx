@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bell, Plus, User, Settings } from 'lucide-react';
+import { Bell, Plus, User, Settings, CheckCircle2, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -13,11 +13,18 @@ import { useNavigate } from 'react-router-dom';
 
 export function Header() {
   const { user, signOut, userRole } = useAuth();
-  const { openAddCustomerModal, openCommandPalette } = useApp();
+  const { openAddCustomerModal, openCommandPalette, tasks, openDetailModal, customers } = useApp();
   const navigate = useNavigate();
 
   const username = user?.email?.split('@')[0] || 'User';
   const initials = username.substring(0, 2).toUpperCase();
+
+  const pendingTasks = tasks.filter(t => !t.completed).slice(0, 5);
+  const overdueCount = tasks.filter(t => {
+    if (t.completed) return false;
+    const d = new Date(t.dueDate);
+    return !Number.isNaN(d.getTime()) && d < new Date();
+  }).length;
 
   return (
     <header className="bg-white border-b border-slate-200 px-8 py-4 flex items-center justify-between">
@@ -42,10 +49,46 @@ export function Header() {
       {/* Right Section */}
       <div className="flex items-center gap-4 ml-8">
         {/* Notification */}
-        <Button variant="ghost" size="icon" className="relative">
-          <Bell className="w-5 h-5" />
-          <span className="absolute top-2 right-2 w-2 h-2 bg-blue-500 rounded-full"></span>
-        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" className="relative" title="Notifications & Pending Tasks">
+              <Bell className="w-5 h-5" />
+              {overdueCount > 0 && (
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-red-500 rounded-full"></span>
+              )}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-72">
+            <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-700">Pending Tasks</span>
+              <span className="text-[11px] font-semibold text-indigo-600">{overdueCount} overdue</span>
+            </div>
+            {pendingTasks.length === 0 ? (
+              <div className="px-3 py-4 text-center text-xs text-slate-500 flex items-center justify-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-500" /> All caught up!
+              </div>
+            ) : (
+              pendingTasks.map(task => {
+                const cust = customers.find(c => c.id === task.customerId);
+                return (
+                  <DropdownMenuItem
+                    key={task.id}
+                    onClick={() => {
+                      if (cust) openDetailModal(cust, 'tasks');
+                      else navigate('/dashboard');
+                    }}
+                    className="flex flex-col items-start gap-0.5 py-2 cursor-pointer"
+                  >
+                    <span className="text-xs font-semibold text-slate-800 line-clamp-1">{task.task}</span>
+                    <span className="text-[11px] text-slate-500 flex items-center gap-1">
+                      <Clock className="w-3 h-3" /> {cust?.firmName || task.customerName || 'Task'}
+                    </span>
+                  </DropdownMenuItem>
+                );
+              })
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
 
         {/* Add Client Button */}
         <Button 

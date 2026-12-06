@@ -18,6 +18,10 @@ const CustomerSegmentation: React.FC<CustomerSegmentationProps> = ({ sales, load
 
     const selectedSegmentData = segments.find(s => s.id === selectedSegment);
 
+    if (loading) {
+        return <div className="h-64 rounded-xl bg-slate-100 dark:bg-slate-800/50 animate-pulse" />;
+    }
+
     return (
         <div className="card-base p-6">
             <div className="flex items-center justify-between mb-6">
@@ -113,11 +117,13 @@ const CustomerSegmentation: React.FC<CustomerSegmentationProps> = ({ sales, load
                                             {customer.daysSinceLastOrder}d ago
                                         </td>
                                         <td className="p-2 text-center">
-                                            <span className={`px-2 py-1 rounded text-xs font-medium ${customer.tier === 'Gold' ? 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300' :
-                                                    customer.tier === 'Silver' ? 'bg-gray-200 text-gray-800 dark:bg-gray-700 dark:text-gray-300' :
-                                                        customer.tier === 'Bronze' ? 'bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-300' :
-                                                            'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300'
-                                                }`}>
+                                            <span className={`px-2 py-1 rounded text-xs font-medium ${
+                                                customer.tier === 'Platinum' ? 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300' :
+                                                customer.tier === 'Gold' ? 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300' :
+                                                customer.tier === 'Silver' ? 'bg-gray-200 text-gray-800 dark:bg-gray-700 dark:text-gray-300' :
+                                                customer.tier === 'Bronze' ? 'bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-300' :
+                                                'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300'
+                                            }`}>
                                                 {customer.tier}
                                             </span>
                                         </td>

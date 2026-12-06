@@ -8,7 +8,7 @@ import WhatsAppButton from './WhatsAppButton';
 const inputStyle = "block w-full px-3 py-2 rounded-md bg-white border border-slate-300 text-slate-900 transition-colors shadow-sm focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-500/30";
 const btnPrimary = "px-4 py-2 font-medium text-white bg-purple-600 rounded-md transition-colors hover:bg-purple-700 disabled:opacity-60 disabled:cursor-not-allowed";
 
-export const CustomerActions: React.FC<{ customer: Customer, onSave: () => void }> = ({ customer, onSave }) => {
+export const CustomerActions: React.FC<{ customer: Customer, onSave?: () => void }> = ({ customer, onSave }) => {
     const { addSale, addPayment, addBill } = useApp();
     const { addToast } = useToast();
     const [saleAmount, setSaleAmount] = useState('');
@@ -24,32 +24,36 @@ export const CustomerActions: React.FC<{ customer: Customer, onSave: () => void 
         setIsSubmitting(action);
         try {
             if (action === 'sale') {
-                if (!saleAmount || !saleDate) {
-                    addToast("Amount and date are required.", "error");
-                    setIsSubmitting(null);
+                const amt = parseFloat(saleAmount);
+                if (!Number.isFinite(amt) || amt <= 0 || !saleDate) {
+                    addToast("Valid positive amount and date are required.", "error");
                     return;
                 }
-                await addSale(customer.id, parseFloat(saleAmount), new Date(saleDate).toISOString());
+                await addSale(customer.id, amt, new Date(saleDate).toISOString());
                 addToast("Sale added!", "success");
                 setSaleAmount('');
                 setSaleDate(today);
             } else if (action === 'payment') {
-                if (!paymentAmount || !paymentDate) {
-                    addToast("Amount and date are required.", "error");
-                    setIsSubmitting(null);
+                const amt = parseFloat(paymentAmount);
+                if (!Number.isFinite(amt) || amt <= 0 || !paymentDate) {
+                    addToast("Valid positive amount and date are required.", "error");
                     return;
                 }
-                await addPayment(customer.id, parseFloat(paymentAmount), new Date(paymentDate).toISOString());
+                await addPayment(customer.id, amt, new Date(paymentDate).toISOString());
                 addToast("Payment recorded!", "success");
                 setPaymentAmount('');
                 setPaymentDate(today);
             } else {
-                if (!billAmount) return;
-                await addBill(customer.id, parseFloat(billAmount));
+                const amt = parseFloat(billAmount);
+                if (!Number.isFinite(amt) || amt <= 0) {
+                    addToast("Valid positive bill amount is required.", "error");
+                    return;
+                }
+                await addBill(customer.id, amt);
                 addToast("Bill added!", "success");
                 setBillAmount('');
             }
-            onSave();
+            onSave?.();
         } catch (e) {
             addToast(`Failed to perform action.`, "error");
         } finally {

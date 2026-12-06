@@ -20,7 +20,8 @@ const SalesByStateChart: React.FC<SalesByStateChartProps> = ({ sales, loading })
         sales.forEach(sale => {
             const customer = customerMap.get(sale.customerId);
             if (customer) {
-                salesByState[customer.state] = (salesByState[customer.state] || 0) + sale.amount;
+                const stateName = customer.state?.trim() || 'Unknown';
+                salesByState[stateName] = (salesByState[stateName] || 0) + (Number(sale.amount) || 0);
             }
         });
 
@@ -41,10 +42,12 @@ const SalesByStateChart: React.FC<SalesByStateChartProps> = ({ sales, loading })
     }
 
     const handleBarClick = (data: any) => {
-        if (searchQuery === data.name) {
+        const stateName = data?.payload?.name || data?.name;
+        if (!stateName) return;
+        if (searchQuery === stateName) {
             setSearchQuery('');
         } else {
-            setSearchQuery(data.name);
+            setSearchQuery(stateName);
         }
     };
 

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { buildWhatsAppUrl } from '../../utils';
 
 interface WhatsAppButtonProps {
     phoneNumber: string;
@@ -17,15 +18,10 @@ const WhatsAppButton: React.FC<WhatsAppButtonProps> = ({ phoneNumber, customerNa
     const [showTemplates, setShowTemplates] = useState(false);
 
     const handleClick = (templateText?: string) => {
-        // Clean phone number: remove non-digits, ensure country code (defaulting to +91 for India if missing)
-        let cleanNumber = phoneNumber.replace(/\D/g, '');
-        if (cleanNumber.length === 10) {
-            cleanNumber = '91' + cleanNumber;
-        }
-
         const text = templateText ? templateText.replace('[Name]', customerName) : '';
-        const url = `https://wa.me/${cleanNumber}?text=${encodeURIComponent(text)}`;
-        window.open(url, '_blank');
+        const url = buildWhatsAppUrl(phoneNumber, text);
+        if (!url) return;
+        window.open(url, '_blank', 'noopener,noreferrer');
         setShowTemplates(false);
     };
 

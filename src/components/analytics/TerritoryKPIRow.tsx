@@ -19,12 +19,12 @@ const TerritoryKPIRow: React.FC<TerritoryKPIRowProps> = ({ customers }) => {
         });
 
         let topRevenue = { state: '-', value: 0 };
-        let topGrowth = { state: '-', value: 0 };
+        let topGrowth = { state: '-', value: -Infinity };
         let untapped = { state: '-', customers: 0, aov: Infinity };
 
         Object.entries(stateData).forEach(([state, data]) => {
             if (data.revenue > topRevenue.value) topRevenue = { state, value: data.revenue };
-            
+
             const growth = data.prevRevenue > 0 ? ((data.revenue - data.prevRevenue) / data.prevRevenue) * 100 : 0;
             if (growth > topGrowth.value) topGrowth = { state, value: growth };
 
@@ -33,6 +33,10 @@ const TerritoryKPIRow: React.FC<TerritoryKPIRowProps> = ({ customers }) => {
                 untapped = { state, customers: data.customers, aov };
             }
         });
+
+        if (topGrowth.value === -Infinity) {
+            topGrowth = { state: '-', value: 0 };
+        }
 
         return { topRevenue, topGrowth, untapped };
     }, [customers]);
@@ -60,7 +64,7 @@ const TerritoryKPIRow: React.FC<TerritoryKPIRowProps> = ({ customers }) => {
                     <p className="text-emerald-100 text-sm font-medium uppercase tracking-wider mb-2">Fastest Growing</p>
                     <h3 className="text-2xl font-bold mb-1">{kpis.topGrowth.state}</h3>
                     <div className="text-3xl font-mono font-bold text-white">
-                        +{kpis.topGrowth.value.toFixed(1)}%
+                        {kpis.topGrowth.value >= 0 ? '+' : ''}{kpis.topGrowth.value.toFixed(1)}%
                     </div>
                 </div>
             </div>
@@ -73,7 +77,9 @@ const TerritoryKPIRow: React.FC<TerritoryKPIRowProps> = ({ customers }) => {
                     <p className="text-amber-100 text-sm font-medium uppercase tracking-wider mb-2">Untapped Potential</p>
                     <h3 className="text-2xl font-bold mb-1">{kpis.untapped.state === '-' ? 'N/A' : kpis.untapped.state}</h3>
                     <div className="text-sm text-amber-50">
-                        {kpis.untapped.customers} customers but lowest AOV (₹{Math.round(kpis.untapped.aov).toLocaleString('en-IN')})
+                        {kpis.untapped.state === '-'
+                            ? 'No region with more than 5 clients yet'
+                            : `${kpis.untapped.customers} customers but lowest AOV (₹${Math.round(kpis.untapped.aov).toLocaleString('en-IN')})`}
                     </div>
                 </div>
             </div>

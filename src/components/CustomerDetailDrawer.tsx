@@ -1,4 +1,3 @@
-// @ts-nocheck
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
@@ -150,15 +149,15 @@ export const CustomerDetailDrawer: React.FC = () => {
                                     isEditMode ? (
                                         <EditDetailsForm customer={customer} onSave={handleSave} onCancel={() => setIsEditMode(false)} />
                                     ) : (
-                                        <CustomerOverview customer={customer} sales={sales} remarks={remarks} onEdit={() => setIsEditMode(true)} onDelete={handleDelete} />
+                                        <CustomerOverview customer={customer} sales={sales} remarks={remarks} onEditMode={() => setIsEditMode(true)} onDelete={handleDelete} />
                                     )
                                 )}
                                 {activeTab === 'invoices' && <CustomerInvoicesTab customer={customer} />}
                                 {activeTab === 'goals' && <GoalsTab customer={customer} sales={sales} />}
-                                {activeTab === 'sales' && <CustomerSales customer={customer} sales={sales} />}
+                                {activeTab === 'sales' && <CustomerSales sales={sales} />}
                                 {activeTab === 'remarks' && <CustomerRemarks customer={customer} remarks={remarks} onRemarkAdded={fetchData} />}
-                                {activeTab === 'tasks' && <CustomerTasks customer={customer} />}
-                                {activeTab === 'actions' && <CustomerActions customer={customer} />}
+                                {activeTab === 'tasks' && <CustomerTasks customerId={customer.id} customerName={customer.firmName || customer.name} />}
+                                {activeTab === 'actions' && <CustomerActions customer={customer} onSave={fetchData} />}
                             </>
                         )}
                     </div>

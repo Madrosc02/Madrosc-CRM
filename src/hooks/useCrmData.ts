@@ -47,14 +47,15 @@ export const useCrmData = () => {
     sortOrder: 'desc',
   });
 
-  const { user, session } = useAuth();
-  const loadingRef = useRef(false);
+  const { user } = useAuth();
+  const requestIdRef = useRef(0);
 
-  // Use stable primitive values as dependencies to avoid re-triggers from reference changes
+  // Use stable primitive value as dependency to avoid re-triggers from JWT refresh or reference changes
   const userId = user?.id;
-  const accessToken = session?.access_token;
 
   useEffect(() => {
+    const requestId = ++requestIdRef.current;
+
     if (!userId) {
       setCustomers([]);
       setProducts([]);
@@ -63,29 +64,30 @@ export const useCrmData = () => {
       setSales([]);
       setInvoices([]);
       setAllPayments([]);
+      setUserSettings(null);
+      setHistoricalSnapshots([]);
+      setCrmError(null);
       setLoading(false);
       setIsAnalyticsLoading(false);
       return;
     }
 
-    // Prevent concurrent loads
-    if (loadingRef.current) return;
-
     const loadData = async () => {
-      loadingRef.current = true;
       setLoading(true);
       setIsAnalyticsLoading(true);
       setCrmError(null);
-      
+
       try {
         console.log('📊 Loading CRM data for user:', user?.email);
-        
+
         // Load critical UI data first, with retry logic
         const [customersData, tasksData, productsData] = await Promise.all([
           withRetry(() => api.fetchCustomers(), 3, 500),
           withRetry(() => api.fetchTasks(), 3, 500),
           withRetry(() => api.fetchProducts(), 3, 500),
         ]);
+
+        if (requestIdRef.current !== requestId) return;
 
         console.log(`✅ Loaded: ${customersData.length} customers, ${tasksData.length} tasks, ${productsData.length} products`);
 
@@ -96,11 +98,13 @@ export const useCrmData = () => {
           console.warn("⚠️ Failed to fetch settings, using defaults.", err);
         }
 
+        if (requestIdRef.current !== requestId) return;
+
         setCustomers(customersData);
         setProducts(productsData);
         setTasks(tasksData.sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()));
         setUserSettings(settingsData);
-        
+
         // Unblock the main UI immediately
         setLoading(false);
 
@@ -113,6 +117,8 @@ export const useCrmData = () => {
             withRetry(() => api.fetchAllPayments(), 2, 500),
           ]);
 
+          if (requestIdRef.current !== requestId) return;
+
           console.log(`✅ Analytics loaded: ${remarksData.length} remarks, ${salesData.length} sales`);
 
           let snapshotsData: HistoricalSnapshot[] = [];
@@ -122,6 +128,8 @@ export const useCrmData = () => {
             console.warn("⚠️ Failed to fetch historical snapshots.", err);
           }
 
+          if (requestIdRef.current !== requestId) return;
+
           setRemarks(remarksData);
           setSales(salesData);
           setInvoices(invoicesData);
@@ -129,30 +137,28 @@ export const useCrmData = () => {
           setHistoricalSnapshots(snapshotsData);
         } catch (analyticsError: any) {
           console.error("⚠️ Analytics data load failed (non-critical):", analyticsError.message);
-          // Don't block the UI for analytics errors
         }
-        
-        setIsAnalyticsLoading(false);
-        setCrmError(null);
 
+        if (requestIdRef.current === requestId) {
+          setIsAnalyticsLoading(false);
+          setCrmError(null);
+        }
       } catch (error: any) {
+        if (requestIdRef.current !== requestId) return;
         console.error("❌ Failed to load CRM data:", error);
         const errorMessage = error.message || JSON.stringify(error);
         setCrmError(errorMessage);
         setLoading(false);
         setIsAnalyticsLoading(false);
-        
-        // If the error seems like a network/session issue, set a flag so the UI can suggest a retry
+
         if (errorMessage.includes('JWT') || errorMessage.includes('401') || errorMessage.includes('session')) {
           setCrmError(`Session error: ${errorMessage}. Please try logging out and back in.`);
         }
-      } finally {
-        loadingRef.current = false;
       }
     };
-    
+
     loadData();
-  }, [userId, accessToken, dataLoadAttempt]);
+  }, [userId, dataLoadAttempt]);
 
   // Manual retry function exposed to the UI
   const retryLoadData = useCallback(() => {
@@ -227,21 +233,31 @@ export const useCrmData = () => {
     try {
       await api.deleteCustomer(customerId);
       setCustomers(prev => prev.filter(c => c.id !== customerId));
+      setTasks(prev => prev.filter(t => t.customerId !== customerId));
+      setRemarks(prev => prev.filter(r => r.customerId !== customerId));
+      setSales(prev => prev.filter(s => s.customerId !== customerId));
+      setInvoices(prev => prev.filter(i => i.customerId !== customerId));
+      setAllPayments(prev => prev.filter(p => p.customerId !== customerId));
     } catch (error) {
       console.error("Error deleting customer:", error);
       throw error;
     }
-  }, [])
+  }, []);
 
   const deleteAllCustomers = useCallback(async () => {
     try {
       await api.deleteAllCustomers();
       setCustomers([]);
+      setTasks([]);
+      setRemarks([]);
+      setSales([]);
+      setInvoices([]);
+      setAllPayments([]);
     } catch (error) {
       console.error("Error deleting all customers:", error);
       throw error;
     }
-  }, [])
+  }, []);
 
   const bulkAddCustomers = useCallback(async (newCustomersData: Omit<Customer, 'id' | 'avatar' | 'lastUpdated'>[]) => {
     try {
@@ -325,28 +341,56 @@ export const useCrmData = () => {
     }
   }, [])
 
+  const refreshCustomerRemarks = useCallback(async (customerId: string) => {
+    try {
+      const custRemarks = await api.fetchRemarksForCustomer(customerId);
+      setRemarks(prev => {
+        const others = prev.filter(r => r.customerId !== customerId);
+        return [...custRemarks, ...others].sort(
+          (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+        );
+      });
+    } catch (err) {
+      console.warn("Failed to refresh remarks:", err);
+    }
+  }, []);
+
   const addPayment = useCallback(async (customerId: string, amount: number, date: string): Promise<Customer> => {
     try {
       const updatedCustomer = await api.addPayment(customerId, amount, date);
       setCustomers(prev => prev.map(c => c.id === customerId ? updatedCustomer : c));
-      setAllPayments(prev => [...prev, { customerId, amount, date }]);
+      setAllPayments(prev =>
+        [
+          {
+            id: `temp-${Date.now()}`,
+            customerId,
+            amount,
+            date,
+            paymentMode: 'Cash',
+            createdAt: new Date().toISOString()
+          },
+          ...prev
+        ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+      );
+      await refreshCustomerRemarks(customerId);
       return updatedCustomer;
     } catch (error) {
       console.error("Error adding payment:", error);
       throw error;
     }
-  }, [])
+  }, [refreshCustomerRemarks]);
 
   const addBill = useCallback(async (customerId: string, amount: number): Promise<Customer> => {
     try {
       const updatedCustomer = await api.addBill(customerId, amount);
       setCustomers(prev => prev.map(c => c.id === customerId ? updatedCustomer : c));
+      await refreshCustomerRemarks(customerId);
       return updatedCustomer;
     } catch (error) {
       console.error("Error adding bill:", error);
       throw error;
     }
-  }, [])
+  }, [refreshCustomerRemarks]);
 
   const addTask = useCallback(async (taskData: Omit<Task, 'id' | 'completed'>) => {
     try {
@@ -380,33 +424,37 @@ export const useCrmData = () => {
       // Refetch customer to reflect new balance
       const updatedCustomer = await api.fetchCustomerById(invoice.customerId);
       if (updatedCustomer) {
-         setCustomers(prev => prev.map(c => c.id === invoice.customerId ? updatedCustomer : c));
+        setCustomers(prev => prev.map(c => c.id === invoice.customerId ? updatedCustomer : c));
       }
-      
+      await refreshCustomerRemarks(invoice.customerId);
+
       return newInvoice;
     } catch (error) {
       console.error("Error adding invoice:", error);
       throw error;
     }
-  }, []);
+  }, [refreshCustomerRemarks]);
 
   const addPaymentRecord = useCallback(async (payment: any) => {
     try {
       const newPayment = await api.addPaymentRecord(payment);
-      setAllPayments(prev => [...prev, newPayment]);
-      
+      setAllPayments(prev =>
+        [newPayment, ...prev].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+      );
+
       // Refetch customer to reflect new balance
       const updatedCustomer = await api.fetchCustomerById(payment.customerId);
       if (updatedCustomer) {
-         setCustomers(prev => prev.map(c => c.id === payment.customerId ? updatedCustomer : c));
+        setCustomers(prev => prev.map(c => c.id === payment.customerId ? updatedCustomer : c));
       }
-      
+      await refreshCustomerRemarks(payment.customerId);
+
       return newPayment;
     } catch (error) {
       console.error("Error adding payment:", error);
       throw error;
     }
-  }, []);
+  }, [refreshCustomerRemarks]);
 
   const updateSettings = useCallback(async (target: number) => {
     try {
@@ -451,7 +499,18 @@ export const useCrmData = () => {
     }
   }, [customers, tasks]);
 
-  return {
+  const updateCustomerFlag = useCallback(async (customerId: string, flag: 'Green' | 'Red' | null) => {
+    try {
+      const updatedCustomer = await api.updateCustomerFlag(customerId, flag);
+      setCustomers(prev => prev.map(c => c.id === customerId ? updatedCustomer : c));
+      return updatedCustomer;
+    } catch (error) {
+      console.error("Error updating customer flag:", error);
+      throw error;
+    }
+  }, []);
+
+  return useMemo(() => ({
     loading,
     isAnalyticsLoading,
     crmError,
@@ -460,7 +519,7 @@ export const useCrmData = () => {
     tasks,
     remarks,
     sales,
-    invoices, // Export invoices
+    invoices,
     allPayments,
     userSettings,
     historicalSnapshots,
@@ -469,7 +528,7 @@ export const useCrmData = () => {
     setSearchTerm,
     filters,
     setFilter,
-    retryLoadData, // NEW: expose retry function
+    retryLoadData,
 
     // Actions
     addProduct,
@@ -486,7 +545,7 @@ export const useCrmData = () => {
     addPayment,
     addBill,
     addTask,
-    addInvoice, // Export addInvoice action
+    addInvoice,
     toggleTaskComplete,
     updateSettings,
     createSnapshot,
@@ -505,15 +564,14 @@ export const useCrmData = () => {
     deleteGoal: api.deleteGoal,
     addMilestone: api.addMilestone,
     toggleMilestoneComplete: api.toggleMilestoneComplete,
-    updateCustomerFlag: async (customerId: string, flag: 'Green' | 'Red' | null) => {
-      try {
-        const updatedCustomer = await api.updateCustomerFlag(customerId, flag);
-        setCustomers(prev => prev.map(c => c.id === customerId ? updatedCustomer : c));
-        return updatedCustomer;
-      } catch (error) {
-        console.error("Error updating customer flag:", error);
-        throw error;
-      }
-    },
-  };
+    updateCustomerFlag,
+  }), [
+    loading, isAnalyticsLoading, crmError, customers, products, tasks, remarks, sales,
+    invoices, allPayments, userSettings, historicalSnapshots, filteredCustomers, searchTerm,
+    filters, setFilter, retryLoadData, addProduct, updateProduct, deleteProduct,
+    bulkAddProducts, addCustomer, updateCustomer, deleteCustomer, deleteAllCustomers,
+    bulkAddCustomers, addSale, addRemark, addPayment, addBill, addTask, addInvoice,
+    toggleTaskComplete, updateSettings, createSnapshot, updateCustomerTags,
+    addPaymentRecord, updateCustomerFlag
+  ]);
 };

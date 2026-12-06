@@ -111,7 +111,12 @@ const Login: React.FC = () => {
                 </form>
                 <div className="text-center">
                     <button
-                        onClick={() => setMode(mode === 'signin' ? 'signup' : 'signin')}
+                        type="button"
+                        onClick={() => {
+                            setMode(mode === 'signin' ? 'signup' : 'signin');
+                            setError(null);
+                            setMessage(null);
+                        }}
                         className="text-sm text-blue-600 hover:text-blue-500 dark:text-blue-400"
                     >
                         {mode === 'signin' ? "Don't have an account? Sign up" : "Already have an account? Sign in"}

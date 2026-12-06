@@ -73,6 +73,24 @@ const repData = [
 ];
 
 export default function SalesRepLeaderboard() {
+  const handleExport = () => {
+    const headers = ['Rank', 'Rep', 'Region', 'Revenue', 'vs Target', 'Calls', 'Conversion %'];
+    const rows = repData.map(r => [
+      r.rank,
+      `"${r.name}"`,
+      `"${r.region}"`,
+      `"${r.revenue}"`,
+      `"${r.target}"`,
+      r.calls,
+      r.conversion
+    ].join(','));
+    const blob = new Blob([[headers.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `sales_rep_leaderboard_${new Date().toISOString().split('T')[0]}.csv`;
+    link.click();
+  };
+
   return (
     <div className="bg-card rounded-lg border border-border p-6">
       <div className="flex items-center justify-between mb-6">
@@ -80,7 +98,11 @@ export default function SalesRepLeaderboard() {
           <h3 className="text-lg font-bold text-foreground">Sales Rep Leaderboard</h3>
           <p className="text-sm text-muted-foreground">MTD performance — revenue, calls & conversion vs personal target</p>
         </div>
-        <button className="flex items-center gap-2 text-primary text-sm font-medium hover:text-primary/80 transition-colors">
+        <button
+          type="button"
+          onClick={handleExport}
+          className="flex items-center gap-2 text-primary text-sm font-medium hover:text-primary/80 transition-colors"
+        >
           <Download className="w-4 h-4" />
           Export
         </button>

@@ -25,11 +25,12 @@ const CrossSellMatrix: React.FC<CrossSellMatrixProps> = ({ customers, invoices }
         
         invoices.forEach(inv => {
             if (targetCustomerIds.has(inv.customerId)) {
-                inv.items.forEach(item => {
-                    const name = item.productName.trim();
+                (inv.items || []).forEach(item => {
+                    const name = (item.productName || '').trim();
+                    if (!name) return;
                     if (!productPopularity[name]) productPopularity[name] = { count: 0, revenue: 0 };
                     productPopularity[name].count += 1; // Count of invoices it appeared in
-                    productPopularity[name].revenue += item.amount;
+                    productPopularity[name].revenue += Number(item.amount) || 0;
                 });
             }
         });
@@ -48,7 +49,10 @@ const CrossSellMatrix: React.FC<CrossSellMatrixProps> = ({ customers, invoices }
             
             const productsBought = new Set<string>();
             customerInvoices.forEach(inv => {
-                inv.items.forEach(item => productsBought.add(item.productName.trim()));
+                (inv.items || []).forEach(item => {
+                    const name = (item.productName || '').trim();
+                    if (name) productsBought.add(name);
+                });
             });
 
             const missingProducts = topProducts.filter(p => !productsBought.has(p));

@@ -1,10 +1,10 @@
-// @ts-nocheck
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../contexts/AppContext';
 import TableSkeleton from './skeletons/TableSkeleton';
 import { Customer } from '../types';
 import { LineChart, Line, ResponsiveContainer } from 'recharts';
 import BulkActionModal from './BulkActionModal';
+import { buildWhatsAppUrl } from '../utils';
 
 const CustomerRow: React.FC<{ 
     customer: Customer;
@@ -26,28 +26,30 @@ const CustomerRow: React.FC<{
         const greeting = `Hi ${customer.personName || customer.firmName}, this is regarding your account.`;
         const paymentReminder = balance > 0 ? ` We noticed an outstanding balance of ₹${balance.toLocaleString('en-IN')}.` : '';
         const message = greeting + paymentReminder;
-        const cleanPhone = customer.contact.replace(/\D/g, '');
-        const url = `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(message)}`;
-        window.open(url, '_blank');
+        const url = buildWhatsAppUrl(customer.contact, message);
+        if (url) window.open(url, '_blank', 'noopener,noreferrer');
     };
 
     const handleCall = (e: React.MouseEvent) => {
         e.stopPropagation();
-        window.location.href = `tel:${customer.contact}`;
+        if (customer.contact) {
+            window.location.href = `tel:${customer.contact}`;
+        }
     };
 
     const sparklineData = useMemo(() => {
-        // Interpolate points to show trend direction from average to current
+        const avg = customer.avg6MoSales || 0;
+        const cur = customer.salesThisMonth || 0;
         return [
-            { value: customer.avg6MoSales * 0.9 },
-            { value: customer.avg6MoSales },
-            { value: customer.avg6MoSales * 1.1 },
-            { value: (customer.avg6MoSales + customer.salesThisMonth) / 2 },
-            { value: customer.salesThisMonth }
+            { value: avg * 0.9 },
+            { value: avg },
+            { value: avg * 1.1 },
+            { value: (avg + cur) / 2 },
+            { value: cur }
         ];
     }, [customer.avg6MoSales, customer.salesThisMonth]);
-    
-    const isTrendingUp = customer.salesThisMonth >= customer.avg6MoSales;
+
+    const isTrendingUp = (customer.salesThisMonth || 0) >= (customer.avg6MoSales || 0);
     const sparklineColor = isTrendingUp ? '#10b981' : '#ef4444';
 
     return (
@@ -100,7 +102,7 @@ const CustomerRow: React.FC<{
             <td className="p-4 text-right">
                 <div className="flex flex-col items-end">
                     <span className="font-mono text-slate-800 dark:text-slate-200 font-semibold">
-                        ₹{customer.salesThisMonth.toLocaleString('en-IN')}
+                        ₹{(customer.salesThisMonth ?? 0).toLocaleString('en-IN')}
                     </span>
                     <div className="h-6 w-16 mt-1 opacity-80">
                         <ResponsiveContainer width="100%" height="100%">
@@ -112,13 +114,13 @@ const CustomerRow: React.FC<{
                 </div>
             </td>
             <td className="p-4 text-right font-mono text-slate-500 dark:text-slate-400">
-                ₹{customer.avg6MoSales.toLocaleString('en-IN')}
+                ₹{(customer.avg6MoSales ?? 0).toLocaleString('en-IN')}
             </td>
             <td className="p-4 text-right font-mono text-red-600 dark:text-red-400 font-medium">
-                ₹{customer.outstandingBalance.toLocaleString('en-IN')}
+                ₹{(customer.outstandingBalance ?? 0).toLocaleString('en-IN')}
             </td>
             <td className="p-4 text-center text-slate-500 dark:text-slate-400">
-                {customer.daysSinceLastOrder} days
+                {customer.daysSinceLastOrder ?? 0} days
             </td>
             <td className="p-4 text-center">
                 <button
@@ -158,8 +160,14 @@ const CustomerTable: React.FC = () => {
         if (kpiFilter === 'ai-search') {
             const aiResults = sessionStorage.getItem('aiSearchResults');
             if (aiResults) {
-                const matchingIds = JSON.parse(aiResults) as string[];
-                return customers.filter(c => matchingIds.includes(c.id));
+                try {
+                    const matchingIds = JSON.parse(aiResults) as string[];
+                    if (Array.isArray(matchingIds)) {
+                        return customers.filter(c => matchingIds.includes(c.id));
+                    }
+                } catch {
+                    return customers;
+                }
             }
             return customers;
         }
@@ -186,10 +194,18 @@ const CustomerTable: React.FC = () => {
 
     const sortedCustomers = useMemo(() => {
         if (!sortConfig) return kpiFilteredCustomers;
+        const TIER_RANK: Record<string, number> = { Platinum: 5, Gold: 4, Silver: 3, Bronze: 2, Dead: 1 };
         return [...kpiFilteredCustomers].sort((a, b) => {
-            if (a[sortConfig.key] < b[sortConfig.key]) return sortConfig.direction === 'asc' ? -1 : 1;
-            if (a[sortConfig.key] > b[sortConfig.key]) return sortConfig.direction === 'asc' ? 1 : -1;
-            return 0;
+            const { key, direction } = sortConfig;
+            let cmp = 0;
+            if (key === 'tier') {
+                cmp = (TIER_RANK[a.tier] || 0) - (TIER_RANK[b.tier] || 0);
+            } else if (key === 'firmName') {
+                cmp = (a.firmName || '').localeCompare(b.firmName || '');
+            } else {
+                cmp = (Number(a[key]) || 0) - (Number(b[key]) || 0);
+            }
+            return direction === 'asc' ? cmp : -cmp;
         });
     }, [kpiFilteredCustomers, sortConfig]);
 

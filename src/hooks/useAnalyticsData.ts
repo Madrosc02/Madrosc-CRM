@@ -36,24 +36,31 @@ export interface HealthScoreData {
   actions: HealthAction[];
 }
 
+const parseLocalDate = (dateStr: string): Date => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
+  if (match) {
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  }
+  return new Date(dateStr);
+};
+
 export const useAnalyticsData = () => {
-  const { customers, sales: allSales, isAnalyticsLoading: loading, analyticsFilters, userSettings, historicalSnapshots } = useApp();
-
-
+  const { customers, sales: allSales, isAnalyticsLoading: loading, analyticsFilters, userSettings } = useApp();
 
   // Apply Analytics Date Range Filter
   const filteredSales = useMemo(() => {
     const { start, end } = analyticsFilters.dateRange;
     if (!start || !end) return allSales;
 
-    const startDate = new Date(start);
+    const startDate = parseLocalDate(start);
     startDate.setHours(0, 0, 0, 0);
-    const endDate = new Date(end);
+    const endDate = parseLocalDate(end);
     endDate.setHours(23, 59, 59, 999);
+    if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) return allSales;
 
     return allSales.filter(sale => {
-      const saleDate = new Date(sale.date);
-      return saleDate >= startDate && saleDate <= endDate;
+      const saleDate = parseLocalDate(sale.date);
+      return !Number.isNaN(saleDate.getTime()) && saleDate >= startDate && saleDate <= endDate;
     });
   }, [allSales, analyticsFilters.dateRange]);
 
@@ -61,35 +68,40 @@ export const useAnalyticsData = () => {
   const revenueOverview = useMemo<RevenueData[]>(() => {
     const data: RevenueData[] = [];
     const now = new Date();
-    
+
     let startD = new Date(now.getFullYear(), now.getMonth() - 5, 1);
     let endD = new Date(now.getFullYear(), now.getMonth(), 1);
 
     if (analyticsFilters.dateRange.start && analyticsFilters.dateRange.end) {
-        startD = new Date(analyticsFilters.dateRange.start);
-        startD.setDate(1); // Start at beginning of month for grouping
-        endD = new Date(analyticsFilters.dateRange.end);
+      const parsedStart = parseLocalDate(analyticsFilters.dateRange.start);
+      const parsedEnd = parseLocalDate(analyticsFilters.dateRange.end);
+      if (!Number.isNaN(parsedStart.getTime()) && !Number.isNaN(parsedEnd.getTime())) {
+        startD = new Date(parsedStart.getFullYear(), parsedStart.getMonth(), 1);
+        endD = new Date(parsedEnd.getFullYear(), parsedEnd.getMonth(), 1);
+      }
     }
 
     // Group sales by month-year
     const monthlySales: Record<string, number> = {};
     allSales.forEach(sale => {
-      const d = new Date(sale.date);
+      const d = parseLocalDate(sale.date);
+      if (Number.isNaN(d.getTime())) return;
       const key = `${d.getFullYear()}-${d.getMonth()}`;
-      monthlySales[key] = (monthlySales[key] || 0) + sale.amount;
+      monthlySales[key] = (monthlySales[key] || 0) + (Number(sale.amount) || 0);
     });
+
+    const baseTarget = userSettings ? userSettings.monthlyRevenueTarget : 2000;
 
     // Generate month objects between startD and endD
     let currentD = new Date(startD);
-    while (currentD <= endD || (currentD.getFullYear() === endD.getFullYear() && currentD.getMonth() === endD.getMonth())) {
+    while (currentD <= endD) {
       const key = `${currentD.getFullYear()}-${currentD.getMonth()}`;
       const actual = monthlySales[key] || 0;
-      
+
       // Target Logic: 10% more than previous month, or base target if no history
       const prev = new Date(currentD.getFullYear(), currentD.getMonth() - 1, 1);
       const prevMonthActual = monthlySales[`${prev.getFullYear()}-${prev.getMonth()}`] || 0;
-      
-      const baseTarget = userSettings ? userSettings.monthlyRevenueTarget : 2000; // Use settings base target
+
       const target = prevMonthActual > 0 ? Math.round(prevMonthActual * 1.1) : baseTarget;
 
       data.push({
@@ -98,12 +110,11 @@ export const useAnalyticsData = () => {
         target: Math.max(target, baseTarget)
       });
 
-      // Move to next month
       currentD = new Date(currentD.getFullYear(), currentD.getMonth() + 1, 1);
     }
-    
+
     return data;
-  }, [allSales, analyticsFilters.dateRange]);
+  }, [allSales, analyticsFilters.dateRange, userSettings]);
 
   // --- HEALTH SCORE & EXECUTIVE SUMMARY ---
   const healthScore = useMemo<HealthScoreData>(() => {
@@ -140,24 +151,34 @@ export const useAnalyticsData = () => {
       wins.push("Healthy outstanding balance levels");
     }
 
-    // Check sales growth (deduct up to 40 points)
-    // Using simple comparison of this month vs last month from revenueOverview
-    const thisMonth = revenueOverview[revenueOverview.length - 1];
-    const lastMonth = revenueOverview[revenueOverview.length - 2];
-    
-    if (thisMonth && lastMonth) {
-      if (thisMonth.actual < lastMonth.actual) {
-         score -= 40;
-         concerns.push("Sales are down compared to last month");
-         actions.push({ label: "Identify dropping accounts", type: "churn" });
-      } else if (thisMonth.actual > lastMonth.actual) {
-         let percentageStr = "N/A";
-         if (lastMonth.actual > 0) {
-            percentageStr = `+${Math.round((thisMonth.actual - lastMonth.actual)/lastMonth.actual*100)}%`;
-         } else {
-            percentageStr = "+100%"; // Avoid Infinity%
-         }
-         wins.push(`Sales growth maintained (${percentageStr})`);
+    // Check sales growth (deduct up to 40 points) comparing current calendar month vs previous month
+    const now = new Date();
+    const curYear = now.getFullYear();
+    const curMonth = now.getMonth();
+    const prevDate = new Date(curYear, curMonth - 1, 1);
+    let thisMonthActual = 0;
+    let lastMonthActual = 0;
+
+    allSales.forEach(s => {
+      const d = parseLocalDate(s.date);
+      if (Number.isNaN(d.getTime())) return;
+      if (d.getFullYear() === curYear && d.getMonth() === curMonth) {
+        thisMonthActual += Number(s.amount) || 0;
+      } else if (d.getFullYear() === prevDate.getFullYear() && d.getMonth() === prevDate.getMonth()) {
+        lastMonthActual += Number(s.amount) || 0;
+      }
+    });
+
+    if (lastMonthActual > 0 || thisMonthActual > 0) {
+      if (thisMonthActual < lastMonthActual) {
+        score -= 40;
+        concerns.push("Sales are down compared to last month");
+        actions.push({ label: "Identify dropping accounts", type: "churn" });
+      } else if (thisMonthActual > lastMonthActual) {
+        const percentageStr = lastMonthActual > 0
+          ? `+${Math.round(((thisMonthActual - lastMonthActual) / lastMonthActual) * 100)}%`
+          : "+100%";
+        wins.push(`Sales growth maintained (${percentageStr})`);
       }
     }
 
@@ -165,7 +186,7 @@ export const useAnalyticsData = () => {
     score = Math.max(0, Math.min(100, score));
 
     return { score, wins, concerns, actions };
-  }, [customers, revenueOverview]);
+  }, [customers, allSales]);
 
   // --- ACTIONABLE INSIGHTS ---
   const actionableInsights = useMemo<InsightCategoryData[]>(() => {
@@ -184,7 +205,7 @@ export const useAnalyticsData = () => {
         iconType: 'TrendingUp',
         count: engagementOpps.length,
         badgeColor: 'bg-blue-100 text-blue-700',
-        items: engagementOpps.slice(0, 5).map(c => ({
+        items: engagementOpps.map(c => ({
           id: c.id,
           name: c.firmName,
           location: `${c.district}, ${c.state}`,
@@ -197,7 +218,7 @@ export const useAnalyticsData = () => {
         iconType: 'AlertTriangle',
         count: noSales.length,
         badgeColor: 'bg-orange-100 text-orange-700',
-        items: noSales.slice(0, 5).map(c => ({
+        items: noSales.map(c => ({
             id: c.id,
             name: c.firmName,
             location: `${c.district}, ${c.state}`,
@@ -210,7 +231,7 @@ export const useAnalyticsData = () => {
         iconType: 'AlertCircle',
         count: churnRisk.length,
         badgeColor: 'bg-purple-100 text-purple-700',
-        items: churnRisk.slice(0, 5).map(c => ({
+        items: churnRisk.map(c => ({
             id: c.id,
             name: c.firmName,
             location: `${c.district}, ${c.state}`,

@@ -13,54 +13,80 @@ const TrendIndicator: React.FC<{change: number}> = ({ change }) => {
 };
 
 
+const parseLocalDate = (dateStr: string): Date => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
+    if (match) {
+        return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    }
+    return new Date(dateStr);
+};
+
 const CustomerPerformanceDetail: React.FC<{ customer: Customer }> = ({ customer }) => {
     const { analyticsFilters, getSalesForCustomer } = useApp();
     const [sales, setSales] = useState<Sale[]>([]);
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
+        let cancelled = false;
         const fetchData = async () => {
             setLoading(true);
-            const salesData = await getSalesForCustomer(customer.id);
-            setSales(salesData);
-            setLoading(false);
+            try {
+                const salesData = await getSalesForCustomer(customer.id);
+                if (!cancelled) setSales(salesData);
+            } catch (e) {
+                console.error('Failed to fetch customer sales:', e);
+                if (!cancelled) setSales([]);
+            } finally {
+                if (!cancelled) setLoading(false);
+            }
         };
         fetchData();
-    }, [customer, getSalesForCustomer]);
+        return () => {
+            cancelled = true;
+        };
+    }, [customer.id, getSalesForCustomer]);
 
     const performanceData = useMemo(() => {
         const { start, end } = analyticsFilters.dateRange;
-        const startDate = new Date(start);
+        const startDate = parseLocalDate(start);
         startDate.setHours(0, 0, 0, 0);
-        const endDate = new Date(end);
+        const endDate = parseLocalDate(end);
         endDate.setHours(23, 59, 59, 999);
 
         const salesInRange = sales.filter(s => {
-            const saleDate = new Date(s.date);
+            const saleDate = parseLocalDate(s.date);
+            if (Number.isNaN(saleDate.getTime())) return false;
+            if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) return true;
             return saleDate >= startDate && saleDate <= endDate;
         });
 
-        const monthlyData: { [key: string]: { sales: number; orders: number } } = {};
+        const monthlyData: Record<string, { label: string; sales: number; orders: number }> = {};
         salesInRange.forEach(sale => {
-            const monthYear = new Date(sale.date).toLocaleString('default', { month: 'short', year: '2-digit' });
-            if (!monthlyData[monthYear]) {
-                monthlyData[monthYear] = { sales: 0, orders: 0 };
+            const d = parseLocalDate(sale.date);
+            if (Number.isNaN(d.getTime())) return;
+            const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+            if (!monthlyData[key]) {
+                monthlyData[key] = {
+                    label: d.toLocaleString('en-US', { month: 'short', year: '2-digit' }),
+                    sales: 0,
+                    orders: 0
+                };
             }
-            monthlyData[monthYear].sales += sale.amount;
-            monthlyData[monthYear].orders++;
+            monthlyData[key].sales += Number(sale.amount) || 0;
+            monthlyData[key].orders++;
         });
 
-        const sortedMonths = Object.keys(monthlyData).sort((a,b) => new Date(`01 ${a}`).getTime() - new Date(`01 ${b}`).getTime());
-        
+        const sortedKeys = Object.keys(monthlyData).sort();
+
         let lastMonthSales = 0;
-        const tableData = sortedMonths.map(month => {
-            const data = monthlyData[month];
+        const tableData = sortedKeys.map(key => {
+            const data = monthlyData[key];
             const change = lastMonthSales > 0 ? ((data.sales - lastMonthSales) / lastMonthSales) * 100 : 0;
             lastMonthSales = data.sales;
-            return { month, ...data, change };
+            return { month: data.label, sales: data.sales, orders: data.orders, change };
         });
 
-        const totalSales = salesInRange.reduce((sum, s) => sum + s.amount, 0);
+        const totalSales = salesInRange.reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
         const totalOrders = salesInRange.length;
         const avgOrderValue = totalOrders > 0 ? totalSales / totalOrders : 0;
 

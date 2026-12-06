@@ -140,7 +140,7 @@ export const generateShortAIInsight = async (
 
 export const generateSalesForecast = async (sales: Sale[]): Promise<string> => {
     try {
-        const salesSummary = sales
+        const salesSummary = [...sales]
             .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
             .slice(0, 50) // Use recent transactions
             .map(s => `₹${s.amount.toLocaleString('en-IN')} on ${new Date(s.date).toLocaleDateString()}`)
@@ -186,7 +186,7 @@ export const interpretNaturalLanguageSearch = async (query: string, customers: C
                 - name: string
                 - contact: string
                 - alternateContact?: string
-                - tier: 'Gold' | 'Silver' | 'Bronze' | 'Dead'
+                - tier: 'Platinum' | 'Gold' | 'Silver' | 'Bronze' | 'Dead'
                 - state: string
                 - district: string
                 - salesThisMonth: number
@@ -198,7 +198,19 @@ export const interpretNaturalLanguageSearch = async (query: string, customers: C
                 "${query.replace(/[`${}<>]/g, '').trim()}"
 
                 **Customer List (JSON):**
-                ${JSON.stringify(customers.slice(0, 200).map(c => ({ id: c.id, name: c.name, tier: c.tier, state: c.state, district: c.district })))}
+                ${JSON.stringify(customers.slice(0, 200).map(c => ({
+                    id: c.id,
+                    name: c.firmName || c.name,
+                    contact: c.contact,
+                    alternateContact: c.alternateContact,
+                    tier: c.tier,
+                    state: c.state,
+                    district: c.district,
+                    salesThisMonth: c.salesThisMonth,
+                    avg6MoSales: c.avg6MoSales,
+                    outstandingBalance: c.outstandingBalance,
+                    daysSinceLastOrder: c.daysSinceLastOrder,
+                })))}
 
                 **Your Response (JSON array of IDs only):**
             `,

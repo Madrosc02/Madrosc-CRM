@@ -17,6 +17,9 @@ interface InsightCategoryProps {
 
 function InsightCategory({ insight, expanded, onToggle, openDetailModal }: InsightCategoryProps & { openDetailModal: (customer: any) => void }) {
   const Icon = iconMap[insight.iconType];
+  const [showAll, setShowAll] = useState(false);
+  const items = insight.items || [];
+  const visibleItems = showAll ? items : items.slice(0, 5);
 
   return (
     <div key={insight.category} className="border-b border-slate-200 last:border-b-0">
@@ -38,9 +41,9 @@ function InsightCategory({ insight, expanded, onToggle, openDetailModal }: Insig
         />
       </button>
 
-      {expanded && insight.items && insight.items.length > 0 ? (
+      {expanded && items.length > 0 ? (
         <div className="bg-slate-50 px-6 py-4 space-y-3">
-          {insight.items.map((item: InsightItem) => (
+          {visibleItems.map((item: InsightItem) => (
             <div key={item.id} className="flex items-center justify-between bg-white p-3 rounded-xl shadow-sm border border-slate-100">
               <div>
                 <p className="text-sm font-semibold text-slate-900">{item.name}</p>
@@ -60,10 +63,14 @@ function InsightCategory({ insight, expanded, onToggle, openDetailModal }: Insig
               </div>
             </div>
           ))}
-          {insight.count > 5 && (
+          {items.length > 5 && (
             <div className="text-center mt-2">
-              <button className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 transition-colors">
-                View all {insight.count} customers
+              <button
+                type="button"
+                onClick={() => setShowAll(prev => !prev)}
+                className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 transition-colors"
+              >
+                {showAll ? 'Show top 5' : `View all ${insight.count} customers`}
               </button>
             </div>
           )}

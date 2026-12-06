@@ -1,11 +1,13 @@
 import React, { useState, useMemo } from 'react';
 import { Package, Plus, Upload, Search, Filter, MoreVertical, Edit2, Trash2, ArrowUpRight, ArrowDownRight, Minus, AlertTriangle, ChevronDown, ChevronUp, Calendar } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { useToast } from '../../contexts/ToastContext';
 import { calculateProductMetrics } from '../../utils/productAnalytics';
 import { ProductAnalyticsDashboard } from './ProductAnalyticsCharts';
 
 const ProductsPage: React.FC = () => {
-    const { products, invoices, customers, openAddProductModal, openBulkImportProductsModal, deleteProduct } = useApp();
+    const { products, invoices, customers, openAddProductModal, openEditProductModal, openBulkImportProductsModal, deleteProduct } = useApp();
+    const { addToast } = useToast();
     const [searchTerm, setSearchTerm] = useState('');
     const [segmentFilter, setSegmentFilter] = useState('All');
     const [activeCategory, setActiveCategory] = useState('All');
@@ -38,7 +40,7 @@ const ProductsPage: React.FC = () => {
 
     const totalProducts = products.length;
     const activeProducts = products.filter(p => p.status === 'Active').length;
-    const uniqueSegments = new Set(products.map(p => p.segment)).size;
+    const uniqueSegments = new Set(products.map(p => p.segment).filter(Boolean)).size;
 
     return (
         <div className="font-sans antialiased p-8 max-w-7xl mx-auto min-h-screen">
@@ -249,16 +251,21 @@ const ProductsPage: React.FC = () => {
                                     </td>
                                     <td className="px-6 py-4 text-right">
                                         <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity" onClick={e => e.stopPropagation()}>
-                                            <button onClick={() => openAddProductModal()} className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors" title="Edit">
+                                            <button onClick={() => openEditProductModal(product)} className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors" title="Edit">
                                                 <Edit2 className="w-4 h-4" />
                                             </button>
-                                            <button 
-                                                onClick={() => {
-                                                    if(window.confirm('Are you sure you want to delete this product?')) {
-                                                        deleteProduct(product.id);
+                                            <button
+                                                onClick={async () => {
+                                                    if (window.confirm('Are you sure you want to delete this product?')) {
+                                                        try {
+                                                            await deleteProduct(product.id);
+                                                            addToast('Product deleted.', 'success');
+                                                        } catch {
+                                                            addToast('Failed to delete product.', 'error');
+                                                        }
                                                     }
                                                 }}
-                                                className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors" 
+                                                className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors"
                                                 title="Delete"
                                             >
                                                 <Trash2 className="w-4 h-4" />

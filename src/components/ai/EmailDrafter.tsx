@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Customer } from '../../types';
 import { generateEmailDraft } from '../../services/geminiService';
 import { useToast } from '../../contexts/ToastContext';
@@ -19,6 +19,17 @@ const EmailDrafter: React.FC<EmailDrafterProps> = ({ isOpen, onClose, customer }
     const [tone, setTone] = useState<'Formal' | 'Friendly' | 'Urgent'>('Friendly');
     const [draft, setDraft] = useState<{ subject: string; body: string } | null>(null);
     const [isLoading, setIsLoading] = useState(false);
+
+    useEffect(() => {
+        if (isOpen) {
+            setContext('');
+            setPromotedProducts('');
+            setSamplesGiven('');
+            setTone('Friendly');
+            setDraft(null);
+            setIsLoading(false);
+        }
+    }, [isOpen, customer.id]);
 
     const handleGenerate = async () => {
         if (!context.trim()) {
@@ -138,12 +149,23 @@ const EmailDrafter: React.FC<EmailDrafterProps> = ({ isOpen, onClose, customer }
                             />
                         </div>
                         <div className="flex gap-2">
-                            <a
-                                href={`mailto:${customer.contact}?subject=${encodeURIComponent(draft.subject)}&body=${encodeURIComponent(draft.body)}`}
-                                className="btn-primary flex-1 text-center"
-                            >
-                                <i className="fas fa-envelope mr-2"></i> Open in Mail App
-                            </a>
+                            {customer.email ? (
+                                <a
+                                    href={`mailto:${customer.email}?subject=${encodeURIComponent(draft.subject)}&body=${encodeURIComponent(draft.body)}`}
+                                    className="btn-primary flex-1 text-center"
+                                >
+                                    <i className="fas fa-envelope mr-2"></i> Open in Mail App
+                                </a>
+                            ) : (
+                                <button
+                                    type="button"
+                                    disabled
+                                    title="Customer has no email address on file"
+                                    className="btn-primary flex-1 text-center opacity-50 cursor-not-allowed"
+                                >
+                                    <i className="fas fa-envelope mr-2"></i> No Email Address on File
+                                </button>
+                            )}
                         </div>
                     </div>
                 )}

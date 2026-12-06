@@ -15,9 +15,13 @@ export const SmartAlerts: React.FC<SmartAlertsProps> = ({ insights = [] }) => {
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
 
   // Use dynamic real data for counts
-  const overdueCount = tasks.filter(t => new Date(t.dueDate) < new Date() && !t.completed).length;
-  // Consider a customer 'new' if added in the last 30 days. We don't have createdDate, so we can use Engagement Opportunities as a proxy, or default to 0.
-  const newCustomerCount = insights.find(i => i.category === 'Engagement Opportunities')?.count || 0;
+  const overdueCount = tasks.filter(t => {
+    if (t.completed) return false;
+    const d = new Date(t.dueDate);
+    return !Number.isNaN(d.getTime()) && d < new Date();
+  }).length;
+  const engagementCount = insights.find(i => i.category === 'Engagement Opportunities')?.count || 0;
+  const activeAlertCount = (overdueCount > 0 ? 1 : 0) + (engagementCount > 0 ? 1 : 0);
 
   const handleViewTasks = () => {
     setIsTaskModalOpen(true);
@@ -46,7 +50,7 @@ export const SmartAlerts: React.FC<SmartAlertsProps> = ({ insights = [] }) => {
           Smart Alerts
         </h3>
         <span className="flex items-center gap-1 px-2.5 py-0.5 bg-purple-50 text-purple-600 text-[11px] font-semibold rounded-full border border-purple-100">
-          <i className="far fa-clock text-[10px]"></i> 2 Active
+          <i className="far fa-clock text-[10px]"></i> {activeAlertCount} Active
         </span>
       </div>
 
@@ -84,13 +88,13 @@ export const SmartAlerts: React.FC<SmartAlertsProps> = ({ insights = [] }) => {
           </div>
           <div className="flex-1">
             <div className="flex items-center justify-between mb-1.5">
-              <h4 className="font-semibold text-slate-900 text-[13.5px]">New Customers</h4>
+              <h4 className="font-semibold text-slate-900 text-[13.5px]">Engagement Opportunities</h4>
               <span className="px-2 py-0.5 bg-blue-100/80 text-blue-700 text-[11px] font-bold rounded-full flex items-center gap-1">
-                <i className="fas fa-arrow-trend-up text-[9px]"></i> Onboard
+                <i className="fas fa-arrow-trend-up text-[9px]"></i> {engagementCount} Clients
               </span>
             </div>
             <p className="text-[12.5px] text-slate-500 leading-relaxed mb-3">
-              {newCustomerCount} new customers added recently.
+              {engagementCount} regular buyers have no orders recorded this month.
             </p>
             <button 
               onClick={openAddCustomerModal}

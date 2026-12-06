@@ -50,16 +50,20 @@ const WinLossAnalysis = lazy(() => import('./WinLossAnalysis'));
 const ChartFallback = () => <div className="h-64 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex items-center justify-center"><div className="animate-pulse flex flex-col items-center"><div className="w-8 h-8 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mb-4"></div><div className="h-4 bg-slate-200 dark:bg-slate-700 rounded w-24"></div></div></div>;
 
 const AnalyticsPage: React.FC = () => {
-    const { loading, analyticsFilters, customers, invoices } = useApp();
+    const { loading, analyticsFilters, setAnalyticsFilters, customers, invoices } = useApp();
     const analyticsData = useAnalyticsData();
     const [activeTab, setActiveTab] = useState('overview');
     const [salesSubTab, setSalesSubTab] = useState('performance');
     const [customersSubTab, setCustomersSubTab] = useState('risk');
     const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
-    const [globalDateRange, setGlobalDateRange] = useState({ start: '2026-05-01', end: '2026-05-31' });
     const [globalTier, setGlobalTier] = useState('all');
     const [globalState, setGlobalState] = useState('all');
+    const [barSearch, setBarSearch] = useState('');
+
+    const setGlobalDateRange = (range: { start: string; end: string }) => {
+        setAnalyticsFilters(prev => ({ ...prev, dateRange: range }));
+    };
 
     const availableStates = useMemo(() => {
         if (!customers) return [];
@@ -67,6 +71,59 @@ const AnalyticsPage: React.FC = () => {
         customers.forEach(c => c.state && states.add(c.state.trim()));
         return Array.from(states).sort();
     }, [customers]);
+
+    const filteredAnalyticsCustomers = useMemo(() => {
+        const q = barSearch.trim().toLowerCase();
+        return customers.filter(c => {
+            if (globalTier !== 'all' && c.tier !== globalTier) return false;
+            if (globalState !== 'all' && (c.state || '').trim() !== globalState) return false;
+            if (q) {
+                const matches =
+                    (c.firmName || c.name || '').toLowerCase().includes(q) ||
+                    (c.personName || '').toLowerCase().includes(q) ||
+                    (c.state || '').toLowerCase().includes(q) ||
+                    (c.district || '').toLowerCase().includes(q);
+                if (!matches) return false;
+            }
+            return true;
+        });
+    }, [customers, globalTier, globalState, barSearch]);
+
+    const filteredCustomerIds = useMemo(
+        () => new Set(filteredAnalyticsCustomers.map(c => c.id)),
+        [filteredAnalyticsCustomers]
+    );
+
+    const filteredInvoicesForBar = useMemo(() => {
+        if (globalTier === 'all' && globalState === 'all' && !barSearch.trim()) return invoices;
+        return invoices.filter(inv => filteredCustomerIds.has(inv.customerId));
+    }, [invoices, filteredCustomerIds, globalTier, globalState, barSearch]);
+
+    const filteredSalesForBar = useMemo(() => {
+        if (globalTier === 'all' && globalState === 'all' && !barSearch.trim()) return analyticsData.filteredSales;
+        return analyticsData.filteredSales.filter(s => filteredCustomerIds.has(s.customerId));
+    }, [analyticsData.filteredSales, filteredCustomerIds, globalTier, globalState, barSearch]);
+
+    const handleExportAnalyticsCsv = () => {
+        const headers = ['Firm Name', 'Person Name', 'Tier', 'State', 'District', 'Sales This Month', '6-Mo Avg Sales', 'Outstanding Balance', 'Days Since Last Order'];
+        const rows = filteredAnalyticsCustomers.map(c => [
+            `"${(c.firmName || c.name || '').replace(/"/g, '""')}"`,
+            `"${(c.personName || '').replace(/"/g, '""')}"`,
+            `"${c.tier || ''}"`,
+            `"${c.state || ''}"`,
+            `"${c.district || ''}"`,
+            c.salesThisMonth || 0,
+            c.avg6MoSales || 0,
+            c.outstandingBalance || 0,
+            c.daysSinceLastOrder ?? 0
+        ].join(','));
+        const csv = [headers.join(','), ...rows].join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = `analytics_export_${new Date().toISOString().split('T')[0]}.csv`;
+        link.click();
+    };
 
     const selectedCustomerData = useMemo(() => {
         if (analyticsFilters.selectedCustomer === 'all') return null;
@@ -98,13 +155,16 @@ const AnalyticsPage: React.FC = () => {
                 </div>
 
                 <AnalyticsControlBar
-                    dateRange={globalDateRange}
+                    dateRange={analyticsFilters.dateRange}
                     setDateRange={setGlobalDateRange}
                     tierFilter={globalTier}
                     setTierFilter={setGlobalTier}
                     stateFilter={globalState}
                     setStateFilter={setGlobalState}
                     availableStates={availableStates}
+                    searchQuery={barSearch}
+                    setSearchQuery={setBarSearch}
+                    onExport={handleExportAnalyticsCsv}
                 />
 
                 {selectedCustomerData ? (
@@ -154,7 +214,7 @@ const AnalyticsPage: React.FC = () => {
 
                                     {salesSubTab === 'performance' && (
                                         <div className="space-y-6">
-                                            <KPICards dateRange={{ from: globalDateRange.start, to: globalDateRange.end }} />
+                                            <KPICards dateRange={{ from: analyticsFilters.dateRange.start, to: analyticsFilters.dateRange.end }} />
                                             
                                             <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
                                                 <div className="h-full">
@@ -215,9 +275,9 @@ const AnalyticsPage: React.FC = () => {
 
                                     {customersSubTab === 'risk' && (
                                         <div className="space-y-6">
-                                            <CreditRiskExposure customers={customers} />
+                                            <CreditRiskExposure customers={filteredAnalyticsCustomers} />
                                             <div className="card-base p-6">
-                                                <ChurnRiskDashboard sales={analyticsData.filteredSales} />
+                                                <ChurnRiskDashboard sales={filteredSalesForBar} />
                                             </div>
                                             <div className="card-base p-6">
                                                 <CohortAnalysis sales={analyticsData.allSales} />
@@ -227,9 +287,9 @@ const AnalyticsPage: React.FC = () => {
 
                                     {customersSubTab === 'segmentation' && (
                                         <div className="space-y-6">
-                                            <CrossSellMatrix customers={customers} invoices={invoices} />
+                                            <CrossSellMatrix customers={filteredAnalyticsCustomers} invoices={filteredInvoicesForBar} />
                                             <div className="card-base p-6">
-                                                <CustomerSegmentation sales={analyticsData.filteredSales} />
+                                                <CustomerSegmentation sales={filteredSalesForBar} />
                                             </div>
                                             <div className="card-base p-6">
                                                 <TierDistributionChart />
@@ -242,18 +302,18 @@ const AnalyticsPage: React.FC = () => {
                             {/* TERRITORY TAB */}
                             {activeTab === 'territory' && (
                                 <FadeIn className="space-y-6">
-                                    <TerritoryKPIRow customers={customers} />
+                                    <TerritoryKPIRow customers={filteredAnalyticsCustomers} />
                                     <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
                                         <div className="h-full">
                                             <TerritoryHeatmap />
                                         </div>
                                         <div className="h-full">
-                                            <StateLeaderboard customers={customers} />
+                                            <StateLeaderboard customers={filteredAnalyticsCustomers} />
                                         </div>
                                     </div>
                                     <ProductAffinityMatrix />
                                     <div>
-                                        <TerritoryMatrix customers={customers} />
+                                        <TerritoryMatrix customers={filteredAnalyticsCustomers} />
                                     </div>
                                 </FadeIn>
                             )}

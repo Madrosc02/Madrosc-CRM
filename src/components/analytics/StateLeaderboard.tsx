@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Customer } from '../../types';
 
 interface StateLeaderboardProps {
@@ -6,9 +6,11 @@ interface StateLeaderboardProps {
 }
 
 const StateLeaderboard: React.FC<StateLeaderboardProps> = ({ customers }) => {
-    const stateData = useMemo(() => {
+    const [showAll, setShowAll] = useState(false);
+
+    const allStateData = useMemo(() => {
         const data: Record<string, { revenue: number; customers: number; growth: number; prevRevenue: number }> = {};
-        
+
         customers.forEach(c => {
             const state = c.state || 'Unknown';
             if (!data[state]) {
@@ -27,14 +29,15 @@ const StateLeaderboard: React.FC<StateLeaderboardProps> = ({ customers }) => {
 
         const sortedData = Object.entries(data)
             .map(([state, metrics]) => ({ state, ...metrics }))
-            .sort((a, b) => b.revenue - a.revenue)
-            .slice(0, 5); // Top 5
-            
-        // Calculate max revenue for progress bars
-        const maxRev = sortedData.length > 0 ? sortedData[0].revenue : 1;
-        
+            .sort((a, b) => b.revenue - a.revenue);
+
+        // Calculate max revenue for progress bars (guard against 0)
+        const maxRev = sortedData.length > 0 && sortedData[0].revenue > 0 ? sortedData[0].revenue : 1;
+
         return sortedData.map(d => ({ ...d, percentOfMax: (d.revenue / maxRev) * 100 }));
     }, [customers]);
+
+    const stateData = showAll ? allStateData : allStateData.slice(0, 5);
 
     return (
         <div className="card-base bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 flex flex-col h-[550px] shadow-sm relative overflow-hidden group">
@@ -106,10 +109,14 @@ const StateLeaderboard: React.FC<StateLeaderboardProps> = ({ customers }) => {
                 )}
             </div>
             
-            {stateData.length > 0 && (
+            {allStateData.length > 5 && (
                 <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/30 z-10 text-center">
-                    <button className="text-sm font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 transition-colors flex items-center justify-center gap-2 w-full">
-                        View Complete Rankings <i className="fas fa-arrow-right"></i>
+                    <button
+                        type="button"
+                        onClick={() => setShowAll(prev => !prev)}
+                        className="text-sm font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 transition-colors flex items-center justify-center gap-2 w-full"
+                    >
+                        {showAll ? 'Show Top 5' : `View Complete Rankings (${allStateData.length})`} <i className={`fas fa-arrow-${showAll ? 'up' : 'right'}`}></i>
                     </button>
                 </div>
             )}

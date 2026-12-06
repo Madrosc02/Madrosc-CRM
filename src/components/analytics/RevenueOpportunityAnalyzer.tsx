@@ -1,9 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useApp } from '../../contexts/AppContext';
 import { analyzeRevenueOpportunities } from '../../utils/revenueAnalysis';
 
 const RevenueOpportunityAnalyzer: React.FC = () => {
-    const { customers } = useApp();
+    const { customers, openDetailModal } = useApp();
+    const [showAll, setShowAll] = useState(false);
 
     const opportunities = useMemo(() => {
         if (!customers) return [];
@@ -13,6 +14,8 @@ const RevenueOpportunityAnalyzer: React.FC = () => {
     const totalPotential = opportunities.reduce((sum, op) => sum + op.potentialRevenue, 0);
 
     if (opportunities.length === 0) return null;
+
+    const displayedOpportunities = showAll ? opportunities : opportunities.slice(0, 4);
 
     return (
         <div className="card-base p-6 bg-gradient-to-br from-indigo-50 to-blue-50 dark:from-indigo-900/20 dark:to-blue-900/20 border-indigo-100 dark:border-indigo-800">
@@ -26,13 +29,19 @@ const RevenueOpportunityAnalyzer: React.FC = () => {
                         Unlock <span className="font-bold text-indigo-600 dark:text-indigo-400">₹{(totalPotential / 1000).toFixed(1)}k</span> in additional revenue
                     </p>
                 </div>
-                <button className="text-sm text-indigo-600 dark:text-indigo-400 font-medium hover:underline">
-                    View All
-                </button>
+                {opportunities.length > 4 && (
+                    <button
+                        type="button"
+                        onClick={() => setShowAll(prev => !prev)}
+                        className="text-sm text-indigo-600 dark:text-indigo-400 font-medium hover:underline"
+                    >
+                        {showAll ? 'Show Top 4' : `View All (${opportunities.length})`}
+                    </button>
+                )}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {opportunities.slice(0, 4).map((op) => (
+                {displayedOpportunities.map((op) => (
                     <div key={op.id} className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-indigo-100 dark:border-indigo-900/50 shadow-sm hover:shadow-md transition-shadow">
                         <div className="flex justify-between items-start mb-2">
                             <span className={`text-xs font-bold px-2 py-1 rounded-full ${op.type === 'tier-upgrade' ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300' :
@@ -51,7 +60,14 @@ const RevenueOpportunityAnalyzer: React.FC = () => {
                         <p className="text-xs text-[var(--text-secondary-light)] dark:text-[var(--text-secondary-dark)] mb-3">
                             {op.description}
                         </p>
-                        <button className="w-full py-1.5 text-xs font-medium bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-300 rounded hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                const cust = customers.find(c => c.id === op.customerId);
+                                if (cust) openDetailModal(cust, 'actions');
+                            }}
+                            className="w-full py-1.5 text-xs font-medium bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-300 rounded hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors"
+                        >
                             {op.action}
                         </button>
                     </div>

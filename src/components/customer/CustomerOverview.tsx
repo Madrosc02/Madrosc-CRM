@@ -1,4 +1,3 @@
-// @ts-nocheck
 import React, { useState, useEffect, useCallback } from 'react';
 import { Customer, Sale, Remark, CustomerFormData, CustomerTerritory } from '../../types';
 import { generateAIPerformanceReview, suggestBestContactTime, calculateWinProbability } from '../../services/geminiService';
@@ -106,7 +105,7 @@ export const WinProbability: React.FC<{ customer: Customer, sales: Sale[], remar
     );
 };
 
-export const CustomerOverview: React.FC<{ customer: Customer, sales: Sale[], remarks: Remark[], onEditMode: () => void }> = ({ customer, sales, remarks, onEditMode }) => {
+export const CustomerOverview: React.FC<{ customer: Customer, sales: Sale[], remarks: Remark[], onEditMode: () => void, onDelete?: () => void }> = ({ customer, sales, remarks, onEditMode, onDelete }) => {
     const { customers } = useApp();
     const [aiReview, setAiReview] = useState('');
     const [isLoading, setIsLoading] = useState(true);
@@ -157,6 +156,11 @@ export const CustomerOverview: React.FC<{ customer: Customer, sales: Sale[], rem
                                 <button onClick={onEditMode} className={btnSecondarySm}>
                                     <i className="fas fa-pencil-alt mr-2"></i>Edit Details
                                 </button>
+                                {onDelete && (
+                                    <button onClick={onDelete} className={`${btnSecondarySm} text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20`}>
+                                        <i className="fas fa-trash-alt mr-2"></i>Delete
+                                    </button>
+                                )}
                             </div>
                         </div>
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -167,9 +171,9 @@ export const CustomerOverview: React.FC<{ customer: Customer, sales: Sale[], rem
                             <DetailCard title="Location" value={`${customer.district}, ${customer.state}`} />
                             <DetailCard title="Tier" value={customer.tier} />
                             <DetailCard title="Territory Status" value={customer.monopolyStatus} />
-                            <DetailCard title="Sales This Month" value={`₹${customer.salesThisMonth.toLocaleString('en-IN')}`} />
-                            <DetailCard title="Outstanding" value={`₹${customer.outstandingBalance.toLocaleString('en-IN')}`} className="text-red-600 dark:text-red-400" />
-                            <DetailCard title="Last Order" value={`${customer.daysSinceLastOrder} days ago`} />
+                            <DetailCard title="Sales This Month" value={`₹${(customer.salesThisMonth ?? 0).toLocaleString('en-IN')}`} />
+                            <DetailCard title="Outstanding" value={`₹${(customer.outstandingBalance ?? 0).toLocaleString('en-IN')}`} className="text-red-600 dark:text-red-400" />
+                            <DetailCard title="Last Order" value={`${customer.daysSinceLastOrder ?? 0} days ago`} />
                         </div>
                     </div>
 
@@ -299,9 +303,10 @@ export const EditDetailsForm: React.FC<{ customer: Customer, onCancel: () => voi
                 <div>
                     <label className="block text-sm font-medium mb-1">Tier</label>
                     <select name="tier" value={formData.tier} onChange={handleChange} className={inputStyle}>
-                        <option value="Bronze">Bronze</option>
-                        <option value="Silver">Silver</option>
+                        <option value="Platinum">Platinum</option>
                         <option value="Gold">Gold</option>
+                        <option value="Silver">Silver</option>
+                        <option value="Bronze">Bronze</option>
                         <option value="Dead">Dead</option>
                     </select>
                 </div>

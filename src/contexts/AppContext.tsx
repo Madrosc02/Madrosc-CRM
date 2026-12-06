@@ -1,10 +1,22 @@
 // contexts/AppContext.tsx
-import React, { createContext, useContext, ReactNode, useState, useEffect, useMemo } from 'react';
+import React, { createContext, useContext, ReactNode, useState, useEffect, useMemo, useCallback } from 'react';
 import { useCrmData } from '../hooks/useCrmData';
-import { Customer } from '../types';
+import { Customer, Product } from '../types';
 
 // The return type of useCrmData
 type CrmDataHook = ReturnType<typeof useCrmData>;
+
+export type KpiFilterType =
+  | 'all'
+  | 'total'
+  | 'pending'
+  | 'sales'
+  | 'outstanding'
+  | 'ai-search'
+  | 'high-risk'
+  | 'upsell'
+  | 'platinum'
+  | null;
 
 interface AnalyticsFilters {
   dateRange: {
@@ -30,12 +42,8 @@ interface AppContextType extends CrmDataHook {
   updateCustomerFlag: (customerId: string, flag: 'Green' | 'Red' | null) => Promise<Customer>;
 
   // KPI Filter
-  kpiFilter: 'all' | 'total' | 'pending' | 'sales' | 'outstanding' | 'ai-search' | null;
-  setKpiFilter: (filter: 'all' | 'total' | 'pending' | 'sales' | 'outstanding' | 'ai-search' | null) => void;
-
-  // View management
-  currentView: 'dashboard' | 'analytics';
-  setCurrentView: (view: 'dashboard' | 'analytics') => void;
+  kpiFilter: KpiFilterType;
+  setKpiFilter: (filter: KpiFilterType) => void;
 
   // Modal states and handlers
   isDetailModalOpen: boolean;
@@ -49,7 +57,9 @@ interface AppContextType extends CrmDataHook {
   closeAddCustomerModal: () => void;
 
   isAddProductModalOpen: boolean;
+  editingProduct: Product | null;
   openAddProductModal: () => void;
+  openEditProductModal: (product: Product) => void;
   closeAddProductModal: () => void;
 
   isBulkImportProductsModalOpen: boolean;
@@ -100,15 +110,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [searchQuery, setSearchQuery] = useState('');
 
   // KPI Filter state
-  const [kpiFilter, setKpiFilter] = useState<'all' | 'total' | 'pending' | 'sales' | 'outstanding' | 'ai-search' | null>(null);
+  const [kpiFilter, setKpiFilter] = useState<KpiFilterType>(null);
 
   // Sync searchQuery with useCrmData's searchTerm
   useEffect(() => {
     crmData.setSearchTerm(searchQuery);
   }, [searchQuery, crmData.setSearchTerm]);
-
-  // View state
-  const [currentView, setCurrentView] = useState<'dashboard' | 'analytics'>('dashboard');
 
   // Modal states
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
@@ -117,6 +124,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [isAddCustomerModalOpen, setIsAddCustomerModalOpen] = useState(false);
   const [isBulkImportModalOpen, setIsBulkImportModalOpen] = useState(false);
   const [isAddProductModalOpen, setIsAddProductModalOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [isBulkImportProductsModalOpen, setIsBulkImportProductsModalOpen] = useState(false);
   const [isBulkActionModalOpen, setIsBulkActionModalOpen] = useState(false);
   const [isAddTaskModalOpen, setIsAddTaskModalOpen] = useState(false);
@@ -132,43 +140,55 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     selectedCustomer: 'all',
   });
 
-
   // Modal handlers
-  const openDetailModal = (customer: Customer, initialTab: string = 'overview') => {
+  const openDetailModal = useCallback((customer: Customer, initialTab: string = 'overview') => {
     setDetailModalCustomer(customer);
     setDetailModalInitialTab(initialTab);
     setIsDetailModalOpen(true);
-  };
-  const closeDetailModal = () => setIsDetailModalOpen(false);
+  }, []);
+  const closeDetailModal = useCallback(() => {
+    setIsDetailModalOpen(false);
+    setDetailModalCustomer(null);
+  }, []);
 
-  const openAddCustomerModal = () => setIsAddCustomerModalOpen(true);
-  const closeAddCustomerModal = () => setIsAddCustomerModalOpen(false);
+  const openAddCustomerModal = useCallback(() => setIsAddCustomerModalOpen(true), []);
+  const closeAddCustomerModal = useCallback(() => setIsAddCustomerModalOpen(false), []);
 
-  const openAddProductModal = () => setIsAddProductModalOpen(true);
-  const closeAddProductModal = () => setIsAddProductModalOpen(false);
+  const openAddProductModal = useCallback(() => {
+    setEditingProduct(null);
+    setIsAddProductModalOpen(true);
+  }, []);
+  const openEditProductModal = useCallback((product: Product) => {
+    setEditingProduct(product);
+    setIsAddProductModalOpen(true);
+  }, []);
+  const closeAddProductModal = useCallback(() => {
+    setIsAddProductModalOpen(false);
+    setEditingProduct(null);
+  }, []);
 
-  const openBulkImportProductsModal = () => setIsBulkImportProductsModalOpen(true);
-  const closeBulkImportProductsModal = () => setIsBulkImportProductsModalOpen(false);
+  const openBulkImportProductsModal = useCallback(() => setIsBulkImportProductsModalOpen(true), []);
+  const closeBulkImportProductsModal = useCallback(() => setIsBulkImportProductsModalOpen(false), []);
 
-  const openBulkImportModal = () => setIsBulkImportModalOpen(true);
-  const closeBulkImportModal = () => setIsBulkImportModalOpen(false);
+  const openBulkImportModal = useCallback(() => setIsBulkImportModalOpen(true), []);
+  const closeBulkImportModal = useCallback(() => setIsBulkImportModalOpen(false), []);
 
-  const openBulkActionModal = () => setIsBulkActionModalOpen(true);
-  const closeBulkActionModal = () => setIsBulkActionModalOpen(false);
+  const openBulkActionModal = useCallback(() => setIsBulkActionModalOpen(true), []);
+  const closeBulkActionModal = useCallback(() => setIsBulkActionModalOpen(false), []);
 
-  const openAddTaskModal = (initialData?: AddTaskInitialData) => {
+  const openAddTaskModal = useCallback((initialData?: AddTaskInitialData) => {
     if (initialData) {
       setAddTaskInitialData(initialData);
     }
     setIsAddTaskModalOpen(true);
-  };
-  const closeAddTaskModal = () => {
+  }, []);
+  const closeAddTaskModal = useCallback(() => {
     setIsAddTaskModalOpen(false);
-    setAddTaskInitialData(null); // Clear data on close
-  };
+    setAddTaskInitialData(null);
+  }, []);
 
-  const openCommandPalette = () => setIsCommandPaletteOpen(true);
-  const closeCommandPalette = () => setIsCommandPaletteOpen(false);
+  const openCommandPalette = useCallback(() => setIsCommandPaletteOpen(true), []);
+  const closeCommandPalette = useCallback(() => setIsCommandPaletteOpen(false), []);
 
   const value: AppContextType = useMemo(() => ({
     ...crmData,
@@ -178,8 +198,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     updateCustomerFlag: crmData.updateCustomerFlag,
     kpiFilter,
     setKpiFilter,
-    currentView,
-    setCurrentView,
     isDetailModalOpen,
     detailModalCustomer,
     detailModalInitialTab,
@@ -189,7 +207,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     openAddCustomerModal,
     closeAddCustomerModal,
     isAddProductModalOpen,
+    editingProduct,
     openAddProductModal,
+    openEditProductModal,
     closeAddProductModal,
     isBulkImportProductsModalOpen,
     openBulkImportProductsModal,
@@ -209,12 +229,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     closeCommandPalette,
     analyticsFilters,
     setAnalyticsFilters,
-    remarks: crmData.remarks, // Explicitly expose remarks
+    remarks: crmData.remarks,
   }), [
-    crmData, searchQuery, kpiFilter, currentView, isDetailModalOpen, detailModalCustomer,
-    detailModalInitialTab, isAddCustomerModalOpen, isAddProductModalOpen,
-    isBulkImportProductsModalOpen, isBulkImportModalOpen, isBulkActionModalOpen,
-    isAddTaskModalOpen, addTaskInitialData, isCommandPaletteOpen, analyticsFilters
+    crmData, searchQuery, kpiFilter, isDetailModalOpen, detailModalCustomer,
+    detailModalInitialTab, openDetailModal, closeDetailModal,
+    isAddCustomerModalOpen, openAddCustomerModal, closeAddCustomerModal,
+    isAddProductModalOpen, editingProduct, openAddProductModal, openEditProductModal, closeAddProductModal,
+    isBulkImportProductsModalOpen, openBulkImportProductsModal, closeBulkImportProductsModal,
+    isBulkImportModalOpen, openBulkImportModal, closeBulkImportModal,
+    isBulkActionModalOpen, openBulkActionModal, closeBulkActionModal,
+    isAddTaskModalOpen, openAddTaskModal, closeAddTaskModal, addTaskInitialData,
+    isCommandPaletteOpen, openCommandPalette, closeCommandPalette, analyticsFilters
   ]);
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

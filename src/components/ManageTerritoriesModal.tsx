@@ -1,4 +1,3 @@
-// @ts-nocheck
 import React, { useState, useEffect } from 'react';
 import { Customer, CustomerTerritory, MonopolyStatus } from '../types';
 import { indianStatesAndDistricts } from '../data/indianStatesAndDistricts';
@@ -40,30 +39,28 @@ const ManageTerritoriesModal: React.FC<ManageTerritoriesModalProps> = ({ custome
         }
     }, [newTerritory.state]);
 
-    // Check for monopoly conflicts
+    // Check for monopoly conflicts (must match state AND district)
     useEffect(() => {
-        if (newTerritory.monopolyStatus === 'Monopoly' && newTerritory.district) {
-            // Check in territories table
+        if (newTerritory.monopolyStatus === 'Monopoly' && newTerritory.state && newTerritory.district) {
             const existingInTerritories = territories.find(
-                t => t.district === newTerritory.district && t.monopolyStatus === 'Monopoly'
+                t => t.state === newTerritory.state && t.district === newTerritory.district && t.monopolyStatus === 'Monopoly'
             );
 
-            // Check in other customers
             const existingInOtherCustomers = allCustomers.find(
-                c => c.id !== customer.id && c.district === newTerritory.district && c.monopolyStatus === 'Monopoly'
+                c => c.id !== customer.id && c.state === newTerritory.state && c.district === newTerritory.district && c.monopolyStatus === 'Monopoly'
             );
 
             if (existingInTerritories) {
-                setWarning(`⚠️ This customer already has monopoly in ${newTerritory.district}!`);
+                setWarning(`⚠️ This customer already has monopoly in ${newTerritory.district}, ${newTerritory.state}!`);
             } else if (existingInOtherCustomers) {
-                setWarning(`⚠️ ${existingInOtherCustomers.firmName} already has monopoly in ${newTerritory.district}!`);
+                setWarning(`⚠️ ${existingInOtherCustomers.firmName} already has monopoly in ${newTerritory.district}, ${newTerritory.state}!`);
             } else {
                 setWarning('');
             }
         } else {
             setWarning('');
         }
-    }, [newTerritory.monopolyStatus, newTerritory.district, territories, allCustomers, customer.id]);
+    }, [newTerritory.monopolyStatus, newTerritory.state, newTerritory.district, territories, allCustomers, customer.id]);
 
     const loadTerritories = async () => {
         setIsLoading(true);

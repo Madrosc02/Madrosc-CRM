@@ -5,9 +5,10 @@ import { Customer, Remark } from '../../types';
 interface CustomerHealthProps {
     customer: Customer;
     remarks: Remark[];
+    onActionClick?: () => void;
 }
 
-export const CustomerHealth: React.FC<CustomerHealthProps> = ({ customer, remarks }) => {
+export const CustomerHealth: React.FC<CustomerHealthProps> = ({ customer, remarks, onActionClick }) => {
     // Calculate metrics
     const healthData = useMemo(() => {
         // 1. Engagement (30%)
@@ -16,17 +17,21 @@ export const CustomerHealth: React.FC<CustomerHealthProps> = ({ customer, remark
         let engagementPercentage = 20;
 
         if (remarks && remarks.length > 0) {
-            const lastRemark = new Date(remarks[0].timestamp);
-            const daysSinceInteraction = (new Date().getTime() - lastRemark.getTime()) / (1000 * 3600 * 24);
-            
-            if (daysSinceInteraction <= 30) {
-                engagementScore = 100;
-                engagementLabel = 'High';
-                engagementPercentage = 80;
-            } else if (daysSinceInteraction <= 90) {
-                engagementScore = 60;
-                engagementLabel = 'Medium';
-                engagementPercentage = 50;
+            const latestMs = remarks.reduce((max, r) => {
+                const t = new Date(r.timestamp).getTime();
+                return Number.isNaN(t) ? max : Math.max(max, t);
+            }, -Infinity);
+            if (Number.isFinite(latestMs)) {
+                const daysSinceInteraction = (Date.now() - latestMs) / (1000 * 3600 * 24);
+                if (daysSinceInteraction <= 30) {
+                    engagementScore = 100;
+                    engagementLabel = 'High';
+                    engagementPercentage = 80;
+                } else if (daysSinceInteraction <= 90) {
+                    engagementScore = 60;
+                    engagementLabel = 'Medium';
+                    engagementPercentage = 50;
+                }
             }
         }
 
@@ -34,15 +39,15 @@ export const CustomerHealth: React.FC<CustomerHealthProps> = ({ customer, remark
         let paymentScore = 20;
         let paymentLabel = 'Poor';
         let paymentPercentage = 20;
-        
-        const balance = customer.outstandingBalance || 0;
-        const avgSales = customer.avg6MoSales || 1; // avoid div by 0
-        
+
+        const balance = customer.outstandingBalance ?? 0;
+        const avgSales = customer.avg6MoSales ?? 0;
+
         if (balance <= 0) {
             paymentScore = 100;
             paymentLabel = 'Good';
             paymentPercentage = 80;
-        } else if (balance <= avgSales) {
+        } else if (avgSales > 0 && balance <= avgSales) {
             paymentScore = 60;
             paymentLabel = 'Fair';
             paymentPercentage = 50;
@@ -52,8 +57,8 @@ export const CustomerHealth: React.FC<CustomerHealthProps> = ({ customer, remark
         let orderScore = 20;
         let orderLabel = 'Low';
         let orderPercentage = 20;
-        
-        const daysSinceOrder = customer.daysSinceLastOrder || 999;
+
+        const daysSinceOrder = customer.daysSinceLastOrder ?? 999;
         
         if (daysSinceOrder <= 30) {
             orderScore = 100;
@@ -187,7 +192,10 @@ export const CustomerHealth: React.FC<CustomerHealthProps> = ({ customer, remark
                 </div>
 
                 <div className="mt-auto pt-2">
-                    <div className={`${healthData.insightColor} rounded-lg p-3 flex items-start gap-2 group transition-colors cursor-pointer border`}>
+                    <div
+                        onClick={onActionClick}
+                        className={`${healthData.insightColor} rounded-lg p-3 flex items-start gap-2 group transition-colors ${onActionClick ? 'cursor-pointer' : ''} border`}
+                    >
                         <div className="flex-shrink-0 mt-0.5">
                             {healthData.insightIcon}
                         </div>
@@ -195,9 +203,11 @@ export const CustomerHealth: React.FC<CustomerHealthProps> = ({ customer, remark
                             <p className="text-xs font-semibold">{healthData.insightTitle}</p>
                             <p className="text-xs opacity-80 mt-0.5">{healthData.insightDesc}</p>
                         </div>
-                        <button className="flex-shrink-0 opacity-70 group-hover:opacity-100 transition-opacity">
-                            <ArrowRight className="w-3 h-3" />
-                        </button>
+                        {onActionClick && (
+                            <button type="button" className="flex-shrink-0 opacity-70 group-hover:opacity-100 transition-opacity">
+                                <ArrowRight className="w-3 h-3" />
+                            </button>
+                        )}
                     </div>
                 </div>
             </div>

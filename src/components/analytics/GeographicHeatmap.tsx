@@ -33,8 +33,9 @@ const GeographicHeatmap: React.FC = () => {
     const COLORS = ['#2563eb', '#3b82f6', '#60a5fa', '#93c5fd', '#bfdbfe'];
 
     const CustomizedContent = (props: any) => {
-        const { root, depth, x, y, width, height, index, name, value } = props;
-        
+        const { depth, x, y, width, height, index, name } = props;
+        if (depth === 0) return null;
+
         return (
             <g>
                 <rect

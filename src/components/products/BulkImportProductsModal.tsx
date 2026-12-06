@@ -3,6 +3,7 @@ import { Upload, X, AlertCircle, CheckCircle2, FileSpreadsheet, Bot } from 'luci
 import { useApp } from '../../contexts/AppContext';
 import { ProductFormData } from '../../types';
 import { determineProductSegment } from '../../utils/productAI';
+import { parseCsvRows } from '../../utils';
 
 const BulkImportProductsModal: React.FC = () => {
     const { isBulkImportProductsModalOpen, closeBulkImportProductsModal, bulkAddProducts } = useApp();
@@ -49,13 +50,13 @@ const BulkImportProductsModal: React.FC = () => {
     };
 
     const processCSV = (text: string) => {
-        const lines = text.split('\n').filter(line => line.trim().length > 0);
-        if (lines.length <= 1) throw new Error("File is empty or contains only headers.");
+        const rows = parseCsvRows(text);
+        if (rows.length <= 1) throw new Error("File is empty or contains only headers.");
 
-        const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
+        const headers = rows[0].map(h => h.trim().toLowerCase());
         const expectedHeaders = ['brand name', 'composition', 'mrp', 'purchase rate', 'packing'];
         const missingHeaders = expectedHeaders.filter(h => !headers.includes(h));
-        
+
         if (missingHeaders.length > 0) {
             throw new Error(`Missing required columns: ${missingHeaders.join(', ')}`);
         }
@@ -71,28 +72,30 @@ const BulkImportProductsModal: React.FC = () => {
 
         const newProducts: ProductFormData[] = [];
 
-        for (let i = 1; i < lines.length; i++) {
-            // Simple split for now, real CSV parser should handle quotes
-            const cols = lines[i].split(',').map(c => c.trim().replace(/^"|"$/g, ''));
+        for (let i = 1; i < rows.length; i++) {
+            const cols = rows[i];
             if (cols.length < expectedHeaders.length) continue;
 
-            const composition = cols[compIdx];
-            
-            // AI Auto-segmentation
+            const composition = cols[compIdx] || '';
             const segment = determineProductSegment(composition);
+            const parsedGst = gstIdx > -1 ? parseInt(cols[gstIdx], 10) : NaN;
 
             newProducts.push({
-                brandName: cols[brandNameIdx],
-                composition: composition,
+                brandName: cols[brandNameIdx] || '',
+                composition,
                 mrp: parseFloat(cols[mrpIdx]) || 0,
                 purchaseRate: parseFloat(cols[prIdx]) || 0,
-                packing: cols[packingIdx],
-                segment: segment,
-                hsnCode: hsnIdx > -1 ? cols[hsnIdx] : '',
-                gstPercentage: gstIdx > -1 ? parseInt(cols[gstIdx]) || 12 : 12,
-                manufacturer: manufacturerIdx > -1 ? cols[manufacturerIdx] : '',
+                packing: cols[packingIdx] || '',
+                segment,
+                hsnCode: hsnIdx > -1 ? cols[hsnIdx] || '' : '',
+                gstPercentage: Number.isFinite(parsedGst) ? parsedGst : 12,
+                manufacturer: manufacturerIdx > -1 ? cols[manufacturerIdx] || '' : '',
                 status: 'Active'
             });
+        }
+
+        if (newProducts.length === 0) {
+            throw new Error("No valid product rows found in the CSV.");
         }
 
         return newProducts;
@@ -200,7 +203,14 @@ const BulkImportProductsModal: React.FC = () => {
                             <div className="mt-4 p-3 bg-slate-100 rounded-lg inline-flex items-center gap-2">
                                 <FileSpreadsheet className="w-4 h-4 text-slate-600" />
                                 <span className="text-sm font-medium text-slate-700">{file.name}</span>
-                                <button onClick={(e) => { e.preventDefault(); setFile(null); }} className="p-1 hover:bg-slate-200 rounded-full">
+                                <button
+                                    onClick={(e) => {
+                                        e.preventDefault();
+                                        setFile(null);
+                                        if (fileInputRef.current) fileInputRef.current.value = '';
+                                    }}
+                                    className="p-1 hover:bg-slate-200 rounded-full"
+                                >
                                     <X className="w-3 h-3 text-slate-500" />
                                 </button>
                             </div>

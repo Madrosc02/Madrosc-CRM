@@ -1,11 +1,17 @@
-// @ts-nocheck
+
 // components/GoalsTab.tsx
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
 import { Customer, Sale, Goal, Milestone } from '../types';
 import { suggestGoalsAndMilestones, AIGoalSuggestion } from '../services/geminiService';
 import Spinner from './ui/Spinner';
+
+const formatSafeDate = (val?: string) => {
+    if (!val) return '—';
+    const d = new Date(val);
+    return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString();
+};
 
 const GoalProgressBar: React.FC<{ current: number, target: number }> = ({ current, target }) => {
     const percentage = target > 0 ? Math.min((current / target) * 100, 100) : 0;
@@ -27,7 +33,7 @@ const MilestoneItem: React.FC<{ milestone: Milestone, onToggle: (id: string) => 
             />
             <div className="flex-1">
                 <p className={`text-sm ${milestone.completed ? 'line-through text-gray-500' : ''}`}>{milestone.description}</p>
-                <p className="text-xs text-gray-400">Due: {new Date(milestone.targetDate).toLocaleDateString()}</p>
+                <p className="text-xs text-gray-400">Due: {formatSafeDate(milestone.targetDate)}</p>
             </div>
         </div>
     );
@@ -43,17 +49,19 @@ const AddGoalForm: React.FC<{ customerId: string, onGoalAdded: () => void }> = (
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!title || !targetAmount || !deadline) {
-            addToast('All fields are required.', 'error');
+        const parsedTarget = parseFloat(targetAmount);
+        const parsedDeadline = new Date(deadline);
+        if (!title.trim() || !Number.isFinite(parsedTarget) || parsedTarget <= 0 || !deadline || Number.isNaN(parsedDeadline.getTime())) {
+            addToast('Please provide a valid title, positive target amount, and deadline.', 'error');
             return;
         }
         setIsSubmitting(true);
         try {
             await addGoal({
                 customerId,
-                title,
-                targetAmount: parseFloat(targetAmount),
-                deadline: new Date(deadline).toISOString()
+                title: title.trim(),
+                targetAmount: parsedTarget,
+                deadline: parsedDeadline.toISOString()
             });
             addToast('Goal added successfully!', 'success');
             setTitle('');
@@ -170,6 +178,11 @@ const GoalsTab: React.FC<{ customer: Customer, sales: Sale[] }> = ({ customer, s
         }
     }
 
+    const totalCustomerSales = useMemo(
+        () => sales.reduce((sum, s) => sum + (Number(s.amount) || 0), 0),
+        [sales]
+    );
+
     if(isLoading) return <div className="flex justify-center items-center h-48"><Spinner /></div>;
 
     return (
@@ -190,7 +203,7 @@ const GoalsTab: React.FC<{ customer: Customer, sales: Sale[] }> = ({ customer, s
                             <div key={i} className="p-3 bg-white dark:bg-gray-800 rounded-md">
                                 <p className="font-bold">{s.title}</p>
                                 <p className="text-sm">Target: ₹{s.targetAmount.toLocaleString()}</p>
-                                <p className="text-sm">Deadline: {new Date(s.deadline).toLocaleDateString()}</p>
+                                <p className="text-sm">Deadline: {formatSafeDate(s.deadline)}</p>
                                 <ul className="list-disc pl-5 mt-1 text-xs">
                                     {s.milestones.map((m, j) => <li key={j}>{m.description}</li>)}
                                 </ul>
@@ -205,21 +218,22 @@ const GoalsTab: React.FC<{ customer: Customer, sales: Sale[] }> = ({ customer, s
                 {goals.map(goal => {
                     const goalMilestones = milestones.filter(m => m.goalId === goal.id);
                     const completedMilestones = goalMilestones.filter(m => m.completed).length;
+                    const effectiveAmount = Math.max(goal.currentAmount || 0, totalCustomerSales);
                     return (
                          <div key={goal.id} className="card-base p-4">
                             <div className="flex justify-between items-start">
                                 <div>
                                     <h4 className="font-bold text-lg">{goal.title}</h4>
-                                    <p className="text-sm text-gray-500">Deadline: {new Date(goal.deadline).toLocaleDateString()}</p>
+                                    <p className="text-sm text-gray-500">Deadline: {formatSafeDate(goal.deadline)}</p>
                                 </div>
                                  <button onClick={() => handleDeleteGoal(goal.id)} className="text-red-500 text-xs hover:underline">Delete</button>
                             </div>
                             <div className="mt-2">
                                 <div className="flex justify-between text-sm font-medium">
-                                    <span>₹{goal.currentAmount.toLocaleString()}</span>
-                                    <span className="text-gray-500">Target: ₹{goal.targetAmount.toLocaleString()}</span>
+                                    <span>₹{effectiveAmount.toLocaleString('en-IN')}</span>
+                                    <span className="text-gray-500">Target: ₹{(goal.targetAmount ?? 0).toLocaleString('en-IN')}</span>
                                 </div>
-                                <GoalProgressBar current={goal.currentAmount} target={goal.targetAmount} />
+                                <GoalProgressBar current={effectiveAmount} target={goal.targetAmount} />
                             </div>
                             <div className="mt-3">
                                 <h5 className="font-semibold text-sm">Milestones ({completedMilestones}/{goalMilestones.length})</h5>

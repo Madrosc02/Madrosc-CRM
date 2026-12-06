@@ -165,8 +165,9 @@ const TerritoryHeatmap: React.FC = () => {
                             <Geographies geography={INDIA_TOPO_JSON}>
                                 {({ geographies }) =>
                                     geographies.map((geo) => {
-                                        const stateName = geo.properties.NAME_1 || geo.properties.name;
-                                        const cur = stateData[stateName] || stateData[stateName.toUpperCase()] || null;
+                                        const stateName = geo.properties?.NAME_1 || geo.properties?.name || '';
+                                        if (!stateName) return null;
+                                        const cur = stateData[stateName] || Object.entries(stateData).find(([k]) => k.toLowerCase() === stateName.toLowerCase())?.[1] || null;
                                         const hasData = cur && cur.customerCount > 0;
                                         
                                         let val = 0;
@@ -208,7 +209,14 @@ const TerritoryHeatmap: React.FC = () => {
                                 if (data.hasAlert && STATE_CENTERS[state]) {
                                     return (
                                         <Marker key={`${state}-alert`} coordinates={STATE_CENTERS[state]}>
-                                            <g transform="translate(-12, -24)" className="cursor-pointer">
+                                            <g
+                                                transform="translate(-12, -24)"
+                                                className="cursor-pointer"
+                                                onClick={() => handleStateClick(state)}
+                                                onMouseEnter={() => setHoveredState(state)}
+                                                onMouseLeave={() => setHoveredState(null)}
+                                                data-tooltip-id="map-tooltip"
+                                            >
                                                 <circle cx="12" cy="12" r="14" fill="#EF4444" opacity="0.3" className="animate-ping" />
                                                 <circle cx="12" cy="12" r="10" fill="#EF4444" className="drop-shadow-md" />
                                                 <path d="M12 8v4" stroke="white" strokeWidth="2" strokeLinecap="round" />

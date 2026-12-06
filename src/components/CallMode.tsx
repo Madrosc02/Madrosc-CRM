@@ -14,9 +14,10 @@ import { RightSidebar } from './call-mode/RightSidebar';
 import { CustomerNavigator } from './call-mode/CustomerNavigator';
 import { InvoiceUploadModal } from './call-mode/InvoiceUploadModal';
 import { useAIActions } from '../hooks/useAIActions';
+import { buildWhatsAppUrl } from '../utils';
 
 const CallMode: React.FC = () => {
-    const { customers, remarks, invoices, openAddTaskModal, openDetailModal } = useApp();
+    const { customers, remarks, invoices, openAddTaskModal, openDetailModal, openCommandPalette } = useApp();
     const navigate = useNavigate();
     const [currentIndex, setCurrentIndex] = useState(0);
     const [isAnimating, setIsAnimating] = useState(false);
@@ -36,6 +37,13 @@ const CallMode: React.FC = () => {
         }
         return customers.filter(c => c.tier === selectedTier);
     }, [customers, selectedTier]);
+
+    // Clamp currentIndex whenever filteredCustomers shrinks (e.g. after delete)
+    useEffect(() => {
+        if (filteredCustomers.length > 0 && currentIndex >= filteredCustomers.length) {
+            setCurrentIndex(filteredCustomers.length - 1);
+        }
+    }, [filteredCustomers.length, currentIndex]);
 
     const currentCustomer = filteredCustomers[currentIndex];
 
@@ -108,24 +116,25 @@ const CallMode: React.FC = () => {
 
     const handleCreateTask = () => {
         if (currentCustomer) {
+            const now = new Date();
+            const localIso = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
             openAddTaskModal({
                 customerId: currentCustomer.id,
                 task: '',
-                dueDate: new Date().toISOString().slice(0, 16)
+                dueDate: localIso
             });
         }
     };
 
     const handleWhatsApp = () => {
         const phoneToUse = currentCustomer?.contact || currentCustomer?.phone;
-        if (phoneToUse) {
-            const cleanPhone = phoneToUse.replace(/\D/g, '');
-            const balance = currentCustomer?.outstandingBalance || 0;
-            const greeting = `Hi ${currentCustomer?.personName || currentCustomer?.firmName}, this is regarding your account.`;
-            const paymentReminder = balance > 0 ? ` We noticed an outstanding balance of ₹${balance.toLocaleString('en-IN')}.` : '';
-            const textToSend = remarkText.trim() || (greeting + paymentReminder);
-            const text = encodeURIComponent(textToSend);
-            window.open(`https://wa.me/${cleanPhone}?text=${text}`, '_blank');
+        const balance = currentCustomer?.outstandingBalance || 0;
+        const greeting = `Hi ${currentCustomer?.personName || currentCustomer?.firmName}, this is regarding your account.`;
+        const paymentReminder = balance > 0 ? ` We noticed an outstanding balance of ₹${balance.toLocaleString('en-IN')}.` : '';
+        const textToSend = remarkText.trim() || (greeting + paymentReminder);
+        const url = buildWhatsAppUrl(phoneToUse, textToSend);
+        if (url) {
+            window.open(url, '_blank', 'noopener,noreferrer');
         } else {
             alert('No phone number available for this customer.');
         }
@@ -193,6 +202,8 @@ const CallMode: React.FC = () => {
                 handleWhatsApp={handleWhatsApp}
                 handleEmail={handleEmail}
                 handleCallNow={handleCallNow}
+                onOpenSearch={openCommandPalette}
+                onOpenTasks={openTasks}
             />
 
             <div className="flex flex-1 overflow-hidden relative">
@@ -215,7 +226,7 @@ const CallMode: React.FC = () => {
                         {/* Section 2: Customer Health + Territory Insights */}
                         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 h-auto">
                             <div className="h-full">
-                                <CustomerHealth customer={currentCustomer} remarks={customerRemarks} />
+                                <CustomerHealth customer={currentCustomer} remarks={customerRemarks} onActionClick={openQuickActions} />
                             </div>
                             <div className="h-full">
                                 <TerritoryInsights customer={currentCustomer} />
@@ -233,6 +244,7 @@ const CallMode: React.FC = () => {
                             remarkText={remarkText}
                             setRemarkText={setRemarkText}
                             callDuration={callDuration}
+                            onViewDetails={handleViewCustomerDetails}
                         />
 
                         {/* Section 6: Additional Insights */}

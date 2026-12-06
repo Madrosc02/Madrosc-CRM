@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Customer, Invoice, Payment } from '../../types';
 import { useApp } from '../../contexts/AppContext';
 import { useToast } from '../../contexts/ToastContext';
+import { getInvoicePdfUrl } from '../../services/api';
 import { FileText, Plus, DollarSign, UploadCloud, RefreshCw } from 'lucide-react';
 import { InvoiceUploadModal } from '../call-mode/InvoiceUploadModal';
 import Spinner from '../ui/Spinner';
@@ -11,7 +12,7 @@ interface Props {
 }
 
 export const CustomerInvoicesTab: React.FC<Props> = ({ customer }) => {
-    const { getInvoicesForCustomer, getPaymentsForCustomer, addPaymentRecord } = useApp();
+    const { getInvoicesForCustomer, getPaymentsForCustomer, addPaymentRecord, addInvoice } = useApp();
     const { addToast } = useToast();
     
     const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -53,14 +54,20 @@ export const CustomerInvoicesTab: React.FC<Props> = ({ customer }) => {
 
     const handleAddPayment = async (e: React.FormEvent) => {
         e.preventDefault();
+        const amt = Number(paymentAmount);
+        if (!Number.isFinite(amt) || amt <= 0) {
+            addToast("Please enter a valid positive payment amount.", "error");
+            return;
+        }
         try {
             await addPaymentRecord({
                 customerId: customer.id,
-                amount: Number(paymentAmount),
+                amount: amt,
                 paymentMode,
                 date: paymentDate
             });
             addToast("Payment recorded successfully", "success");
+            setPaymentAmount('');
             setIsAddPaymentOpen(false);
             fetchData(); // refresh list
         } catch (e) {
@@ -70,20 +77,34 @@ export const CustomerInvoicesTab: React.FC<Props> = ({ customer }) => {
 
     const handleAddBill = async (e: React.FormEvent) => {
         e.preventDefault();
+        const amt = Number(billAmount);
+        if (!Number.isFinite(amt) || amt <= 0) {
+            addToast("Please enter a valid positive bill amount.", "error");
+            return;
+        }
         try {
-            const { addInvoiceRecord } = await import('../../services/api');
-            await addInvoiceRecord({
+            await addInvoice({
                 customerId: customer.id,
                 invoiceNo: `MANUAL-${Date.now().toString().slice(-4)}`,
-                totalAmount: Number(billAmount),
+                totalAmount: amt,
                 date: billDate,
                 items: []
             });
             addToast("Manual bill recorded successfully", "success");
+            setBillAmount('');
             setIsAddBillOpen(false);
             fetchData(); // refresh list
         } catch (e) {
             addToast("Failed to record manual bill", "error");
+        }
+    };
+
+    const handleOpenPdf = async (pdfUrlOrPath: string) => {
+        try {
+            const url = await getInvoicePdfUrl(pdfUrlOrPath);
+            window.open(url, '_blank', 'noopener,noreferrer');
+        } catch {
+            addToast("Failed to open invoice PDF.", "error");
         }
     };
 
@@ -92,7 +113,7 @@ export const CustomerInvoicesTab: React.FC<Props> = ({ customer }) => {
             <div className="grid grid-cols-2 gap-4">
                 <div className="bg-red-50 dark:bg-red-900/20 p-4 rounded-xl border border-red-100 dark:border-red-900/30">
                     <p className="text-sm text-red-600 dark:text-red-400 font-medium">Total Outstanding</p>
-                    <p className="text-2xl font-bold text-red-700 dark:text-red-300">₹{customer.outstandingBalance.toLocaleString()}</p>
+                    <p className="text-2xl font-bold text-red-700 dark:text-red-300">₹{(customer.outstandingBalance ?? 0).toLocaleString()}</p>
                 </div>
                 <div className="flex flex-col gap-2">
                     <button 
@@ -225,13 +246,17 @@ export const CustomerInvoicesTab: React.FC<Props> = ({ customer }) => {
                                                         <span className="bg-red-100 text-red-700 text-xs font-bold px-2 py-0.5 rounded uppercase">Billed</span>
                                                         <h4 className="font-semibold text-slate-800 dark:text-slate-200 mt-1">Invoice #{(item as any).invoiceNo}</h4>
                                                     </div>
-                                                    <p className="font-bold text-red-600">₹{(item as any).totalAmount.toLocaleString()}</p>
+                                                    <p className="font-bold text-red-600">₹{((item as any).totalAmount ?? 0).toLocaleString()}</p>
                                                 </div>
                                                 <p className="text-sm text-slate-500 mb-3">{new Date(item.date).toLocaleDateString()}</p>
                                                 {(item as any).pdfUrl && (
-                                                    <a href={(item as any).pdfUrl} target="_blank" rel="noreferrer" className="text-blue-500 hover:underline text-sm inline-flex items-center gap-1">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleOpenPdf((item as any).pdfUrl)}
+                                                        className="text-blue-500 hover:underline text-sm inline-flex items-center gap-1"
+                                                    >
                                                         <FileText className="w-4 h-4" /> View PDF
-                                                    </a>
+                                                    </button>
                                                 )}
                                             </>
                                         ) : (
@@ -241,7 +266,7 @@ export const CustomerInvoicesTab: React.FC<Props> = ({ customer }) => {
                                                         <span className="bg-emerald-100 text-emerald-700 text-xs font-bold px-2 py-0.5 rounded uppercase">Payment Received</span>
                                                         <h4 className="font-semibold text-slate-800 dark:text-slate-200 mt-1">Via {(item as any).paymentMode}</h4>
                                                     </div>
-                                                    <p className="font-bold text-emerald-600">₹{(item as any).amount.toLocaleString()}</p>
+                                                    <p className="font-bold text-emerald-600">₹{((item as any).amount ?? 0).toLocaleString()}</p>
                                                 </div>
                                                 <p className="text-sm text-slate-500">{new Date(item.date).toLocaleDateString()}</p>
                                             </>

@@ -7,6 +7,21 @@ import { Sale, Customer } from '../../types';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 
+const parseLocalDate = (dateStr: string): Date => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
+    if (match) {
+        return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    }
+    return new Date(dateStr);
+};
+
+const toLocalDateStr = (date: Date): string => {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+};
+
 const StatCardSkeleton: React.FC = () => (
     <div className="bg-white dark:bg-gray-800 p-5 rounded-xl shadow-lg flex items-center gap-4">
         <Skeleton className="w-12 h-12 rounded-full" />
@@ -25,23 +40,24 @@ const KPIRow: React.FC = () => {
         const { start, end } = analyticsFilters.dateRange;
         if (!start || !end) return allSales;
 
-        const startDate = new Date(start);
+        const startDate = parseLocalDate(start);
         startDate.setHours(0, 0, 0, 0);
-        const endDate = new Date(end);
+        const endDate = parseLocalDate(end);
         endDate.setHours(23, 59, 59, 999);
+        if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) return allSales;
 
         return allSales.filter(sale => {
-            const saleDate = new Date(sale.date);
-            return saleDate >= startDate && saleDate <= endDate;
+            const saleDate = parseLocalDate(sale.date);
+            return !Number.isNaN(saleDate.getTime()) && saleDate >= startDate && saleDate <= endDate;
         });
     }, [allSales, analyticsFilters.dateRange]);
 
     // Helper function to get sales for a specific period
     const getSalesForPeriod = (startDate: Date, endDate: Date) => {
         return allSales.filter(sale => {
-            const saleDate = new Date(sale.date);
-            return saleDate >= startDate && saleDate <= endDate;
-        }).reduce((sum, sale) => sum + sale.amount, 0);
+            const saleDate = parseLocalDate(sale.date);
+            return !Number.isNaN(saleDate.getTime()) && saleDate >= startDate && saleDate <= endDate;
+        }).reduce((sum, sale) => sum + (Number(sale.amount) || 0), 0);
     };
 
     // Calculate historical comparisons
@@ -142,37 +158,34 @@ const KPIRow: React.FC = () => {
     // Generate visually appealing sparkline data based on real data where possible
     const generateSparkline = (metricType: 'sales' | 'customers' | 'pending' | 'outstanding', points: number = 10) => {
         const now = new Date();
-        const data = [];
-        
+        const data: { value: number }[] = [];
+
         for (let i = points - 1; i >= 0; i--) {
-            const dateStr = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i).toISOString().split('T')[0];
-            
+            const dateStr = toLocalDateStr(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i));
+
             if (metricType === 'sales') {
-                // Calculate actual sales for this specific day
                 const daySales = allSales
                     .filter(s => s.date.startsWith(dateStr))
-                    .reduce((sum, s) => sum + s.amount, 0);
-                
-                // Add to a cumulative sum or just show daily trend (showing cumulative for stability)
-                const previousTotal: number = data.length > 0 ? data[data.length - 1].value : kpis.totalSales * 0.8; 
+                    .reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
+
+                const previousTotal: number = data.length > 0 ? data[data.length - 1].value : kpis.totalSales * 0.8;
                 data.push({ value: previousTotal + daySales });
             } else {
-                // For other metrics where we don't have historical logs, 
-                // we create a stable line that trends towards the current value
-                const currentValue = metricType === 'customers' ? kpis.totalCustomers : 
-                                     metricType === 'pending' ? kpis.pendingOrders : 
+                const currentValue = metricType === 'customers' ? kpis.totalCustomers :
+                                     metricType === 'pending' ? kpis.pendingOrders :
                                      kpis.totalOutstanding;
-                                     
+
                 const trendInfo = metricType === 'customers' ? trends.customers :
                                   metricType === 'pending' ? trends.pending :
                                   trends.outstanding;
-                
-                // Back-calculate a plausible historical line based on the calculated MoM trend
+
                 const changeRate = (trendInfo as any).change !== undefined ? (trendInfo as any).change : (trendInfo as any).growth;
-                const startValue = currentValue / (1 + (changeRate / 100));
-                
+                const denom = 1 + (changeRate / 100);
+                const startValue = Math.abs(denom) < 0.01 ? currentValue : currentValue / denom;
+
                 const step = (currentValue - startValue) / points;
-                data.push({ value: startValue + (step * (points - 1 - i)) });
+                const val = startValue + (step * (points - 1 - i));
+                data.push({ value: Number.isFinite(val) ? val : 0 });
             }
         }
         
@@ -232,7 +245,7 @@ const KPIRow: React.FC = () => {
                     value={kpis.pendingOrders}
                     gradient="bg-gradient-to-br from-emerald-500 to-teal-600"
                     trend={trends.pending.trend}
-                    trendValue={`${trends.pending.change >= 0 ? '+' : ''}${trends.pending.change}%`}
+                    trendValue={`${trends.pending.change >= 0 ? '+' : ''}${trends.pending.change.toFixed(1)}%`}
                     onClick={() => setKpiFilter('pending')}
                     onInfoClick={() => setDetailsModal('pending')}
                     sparklineData={generateSparkline('pending')}
@@ -260,7 +273,7 @@ const KPIRow: React.FC = () => {
                     decimals={1}
                     gradient="bg-gradient-to-br from-rose-500 to-pink-600"
                     trend={trends.outstanding.trend}
-                    trendValue={`${trends.outstanding.change}%`}
+                    trendValue={`${trends.outstanding.change >= 0 ? '+' : ''}${trends.outstanding.change.toFixed(1)}%`}
                     onClick={() => setKpiFilter('outstanding')}
                     onInfoClick={() => setDetailsModal('outstanding')}
                     sparklineData={generateSparkline('outstanding')}

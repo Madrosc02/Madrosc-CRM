@@ -21,7 +21,9 @@ export function calculateCustomerChurnRisk(
 ): ChurnRiskData {
     let score = 0;
     const factors: string[] = [];
-    const daysSinceLastOrder = customer.daysSinceLastOrder;
+    const daysSinceLastOrder = Number.isFinite(customer.daysSinceLastOrder)
+        ? Math.max(0, Math.min(36500, customer.daysSinceLastOrder))
+        : 0;
 
     // 1. Recency Risk (Max 40 points)
     if (daysSinceLastOrder > 90) {
@@ -75,15 +77,18 @@ export function calculateCustomerChurnRisk(
     if (score >= 70) riskLevel = 'High';
     else if (score >= 40) riskLevel = 'Medium';
 
+    const lastOrderMs = Date.now() - daysSinceLastOrder * 24 * 60 * 60 * 1000;
+    const lastOrderDateObj = new Date(lastOrderMs);
+
     return {
         customerId: customer.id,
         customerName: customer.firmName || customer.name,
         riskScore: Math.min(100, score),
         riskLevel,
         factors,
-        lastOrderDate: new Date(Date.now() - daysSinceLastOrder * 24 * 60 * 60 * 1000).toISOString(),
+        lastOrderDate: Number.isNaN(lastOrderDateObj.getTime()) ? new Date().toISOString() : lastOrderDateObj.toISOString(),
         daysSinceLastOrder,
-        outstandingBalance: customer.outstandingBalance
+        outstandingBalance: customer.outstandingBalance || 0
     };
 }
 

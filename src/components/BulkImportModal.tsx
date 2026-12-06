@@ -1,9 +1,9 @@
-// @ts-nocheck
 // components/BulkImportModal.tsx
 import React, { useState, useRef } from 'react';
 import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
 import { Customer, CustomerTier } from '../types';
+import { parseCsvRows } from '../utils';
 import Spinner from './ui/Spinner';
 
 type ParsedCustomer = Omit<Customer, 'id' | 'avatar' | 'lastUpdated'>;
@@ -36,26 +36,29 @@ const BulkImportModal: React.FC = () => {
     const processCsvData = (data: string) => {
         setIsParsing(true);
         try {
-            const lines = data.trim().split('\n');
-            const headers = lines[0].split(',').map(h => h.trim());
-            
+            const rows = parseCsvRows(data);
+            if (rows.length <= 1) {
+                addToast("CSV file is empty or has no data rows.", 'info');
+                setParsedCustomers([]);
+                return;
+            }
+            const headers = rows[0].map(h => h.trim());
+
             // Basic header validation
             const requiredHeaders = ["name", "contact", "state", "district", "tier"];
-            if(!requiredHeaders.every(h => headers.includes(h))) {
-                 addToast("CSV headers are missing required columns (name, contact, state, district, tier).", 'error');
-                 setParsedCustomers([]);
-                 setIsParsing(false);
-                 return;
+            if (!requiredHeaders.every(h => headers.includes(h))) {
+                addToast("CSV headers are missing required columns (name, contact, state, district, tier).", 'error');
+                setParsedCustomers([]);
+                return;
             }
 
             const customers: ParsedCustomer[] = [];
-            
-            for(let i = 1; i < lines.length; i++) {
-                if(!lines[i].trim()) continue; // Skip empty lines
-                const values = lines[i].split(',');
-                if(values.length < headers.length) continue;
 
-                const customer: any = {};
+            for (let i = 1; i < rows.length; i++) {
+                const values = rows[i];
+                if (values.length < requiredHeaders.length) continue;
+
+                const customer: Record<string, string> = {};
                 headers.forEach((header, index) => {
                     customer[header] = values[index]?.trim() || '';
                 });

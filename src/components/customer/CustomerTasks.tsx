@@ -6,7 +6,7 @@ import { useToast } from '../../contexts/ToastContext';
 const inputStyle = "block w-full px-3 py-2 rounded-md bg-card-bg-light dark:bg-card-bg-dark border border-border-light dark:border-border-dark text-text-primary-light dark:text-text-primary-dark transition-colors shadow-sm focus:outline-none focus:border-primary-light dark:focus:border-primary-dark focus:ring-2 focus:ring-primary-light/30 dark:focus:ring-primary-dark/30";
 const btnPrimary = "px-4 py-2 font-medium text-white bg-primary-light dark:bg-primary-dark rounded-md transition-colors hover:bg-primary-hover-light dark:hover:bg-primary-hover-dark disabled:opacity-60 disabled:cursor-not-allowed";
 
-export const CustomerTasks: React.FC<{ customerId: string }> = ({ customerId }) => {
+export const CustomerTasks: React.FC<{ customerId: string; customerName?: string }> = ({ customerId, customerName }) => {
     const { getTasksForCustomer, addTask, toggleTaskComplete } = useApp();
     const { addToast } = useToast();
     const [tasks, setTasks] = useState<Task[]>([]);
@@ -29,9 +29,14 @@ export const CustomerTasks: React.FC<{ customerId: string }> = ({ customerId }) 
 
     const handleAddTask = async () => {
         if (!newTaskText.trim() || !newDueDate) return;
+        const parsedDate = new Date(newDueDate);
+        if (Number.isNaN(parsedDate.getTime())) {
+            addToast('Please select a valid due date.', 'error');
+            return;
+        }
         setIsSubmitting(true);
         try {
-            await addTask({ customerId, task: newTaskText, dueDate: new Date(newDueDate).toISOString() });
+            await addTask({ customerId, customerName, task: newTaskText.trim(), dueDate: parsedDate.toISOString() });
             addToast('Task added!', 'success');
             setNewTaskText('');
             setNewDueDate('');

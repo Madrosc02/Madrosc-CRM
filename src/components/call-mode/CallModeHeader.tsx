@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Customer } from '../../types';
 import { ChevronLeft, Search, Bell, Filter } from 'lucide-react';
 
@@ -14,6 +14,8 @@ interface CallModeHeaderProps {
     handleWhatsApp: () => void;
     handleEmail: () => void;
     handleCallNow: () => void;
+    onOpenSearch?: () => void;
+    onOpenTasks?: () => void;
 }
 
 const baseButtonClasses = "inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 h-9 px-4 py-2";
@@ -29,8 +31,11 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
     handleCreateTask,
     handleWhatsApp,
     handleEmail,
-    handleCallNow
+    handleCallNow,
+    onOpenSearch,
+    onOpenTasks
 }) => {
+    const tierSelectRef = useRef<HTMLSelectElement>(null);
     const formatDuration = (seconds: number) => {
         const m = Math.floor(seconds / 60).toString().padStart(2, '0');
         const s = (seconds % 60).toString().padStart(2, '0');
@@ -69,14 +74,28 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
                         </span>
                     </div>
                     <div className="h-6 w-px bg-slate-200 mx-1"></div>
-                    <button onClick={() => alert('Search functionality coming soon!')} className="text-muted-foreground hover:text-foreground p-2 rounded-lg hover:bg-muted transition-colors">
+                    <button
+                        type="button"
+                        onClick={onOpenSearch}
+                        title="Search Customers (Ctrl+K)"
+                        className="text-muted-foreground hover:text-foreground p-2 rounded-lg hover:bg-muted transition-colors"
+                    >
                         <Search className="w-5 h-5" />
                     </button>
-                    <button onClick={() => alert('Notifications coming soon!')} className="relative text-muted-foreground hover:text-foreground p-2 rounded-lg hover:bg-muted transition-colors">
+                    <button
+                        type="button"
+                        onClick={onOpenTasks}
+                        title="View Customer Tasks"
+                        className="relative text-muted-foreground hover:text-foreground p-2 rounded-lg hover:bg-muted transition-colors"
+                    >
                         <Bell className="w-5 h-5" />
-                        <span className="absolute top-1 right-1 w-2.5 h-2.5 bg-red-500 rounded-full"></span>
                     </button>
-                    <button onClick={() => alert('Filter options coming soon!')} className="text-muted-foreground hover:text-foreground p-2 rounded-lg hover:bg-muted transition-colors">
+                    <button
+                        type="button"
+                        onClick={() => tierSelectRef.current?.focus()}
+                        title="Filter by Tier"
+                        className="text-muted-foreground hover:text-foreground p-2 rounded-lg hover:bg-muted transition-colors"
+                    >
                         <Filter className="w-5 h-5" />
                     </button>
                 </div>
@@ -85,6 +104,7 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
                 <div className="flex items-center gap-2 flex-wrap justify-end">
                     <div className="relative group">
                         <select
+                            ref={tierSelectRef}
                             value={selectedTier}
                             onChange={handleTierChange}
                             className={`${baseButtonClasses} border border-border text-foreground bg-white hover:bg-muted appearance-none cursor-pointer pr-8`}

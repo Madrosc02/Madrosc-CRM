@@ -55,13 +55,13 @@ const TerritoryMatrix: React.FC<TerritoryMatrixProps> = ({ customers }) => {
             data[state].target += (c.avg6MoSales || c.salesThisMonth || 0) * 1.1; 
             data[state].customers += 1;
             
-            // Mocking history based on avg vs current for a sparkline
             const avg = c.avg6MoSales || 0;
             const current = c.salesThisMonth || 0;
-            for(let i=0; i<6; i++) {
-                // simple interpolation/randomization for demo
-                const val = avg + (Math.random() - 0.5) * (avg * 0.2); 
-                data[state].history[i] += (i === 5 ? current : Math.max(0, val));
+            for (let i = 0; i < 6; i++) {
+                // Deterministic interpolation from 6-mo avg toward current month
+                const t = i / 5;
+                const val = avg * (1 - t) + current * t;
+                data[state].history[i] += Math.max(0, val);
             }
         });
 
@@ -81,7 +81,25 @@ const TerritoryMatrix: React.FC<TerritoryMatrixProps> = ({ customers }) => {
                  <h3 className="text-lg font-bold text-[var(--text-primary-light)] dark:text-[var(--text-primary-dark)]">
                      Territory Performance Matrix
                  </h3>
-                 <button className="text-sm text-indigo-600 hover:text-indigo-800 font-medium">
+                 <button
+                     type="button"
+                     onClick={() => {
+                         const headers = ['Territory', 'Revenue MTD', 'Target %', 'Customers', 'Avg Value'];
+                         const rows = stateData.map(r => [
+                             `"${r.state.replace(/"/g, '""')}"`,
+                             r.revenue,
+                             r.achievement.toFixed(1),
+                             r.customers,
+                             Math.round(r.aov)
+                         ].join(','));
+                         const blob = new Blob([[headers.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+                         const link = document.createElement('a');
+                         link.href = URL.createObjectURL(blob);
+                         link.download = `territory_matrix_${new Date().toISOString().split('T')[0]}.csv`;
+                         link.click();
+                     }}
+                     className="text-sm text-indigo-600 hover:text-indigo-800 font-medium"
+                 >
                      Export CSV <i className="fas fa-download ml-1"></i>
                  </button>
              </div>

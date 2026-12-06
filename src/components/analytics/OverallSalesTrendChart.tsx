@@ -14,23 +14,26 @@ const OverallSalesTrendChart: React.FC<OverallSalesTrendChartProps> = ({ sales, 
     const { analyticsFilters } = useApp();
 
     const chartData = useMemo(() => {
-        const monthlySales: { [key: string]: number } = {};
+        const monthlySales: Record<string, { label: string; sales: number }> = {};
         sales.forEach(sale => {
             const date = new Date(sale.date);
-            const monthYear = date.toLocaleString('en-US', { month: 'short', year: '2-digit' });
-            monthlySales[monthYear] = (monthlySales[monthYear] || 0) + sale.amount;
+            if (Number.isNaN(date.getTime())) return;
+            const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+            if (!monthlySales[key]) {
+                monthlySales[key] = {
+                    label: date.toLocaleString('en-US', { month: 'short', year: '2-digit' }),
+                    sales: 0
+                };
+            }
+            monthlySales[key].sales += Number(sale.amount) || 0;
         });
 
-        const sortedMonths = Object.keys(monthlySales).sort((a,b) => {
-            const dateA = new Date(`01 ${a}`);
-            const dateB = new Date(`01 ${b}`);
-            return dateA.getTime() - dateB.getTime();
-        });
-        
-        return sortedMonths.map(month => ({
-            name: month,
-            sales: monthlySales[month]
-        }));
+        return Object.keys(monthlySales)
+            .sort()
+            .map(key => ({
+                name: monthlySales[key].label,
+                sales: monthlySales[key].sales
+            }));
     }, [sales]);
     
     if (loading) {
