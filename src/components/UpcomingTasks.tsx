@@ -78,57 +78,55 @@ const UpcomingTasks: React.FC = () => {
     const currentTasks = TABS[activeTab].data;
 
     return (
-        <div className="card-base p-4 h-full flex flex-col">
-            <div className="flex justify-between items-center mb-4 px-2">
-                <h3 className="text-xl font-bold text-[var(--text-primary-light)] dark:text-[var(--text-primary-dark)]">Tasks & Reminders</h3>
+        <div className="card-base p-6 h-full flex flex-col">
+            <div className="flex justify-between items-center mb-4">
+                <div>
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">Tasks &amp; Reminders</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Scheduled account follow-ups</p>
+                </div>
                 <button onClick={() => openAddTaskModal()} className="btn-primary-sm">
-                    <i className="fas fa-plus mr-1"></i> New
+                    <i className="fas fa-plus"></i> New
                 </button>
             </div>
 
-            <div className="border-b border-[var(--border-light)] dark:border-[var(--border-dark)]">
+            <div className="border-b border-slate-200 dark:border-slate-800">
                 <nav className="-mb-px flex space-x-4" aria-label="Tabs">
                     {Object.entries(TABS).map(([key, tab]) => (
                         <button
                             key={key}
                             onClick={() => setActiveTab(key as any)}
                             className={`${activeTab === key
-                                    ? tab.color
-                                    : 'border-transparent text-[var(--text-secondary-light)] dark:text-[var(--text-secondary-dark)] hover:text-gray-700 hover:border-gray-300 dark:hover:text-gray-300'
-                                } whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm flex items-center gap-2`}
+                                ? tab.color
+                                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 hover:border-slate-300 dark:hover:text-slate-200'
+                                } whitespace-nowrap py-2 px-1 border-b-2 font-semibold text-xs flex items-center gap-1.5 cursor-pointer transition-colors`}
                         >
                             {tab.label}
-                            {tab.data.length > 0 && <span className={`px-2 py-0.5 text-xs rounded-full ${activeTab === key ? tab.badgeClass : 'bg-gray-200 dark:bg-gray-600'}`}>{tab.data.length}</span>}
+                            {tab.data.length > 0 && (
+                                <span className={`px-1.5 py-0.5 text-[10px] rounded-full tabular-nums ${activeTab === key ? tab.badgeClass : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}`}>
+                                    {tab.data.length}
+                                </span>
+                            )}
                         </button>
                     ))}
                 </nav>
             </div>
 
-            <div className="flex-grow overflow-y-auto space-y-2 mt-4 pr-2">
+            <div className="flex-grow overflow-y-auto space-y-2 mt-4 pr-1 custom-scrollbar">
                 {loading ? <TableSkeleton rows={4} cols={1} /> :
                     currentTasks.length > 0 ? (
                         currentTasks.map(task => <TaskItem key={task.id} task={task} />)
                     ) : (
-                        <div className="flex flex-col items-center justify-center py-12 text-center">
-                            <div className="w-24 h-24 bg-green-50 dark:bg-green-900/20 rounded-full flex items-center justify-center mb-4">
-                                <i className="fas fa-check text-4xl text-green-500"></i>
+                        <div className="flex flex-col items-center justify-center py-10 text-center">
+                            <div className="w-16 h-16 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/70 dark:border-emerald-800/40 rounded-full flex items-center justify-center mb-3">
+                                <i className="fas fa-check text-2xl text-emerald-600 dark:text-emerald-400"></i>
                             </div>
-                            <h4 className="text-lg font-semibold text-[var(--text-primary-light)] dark:text-[var(--text-primary-dark)]">All Caught Up!</h4>
-                            <p className="text-sm text-[var(--text-secondary-light)] dark:text-[var(--text-secondary-dark)] mt-1">
-                                No {activeTab} tasks. Enjoy your day!
+                            <h4 className="text-sm font-semibold text-slate-900 dark:text-white">All Caught Up</h4>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                                No {activeTab} follow-ups queued.
                             </p>
                         </div>
                     )}
             </div>
-            <style>{`
-                .btn-primary-sm { 
-                  padding: 0.3rem 0.8rem; font-size: 0.8rem; font-weight: 500; color: white; background-color: var(--primary-light, #0d6efd); 
-                  border-radius: 0.375rem; transition: background-color 0.2s; 
-                }
-                .dark .btn-primary-sm { background-color: var(--primary-dark, #2f81f7); }
-                .btn-primary-sm:hover { background-color: var(--primary-hover-light, #0b5ed7); }
-                .dark .btn-primary-sm:hover { background-color: var(--primary-hover-dark, #58a6ff); }
-            `}</style>
         </div>
     );
 };

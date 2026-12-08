@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { Navigate } from 'react-router-dom';
+import { Building2, ShieldCheck, ArrowRight, Lock, Mail } from 'lucide-react';
 
 const Login: React.FC = () => {
     const { user } = useAuth();
@@ -35,7 +36,7 @@ const Login: React.FC = () => {
                     password,
                 });
                 if (error) throw error;
-                setMessage('Account created! An administrator must approve your account before you can access the CRM. (Check your email for a confirmation link if required)');
+                setMessage('Account created! An administrator must approve your account before you can access the CRM.');
             }
         } catch (err: any) {
             setError(err.message || 'An error occurred');
@@ -45,82 +46,161 @@ const Login: React.FC = () => {
     };
 
     return (
-        <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[#0d1117] px-4">
-            <div className="max-w-md w-full space-y-8 p-8 bg-white dark:bg-[#161b22] rounded-xl shadow-lg border border-gray-200 dark:border-gray-800">
-                <div className="text-center">
-                    <h2 className="mt-6 text-3xl font-extrabold text-gray-900 dark:text-white">
-                        {mode === 'signin' ? 'Sign in to your CRM' : 'Create an account'}
-                    </h2>
-                    <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
-                        {mode === 'signin' ? 'Welcome back! Please enter your details.' : 'Start managing your customers today.'}
-                    </p>
+        <div className="min-h-screen flex bg-[#060A13] text-slate-100 relative overflow-hidden">
+            {/* Architectural dark grid & ambient sapphire glow */}
+            <div
+                className="pointer-events-none absolute inset-0"
+                style={{
+                    backgroundImage:
+                        'radial-gradient(ellipse 65% 55% at 20% 20%, rgba(15, 76, 129, 0.28), transparent 70%), radial-gradient(ellipse 50% 45% at 85% 80%, rgba(29, 78, 216, 0.18), transparent 70%), linear-gradient(rgba(148, 163, 184, 0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(148, 163, 184, 0.04) 1px, transparent 1px)',
+                    backgroundSize: '100% 100%, 100% 100%, 44px 44px, 44px 44px',
+                }}
+            />
+
+            {/* Left Corporate Showcase (Desktop) */}
+            <div className="hidden lg:flex lg:w-1/2 relative z-10 flex-col justify-between p-12 border-r border-slate-800/70">
+                <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 bg-gradient-to-br from-[#0F4C81] to-[#2563EB] rounded-xl flex items-center justify-center shadow-lg shadow-blue-950/60 ring-1 ring-white/15">
+                        <Building2 className="w-5 h-5 text-white" />
+                    </div>
+                    <div>
+                        <span className="font-bold text-lg tracking-tight text-white">Madrosc Enterprise</span>
+                        <p className="text-xs text-slate-400">SJS Pharma Distribution Intelligence</p>
+                    </div>
                 </div>
-                <form className="mt-8 space-y-6" onSubmit={handleAuth}>
-                    <div className="rounded-md shadow-sm -space-y-px">
-                        <div>
-                            <label htmlFor="email-address" className="sr-only">Email address</label>
-                            <input
-                                id="email-address"
-                                name="email"
-                                type="email"
-                                autoComplete="email"
-                                required
-                                className="appearance-none rounded-none relative block w-full px-3 py-2 border border-gray-300 dark:border-gray-700 placeholder-gray-500 dark:placeholder-gray-500 text-gray-900 dark:text-white rounded-t-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm bg-white dark:bg-[#0d1117]"
-                                placeholder="Email address"
-                                value={email}
-                                onChange={(e) => setEmail(e.target.value)}
-                            />
+
+                <div className="max-w-lg space-y-6">
+                    <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-400/20 text-blue-300 text-xs font-semibold">
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        Enterprise Revenue Operations Platform
+                    </div>
+                    <h1 className="text-4xl font-bold tracking-tight text-white leading-tight">
+                        Precision control over regional sales, receivables &amp; territory growth.
+                    </h1>
+                    <p className="text-slate-400 text-base leading-relaxed">
+                        Real-time franchise telemetry, AI-assisted call mode, and automated invoice reconciliation built for high-velocity pharmaceutical teams.
+                    </p>
+                    <div className="grid grid-cols-3 gap-4 pt-4">
+                        <div className="bg-slate-900/65 border border-slate-800/90 rounded-xl p-4">
+                            <p className="text-xs text-slate-400 font-medium">Territories</p>
+                            <p className="text-lg font-bold text-white mt-1">Pan-India</p>
+                        </div>
+                        <div className="bg-slate-900/65 border border-slate-800/90 rounded-xl p-4">
+                            <p className="text-xs text-slate-400 font-medium">Intelligence</p>
+                            <p className="text-lg font-bold text-white mt-1">AI Copilot</p>
+                        </div>
+                        <div className="bg-slate-900/65 border border-slate-800/90 rounded-xl p-4">
+                            <p className="text-xs text-slate-400 font-medium">Security</p>
+                            <p className="text-lg font-bold text-emerald-400 mt-1">RLS Guarded</p>
+                        </div>
+                    </div>
+                </div>
+
+                <p className="text-xs text-slate-500">
+                    Madrosc CRM • Internal Corporate Workspace
+                </p>
+            </div>
+
+            {/* Right Authentication Card */}
+            <div className="flex-1 flex items-center justify-center p-6 sm:p-10 relative z-10">
+                <div className="w-full max-w-md bg-[#0E1525]/95 backdrop-blur-xl rounded-2xl border border-slate-800/90 shadow-2xl p-8 space-y-6">
+                    <div className="lg:hidden flex items-center gap-3 mb-2">
+                        <div className="w-9 h-9 bg-gradient-to-br from-[#0F4C81] to-[#2563EB] rounded-xl flex items-center justify-center ring-1 ring-white/15">
+                            <Building2 className="w-4 h-4 text-white" />
                         </div>
                         <div>
-                            <label htmlFor="password" className="sr-only">Password</label>
-                            <input
-                                id="password"
-                                name="password"
-                                type="password"
-                                autoComplete="current-password"
-                                required
-                                className="appearance-none rounded-none relative block w-full px-3 py-2 border border-gray-300 dark:border-gray-700 placeholder-gray-500 dark:placeholder-gray-500 text-gray-900 dark:text-white rounded-b-md focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm bg-white dark:bg-[#0d1117]"
-                                placeholder="Password"
-                                value={password}
-                                onChange={(e) => setPassword(e.target.value)}
-                            />
+                            <p className="font-bold text-base text-white leading-none">Madrosc CRM</p>
+                            <p className="text-[11px] text-slate-400 mt-0.5">Enterprise Suite</p>
                         </div>
                     </div>
 
-                    {error && (
-                        <div className="text-red-500 text-sm text-center bg-red-50 dark:bg-red-900/20 p-2 rounded">
-                            {error}
-                        </div>
-                    )}
-
-                    {message && (
-                        <div className="text-green-500 text-sm text-center bg-green-50 dark:bg-green-900/20 p-2 rounded">
-                            {message}
-                        </div>
-                    )}
-
                     <div>
+                        <h2 className="text-2xl font-bold tracking-tight text-white">
+                            {mode === 'signin' ? 'Executive Sign In' : 'Request Workspace Access'}
+                        </h2>
+                        <p className="mt-1.5 text-sm text-slate-400">
+                            {mode === 'signin'
+                                ? 'Sign in with your corporate credentials to continue.'
+                                : 'Register your work email. Admin approval is required before access.'}
+                        </p>
+                    </div>
+
+                    <form className="space-y-4" onSubmit={handleAuth}>
+                        <div>
+                            <label htmlFor="email-address" className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                                Work Email
+                            </label>
+                            <div className="relative">
+                                <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                                <input
+                                    id="email-address"
+                                    name="email"
+                                    type="email"
+                                    autoComplete="email"
+                                    required
+                                    className="block w-full pl-10 pr-3.5 py-2.5 bg-slate-950/70 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 transition-colors"
+                                    placeholder="name@company.com"
+                                    value={email}
+                                    onChange={(e) => setEmail(e.target.value)}
+                                />
+                            </div>
+                        </div>
+
+                        <div>
+                            <label htmlFor="password" className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                                Password
+                            </label>
+                            <div className="relative">
+                                <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                                <input
+                                    id="password"
+                                    name="password"
+                                    type="password"
+                                    autoComplete="current-password"
+                                    required
+                                    className="block w-full pl-10 pr-3.5 py-2.5 bg-slate-950/70 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 transition-colors"
+                                    placeholder="Enter your password"
+                                    value={password}
+                                    onChange={(e) => setPassword(e.target.value)}
+                                />
+                            </div>
+                        </div>
+
+                        {error && (
+                            <div className="text-red-300 text-xs bg-red-950/50 border border-red-800/60 p-3 rounded-xl">
+                                {error}
+                            </div>
+                        )}
+
+                        {message && (
+                            <div className="text-emerald-300 text-xs bg-emerald-950/50 border border-emerald-800/60 p-3 rounded-xl">
+                                {message}
+                            </div>
+                        )}
+
                         <button
                             type="submit"
                             disabled={loading}
-                            className="group relative w-full flex justify-center py-2 px-4 border border-transparent text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-[#0F4C81] to-[#1D4ED8] hover:from-[#0A3761] hover:to-[#1E40AF] shadow-lg shadow-blue-950/50 focus:outline-none focus:ring-2 focus:ring-blue-500/50 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer"
                         >
-                            {loading ? 'Processing...' : (mode === 'signin' ? 'Sign in' : 'Sign up')}
+                            <span>{loading ? 'Authenticating...' : (mode === 'signin' ? 'Sign In to Workspace' : 'Submit Access Request')}</span>
+                            {!loading && <ArrowRight className="w-4 h-4" />}
+                        </button>
+                    </form>
+
+                    <div className="pt-2 border-t border-slate-800/80 text-center">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setMode(mode === 'signin' ? 'signup' : 'signin');
+                                setError(null);
+                                setMessage(null);
+                            }}
+                            className="text-xs font-medium text-sky-400 hover:text-sky-300 transition-colors cursor-pointer"
+                        >
+                            {mode === 'signin' ? "Need an account? Request access" : "Already have an account? Sign in"}
                         </button>
                     </div>
-                </form>
-                <div className="text-center">
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setMode(mode === 'signin' ? 'signup' : 'signin');
-                            setError(null);
-                            setMessage(null);
-                        }}
-                        className="text-sm text-blue-600 hover:text-blue-500 dark:text-blue-400"
-                    >
-                        {mode === 'signin' ? "Don't have an account? Sign up" : "Already have an account? Sign in"}
-                    </button>
                 </div>
             </div>
         </div>

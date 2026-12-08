@@ -290,27 +290,32 @@ const CustomerTable: React.FC = () => {
     }, [sortedCustomers, selectedCustomerIds]);
 
     return (
-        <div className="card-base p-4">
-            <div className="flex justify-between items-center mb-4 px-2 h-10">
-                <h3 className="text-xl font-bold text-slate-800 dark:text-white">
-                    {selectedCustomerIds.size > 0 ? (
-                        <span className="text-primary">{selectedCustomerIds.size} Selected</span>
-                    ) : (
-                        getFilterLabel()
-                    )}
-                </h3>
-                <div className="flex items-center gap-4">
+        <div className="card-base p-5">
+            <div className="flex flex-wrap justify-between items-center gap-3 mb-4 px-1 min-h-10">
+                <div>
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">
+                        {selectedCustomerIds.size > 0 ? (
+                            <span className="text-primary">{selectedCustomerIds.size} Selected</span>
+                        ) : (
+                            getFilterLabel()
+                        )}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                        Showing {sortedCustomers.length} franchise accounts
+                    </p>
+                </div>
+                <div className="flex items-center gap-3">
                     {selectedCustomerIds.size > 0 ? (
                         <>
                             <button
                                 onClick={() => setSelectedCustomerIds(new Set())}
-                                className="text-sm text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300"
+                                className="text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
                             >
                                 Cancel
                             </button>
-                            <button 
+                            <button
                                 onClick={openBulkActionModal}
-                                className="text-sm bg-primary hover:bg-primary-hover text-white px-4 py-1.5 rounded-lg flex items-center gap-2 transition-colors font-medium shadow-sm"
+                                className="text-xs bg-[#0F4C81] hover:bg-[#0A3761] dark:bg-blue-600 dark:hover:bg-blue-700 text-white px-4 py-2 rounded-lg flex items-center gap-2 transition-colors font-semibold shadow-sm cursor-pointer"
                             >
                                 <i className="fab fa-whatsapp"></i> Bulk Action Hub
                             </button>
@@ -320,14 +325,14 @@ const CustomerTable: React.FC = () => {
                             {kpiFilter && kpiFilter !== 'all' && (
                                 <button
                                     onClick={() => setKpiFilter(null)}
-                                    className="text-sm text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 flex items-center gap-1"
+                                    className="text-xs font-semibold text-primary hover:underline flex items-center gap-1 cursor-pointer"
                                 >
                                     <i className="fas fa-times"></i> Clear Filter
                                 </button>
                             )}
-                            <button 
+                            <button
                                 onClick={handleExportCSV}
-                                className="text-sm bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 px-3 py-1.5 rounded-lg flex items-center gap-2 transition-colors font-medium"
+                                className="text-xs bg-slate-100 hover:bg-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 px-3.5 py-2 rounded-lg flex items-center gap-2 transition-colors font-semibold cursor-pointer"
                             >
                                 <i className="fas fa-download"></i> Export CSV
                             </button>
@@ -335,28 +340,28 @@ const CustomerTable: React.FC = () => {
                     )}
                 </div>
             </div>
-            
+
             {/* Quick Filter Pills (hide if selecting) */}
             {selectedCustomerIds.size === 0 && (
-                <div className="flex flex-wrap gap-2 px-2 mb-4">
-                    <button onClick={() => setKpiFilter('pending')} className={`px-4 py-1.5 rounded-full text-sm font-medium transition-all ${kpiFilter === 'pending' ? 'bg-emerald-500 text-white shadow-md scale-105' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 hover:scale-105'}`}>
-                        ⏳ Pending Orders
+                <div className="flex flex-wrap gap-2 px-1 mb-4">
+                    <button onClick={() => setKpiFilter('pending')} className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${kpiFilter === 'pending' ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs' : 'bg-slate-50 dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'}`}>
+                        Pending Orders
                     </button>
-                    <button onClick={() => setKpiFilter('high-risk')} className={`px-4 py-1.5 rounded-full text-sm font-medium transition-all ${kpiFilter === 'high-risk' ? 'bg-red-500 text-white shadow-md scale-105' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 hover:scale-105'}`}>
-                        🚨 High Risk
+                    <button onClick={() => setKpiFilter('high-risk')} className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${kpiFilter === 'high-risk' ? 'bg-red-600 border-red-600 text-white shadow-xs' : 'bg-slate-50 dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'}`}>
+                        High Risk
                     </button>
-                    <button onClick={() => setKpiFilter('upsell')} className={`px-4 py-1.5 rounded-full text-sm font-medium transition-all ${kpiFilter === 'upsell' ? 'bg-blue-500 text-white shadow-md scale-105' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 hover:scale-105'}`}>
-                        💎 Easy Upsell
+                    <button onClick={() => setKpiFilter('upsell')} className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${kpiFilter === 'upsell' ? 'bg-[#0F4C81] border-[#0F4C81] dark:bg-blue-600 dark:border-blue-600 text-white shadow-xs' : 'bg-slate-50 dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'}`}>
+                        Upsell Opportunities
                     </button>
-                    <button onClick={() => setKpiFilter('platinum')} className={`px-4 py-1.5 rounded-full text-sm font-medium transition-all ${kpiFilter === 'platinum' ? 'bg-slate-800 text-white shadow-md scale-105' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 hover:scale-105'}`}>
-                        ⭐ Platinum
+                    <button onClick={() => setKpiFilter('platinum')} className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${kpiFilter === 'platinum' ? 'bg-slate-800 border-slate-800 dark:bg-slate-200 dark:border-slate-200 text-white dark:text-slate-900 shadow-xs' : 'bg-slate-50 dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'}`}>
+                        Platinum Tier
                     </button>
                 </div>
             )}
 
-            <div className="overflow-x-auto pr-2">
+            <div className="overflow-x-auto pr-1 custom-scrollbar">
                 <table className="w-full text-sm text-left text-slate-600 dark:text-slate-300">
-                    <thead className="text-xs uppercase bg-slate-50 dark:bg-slate-800/50 border-y border-slate-200 dark:border-slate-800">
+                    <thead className="text-[11px] font-semibold tracking-wider uppercase bg-slate-50/90 dark:bg-slate-900/70 text-slate-500 dark:text-slate-400 border-y border-slate-200 dark:border-slate-800">
                         <tr>
                             <th scope="col" className="p-4 w-12">
                                 <input 

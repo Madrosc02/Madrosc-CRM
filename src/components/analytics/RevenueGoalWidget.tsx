@@ -19,50 +19,63 @@ const RevenueGoalWidget: React.FC = () => {
     ];
 
     return (
-        <div className="card-base p-6 h-full flex flex-col relative bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700">
-            <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">Monthly Goal</h3>
-            <div className="w-full flex-grow relative min-h-[220px]">
+        <div className="card-base p-6 h-full flex flex-col relative">
+            <div className="mb-2">
+                <h3 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">Monthly Goal</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Target vs. billed attainment</p>
+            </div>
+            <div className="w-full flex-grow relative min-h-[210px]">
                 <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
                         <Pie
                             data={data}
                             cx="50%"
                             cy="50%"
-                            innerRadius={75}
-                            outerRadius={95}
+                            innerRadius={70}
+                            outerRadius={90}
                             startAngle={90}
                             endAngle={-270}
                             dataKey="value"
                             stroke="none"
                         >
                             {data.map((entry, index) => (
-                                <Cell 
-                                    key={`cell-${index}`} 
-                                    fill={entry.name === 'Remaining' ? 'rgba(156, 163, 175, 0.2)' : '#3b82f6'} 
+                                <Cell
+                                    key={`cell-${index}`}
+                                    fill={entry.name === 'Remaining' ? 'rgba(148, 163, 184, 0.22)' : '#1d4ed8'}
                                 />
                             ))}
                         </Pie>
-                        <Tooltip 
-                            formatter={(value: any) => [`₹${value.toLocaleString('en-IN')}`, 'Amount']}
-                            contentStyle={{ borderRadius: '0.5rem', border: 'none', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)', backgroundColor: 'rgba(255, 255, 255, 0.95)' }}
+                        <Tooltip
+                            formatter={(value: any) => [`₹${Number(value || 0).toLocaleString('en-IN')}`, 'Amount']}
+                            contentStyle={{
+                                borderRadius: '0.75rem',
+                                border: '1px solid var(--border-color)',
+                                boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.25)',
+                                backgroundColor: 'var(--bg-surface)',
+                                color: 'var(--text-primary)',
+                            }}
+                            itemStyle={{ color: 'var(--text-primary)' }}
                         />
                     </PieChart>
                 </ResponsiveContainer>
-                {/* Center Text */}
                 <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                    <span className="text-4xl font-bold text-gray-900 dark:text-gray-100">{percentage}%</span>
-                    <span className="text-sm font-medium text-gray-500 dark:text-gray-400 mt-1">Achieved</span>
+                    <span className="text-3xl font-bold text-slate-900 dark:text-white tabular-nums">{percentage}%</span>
+                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-0.5">Achieved</span>
                 </div>
             </div>
-            
-            <div className="w-full mt-4 flex justify-between text-sm bg-gray-50 dark:bg-gray-700/30 p-3 rounded-lg">
+
+            <div className="w-full mt-4 flex justify-between text-sm bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800/80 p-3.5 rounded-xl">
                 <div>
-                    <p className="text-gray-500 dark:text-gray-400 font-medium mb-0.5">Current Sales</p>
-                    <p className="font-bold text-green-600 dark:text-green-400 text-lg">₹{(currentSales / 100000).toFixed(2)}L</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mb-0.5">Current Sales</p>
+                    <p className="font-bold text-emerald-600 dark:text-emerald-400 text-base tabular-nums">
+                        ₹{(currentSales / 100000).toFixed(2)}L
+                    </p>
                 </div>
                 <div className="text-right">
-                    <p className="text-gray-500 dark:text-gray-400 font-medium mb-0.5">Target</p>
-                    <p className="font-bold text-gray-900 dark:text-gray-100 text-lg">₹{(MONTHLY_GOAL / 100000).toFixed(2)}L</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mb-0.5">Target</p>
+                    <p className="font-bold text-slate-900 dark:text-white text-base tabular-nums">
+                        ₹{(MONTHLY_GOAL / 100000).toFixed(2)}L
+                    </p>
                 </div>
             </div>
         </div>

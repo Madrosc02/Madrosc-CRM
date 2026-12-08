@@ -1,4 +1,6 @@
 import React from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Phone, BarChart3, FileSpreadsheet } from 'lucide-react';
 import CustomerTable from './CustomerTable';
 import UpcomingTasks from './UpcomingTasks';
 import KPIRow from './analytics/KPIRow';
@@ -11,65 +13,104 @@ import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 
 const Dashboard: React.FC = () => {
-    const { customers, tasks, sales, historicalSnapshots, loading, isAnalyticsLoading, crmError, retryLoadData } = useApp();
+    const { customers, loading, crmError, retryLoadData } = useApp();
     const { userRole, authError, user } = useAuth();
+    const navigate = useNavigate();
 
-    // Skeletons are handled inside child components
+    const currentMonthLabel = new Date().toLocaleDateString('en-IN', {
+        month: 'long',
+        year: 'numeric',
+    });
+
     return (
-        <div className="space-y-6 glass-panel p-6 rounded-2xl">
-            {/* Auth Error Debug Banner */}
+        <div className="space-y-6">
+            {/* Executive Command Bar */}
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-1">
+                <div>
+                    <div className="flex items-center gap-2.5">
+                        <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                            Executive Command Center
+                        </h1>
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                            Live
+                        </span>
+                    </div>
+                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                        {currentMonthLabel} • Portfolio telemetry, regional revenue distribution &amp; receivables overview
+                    </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                    <button
+                        onClick={() => navigate('/call-mode')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-white dark:bg-[#0E1525] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-800 hover:border-primary/40 hover:text-primary dark:hover:text-blue-400 shadow-2xs transition-all cursor-pointer"
+                    >
+                        <Phone className="w-3.5 h-3.5" />
+                        Launch Call Mode
+                    </button>
+                    <button
+                        onClick={() => navigate('/analytics')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-white dark:bg-[#0E1525] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-800 hover:border-primary/40 hover:text-primary dark:hover:text-blue-400 shadow-2xs transition-all cursor-pointer"
+                    >
+                        <BarChart3 className="w-3.5 h-3.5" />
+                        Deep Analytics
+                    </button>
+                    <button
+                        onClick={() => navigate('/reports')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#0F4C81] hover:bg-[#0A3761] dark:bg-blue-600 dark:hover:bg-blue-700 text-white shadow-sm transition-all cursor-pointer"
+                    >
+                        <FileSpreadsheet className="w-3.5 h-3.5" />
+                        Export Center
+                    </button>
+                </div>
+            </div>
+
+            {/* Auth Error Banner */}
             {authError && (
-                <div className="bg-red-500 text-white p-4 rounded-lg mb-6 shadow-md border border-red-700">
-                    <h3 className="font-bold text-lg mb-2">Authentication Database Error!</h3>
-                    <p className="mb-2">Please take a screenshot of this error and send it to your AI assistant:</p>
-                    <code className="block bg-red-900 bg-opacity-50 p-2 rounded text-sm break-all">
+                <div className="bg-red-600/95 text-white p-4 rounded-xl shadow-md border border-red-700">
+                    <h3 className="font-bold text-base mb-1">Authentication Database Error</h3>
+                    <p className="text-sm opacity-90 mb-2">Please check Supabase permissions or take a screenshot for support:</p>
+                    <code className="block bg-red-950/60 p-2 rounded text-xs break-all">
                         {authError}
                     </code>
                 </div>
             )}
-            
-            {/* CRM Error Debug Banner with Retry */}
+
+            {/* CRM Error Banner with Retry */}
             {crmError && (
-                <div className="bg-orange-500 text-white p-4 rounded-lg mb-6 shadow-md border border-orange-700">
-                    <h3 className="font-bold text-lg mb-2">Data Fetching Error!</h3>
-                    <p className="mb-2">We could not load your data. Please try the button below or take a screenshot of this error:</p>
-                    <code className="block bg-orange-900 bg-opacity-50 p-2 rounded text-sm break-all mb-3">
+                <div className="bg-amber-600/95 text-white p-4 rounded-xl shadow-md border border-amber-700">
+                    <h3 className="font-bold text-base mb-1">Data Fetching Error</h3>
+                    <p className="text-sm opacity-90 mb-2">We could not load your CRM data.</p>
+                    <code className="block bg-amber-950/50 p-2 rounded text-xs break-all mb-3">
                         {crmError}
                     </code>
                     {retryLoadData && (
-                        <button 
+                        <button
                             onClick={retryLoadData}
-                            className="bg-white text-orange-700 px-4 py-2 rounded-lg font-semibold hover:bg-orange-100 transition-colors"
+                            className="bg-white text-amber-800 px-3.5 py-1.5 rounded-lg text-xs font-semibold hover:bg-amber-50 transition-colors cursor-pointer"
                         >
-                            🔄 Retry Loading Data
+                            Retry Loading Data
                         </button>
                     )}
                 </div>
             )}
 
-            {/* Empty data warning — shown when data loaded but is empty */}
+            {/* Empty data warning */}
             {!loading && !crmError && customers.length === 0 && (
-                <div className="bg-blue-500 text-white p-4 rounded-lg mb-6 shadow-md border border-blue-700">
-                    <h3 className="font-bold text-lg mb-2">No Data Found</h3>
-                    <p className="mb-2">
-                        You're logged in as <strong>{user?.email}</strong> (Role: {userRole || 'loading...'}), 
-                        but no customer data was returned. This can happen if:
+                <div className="card-base p-5 border-l-4 border-l-blue-600">
+                    <h3 className="font-bold text-base text-slate-900 dark:text-white mb-1">No Portfolio Accounts Returned</h3>
+                    <p className="text-sm text-slate-600 dark:text-slate-300 mb-3">
+                        Signed in as <strong>{user?.email}</strong> (Role: {userRole || 'loading...'}), but no customer accounts were returned.
                     </p>
-                    <ul className="list-disc list-inside mb-3 text-sm space-y-1">
-                        <li>The database Row Level Security (RLS) policies are blocking your access</li>
-                        <li>Your session token has expired — try logging out and back in</li>
-                        <li>No customer data has been added yet</li>
-                    </ul>
-                    <div className="flex gap-3">
-                        {retryLoadData && (
-                            <button 
-                                onClick={retryLoadData}
-                                className="bg-white text-blue-700 px-4 py-2 rounded-lg font-semibold hover:bg-blue-100 transition-colors"
-                            >
-                                🔄 Retry Loading
-                            </button>
-                        )}
-                    </div>
+                    {retryLoadData && (
+                        <button
+                            onClick={retryLoadData}
+                            className="btn-primary-sm"
+                        >
+                            Retry Sync
+                        </button>
+                    )}
                 </div>
             )}
 

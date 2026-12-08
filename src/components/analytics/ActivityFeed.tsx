@@ -5,29 +5,61 @@ const ActivityFeed: React.FC = () => {
     const { customers } = useApp();
 
     const activities = useMemo(() => {
-        // Generate dynamic activities based on CRM data
-        const feed = [];
-        
-        // Find customers with pending orders
+        const feed: Array<{
+            id: number;
+            tag: string;
+            text: string;
+            icon: string;
+            color: string;
+            bg: string;
+        }> = [];
+
         const pending = customers.filter(c => c.salesThisMonth === 0);
         if (pending.length > 0) {
-            feed.push({ id: 1, type: 'warning', text: `System detected ${pending.length} customers with no orders this month. Follow up recommended.`, icon: 'fa-exclamation-triangle', color: 'text-yellow-500', bg: 'bg-yellow-50 dark:bg-yellow-900/30' });
+            feed.push({
+                id: 1,
+                tag: 'Follow-Up Required',
+                text: `${pending.length} accounts have no recorded orders this month.`,
+                icon: 'fa-exclamation-triangle',
+                color: 'text-amber-600 dark:text-amber-400',
+                bg: 'bg-amber-50/70 dark:bg-amber-950/35 border-amber-200/60 dark:border-amber-800/40',
+            });
         }
 
-        // Find high value customers
         const highValue = customers.filter(c => c.salesThisMonth > 500000);
         highValue.slice(0, 3).forEach((c, idx) => {
-            feed.push({ id: 2 + idx, type: 'success', text: `${c.firmName} placed a large order of ₹${(c.salesThisMonth / 100000).toFixed(1)}L`, icon: 'fa-check-circle', color: 'text-green-500', bg: 'bg-green-50 dark:bg-green-900/30' });
+            feed.push({
+                id: 2 + idx,
+                tag: 'High-Value Order',
+                text: `${c.firmName} recorded ₹${(c.salesThisMonth / 100000).toFixed(1)}L in monthly volume.`,
+                icon: 'fa-check-circle',
+                color: 'text-emerald-600 dark:text-emerald-400',
+                bg: 'bg-emerald-50/70 dark:bg-emerald-950/35 border-emerald-200/60 dark:border-emerald-800/40',
+            });
         });
 
-        // Find outstanding balance
-        const outstanding = customers.filter(c => c.outstandingBalance > 100000);
+        const outstanding = customers
+            .filter(c => c.outstandingBalance > 100000)
+            .sort((a, b) => b.outstandingBalance - a.outstandingBalance);
         if (outstanding.length > 0) {
-            feed.push({ id: 10, type: 'error', text: `${outstanding[0].firmName} has a significant outstanding balance of ₹${(outstanding[0].outstandingBalance / 100000).toFixed(1)}L`, icon: 'fa-file-invoice-dollar', color: 'text-red-500', bg: 'bg-red-50 dark:bg-red-900/30' });
+            feed.push({
+                id: 10,
+                tag: 'Receivable Alert',
+                text: `${outstanding[0].firmName} has ₹${(outstanding[0].outstandingBalance / 100000).toFixed(1)}L outstanding balance.`,
+                icon: 'fa-file-invoice-dollar',
+                color: 'text-red-600 dark:text-red-400',
+                bg: 'bg-red-50/70 dark:bg-red-950/35 border-red-200/60 dark:border-red-800/40',
+            });
         }
 
-        // Filler general activities
-        feed.push({ id: 99, type: 'info', text: 'Daily database backup completed successfully.', icon: 'fa-database', color: 'text-blue-500', bg: 'bg-blue-50 dark:bg-blue-900/30' });
+        feed.push({
+            id: 99,
+            tag: 'Portfolio Status',
+            text: `${customers.length} total accounts synchronized cleanly.`,
+            icon: 'fa-shield-alt',
+            color: 'text-sky-600 dark:text-sky-400',
+            bg: 'bg-sky-50/70 dark:bg-sky-950/35 border-sky-200/60 dark:border-sky-800/40',
+        });
 
         return feed;
     }, [customers]);
@@ -35,21 +67,31 @@ const ActivityFeed: React.FC = () => {
     return (
         <div className="card-base p-6 h-full flex flex-col overflow-hidden">
             <div className="flex justify-between items-center mb-4">
-                <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
-                    <i className="fas fa-bolt text-yellow-500"></i> Live Activity
-                </h3>
+                <div>
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
+                        Executive Signals
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Live account &amp; risk priorities</p>
+                </div>
             </div>
-            
-            <div className="flex-grow overflow-y-auto pr-2 custom-scrollbar">
-                <div className="space-y-4">
+
+            <div className="flex-grow overflow-y-auto pr-1 custom-scrollbar">
+                <div className="space-y-3">
                     {activities.map((activity) => (
-                        <div key={activity.id} className={`flex items-start gap-3 p-3 rounded-xl border border-gray-100 dark:border-gray-800 transition-all hover:shadow-md hover:-translate-y-0.5 cursor-default ${activity.bg}`}>
-                            <div className={`mt-0.5 ${activity.color}`}>
+                        <div
+                            key={activity.id}
+                            className={`flex items-start gap-3 p-3.5 rounded-xl border transition-all duration-150 ${activity.bg}`}
+                        >
+                            <div className={`mt-0.5 text-sm ${activity.color}`}>
                                 <i className={`fas ${activity.icon}`}></i>
                             </div>
-                            <div>
-                                <p className="text-sm font-medium text-gray-800 dark:text-gray-200">{activity.text}</p>
-                                <p className="text-xs text-gray-500 mt-1">{Math.floor(Math.random() * 60) + 1} mins ago</p>
+                            <div className="min-w-0">
+                                <span className={`text-[10px] font-bold uppercase tracking-wider ${activity.color}`}>
+                                    {activity.tag}
+                                </span>
+                                <p className="text-xs font-medium text-slate-700 dark:text-slate-200 mt-0.5 leading-relaxed">
+                                    {activity.text}
+                                </p>
                             </div>
                         </div>
                     ))}

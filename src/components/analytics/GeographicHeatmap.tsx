@@ -15,22 +15,19 @@ const GeographicHeatmap: React.FC = () => {
             }
         });
 
-        // If no sales this month, fallback to outstanding balance or overall customer count to show SOMETHING
         if (stateMap.size === 0) {
-             customers.forEach(customer => {
+            customers.forEach(customer => {
                 const state = customer.state || 'Unknown';
                 stateMap.set(state, (stateMap.get(state) || 0) + (customer.avg6MoSales || 1));
             });
         }
 
-        const formattedData = Array.from(stateMap.entries())
+        return Array.from(stateMap.entries())
             .map(([name, value]) => ({ name, value }))
-            .sort((a, b) => b.value - a.value); // Sort descending
-
-        return formattedData;
+            .sort((a, b) => b.value - a.value);
     }, [customers]);
 
-    const COLORS = ['#2563eb', '#3b82f6', '#60a5fa', '#93c5fd', '#bfdbfe'];
+    const COLORS = ['#0F4C81', '#1D4ED8', '#0284C7', '#0D9488', '#334155', '#475569'];
 
     const CustomizedContent = (props: any) => {
         const { depth, x, y, width, height, index, name } = props;
@@ -43,21 +40,21 @@ const GeographicHeatmap: React.FC = () => {
                     y={y}
                     width={width}
                     height={height}
+                    rx={4}
                     style={{
                         fill: depth < 2 ? COLORS[index % COLORS.length] : 'rgba(255,255,255,0)',
-                        stroke: '#fff',
-                        strokeWidth: 2 / (depth + 1e-10),
-                        strokeOpacity: 1 / (depth + 1e-10),
+                        stroke: 'var(--card)',
+                        strokeWidth: 2,
                     }}
                 />
-                {width > 50 && height > 30 && (
+                {width > 55 && height > 32 && (
                     <text
                         x={x + width / 2}
-                        y={y + height / 2}
+                        y={y + height / 2 + 4}
                         textAnchor="middle"
-                        fill="#fff"
-                        fontSize={14}
-                        fontWeight="bold"
+                        fill="#f8fafc"
+                        fontSize={12}
+                        fontWeight="600"
                     >
                         {name}
                     </text>
@@ -68,27 +65,39 @@ const GeographicHeatmap: React.FC = () => {
 
     return (
         <div className="card-base p-6 h-full flex flex-col">
-            <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-4">Regional Sales Distribution</h3>
-            
+            <div className="flex items-center justify-between mb-4">
+                <div>
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">Regional Sales Distribution</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">State-wise active revenue concentration</p>
+                </div>
+            </div>
+
             {data.length > 0 ? (
-                <div className="flex-grow w-full min-h-[300px]">
+                <div className="flex-grow w-full min-h-[290px]">
                     <ResponsiveContainer width="100%" height="100%">
                         <Treemap
                             data={data}
                             dataKey="value"
                             aspectRatio={4 / 3}
-                            stroke="#fff"
+                            stroke="var(--card)"
                             content={<CustomizedContent />}
                         >
-                            <Tooltip 
-                                formatter={(value: any) => [`₹${value.toLocaleString('en-IN')}`, 'Sales Volume']}
-                                contentStyle={{ borderRadius: '0.5rem', border: 'none', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)' }}
+                            <Tooltip
+                                formatter={(value: any) => [`₹${Number(value || 0).toLocaleString('en-IN')}`, 'Sales Volume']}
+                                contentStyle={{
+                                    borderRadius: '0.75rem',
+                                    border: '1px solid var(--border-color)',
+                                    boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.25)',
+                                    backgroundColor: 'var(--bg-surface)',
+                                    color: 'var(--text-primary)',
+                                }}
+                                itemStyle={{ color: 'var(--text-primary)' }}
                             />
                         </Treemap>
                     </ResponsiveContainer>
                 </div>
             ) : (
-                <div className="flex-grow flex items-center justify-center text-gray-500">
+                <div className="flex-grow flex items-center justify-center text-sm text-slate-500 dark:text-slate-400">
                     No regional data available yet.
                 </div>
             )}

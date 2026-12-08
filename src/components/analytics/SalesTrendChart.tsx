@@ -130,49 +130,49 @@ const SalesTrendChart: React.FC = () => {
     ];
 
     return (
-        <div className="card-base p-6 h-full">
-            <div className="flex flex-col gap-4 mb-6">
-                <div className="flex justify-between items-center">
-                    <h3 className="text-xl font-bold text-[var(--text-primary-light)] dark:text-[var(--text-primary-dark)]">Sales Trend</h3>
-                </div>
+        <div className="card-base p-6 h-full flex flex-col">
+            <div className="flex flex-col gap-3 mb-5">
+                <div className="flex flex-wrap justify-between items-start gap-3">
+                    <div>
+                        <h3 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">Sales Trend</h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Time-series revenue trajectory</p>
+                    </div>
 
-                {/* Date Range Selector */}
-                <div className="flex flex-col sm:flex-row gap-3">
-                    {/* Quick Presets */}
-                    <div className="flex flex-wrap gap-2">
+                    {/* Segmented Preset Bar */}
+                    <div className="inline-flex flex-wrap gap-1 bg-slate-100 dark:bg-slate-900/80 p-1 rounded-lg border border-slate-200/80 dark:border-slate-800">
                         {presetButtons.map(({ label, value }) => (
                             <button
                                 key={value}
                                 onClick={() => setSelectedPreset(value)}
-                                className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-all ${selectedPreset === value
-                                    ? 'bg-[var(--primary-light)] text-white dark:bg-[var(--primary-dark)]'
-                                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-white/10 dark:text-gray-300 dark:hover:bg-white/20'
+                                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer ${selectedPreset === value
+                                    ? 'bg-[#0F4C81] dark:bg-blue-600 text-white shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
                                     }`}
                             >
                                 {label}
                             </button>
                         ))}
                     </div>
-
-                    {/* Custom Date Inputs */}
-                    {selectedPreset === 'custom' && (
-                        <div className="flex gap-2 items-center">
-                            <input
-                                type="date"
-                                value={customStartDate}
-                                onChange={(e) => setCustomStartDate(e.target.value)}
-                                className="px-3 py-1.5 text-xs border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
-                            />
-                            <span className="text-xs text-gray-500">to</span>
-                            <input
-                                type="date"
-                                value={customEndDate}
-                                onChange={(e) => setCustomEndDate(e.target.value)}
-                                className="px-3 py-1.5 text-xs border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
-                            />
-                        </div>
-                    )}
                 </div>
+
+                {/* Custom Date Inputs */}
+                {selectedPreset === 'custom' && (
+                    <div className="flex flex-wrap gap-2 items-center">
+                        <input
+                            type="date"
+                            value={customStartDate}
+                            onChange={(e) => setCustomStartDate(e.target.value)}
+                            className="px-3 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        />
+                        <span className="text-xs text-slate-500">to</span>
+                        <input
+                            type="date"
+                            value={customEndDate}
+                            onChange={(e) => setCustomEndDate(e.target.value)}
+                            className="px-3 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        />
+                    </div>
+                )}
             </div>
 
             {isAnalyticsLoading ? (
