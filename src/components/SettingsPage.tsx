@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../contexts/AppContext';
 
 const SettingsPage: React.FC = () => {
-    const { userSettings, updateSettings } = useApp();
+    const { userSettings, updateSettings, isDemoMode, toggleDemoMode, resetDemoData } = useApp();
     const [revenueTarget, setRevenueTarget] = useState<number>(2000);
     const [isSaving, setIsSaving] = useState(false);
     const [message, setMessage] = useState<{type: 'success'|'error', text: string} | null>(null);
@@ -101,6 +101,48 @@ const SettingsPage: React.FC = () => {
                             </button>
                         </div>
                     </form>
+                </div>
+            </div>
+
+            <div className="mt-6 bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
+                <div className="p-6 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50">
+                    <h2 className="text-lg font-semibold text-slate-800 dark:text-white flex items-center gap-2">
+                        <i className="fas fa-flask text-amber-500"></i>
+                        Demo Showcase Workspace
+                    </h2>
+                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                        Safely preview every CRM module using sample pharma data without touching your live Supabase records.
+                    </p>
+                </div>
+                <div className="p-6 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                        <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                            Status: <span className={isDemoMode ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-emerald-600 dark:text-emerald-400 font-bold'}>{isDemoMode ? 'Demo Mode Active' : 'Live Database Mode'}</span>
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                            Includes 12 sample clients, 8 pharma SKUs, 32 sales transactions, invoices, payments, remarks, and tasks.
+                        </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                        {isDemoMode && (
+                            <button
+                                type="button"
+                                onClick={resetDemoData}
+                                className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                            >
+                                Reset Sample Data
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            onClick={toggleDemoMode}
+                            className={`px-4 py-2 text-sm font-semibold rounded-lg text-white cursor-pointer transition-colors ${
+                                isDemoMode ? 'bg-amber-600 hover:bg-amber-700' : 'bg-[#0F4C81] hover:bg-[#0A3761]'
+                            }`}
+                        >
+                            {isDemoMode ? 'Switch Back to Live Data' : 'Enable Demo Data'}
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Customer, CustomerTerritory, MonopolyStatus } from '../types';
 import { indianStatesAndDistricts } from '../data/indianStatesAndDistricts';
 import { fetchTerritoriesForCustomer, addTerritory, deleteTerritory } from '../services/api';
+import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
 import Spinner from './ui/Spinner';
 
@@ -13,6 +14,7 @@ interface ManageTerritoriesModalProps {
 }
 
 const ManageTerritoriesModal: React.FC<ManageTerritoriesModalProps> = ({ customer, isOpen, onClose, allCustomers }) => {
+    const { isDemoMode } = useApp();
     const { addToast } = useToast();
     const [territories, setTerritories] = useState<CustomerTerritory[]>([]);
     const [isLoading, setIsLoading] = useState(true);
@@ -63,6 +65,19 @@ const ManageTerritoriesModal: React.FC<ManageTerritoriesModalProps> = ({ custome
     }, [newTerritory.monopolyStatus, newTerritory.state, newTerritory.district, territories, allCustomers, customer.id]);
 
     const loadTerritories = async () => {
+        if (isDemoMode || customer.id.startsWith('demo-')) {
+            setTerritories([
+                {
+                    id: `demo-terr-${customer.id}`,
+                    customerId: customer.id,
+                    state: customer.state,
+                    district: customer.district,
+                    monopolyStatus: customer.monopolyStatus,
+                },
+            ]);
+            setIsLoading(false);
+            return;
+        }
         setIsLoading(true);
         try {
             const data = await fetchTerritoriesForCustomer(customer.id);
@@ -85,6 +100,20 @@ const ManageTerritoriesModal: React.FC<ManageTerritoriesModalProps> = ({ custome
             return;
         }
 
+        if (isDemoMode || customer.id.startsWith('demo-')) {
+            setTerritories(prev => [
+                ...prev,
+                {
+                    id: `demo-terr-${Date.now()}`,
+                    customerId: customer.id,
+                    ...newTerritory,
+                },
+            ]);
+            addToast('Territory added (Demo Mode)!', 'success');
+            setNewTerritory({ state: '', district: '', monopolyStatus: 'Non-Monopoly' });
+            return;
+        }
+
         setIsAdding(true);
         try {
             await addTerritory(customer.id, newTerritory);
@@ -101,6 +130,12 @@ const ManageTerritoriesModal: React.FC<ManageTerritoriesModalProps> = ({ custome
 
     const handleDeleteTerritory = async (territoryId: string) => {
         if (!window.confirm('Are you sure you want to remove this territory?')) {
+            return;
+        }
+
+        if (isDemoMode || customer.id.startsWith('demo-')) {
+            setTerritories(prev => prev.filter(t => t.id !== territoryId));
+            addToast('Territory removed (Demo Mode)!', 'success');
             return;
         }
 

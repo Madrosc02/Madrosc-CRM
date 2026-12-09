@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Phone, BarChart3, FileSpreadsheet } from 'lucide-react';
+import { Phone, BarChart3, FileSpreadsheet, FlaskConical } from 'lucide-react';
 import CustomerTable from './CustomerTable';
 import UpcomingTasks from './UpcomingTasks';
 import KPIRow from './analytics/KPIRow';
@@ -13,7 +13,7 @@ import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 
 const Dashboard: React.FC = () => {
-    const { customers, loading, crmError, retryLoadData } = useApp();
+    const { customers, loading, crmError, retryLoadData, isDemoMode, enterDemoMode } = useApp();
     const { userRole, authError, user, session, signOut } = useAuth();
     const navigate = useNavigate();
 
@@ -118,6 +118,15 @@ const Dashboard: React.FC = () => {
                                 className="btn-primary-sm"
                             >
                                 Refresh Session &amp; Retry
+                            </button>
+                        )}
+                        {!isDemoMode && (
+                            <button
+                                onClick={enterDemoMode}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500/15 border border-amber-500/35 text-amber-800 dark:text-amber-300 hover:bg-amber-500/25 cursor-pointer"
+                            >
+                                <FlaskConical className="w-3.5 h-3.5" />
+                                Load Demo Data (Test Features)
                             </button>
                         )}
                         <button
