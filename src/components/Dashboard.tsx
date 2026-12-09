@@ -14,7 +14,7 @@ import { useAuth } from '../contexts/AuthContext';
 
 const Dashboard: React.FC = () => {
     const { customers, loading, crmError, retryLoadData } = useApp();
-    const { userRole, authError, user } = useAuth();
+    const { userRole, authError, user, session, signOut } = useAuth();
     const navigate = useNavigate();
 
     const currentMonthLabel = new Date().toLocaleDateString('en-IN', {
@@ -85,14 +85,22 @@ const Dashboard: React.FC = () => {
                     <code className="block bg-amber-950/50 p-2 rounded text-xs break-all mb-3">
                         {crmError}
                     </code>
-                    {retryLoadData && (
+                    <div className="flex flex-wrap gap-2">
+                        {retryLoadData && (
+                            <button
+                                onClick={retryLoadData}
+                                className="bg-white text-amber-800 px-3.5 py-1.5 rounded-lg text-xs font-semibold hover:bg-amber-50 transition-colors cursor-pointer"
+                            >
+                                Refresh Session &amp; Retry
+                            </button>
+                        )}
                         <button
-                            onClick={retryLoadData}
-                            className="bg-white text-amber-800 px-3.5 py-1.5 rounded-lg text-xs font-semibold hover:bg-amber-50 transition-colors cursor-pointer"
+                            onClick={signOut}
+                            className="bg-amber-950/40 text-white border border-white/30 px-3.5 py-1.5 rounded-lg text-xs font-semibold hover:bg-amber-950/60 transition-colors cursor-pointer"
                         >
-                            Retry Loading Data
+                            Sign Out &amp; Re-login
                         </button>
-                    )}
+                    </div>
                 </div>
             )}
 
@@ -101,16 +109,24 @@ const Dashboard: React.FC = () => {
                 <div className="card-base p-5 border-l-4 border-l-blue-600">
                     <h3 className="font-bold text-base text-slate-900 dark:text-white mb-1">No Portfolio Accounts Returned</h3>
                     <p className="text-sm text-slate-600 dark:text-slate-300 mb-3">
-                        Signed in as <strong>{user?.email}</strong> (Role: {userRole || 'loading...'}), but no customer accounts were returned.
+                        Signed in as <strong>{user?.email}</strong> (Role: {userRole || 'loading...'}, Session: {session?.access_token ? 'Active' : 'Missing'}), but Supabase returned 0 customer rows. If you saw your clients yesterday, click <strong>Refresh Session &amp; Retry</strong> or sign out and log back in; if it persists, verify your Supabase RLS migration is applied.
                     </p>
-                    {retryLoadData && (
+                    <div className="flex flex-wrap gap-2">
+                        {retryLoadData && (
+                            <button
+                                onClick={retryLoadData}
+                                className="btn-primary-sm"
+                            >
+                                Refresh Session &amp; Retry
+                            </button>
+                        )}
                         <button
-                            onClick={retryLoadData}
-                            className="btn-primary-sm"
+                            onClick={signOut}
+                            className="inline-flex items-center px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                         >
-                            Retry Sync
+                            Sign Out &amp; Re-login
                         </button>
-                    )}
+                    </div>
                 </div>
             )}
 

@@ -89,9 +89,40 @@ const mapHistoricalSnapshot = (data: any): HistoricalSnapshot => ({
     totalSales: Number(data.total_sales),
 });
 
+// Ensure an authenticated JWT is present before running RLS-protected queries.
+// Without this, supabase-js silently falls back to the anon key when a session
+// expires/misses refresh and Postgres RLS returns `[]` (0 rows) with no error.
+let pendingSessionCheck: Promise<void> | null = null;
+
+export const ensureAuthenticatedSession = async (): Promise<void> => {
+    if (pendingSessionCheck) return pendingSessionCheck;
+
+    pendingSessionCheck = (async () => {
+        const { data: { session }, error } = await supabase.auth.getSession();
+        if (error) {
+            throw new Error(`Session check failed: ${error.message}`);
+        }
+
+        const isExpiringSoon = !session?.access_token ||
+            (typeof session.expires_at === 'number' && session.expires_at * 1000 <= Date.now() + 30_000);
+
+        if (isExpiringSoon) {
+            const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession();
+            if (refreshError || !refreshed.session?.access_token) {
+                throw new Error('Authentication session expired. Please click "Refresh Session" or sign in again.');
+            }
+        }
+    })().finally(() => {
+        pendingSessionCheck = null;
+    });
+
+    return pendingSessionCheck;
+};
+
 // --- CUSTOMER API ---
 
 export const fetchCustomers = async (): Promise<Customer[]> => {
+    await ensureAuthenticatedSession();
     const { data, error } = await supabase
         .from('customers')
         .select('*')
@@ -236,6 +267,7 @@ export const fetchSalesForCustomer = async (customerId: string): Promise<Sale[]>
 };
 
 export const fetchAllSales = async (): Promise<Sale[]> => {
+    await ensureAuthenticatedSession();
     const { data, error } = await supabase
         .from('sales')
         .select('*')
@@ -316,6 +348,7 @@ export const fetchRemarksForCustomer = async (customerId: string): Promise<Remar
 };
 
 export const fetchRemarks = async (): Promise<Remark[]> => {
+    await ensureAuthenticatedSession();
     const { data, error } = await supabase
         .from('remarks')
         .select('*')
@@ -349,6 +382,7 @@ export const addRemark = async (customerId: string, remarkText: string): Promise
 // --- TASKS API ---
 
 export const fetchTasks = async (): Promise<Task[]> => {
+    await ensureAuthenticatedSession();
     const { data, error } = await supabase
         .from('tasks')
         .select('*')
@@ -829,6 +863,7 @@ export const fetchPayments = async (customerId: string): Promise<Payment[]> => {
 };
 
 export const fetchAllInvoices = async (): Promise<Invoice[]> => {
+    await ensureAuthenticatedSession();
     const { data: invoicesData, error: invError } = await supabase
         .from('invoices')
         .select('*, invoice_items(*)')
@@ -844,6 +879,7 @@ export const fetchAllInvoices = async (): Promise<Invoice[]> => {
 };
 
 export const fetchAllPayments = async (): Promise<Payment[]> => {
+    await ensureAuthenticatedSession();
     const { data, error } = await supabase
         .from('payments')
         .select('*')
@@ -871,6 +907,7 @@ const mapProduct = (data: any): Product => ({
 });
 
 export const fetchProducts = async (): Promise<Product[]> => {
+    await ensureAuthenticatedSession();
     const { data, error } = await supabase
         .from('products')
         .select('*')

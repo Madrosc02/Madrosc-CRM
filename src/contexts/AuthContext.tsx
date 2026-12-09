@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
@@ -9,6 +9,7 @@ interface AuthContextType {
     userRole: string | null;
     userStatus: string | null;
     authError: string | null;
+    refreshAuthSession: () => Promise<Session | null>;
     signOut: () => Promise<void>;
 }
 
@@ -24,7 +25,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const activeUserIdRef = useRef<string | null>(null);
     const isMountedRef = useRef(true);
 
-    const fetchUserRole = async (userId: string, retries = 3) => {
+    const fetchUserRole = useCallback(async (userId: string, retries = 3) => {
         if (!isMountedRef.current || activeUserIdRef.current !== userId) return;
         try {
             const { data, error } = await supabase
@@ -61,12 +62,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             } else {
                 console.warn('Failed to fetch user role after all retries.');
                 setUserRole(prev => prev ?? 'user');
-                // Do not elevate failed lookups to 'approved'; keep existing status or block as 'pending'
                 setUserStatus(prev => prev ?? 'pending');
                 setAuthError(e.message || JSON.stringify(e));
             }
         }
-    };
+    }, []);
 
     useEffect(() => {
         isMountedRef.current = true;
@@ -80,61 +80,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             };
         }
 
-        // Safety fallback: give slow connections 10s before unlocking UI
-        const timer = setTimeout(() => {
-            if (isMountedRef.current && !resolved) {
-                console.warn("⚠️ Supabase auth check timed out after 10s. Forcing load to finish.");
-                setLoading(false);
-            }
-        }, 10000);
-
-        // Check active sessions and sets the user
-        supabase.auth.getSession()
-            .then(async ({ data: { session } }) => {
-                if (!isMountedRef.current) return;
-
-                console.log('🔐 getSession result:', session ? `✅ ${session.user.email}` : '❌ no session');
-
-                activeUserIdRef.current = session?.user?.id ?? null;
-                setSession(session);
-                setUser(session?.user ?? null);
-                if (session?.user) {
-                    await fetchUserRole(session.user.id);
-                }
-                resolved = true;
-                clearTimeout(timer);
-                if (isMountedRef.current) setLoading(false);
-            })
-            .catch((err) => {
-                console.error("❌ Failed to get session:", err);
-                resolved = true;
-                clearTimeout(timer);
-                if (isMountedRef.current) setLoading(false);
-            });
-
-        // Listen for changes on auth state (sign in, sign out, etc.)
-        const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
-            console.log('🔐 Auth state change:', event, session?.user?.email || 'no user');
-
-            if (event === 'INITIAL_SESSION') return; // Handled by getSession
-
+        const applySession = (nextSession: Session | null) => {
             if (!isMountedRef.current) return;
-
-            const nextUserId = session?.user?.id ?? null;
+            const nextUserId = nextSession?.user?.id ?? null;
             activeUserIdRef.current = nextUserId;
-            setSession(session);
-            setUser(session?.user ?? null);
+            setSession(nextSession);
+            setUser(nextSession?.user ?? null);
 
-            if (nextUserId) {
-                await fetchUserRole(nextUserId);
-            } else {
+            if (!nextUserId) {
                 setUserRole(null);
                 setUserStatus(null);
                 setAuthError(null);
             }
+        };
+
+        // Safety fallback: give slow connections 10s before unlocking UI
+        const timer = setTimeout(() => {
+            if (isMountedRef.current && !resolved) {
+                console.warn('⚠️ Supabase auth check timed out after 10s. Forcing load to finish.');
+                setLoading(false);
+            }
+        }, 10000);
+
+        // Keep onAuthStateChange synchronous — never await supabase.from() inside this callback
+        // because GoTrueClient holds navigator.locks while notifying listeners, which deadlocks DB calls.
+        const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
+            if (!isMountedRef.current) return;
+            console.log('🔐 Auth state change:', event, nextSession?.user?.email || 'no user');
+
+            applySession(nextSession);
             resolved = true;
             clearTimeout(timer);
-            if (isMountedRef.current) setLoading(false);
+            setLoading(false);
 
             if (event === 'TOKEN_REFRESHED') {
                 console.log('🔄 Token refreshed successfully');
@@ -144,6 +121,42 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
         });
 
+        // Initial session bootstrap (also handles expired-token refresh cleanly)
+        supabase.auth.getSession()
+            .then(async ({ data: { session: initialSession }, error }) => {
+                if (!isMountedRef.current) return;
+
+                if (error) {
+                    console.error('❌ Initial getSession error:', error.message);
+                }
+
+                // If cached access token is already expired or within 30s of expiry, force a refresh now
+                let activeSession = initialSession;
+                if (activeSession?.expires_at && activeSession.expires_at * 1000 <= Date.now() + 30_000) {
+                    console.log('🔄 Initial access token expired or expiring soon — refreshing session...');
+                    const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession();
+                    if (!isMountedRef.current) return;
+                    if (refreshErr) {
+                        console.error('❌ Session refresh failed:', refreshErr.message);
+                        activeSession = null;
+                    } else {
+                        activeSession = refreshed.session;
+                    }
+                }
+
+                console.log('🔐 Initial session:', activeSession ? `✅ ${activeSession.user.email}` : '❌ no active session');
+                applySession(activeSession);
+                resolved = true;
+                clearTimeout(timer);
+                setLoading(false);
+            })
+            .catch((err) => {
+                console.error('❌ Failed to get session:', err);
+                resolved = true;
+                clearTimeout(timer);
+                if (isMountedRef.current) setLoading(false);
+            });
+
         return () => {
             isMountedRef.current = false;
             clearTimeout(timer);
@@ -151,20 +164,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
     }, []);
 
+    // Fetch role safely outside the auth lock whenever user/token changes
+    const userId = user?.id ?? null;
+    const accessToken = session?.access_token ?? null;
+    useEffect(() => {
+        if (!userId || !accessToken) return;
+        fetchUserRole(userId);
+    }, [userId, accessToken, fetchUserRole]);
+
+    const refreshAuthSession = useCallback(async (): Promise<Session | null> => {
+        const { data, error } = await supabase.auth.refreshSession();
+        if (error) {
+            console.error('❌ Manual session refresh failed:', error.message);
+            const { data: fallback } = await supabase.auth.getSession();
+            if (!fallback.session?.access_token && isMountedRef.current) {
+                activeUserIdRef.current = null;
+                setSession(null);
+                setUser(null);
+                setUserRole(null);
+                setUserStatus(null);
+            }
+            return fallback.session ?? null;
+        }
+        if (isMountedRef.current) {
+            const nextSession = data.session ?? null;
+            activeUserIdRef.current = nextSession?.user?.id ?? null;
+            setSession(nextSession);
+            setUser(nextSession?.user ?? null);
+        }
+        return data.session ?? null;
+    }, []);
+
     const signOut = async () => {
         try {
             await supabase.auth.signOut();
         } catch (error) {
-            console.error("Error signing out:", error);
+            console.error('Error signing out:', error);
         } finally {
-            // Force state reset locally to avoid cached data issues
+            activeUserIdRef.current = null;
             setUser(null);
             setSession(null);
             setUserRole(null);
             setUserStatus(null);
-            
-            // Only clear the Supabase auth key, NOT all of localStorage
-            // localStorage.clear() was too aggressive and could cause issues
+
             const keysToRemove: string[] = [];
             for (let i = 0; i < localStorage.length; i++) {
                 const key = localStorage.key(i);
@@ -174,8 +216,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
             keysToRemove.forEach(key => localStorage.removeItem(key));
             sessionStorage.clear();
-            
-            // Hard redirect to login to completely reset the React app state
+
             window.location.href = '/login';
         }
     };
@@ -187,6 +228,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         userRole,
         userStatus,
         authError,
+        refreshAuthSession,
         signOut,
     };
 

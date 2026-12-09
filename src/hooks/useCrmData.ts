@@ -47,16 +47,27 @@ export const useCrmData = () => {
     sortOrder: 'desc',
   });
 
-  const { user } = useAuth();
+  const { user, session, loading: authLoading, refreshAuthSession } = useAuth();
   const requestIdRef = useRef(0);
+  const loadedForUserRef = useRef<string | null>(null);
+  const lastLoadAttemptRef = useRef(0);
+  const customerCountRef = useRef(0);
+  const lastErrorRef = useRef<string | null>(null);
 
-  // Use stable primitive value as dependency to avoid re-triggers from JWT refresh or reference changes
-  const userId = user?.id;
+  customerCountRef.current = customers.length;
+  lastErrorRef.current = crmError;
+
+  // Use stable primitive values so we wait for an authenticated JWT before fetching
+  const userId = user?.id ?? null;
+  const accessToken = session?.access_token ?? null;
 
   useEffect(() => {
+    if (authLoading) return;
+
     const requestId = ++requestIdRef.current;
 
-    if (!userId) {
+    if (!userId || !accessToken) {
+      loadedForUserRef.current = null;
       setCustomers([]);
       setProducts([]);
       setTasks([]);
@@ -66,9 +77,22 @@ export const useCrmData = () => {
       setAllPayments([]);
       setUserSettings(null);
       setHistoricalSnapshots([]);
-      setCrmError(null);
+      setCrmError(userId && !accessToken ? 'Authentication session missing. Please refresh your session or sign in again.' : null);
       setLoading(false);
       setIsAnalyticsLoading(false);
+      return;
+    }
+
+    const isManualRetry = dataLoadAttempt !== lastLoadAttemptRef.current;
+    lastLoadAttemptRef.current = dataLoadAttempt;
+
+    // Skip redundant reloads on routine background JWT refresh once data is already loaded
+    if (
+      !isManualRetry &&
+      loadedForUserRef.current === userId &&
+      customerCountRef.current > 0 &&
+      !lastErrorRef.current
+    ) {
       return;
     }
 
@@ -100,6 +124,7 @@ export const useCrmData = () => {
 
         if (requestIdRef.current !== requestId) return;
 
+        loadedForUserRef.current = userId;
         setCustomers(customersData);
         setProducts(productsData);
         setTasks(tasksData.sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()));
@@ -152,18 +177,19 @@ export const useCrmData = () => {
         setIsAnalyticsLoading(false);
 
         if (errorMessage.includes('JWT') || errorMessage.includes('401') || errorMessage.includes('session')) {
-          setCrmError(`Session error: ${errorMessage}. Please try logging out and back in.`);
+          setCrmError(`Session error: ${errorMessage}. Please click "Refresh Session" or sign out and back in.`);
         }
       }
     };
 
     loadData();
-  }, [userId, dataLoadAttempt]);
+  }, [authLoading, userId, accessToken, dataLoadAttempt]);
 
-  // Manual retry function exposed to the UI
-  const retryLoadData = useCallback(() => {
+  // Manual retry function exposed to the UI: refresh auth session first, then reload data
+  const retryLoadData = useCallback(async () => {
+    await refreshAuthSession();
     setDataLoadAttempt(prev => prev + 1);
-  }, []);
+  }, [refreshAuthSession]);
 
   const setFilter = useCallback((key: keyof Filters, value: Filters[keyof Filters]) => {
     setFilters(prev => ({ ...prev, [key]: value }));
