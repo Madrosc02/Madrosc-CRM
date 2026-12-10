@@ -1,0 +1,192 @@
+import { Calendar } from 'lucide-react'
+import { cn } from '@/lib/utils'
+import { formatDisplayDate, formatLakh, formatLakhAxis, fromLakh, toLakh } from './format'
+import { Panel } from './panel'
+import type { SalesTrendSeries, TrendRange } from './types'
+
+const RANGE_TABS: { value: TrendRange; label: string }[] = [
+  { value: '7d', label: '7 Days' },
+  { value: '1m', label: '1 Month' },
+  { value: '3m', label: '3 Months' },
+  { value: '6m', label: '6 Months' },
+  { value: '1y', label: '1 Year' },
+  { value: 'custom', label: 'Custom' },
+]
+
+const GRID_LINES = 5
+
+function niceAxisMax(maxValue: number): number {
+  const maxLakh = toLakh(maxValue)
+  if (maxLakh <= 0) return fromLakh(5)
+  const step = maxLakh <= 5 ? 1 : maxLakh <= 25 ? 5 : 10
+  return fromLakh(Math.max(step, Math.ceil(maxLakh / step) * step))
+}
+
+interface SalesTrendCardProps {
+  range: TrendRange
+  series: SalesTrendSeries
+  customStartDate?: string
+  customEndDate?: string
+  onCustomDateChange?: (start: string, end: string) => void
+  onRangeChange: (range: TrendRange) => void
+}
+
+export function SalesTrendCard({
+  range,
+  series,
+  customStartDate,
+  customEndDate,
+  onCustomDateChange,
+  onRangeChange,
+}: SalesTrendCardProps) {
+  const maxValue = Math.max(0, ...series.points.map((p) => p.value))
+  const axisMax = niceAxisMax(maxValue)
+  const gridValues = Array.from({ length: GRID_LINES + 1 }, (_, i) => (axisMax / GRID_LINES) * (GRID_LINES - i))
+  const hasPartial = series.points.some((p) => p.isPartial)
+
+  return (
+    <Panel
+      id="sales-trend"
+      title="Sales Trend"
+      subtitle={series.subtitle}
+      action={
+        <div
+          role="tablist"
+          aria-label="Trend range"
+          className="flex max-w-full gap-0.5 overflow-x-auto rounded-md border border-border bg-muted/60 p-0.5"
+        >
+          {RANGE_TABS.map((tab) => {
+            const isActive = tab.value === range
+            return (
+              <button
+                key={tab.value}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                aria-controls="sales-trend-chart"
+                onClick={() => onRangeChange(tab.value)}
+                className={cn(
+                  'shrink-0 rounded px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
+                  isActive ? 'bg-primary text-primary-foreground shadow-xs' : 'text-foreground/80 hover:bg-card',
+                )}
+              >
+                {tab.label}
+              </button>
+            )
+          })}
+        </div>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {range === 'custom' && onCustomDateChange ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-foreground">
+              <input
+                type="date"
+                aria-label="Start date"
+                value={customStartDate || series.startDate}
+                onChange={(e) => onCustomDateChange(e.target.value, customEndDate || series.endDate)}
+                className="rounded-md border border-border bg-card px-2 py-1 text-xs text-foreground"
+              />
+              <span className="text-muted-foreground">to</span>
+              <input
+                type="date"
+                aria-label="End date"
+                value={customEndDate || series.endDate}
+                onChange={(e) => onCustomDateChange(customStartDate || series.startDate, e.target.value)}
+                className="rounded-md border border-border bg-card px-2 py-1 text-xs text-foreground"
+              />
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 text-xs text-foreground">
+              <DateChip isoDate={series.startDate} />
+              <span className="text-muted-foreground">to</span>
+              <DateChip isoDate={series.endDate} />
+            </div>
+          )}
+
+          <ul className="flex items-center gap-4 text-xs text-muted-foreground" aria-label="Legend">
+            <li className="flex items-center gap-1.5">
+              <span aria-hidden="true" className="size-2.5 rounded-sm bg-chart-1" />
+              Completed periods
+            </li>
+            {hasPartial && (
+              <li className="flex items-center gap-1.5">
+                <span aria-hidden="true" className="size-2.5 rounded-sm border border-chart-1/40 bg-chart-2" />
+                Period to date
+              </li>
+            )}
+          </ul>
+        </div>
+
+        <figure id="sales-trend-chart" role="tabpanel" className="flex flex-col">
+          <figcaption className="sr-only">
+            {`${series.subtitle}. ${series.points.map((p) => `${p.label}: ${formatLakh(p.value)}`).join(', ')}.`}
+          </figcaption>
+          <div aria-hidden="true" className="flex gap-2">
+            <div className="flex h-56 w-10 shrink-0 flex-col justify-between text-right text-[10px] text-muted-foreground md:h-64">
+              {gridValues.map((value, idx) => (
+                <span key={`${idx}-${value}`} className="-translate-y-1/2 leading-none first:translate-y-0 last:-translate-y-full">
+                  {formatLakhAxis(value)}
+                </span>
+              ))}
+            </div>
+            <div className="relative h-56 flex-1 md:h-64">
+              <div className="absolute inset-0 flex flex-col justify-between">
+                {gridValues.map((value, idx) => (
+                  <div key={`${idx}-${value}`} className="border-t border-dashed border-border first:border-solid last:border-solid" />
+                ))}
+              </div>
+              <div className="relative flex h-full items-end justify-around gap-1 px-1">
+                {series.points.map((point) => (
+                  <div key={point.label} className="flex h-full w-full max-w-14 items-end justify-center">
+                    <div
+                      title={`${point.label}: ${formatLakh(point.value)}`}
+                      className={cn(
+                        'w-full rounded-t-sm transition-[height] duration-500',
+                        point.isPartial ? 'border border-chart-1/40 bg-chart-2' : 'bg-chart-1',
+                      )}
+                      style={{ height: `${axisMax > 0 ? Math.max(point.value > 0 ? 3 : 0, (point.value / axisMax) * 100) : 0}%` }}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div aria-hidden="true" className="flex gap-2">
+            <div className="w-10 shrink-0" />
+            <div className="flex flex-1 justify-around gap-1 px-1 pt-2">
+              {series.points.map((point) => (
+                <span
+                  key={point.label}
+                  className={cn(
+                    'w-full max-w-14 truncate text-center text-[10px] md:text-xs',
+                    point.isPartial ? 'font-medium text-primary' : 'text-muted-foreground',
+                  )}
+                >
+                  {point.label}
+                </span>
+              ))}
+            </div>
+          </div>
+        </figure>
+
+        {(series.footnote || series.partialNote) && (
+          <div className="flex flex-col justify-between gap-1 text-xs text-muted-foreground sm:flex-row">
+            <span>{series.footnote}</span>
+            <span>{series.partialNote}</span>
+          </div>
+        )}
+      </div>
+    </Panel>
+  )
+}
+
+function DateChip({ isoDate }: { isoDate: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1.5">
+      <Calendar className="size-3.5 text-muted-foreground" aria-hidden="true" />
+      <time dateTime={isoDate}>{formatDisplayDate(isoDate)}</time>
+    </span>
+  )
+}
