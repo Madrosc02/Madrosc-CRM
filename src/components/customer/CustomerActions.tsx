@@ -3,6 +3,7 @@ import { Customer } from '../../types';
 import { useApp } from '../../contexts/AppContext';
 import { useToast } from '../../contexts/ToastContext';
 import EmailDrafter from '../ai/EmailDrafter';
+import { extractOwnerTag } from '../../lib/pacingAndRouting';
 import WhatsAppButton from './WhatsAppButton';
 
 const inputStyle = "block w-full px-3 py-2 rounded-md bg-white border border-slate-300 text-slate-900 transition-colors shadow-sm focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-500/30";
@@ -78,6 +79,8 @@ export const CustomerActions: React.FC<{ customer: Customer, onSave?: () => void
                     <WhatsAppButton
                         phoneNumber={customer.contact}
                         customerName={customer.name}
+                        customerId={customer.id}
+                        ownerName={extractOwnerTag(customer.tags)}
                         className="w-full sm:w-auto justify-center"
                     />
                 </div>

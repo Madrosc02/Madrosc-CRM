@@ -164,14 +164,28 @@ export interface SalesTrendSeries {
 
 export interface ExecutivePerformance {
   owner: string
+  role: string
   isUnassigned?: boolean
   accountCount: number
   activeAccountCount: number
+  dormantAccountCount: number
   billedMtd: number
   quota: number
   quotaSource: 'custom' | 'baseline-share'
   attainmentPct: number | null
+  requiredDailyRunRate: number
+  collectedMtd: number
   overdueReceivables: number
+  collectionRatioPct: number | null
+  callsLogged: number
+  connectedCalls: number
+  connectRatePct: number | null
+  whatsappSent: number
+  quotesSent: number
+  emailsSent: number
+  newPartnersClosed: number
+  avgOrderValue: number
+  quoteWinRatePct: number | null
   breachedFollowUps: number
 }
 

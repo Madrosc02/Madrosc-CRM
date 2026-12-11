@@ -14,10 +14,12 @@ import { RightSidebar } from './call-mode/RightSidebar';
 import { CustomerNavigator } from './call-mode/CustomerNavigator';
 import { InvoiceUploadModal } from './call-mode/InvoiceUploadModal';
 import { useAIActions } from '../hooks/useAIActions';
+import { formatActivityRemark } from '../lib/activityTelemetry';
+import { extractOwnerTag } from '../lib/pacingAndRouting';
 import { buildWhatsAppUrl } from '../utils';
 
 const CallMode: React.FC = () => {
-    const { customers, remarks, invoices, openAddTaskModal, openDetailModal, openCommandPalette } = useApp();
+    const { customers, remarks, invoices, addRemark, openAddTaskModal, openDetailModal, openCommandPalette } = useApp();
     const navigate = useNavigate();
     const [currentIndex, setCurrentIndex] = useState(0);
     const [isAnimating, setIsAnimating] = useState(false);
@@ -134,6 +136,17 @@ const CallMode: React.FC = () => {
         const textToSend = remarkText.trim() || (greeting + paymentReminder);
         const url = buildWhatsAppUrl(phoneToUse, textToSend);
         if (url) {
+            if (currentCustomer) {
+                void addRemark(
+                    currentCustomer.id,
+                    formatActivityRemark({
+                        channel: 'WhatsApp',
+                        outcome: /(quote|rate|slab|order)/i.test(textToSend) ? 'QuoteSent' : 'Sent',
+                        execName: extractOwnerTag(currentCustomer.tags),
+                        body: `Sent WhatsApp message in Call Mode`,
+                    }),
+                ).catch(() => {});
+            }
             window.open(url, '_blank', 'noopener,noreferrer');
         } else {
             alert('No phone number available for this customer.');
@@ -143,6 +156,17 @@ const CallMode: React.FC = () => {
     const handleEmail = () => {
         const email = currentCustomer?.email;
         if (email) {
+            if (currentCustomer) {
+                void addRemark(
+                    currentCustomer.id,
+                    formatActivityRemark({
+                        channel: 'Email',
+                        outcome: 'Sent',
+                        execName: extractOwnerTag(currentCustomer.tags),
+                        body: `Sent email follow-up in Call Mode`,
+                    }),
+                ).catch(() => {});
+            }
             const subject = encodeURIComponent('Following up regarding your account');
             const body = encodeURIComponent(`Hi ${currentCustomer?.personName || currentCustomer?.firmName},\n\nHope you are doing well.\n\nBest regards,\nMadrosc Team`);
             window.location.href = `mailto:${email}?subject=${subject}&body=${body}`;
@@ -154,6 +178,17 @@ const CallMode: React.FC = () => {
     const handleCallNow = () => {
         const phoneToUse = currentCustomer?.contact || currentCustomer?.phone;
         if (phoneToUse) {
+            if (currentCustomer) {
+                void addRemark(
+                    currentCustomer.id,
+                    formatActivityRemark({
+                        channel: 'Call',
+                        outcome: 'Sent',
+                        execName: extractOwnerTag(currentCustomer.tags),
+                        body: `Dialed ${phoneToUse} from Call Mode`,
+                    }),
+                ).catch(() => {});
+            }
             window.location.href = `tel:${phoneToUse}`;
         } else {
             alert('No phone number available for this customer.');

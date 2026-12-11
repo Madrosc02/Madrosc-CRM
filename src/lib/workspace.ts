@@ -6,7 +6,16 @@ export interface WorkspaceBranding {
 
 const WORKSPACE_STORAGE_KEY = 'madrosc_workspace_branding'
 const EXEC_QUOTA_STORAGE_KEY = 'madrosc_exec_quotas'
+const EXEC_ROLE_STORAGE_KEY = 'madrosc_exec_roles'
 export const WORKSPACE_UPDATED_EVENT = 'madrosc:workspace-updated'
+
+export type ExecutiveRole = 'Senior Exec' | 'Acquisition Exec' | 'Account Manager' | 'Inside Sales Exec'
+
+const DEFAULT_EXEC_ROLES: Record<string, ExecutiveRole> = {
+  'Rajesh K.': 'Senior Exec',
+  'Sneha M.': 'Senior Exec',
+  'Arjun V.': 'Acquisition Exec',
+}
 
 export const DEFAULT_WORKSPACE_BRANDING: WorkspaceBranding = {
   appName: 'Madrosc CRM',
@@ -79,6 +88,31 @@ export function setExecutiveQuota(ownerName: string, quota: number | null): Reco
   if (typeof window !== 'undefined') {
     try {
       localStorage.setItem(EXEC_QUOTA_STORAGE_KEY, JSON.stringify(current))
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return current
+}
+
+export function getExecutiveRoles(): Record<string, ExecutiveRole> {
+  if (typeof window === 'undefined') return { ...DEFAULT_EXEC_ROLES }
+  try {
+    const raw = localStorage.getItem(EXEC_ROLE_STORAGE_KEY)
+    if (!raw) return { ...DEFAULT_EXEC_ROLES }
+    const parsed = JSON.parse(raw) as Record<string, ExecutiveRole>
+    return { ...DEFAULT_EXEC_ROLES, ...parsed }
+  } catch {
+    return { ...DEFAULT_EXEC_ROLES }
+  }
+}
+
+export function setExecutiveRole(ownerName: string, role: ExecutiveRole): Record<string, ExecutiveRole> {
+  const current = getExecutiveRoles()
+  current[ownerName] = role
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(EXEC_ROLE_STORAGE_KEY, JSON.stringify(current))
     } catch {
       // Ignore storage errors
     }

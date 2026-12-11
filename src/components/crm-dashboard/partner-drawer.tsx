@@ -1,10 +1,12 @@
-import { CalendarPlus, CheckCircle2, ExternalLink, FileWarning, Mail, Phone, ShieldAlert, ShieldCheck, UserCheck } from 'lucide-react'
+import { CalendarPlus, CheckCircle2, ExternalLink, FileWarning, Mail, MessageCircle, Phone, ShieldAlert, ShieldCheck, UserCheck } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
+import { formatActivityRemark, type ActivityChannel, type ActivityOutcome } from '@/lib/activityTelemetry'
+import { getOverdueFollowUpDays } from '@/lib/workspace'
+import { buildWhatsAppUrl } from '../../utils'
 import { getInvoicePdfUrl } from '../../services/api'
 import type { Invoice, Task } from '../../types'
 import { formatDisplayDate, formatINR, formatLakh } from './format'
-import { getOverdueFollowUpDays } from '@/lib/workspace'
 import { OverlayDialog } from './overlay-dialog'
 import { StatusPill } from './panel'
 import type { FranchisePartner } from './types'
@@ -98,6 +100,8 @@ function PartnerDetails({
   const ownerInputRef = useRef<HTMLInputElement>(null)
 
   const [note, setNote] = useState('')
+  const [noteChannel, setNoteChannel] = useState<ActivityChannel>('Call')
+  const [noteOutcome, setNoteOutcome] = useState<ActivityOutcome>('Connected')
   const [isSaving, setIsSaving] = useState(false)
   const [savedAt, setSavedAt] = useState<string | null>(null)
 
@@ -183,12 +187,37 @@ function PartnerDetails({
     if (!trimmed) return
     setIsSaving(true)
     try {
-      await onLogFollowUp(partner.id, trimmed)
+      const formatted = formatActivityRemark({
+        channel: noteChannel,
+        outcome: noteOutcome,
+        execName: partner.owner,
+        body: trimmed,
+      })
+      await onLogFollowUp(partner.id, formatted)
       setNote('')
       setSavedAt(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }))
     } finally {
       setIsSaving(false)
     }
+  }
+
+  function handleQuickOutreach(channel: ActivityChannel) {
+    const outcome: ActivityOutcome = channel === 'WhatsApp' ? 'QuoteSent' : 'Sent'
+    const label =
+      channel === 'Call'
+        ? `Initiated outbound call to ${partner.phone || partner.contactName}`
+        : channel === 'WhatsApp'
+          ? `Sent WhatsApp quote / follow-up to ${partner.phone || partner.contactName}`
+          : `Sent email follow-up to ${partner.email || partner.contactName}`
+    void onLogFollowUp(
+      partner.id,
+      formatActivityRemark({
+        channel,
+        outcome,
+        execName: partner.owner,
+        body: label,
+      }),
+    )
   }
 
   const handleOpenPdf = async (pdfUrl?: string) => {
@@ -415,15 +444,32 @@ function PartnerDetails({
             {partner.phone && (
               <a
                 href={`tel:${partner.phone.replace(/\s/g, '')}`}
+                onClick={() => handleQuickOutreach('Call')}
                 className="flex items-center justify-center gap-1.5 rounded-md border border-border px-2.5 py-2 text-xs font-medium text-foreground hover:bg-muted truncate"
               >
                 <Phone className="size-3.5 text-primary shrink-0" aria-hidden="true" />
                 <span className="truncate">{partner.phone}</span>
               </a>
             )}
+            {partner.phone && buildWhatsAppUrl(partner.phone) && (
+              <a
+                href={buildWhatsAppUrl(
+                  partner.phone,
+                  `Hi ${partner.contactName || partner.name}, sharing an update from Madrosc Pharma.`,
+                ) || '#'}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => handleQuickOutreach('WhatsApp')}
+                className="flex items-center justify-center gap-1.5 rounded-md border border-border px-2.5 py-2 text-xs font-medium text-foreground hover:bg-muted truncate"
+              >
+                <MessageCircle className="size-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+                <span className="truncate">WhatsApp</span>
+              </a>
+            )}
             {partner.email && (
               <a
                 href={`mailto:${partner.email}`}
+                onClick={() => handleQuickOutreach('Email')}
                 className="flex items-center justify-center gap-1.5 rounded-md border border-border px-2.5 py-2 text-xs font-medium text-foreground hover:bg-muted truncate"
               >
                 <Mail className="size-3.5 text-primary shrink-0" aria-hidden="true" />
@@ -434,9 +480,56 @@ function PartnerDetails({
 
           {/* Log follow-up note */}
           <form onSubmit={handleNoteSubmit} className="flex flex-col gap-2 border-t border-border pt-3">
-            <label htmlFor="follow-up-note" className="text-xs font-semibold text-foreground">
-              Log call / follow-up note
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="follow-up-note" className="text-xs font-semibold text-foreground">
+                Log call / follow-up note
+              </label>
+              <div className="flex items-center gap-1">
+                {(['Call', 'WhatsApp', 'Email'] as const).map((ch) => (
+                  <button
+                    key={ch}
+                    type="button"
+                    onClick={() => {
+                      setNoteChannel(ch)
+                      setNoteOutcome(ch === 'Call' ? 'Connected' : ch === 'WhatsApp' ? 'QuoteSent' : 'Sent')
+                    }}
+                    className={cn(
+                      'rounded px-2 py-0.5 text-[10px] font-semibold cursor-pointer transition-colors',
+                      noteChannel === ch ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {ch}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              {(noteChannel === 'Call'
+                ? ([
+                    { value: 'Connected', label: 'Connected' },
+                    { value: 'NoAnswer', label: 'No answer' },
+                    { value: 'QuoteSent', label: 'Quote discussed' },
+                  ] as const)
+                : ([
+                    { value: 'QuoteSent', label: 'Quote / rate card sent' },
+                    { value: 'Sent', label: 'Follow-up sent' },
+                  ] as const)
+              ).map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setNoteOutcome(opt.value)}
+                  className={cn(
+                    'rounded-full border px-2 py-0.5 text-[10px] font-medium cursor-pointer transition-colors',
+                    noteOutcome === opt.value
+                      ? 'border-primary bg-info-soft text-primary font-semibold'
+                      : 'border-border text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
             <textarea
               id="follow-up-note"
               value={note}

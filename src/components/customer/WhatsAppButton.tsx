@@ -1,26 +1,49 @@
 import React, { useState } from 'react';
+import { useApp } from '../../contexts/AppContext';
+import { formatActivityRemark } from '../../lib/activityTelemetry';
 import { buildWhatsAppUrl } from '../../utils';
 
 interface WhatsAppButtonProps {
     phoneNumber: string;
     customerName: string;
+    customerId?: string;
+    ownerName?: string | null;
     className?: string;
 }
 
 const TEMPLATES = [
-    { label: 'Order Update', text: 'Hello [Name], your order has been dispatched. You will receive the LR number shortly.' },
-    { label: 'Payment Reminder', text: 'Hello [Name], this is a gentle reminder regarding the outstanding balance of your account. Please clear it at your earliest convenience.' },
-    { label: 'Visit Follow-up', text: 'Hello [Name], thank you for your time today. Let me know if you need any more samples or information.' },
-    { label: 'General Greeting', text: 'Hello [Name], hope you are doing well.' }
+    { label: 'Quote / Rate Card', isQuote: true, text: 'Hello [Name], sharing our updated rate card and scheme slab for your upcoming monthly indent. Please confirm quantities.' },
+    { label: 'Order Update', isQuote: false, text: 'Hello [Name], your order has been dispatched. You will receive the LR number shortly.' },
+    { label: 'Payment Reminder', isQuote: false, text: 'Hello [Name], this is a gentle reminder regarding the outstanding balance of your account. Please clear it at your earliest convenience.' },
+    { label: 'Visit Follow-up', isQuote: false, text: 'Hello [Name], thank you for your time today. Let me know if you need any more samples or information.' },
+    { label: 'General Greeting', isQuote: false, text: 'Hello [Name], hope you are doing well.' }
 ];
 
-const WhatsAppButton: React.FC<WhatsAppButtonProps> = ({ phoneNumber, customerName, className = '' }) => {
+const WhatsAppButton: React.FC<WhatsAppButtonProps> = ({
+    phoneNumber,
+    customerName,
+    customerId,
+    ownerName,
+    className = '',
+}) => {
+    const { addRemark } = useApp();
     const [showTemplates, setShowTemplates] = useState(false);
 
-    const handleClick = (templateText?: string) => {
+    const handleClick = (templateText?: string, label?: string, isQuote?: boolean) => {
         const text = templateText ? templateText.replace('[Name]', customerName) : '';
         const url = buildWhatsAppUrl(phoneNumber, text);
         if (!url) return;
+        if (customerId) {
+            void addRemark(
+                customerId,
+                formatActivityRemark({
+                    channel: 'WhatsApp',
+                    outcome: isQuote ? 'QuoteSent' : 'Sent',
+                    execName: ownerName,
+                    body: label ? `Sent WhatsApp (${label})` : `Opened WhatsApp chat`,
+                }),
+            ).catch(() => {});
+        }
         window.open(url, '_blank', 'noopener,noreferrer');
         setShowTemplates(false);
     };
@@ -45,7 +68,7 @@ const WhatsAppButton: React.FC<WhatsAppButtonProps> = ({ phoneNumber, customerNa
                         {TEMPLATES.map((template) => (
                             <button
                                 key={template.label}
-                                onClick={() => handleClick(template.text)}
+                                onClick={() => handleClick(template.text, template.label, template.isQuote)}
                                 className="block w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
                                 role="menuitem"
                             >

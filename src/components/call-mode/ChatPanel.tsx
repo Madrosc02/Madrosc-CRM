@@ -6,6 +6,8 @@ import { cn } from '../../utils';
 import { useApp } from '../../contexts/AppContext';
 import { useToast } from '../../contexts/ToastContext';
 import { useAIActions } from '../../hooks/useAIActions';
+import { formatActivityRemark, stripActivityPrefix, type ActivityOutcome } from '../../lib/activityTelemetry';
+import { extractOwnerTag } from '../../lib/pacingAndRouting';
 
 interface ChatPanelProps {
     customer: Customer | undefined;
@@ -23,6 +25,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ customer, customerRemarks,
     const { addRemark, addTask, invoices } = useApp();
     const { addToast } = useToast();
     const [isRecording, setIsRecording] = useState(false);
+    const [callOutcome, setCallOutcome] = useState<ActivityOutcome>('Connected');
     const recognitionRef = useRef<any>(null);
     const aiActions = useAIActions(customer, invoices);
 
@@ -122,7 +125,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ customer, customerRemarks,
                                         {item.user ? item.user[0].toUpperCase() : 'U'}
                                     </div>
                                     <div className="flex-1 min-w-0">
-                                        <div className="font-medium text-sm text-slate-900">{item.remark}</div>
+                                        <div className="font-medium text-sm text-slate-900">{stripActivityPrefix(item.remark)}</div>
                                         <div className="text-xs text-slate-500">{item.user || 'Sales Team'}</div>
                                         <div className="text-xs text-slate-400">{date.toLocaleString()}</div>
                                     </div>
@@ -142,20 +145,46 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({ customer, customerRemarks,
                     placeholder="Add a new remark (or use voice)..."
                     className="w-full h-24 border border-slate-200 rounded-lg p-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500/50 bg-white text-slate-900 placeholder-slate-400 resize-none"
                 />
-                <div className="flex items-center justify-between mt-3">
-                    <div className="flex gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
+                    <div className="flex items-center gap-1.5">
                         <button type="button" onClick={() => setShowAICallPrep(true)} title="Open AI Call Prep" className="text-purple-600 hover:bg-purple-50 p-2 rounded transition-colors">
                             <span>✨</span>
                         </button>
                         <button type="button" onClick={handleVoiceRecord} title={isRecording ? 'Stop Recording' : 'Voice Input'} className={`p-2 rounded transition-colors ${isRecording ? 'text-red-500 bg-red-50 animate-pulse' : 'text-slate-500 hover:bg-slate-50'}`}>
                             <span>🎤</span>
                         </button>
+                        <div className="flex items-center gap-1 ml-1">
+                            {([
+                                { value: 'Connected', label: 'Connected' },
+                                { value: 'NoAnswer', label: 'No answer' },
+                                { value: 'QuoteSent', label: 'Quote sent' },
+                            ] as const).map((opt) => (
+                                <button
+                                    key={opt.value}
+                                    type="button"
+                                    onClick={() => setCallOutcome(opt.value)}
+                                    className={cn(
+                                        'px-2 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer',
+                                        callOutcome === opt.value
+                                            ? 'bg-purple-50 border-purple-400 text-purple-700 font-semibold'
+                                            : 'border-slate-200 text-slate-500 hover:text-slate-800',
+                                    )}
+                                >
+                                    {opt.label}
+                                </button>
+                            ))}
+                        </div>
                     </div>
                     <button 
                         onClick={async () => {
                             if (!remarkText.trim() || !customer) return;
                             try {
-                                const remarkWithDuration = `${remarkText.trim()}\n[Call Duration: ${formatDuration(callDuration)}]`;
+                                const remarkWithDuration = formatActivityRemark({
+                                    channel: 'Call',
+                                    outcome: callOutcome,
+                                    execName: extractOwnerTag(customer.tags),
+                                    body: `${remarkText.trim()}\n[Call Duration: ${formatDuration(callDuration)}]`,
+                                });
                                 await addRemark(customer.id, remarkWithDuration);
                                 setRemarkText('');
                                 addToast('Remark added successfully!', 'success');
