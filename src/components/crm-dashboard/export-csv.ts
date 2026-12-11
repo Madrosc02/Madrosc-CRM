@@ -7,7 +7,7 @@ function escapeCell(value: string | number): string {
   return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe
 }
 
-export function downloadPartnersCsv(partners: FranchisePartner[], fileName = 'franchise-follow-ups.csv') {
+export function downloadPartnersCsv(partners: FranchisePartner[], fileName = 'franchise-action-queue.csv') {
   const header = [
     'Partner',
     'Contact',
@@ -20,7 +20,7 @@ export function downloadPartnersCsv(partners: FranchisePartner[], fileName = 'fr
     'Days Since Last Order',
     'Status',
     'Owner',
-    'Due Date',
+    'Follow-up Due',
     'Next Action',
   ]
   const rows = partners.map((p) => [

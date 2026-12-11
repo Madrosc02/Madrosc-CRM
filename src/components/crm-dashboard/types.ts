@@ -52,12 +52,15 @@ export interface KpiMetric {
 
 export interface SalesTarget {
   periodLabel: string
+  cutoffLabel: string
+  remainingLabel: string
   badgeLabel: string
   billed: number
   target: number
   targetToDate: number
   dayOfMonth: number
   daysInMonth: number
+  remainingDaysAfterToday: number
   requiredDailyRunRate: number
   source: string
   note?: string
@@ -69,7 +72,7 @@ export type AttentionActionType = 'open-overdue-invoices' | 'schedule-follow-up'
 export interface AttentionItem {
   id: string
   partnerId?: string
-  filterStatus?: PartnerStatus
+  filterStatus?: WorklistTab
   category: string
   title: string
   detail: string
@@ -83,6 +86,7 @@ export interface AttentionItem {
 
 export type PartnerTier = 'Platinum' | 'Gold' | 'Silver' | 'Bronze' | 'Dead'
 export type PartnerStatus = 'overdue' | 'reactivation' | 'upsell'
+export type WorklistTab = 'needs-action' | 'my-work' | 'unassigned' | 'past-due' | 'all'
 export type PartnerActionType = 'open-overdue-invoices' | 'schedule-follow-up' | 'assign-owner'
 
 export interface FranchisePartner {
@@ -101,6 +105,8 @@ export interface FranchisePartner {
   oldestOverdueDays?: number
   outstanding: number
   status: PartnerStatus
+  needsAction: boolean
+  isPastDue: boolean
   owner: string | null
   nextDueDate?: string | null
   hasCreditHold?: boolean
@@ -143,9 +149,9 @@ export interface SalesTrendSeries {
 export interface TerritoryPerformance {
   state: string
   billed: number
-  target: number
+  allocatedTarget: number | null
   targetPct: number | null
-  gap: number
+  gap: number | null
   overdueReceivables: number
   accountCount: number
 }
@@ -176,19 +182,4 @@ export interface NewClientInput {
   district: string
   division: string
   tier: PartnerTier | ''
-}
-
-export interface DashboardData {
-  dataSourceNote: string
-  filters: DashboardFilters
-  filterOptions: DashboardFilterOptions
-  kpis: KpiMetric[]
-  salesTarget: SalesTarget
-  attentionItems: AttentionItem[]
-  attentionFootnote?: string
-  partners: FranchisePartner[]
-  partnersFootnote?: string
-  trendDefaultRange: TrendRange
-  trendSeries: Record<TrendRange, SalesTrendSeries>
-  territories: TerritoryPerformance[]
 }

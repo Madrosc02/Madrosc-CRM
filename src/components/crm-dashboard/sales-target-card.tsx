@@ -17,7 +17,7 @@ export function SalesTargetCard({ target }: { target: SalesTarget }) {
     <Panel
       id="sales-target"
       title="Sales vs. target pace"
-      subtitle={`${target.periodLabel} · Day ${target.dayOfMonth} of ${target.daysInMonth} (pro-rata daily pacing)`}
+      subtitle={`${target.periodLabel} · ${target.cutoffLabel}`}
       action={
         <StatusPill tone={isAhead ? 'info' : 'warning'}>
           {isAhead
@@ -64,10 +64,10 @@ export function SalesTargetCard({ target }: { target: SalesTarget }) {
                 style={{ width: `${progress * 100}%` }}
               />
             </div>
-            {/* Vertical marker showing expected pro-rata pace today */}
+            {/* Vertical marker showing expected pro-rata pace through cutoff day */}
             <div
               aria-hidden="true"
-              title={`Expected today (Day ${target.dayOfMonth}): ${formatLakh(target.targetToDate)}`}
+              title={`Expected through Day ${target.dayOfMonth}: ${formatLakh(target.targetToDate)}`}
               className="absolute -top-1 bottom-0 w-0.5 bg-foreground/80 rounded-full pointer-events-none"
               style={{ left: `${pacePct * 100}%`, height: 'calc(100% + 6px)' }}
             />
@@ -82,7 +82,7 @@ export function SalesTargetCard({ target }: { target: SalesTarget }) {
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs">
           <span className="font-semibold text-foreground tabular-nums">
             {remaining > 0
-              ? `${formatLakh(remaining)} left · Need ${formatLakh(target.requiredDailyRunRate)}/day`
+              ? `${formatLakh(remaining)} left · Need ${formatLakh(target.requiredDailyRunRate)}/day (${target.remainingLabel})`
               : 'Monthly target achieved'}
           </span>
           <span className="text-muted-foreground">{target.source}</span>

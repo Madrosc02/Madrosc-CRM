@@ -3,9 +3,7 @@ import { ChevronRight, Download, SearchX } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { formatDisplayDate, formatINR } from './format'
 import { Panel, StatusPill, type StatusTone } from './panel'
-import type { FranchisePartner, PartnerActionType, PartnerStatus } from './types'
-
-export type PartnerStatusFilter = 'all' | PartnerStatus
+import type { FranchisePartner, PartnerActionType, PartnerStatus, WorklistTab } from './types'
 
 const STATUS_META: Record<PartnerStatus, { label: string; tone: StatusTone }> = {
   overdue: { label: 'Overdue', tone: 'critical' },
@@ -13,21 +11,22 @@ const STATUS_META: Record<PartnerStatus, { label: string; tone: StatusTone }> = 
   upsell: { label: 'Upsell ready', tone: 'info' },
 }
 
-const STATUS_TABS: { value: PartnerStatusFilter; label: string }[] = [
-  { value: 'all', label: 'All' },
-  { value: 'overdue', label: 'Overdue' },
-  { value: 'reactivation', label: 'Reactivation' },
-  { value: 'upsell', label: 'Upsell ready' },
-]
+export interface WorklistCounts {
+  'needs-action': number
+  'my-work': number
+  unassigned: number
+  'past-due': number
+  all: number
+}
 
 interface FranchiseTableProps {
   partners: FranchisePartner[]
-  totalCount: number
+  counts: WorklistCounts
+  activeTab: WorklistTab
   subtitle?: string
-  statusFilter: PartnerStatusFilter
   searchQuery: string
   footnote?: string
-  onStatusFilterChange: (status: PartnerStatusFilter) => void
+  onTabChange: (tab: WorklistTab) => void
   onRowClick: (partner: FranchisePartner) => void
   onAction: (partner: FranchisePartner, action: PartnerActionType) => void
   onExportCsv: () => void
@@ -36,12 +35,12 @@ interface FranchiseTableProps {
 
 export function FranchiseTable({
   partners,
-  totalCount,
+  counts,
+  activeTab,
   subtitle,
-  statusFilter,
   searchQuery,
   footnote,
-  onStatusFilterChange,
+  onTabChange,
   onRowClick,
   onAction,
   onExportCsv,
@@ -50,11 +49,19 @@ export function FranchiseTable({
   const [showAll, setShowAll] = useState(false)
   const visibleRows = showAll ? partners : partners.slice(0, 12)
 
+  const tabs: { value: WorklistTab; label: string; count: number }[] = [
+    { value: 'needs-action', label: 'Needs action', count: counts['needs-action'] },
+    { value: 'my-work', label: 'My work', count: counts['my-work'] },
+    { value: 'unassigned', label: 'Unassigned', count: counts.unassigned },
+    { value: 'past-due', label: 'Past due', count: counts['past-due'] },
+    { value: 'all', label: 'All accounts', count: counts.all },
+  ]
+
   return (
     <Panel
       id="franchise-follow-ups"
-      title="Action Queue & Accounts"
-      subtitle={subtitle ?? `${totalCount} franchise partners · Prioritized by overdue collectibles`}
+      title="Action Queue"
+      subtitle={subtitle ?? 'Prioritized by overdue collectibles & commercial blockers'}
       bodyClassName="px-0 pb-0 md:px-0 md:pb-0"
       action={
         <button
@@ -70,11 +77,11 @@ export function FranchiseTable({
     >
       <div
         role="tablist"
-        aria-label="Filter partners by status"
-        className="flex gap-1 overflow-x-auto px-4 pb-3 md:px-5"
+        aria-label="Filter action queue"
+        className="flex gap-1.5 overflow-x-auto px-4 pb-3 md:px-5"
       >
-        {STATUS_TABS.map((tab) => {
-          const isActive = tab.value === statusFilter
+        {tabs.map((tab) => {
+          const isActive = tab.value === activeTab
           return (
             <button
               key={tab.value}
@@ -83,21 +90,29 @@ export function FranchiseTable({
               aria-selected={isActive}
               onClick={() => {
                 setShowAll(false)
-                onStatusFilterChange(tab.value)
+                onTabChange(tab.value)
               }}
               className={cn(
-                'shrink-0 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
+                'inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
                 isActive ? 'bg-foreground text-card' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
               )}
             >
-              {tab.label}
+              <span>{tab.label}</span>
+              <span
+                className={cn(
+                  'rounded px-1.5 py-0.2 text-[10px] font-semibold tabular-nums',
+                  isActive ? 'bg-card/20 text-card' : 'bg-muted text-muted-foreground',
+                )}
+              >
+                {tab.count}
+              </span>
             </button>
           )
         })}
       </div>
 
       {partners.length === 0 ? (
-        <EmptyState searchQuery={searchQuery} onClearFilters={onClearFilters} />
+        <EmptyState searchQuery={searchQuery} activeTab={activeTab} onClearFilters={onClearFilters} />
       ) : (
         <>
           <div className="hidden overflow-x-auto md:block">
@@ -110,7 +125,7 @@ export function FranchiseTable({
                   <th scope="col" className="px-3 py-2.5 font-medium">Oldest overdue</th>
                   <th scope="col" className="px-3 py-2.5 text-right font-medium">Total outstanding</th>
                   <th scope="col" className="px-3 py-2.5 font-medium">Owner</th>
-                  <th scope="col" className="px-3 py-2.5 font-medium">Due</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">Follow-up due</th>
                   <th scope="col" className="px-3 py-2.5 font-medium">Status</th>
                   <th scope="col" className="px-5 py-2.5 font-medium">Next action</th>
                 </tr>
@@ -210,8 +225,10 @@ export function FranchiseTable({
                     </dd>
                   </div>
                   <div className="flex flex-col gap-0.5">
-                    <dt className="text-muted-foreground">Total outst.</dt>
-                    <dd className="font-medium tabular-nums text-foreground">{formatINR(partner.outstanding)}</dd>
+                    <dt className="text-muted-foreground">Follow-up due</dt>
+                    <dd className="font-medium tabular-nums text-foreground">
+                      {partner.nextDueDate ? formatDisplayDate(partner.nextDueDate.slice(0, 10)) : '—'}
+                    </dd>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <dt className="text-muted-foreground">Owner</dt>
@@ -274,16 +291,30 @@ function ActionLink({
   )
 }
 
-function EmptyState({ searchQuery, onClearFilters }: { searchQuery: string; onClearFilters: () => void }) {
+function EmptyState({
+  searchQuery,
+  activeTab,
+  onClearFilters,
+}: {
+  searchQuery: string
+  activeTab: WorklistTab
+  onClearFilters: () => void
+}) {
   return (
-    <div className="flex flex-col items-center gap-3 border-t border-border px-4 py-12 text-center">
+    <div className="flex flex-col items-center gap-3 border-t border-border px-4 py-10 text-center">
       <span className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
         <SearchX className="size-5" aria-hidden="true" />
       </span>
       <div className="flex flex-col gap-1">
-        <p className="text-sm font-semibold text-foreground">No partners match these filters</p>
+        <p className="text-sm font-semibold text-foreground">
+          {activeTab === 'my-work'
+            ? 'No accounts assigned to you in this scope'
+            : activeTab === 'unassigned'
+              ? 'No unassigned accounts'
+              : 'No partners match this worklist filter'}
+        </p>
         <p className="text-pretty text-xs text-muted-foreground">
-          {searchQuery ? `Nothing found for "${searchQuery}". ` : ''}Try a different territory, status or search term.
+          {searchQuery ? `Nothing found for "${searchQuery}". ` : ''}Switch to All accounts or clear filters to browse the full portfolio.
         </p>
       </div>
       <button
@@ -291,7 +322,7 @@ function EmptyState({ searchQuery, onClearFilters }: { searchQuery: string; onCl
         onClick={onClearFilters}
         className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted cursor-pointer"
       >
-        Clear filters
+        Show All accounts
       </button>
     </div>
   )

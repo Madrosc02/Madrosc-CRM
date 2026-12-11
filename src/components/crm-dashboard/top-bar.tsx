@@ -1,4 +1,16 @@
-import { Bell, CheckCircle2, ChevronDown, Clock, FlaskConical, Menu, Search, Settings, User } from 'lucide-react'
+import {
+  ArrowLeftRight,
+  Bell,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  FlaskConical,
+  Menu,
+  RotateCcw,
+  Search,
+  Settings,
+  User,
+} from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,6 +31,7 @@ interface TopBarProps {
   onSearchChange: (query: string) => void
   onOpenCommandPalette: () => void
   onToggleDemo: () => void
+  onResetDemo: () => void
   onMenuClick: () => void
   onTaskClick: (customer?: Customer) => void
   onNavigateSettings: () => void
@@ -36,6 +49,7 @@ export function TopBar({
   onSearchChange,
   onOpenCommandPalette,
   onToggleDemo,
+  onResetDemo,
   onMenuClick,
   onTaskClick,
   onNavigateSettings,
@@ -55,7 +69,7 @@ export function TopBar({
         </button>
 
         <nav aria-label="Breadcrumb" className="hidden min-w-0 sm:block">
-          <ol className="flex items-center gap-2 text-sm">
+          <ol className="flex items-center gap-2 text-sm whitespace-nowrap">
             {breadcrumbs.map((crumb, index) => {
               const isLast = index === breadcrumbs.length - 1
               return (
@@ -77,8 +91,8 @@ export function TopBar({
           </ol>
         </nav>
 
-        <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-2 md:gap-3">
-          <div role="search" className="relative w-full max-w-64">
+        <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-2">
+          <div role="search" className="relative w-full max-w-60">
             <label htmlFor="global-search" className="sr-only">
               Search accounts or products
             </label>
@@ -92,7 +106,7 @@ export function TopBar({
               value={searchQuery}
               onChange={(event) => onSearchChange(event.target.value)}
               placeholder="Search accounts or products"
-              className="h-9 w-full rounded-md border border-transparent bg-muted pl-9 pr-12 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:bg-card focus:outline-none focus:ring-2 focus:ring-primary/20"
+              className="h-9 w-full rounded-md border border-transparent bg-muted pl-9 pr-11 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:bg-card focus:outline-none focus:ring-2 focus:ring-primary/20"
             />
             <button
               type="button"
@@ -104,19 +118,46 @@ export function TopBar({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onToggleDemo}
-            title={isDemo ? 'Exit Demo Data Mode' : 'Preview with isolated sample pharma data'}
-            className={
-              isDemo
-                ? 'hidden shrink-0 items-center gap-1.5 rounded-md border border-warning-border bg-warning-soft px-3 py-1.5 text-xs font-medium text-warning md:inline-flex cursor-pointer'
-                : 'hidden shrink-0 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground md:inline-flex cursor-pointer'
-            }
-          >
-            <FlaskConical className="size-3.5" aria-hidden="true" />
-            {isDemo ? 'Demo workspace' : 'Demo Data'}
-          </button>
+          {isDemo ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  title="Demo Sandbox Controls"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-warning-border bg-warning-soft px-2.5 py-1.5 text-xs font-semibold text-warning hover:opacity-90 cursor-pointer whitespace-nowrap"
+                >
+                  <FlaskConical className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>Demo</span>
+                  <span className="hidden xl:inline">workspace</span>
+                  <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60 bg-popover border-border shadow-xl">
+                <div className="px-3 py-2 border-b border-border text-[11px] text-muted-foreground">
+                  Sample pharma data active. Live Supabase records are untouched.
+                </div>
+                <DropdownMenuItem onClick={onResetDemo} className="cursor-pointer">
+                  <RotateCcw className="size-4 mr-2" />
+                  Reset sample data
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={onToggleDemo} className="cursor-pointer font-semibold text-primary">
+                  <ArrowLeftRight className="size-4 mr-2" />
+                  Switch to Live Data
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <button
+              type="button"
+              onClick={onToggleDemo}
+              title="Preview with isolated sample pharma data"
+              className="hidden shrink-0 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground md:inline-flex cursor-pointer whitespace-nowrap"
+            >
+              <FlaskConical className="size-3.5" aria-hidden="true" />
+              <span className="hidden xl:inline">Demo Data</span>
+              <span className="xl:hidden">Demo</span>
+            </button>
+          )}
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -167,17 +208,22 @@ export function TopBar({
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                className="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-medium text-foreground hover:bg-muted cursor-pointer"
+                title={`${user.name} (${user.role})`}
+                className="flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-sm font-medium text-foreground hover:bg-muted cursor-pointer"
               >
                 <span className="flex size-7 items-center justify-center rounded-full bg-info-soft text-xs font-semibold text-primary">
                   {user.name.charAt(0).toUpperCase()}
                 </span>
-                <span className="hidden sm:inline">{user.name}</span>
-                <ChevronDown className="size-4 text-muted-foreground" aria-hidden="true" />
+                <span className="hidden xl:inline">{user.name}</span>
+                <ChevronDown className="hidden xl:inline size-4 text-muted-foreground" aria-hidden="true" />
                 <span className="sr-only">Open user menu</span>
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48 bg-popover border-border shadow-xl">
+            <DropdownMenuContent align="end" className="w-52 bg-popover border-border shadow-xl">
+              <div className="px-3 py-2 border-b border-border">
+                <p className="text-xs font-semibold text-foreground truncate">{user.name}</p>
+                <p className="text-[11px] text-muted-foreground">{user.role}</p>
+              </div>
               <DropdownMenuItem onClick={onNavigateSettings} className="cursor-pointer">
                 <User className="size-4 mr-2" />
                 Profile

@@ -10,12 +10,12 @@ import { AttentionCard } from './crm-dashboard/attention-card';
 import { DashboardSkeleton } from './crm-dashboard/dashboard-skeleton';
 import { downloadPartnersCsv } from './crm-dashboard/export-csv';
 import { formatINR, formatLakh } from './crm-dashboard/format';
-import { FranchiseTable, type PartnerStatusFilter } from './crm-dashboard/franchise-table';
+import { FranchiseTable, type WorklistCounts } from './crm-dashboard/franchise-table';
 import { KpiGrid } from './crm-dashboard/kpi-grid';
 import { OverlayDialog } from './crm-dashboard/overlay-dialog';
 import { PageHeader } from './crm-dashboard/page-header';
 import { StatusPill } from './crm-dashboard/panel';
-import { PartnerDrawer } from './crm-dashboard/partner-drawer';
+import { PartnerDrawer, type DrawerSection } from './crm-dashboard/partner-drawer';
 import { SalesTargetCard } from './crm-dashboard/sales-target-card';
 import { SalesTrendCard } from './crm-dashboard/sales-trend-card';
 import { TerritoryCard } from './crm-dashboard/territory-card';
@@ -32,6 +32,7 @@ import type {
   SalesTrendSeries,
   TerritoryPerformance,
   TrendRange,
+  WorklistTab,
 } from './crm-dashboard/types';
 
 const toLocalIsoDate = (d: Date): string => {
@@ -39,13 +40,6 @@ const toLocalIsoDate = (d: Date): string => {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
-};
-
-const toDateTimeLocalInput = (d: Date): string => {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}T10:00`;
 };
 
 const parseLocalDate = (dateStr: string): Date => {
@@ -104,13 +98,12 @@ function classifyCustomerAccount(
 function buildMtdComparison(
   sales: Sale[],
   authoritativeCurrentMtd: number,
-  now: Date,
+  cutoffEnd: Date,
 ): MtdComparison {
-  const day = now.getDate();
-  const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
-  const currentMonthEnd = new Date(now.getFullYear(), now.getMonth(), day, 23, 59, 59, 999);
+  const day = cutoffEnd.getDate();
+  const currentMonthStart = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), 1, 0, 0, 0, 0);
 
-  const prevMonthFirst = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
+  const prevMonthFirst = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth() - 1, 1, 0, 0, 0, 0);
   const prevMonthDays = new Date(prevMonthFirst.getFullYear(), prevMonthFirst.getMonth() + 1, 0).getDate();
   const clampedPrevDay = Math.min(day, prevMonthDays);
   const prevMonthSameDayEnd = new Date(
@@ -140,7 +133,7 @@ function buildMtdComparison(
     const sd = parseLocalDate(s.date);
     if (Number.isNaN(sd.getTime())) return;
     const amt = Number(s.amount) || 0;
-    if (sd >= currentMonthStart && sd <= currentMonthEnd) {
+    if (sd >= currentMonthStart && sd <= cutoffEnd) {
       currentLedger += amt;
     } else if (sd >= prevMonthFirst && sd <= prevMonthSameDayEnd) {
       prevSameDayLedger += amt;
@@ -154,7 +147,7 @@ function buildMtdComparison(
   const deltaAmount = currentVal - prevSameDayLedger;
   const deltaPct = prevSameDayLedger > 0 ? Math.round((deltaAmount / prevSameDayLedger) * 100) : null;
 
-  const curMonthName = now.toLocaleDateString('en-US', { month: 'short' });
+  const curMonthName = cutoffEnd.toLocaleDateString('en-US', { month: 'short' });
   const prevMonthName = prevMonthFirst.toLocaleDateString('en-US', { month: 'short' });
 
   return {
@@ -171,13 +164,13 @@ function buildMtdComparison(
 function buildTrendSeries(
   sales: Sale[],
   authoritativeCurrentMtd: number,
+  cutoffEnd: Date,
   range: TrendRange,
   customStart: string,
   customEnd: string,
 ): SalesTrendSeries {
-  const now = new Date();
-  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
-  let start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+  const end = new Date(cutoffEnd.getTime());
+  let start = new Date(end.getFullYear(), end.getMonth(), end.getDate(), 0, 0, 0, 0);
 
   if (range === 'custom' && customStart && customEnd) {
     const parsedStart = parseLocalDate(customStart);
@@ -198,15 +191,15 @@ function buildTrendSeries(
         start.setDate(end.getDate() - 29);
         break;
       case '3m':
-        start.setMonth(end.getMonth() - 2, 1);
+        start = new Date(end.getFullYear(), end.getMonth() - 2, 1, 0, 0, 0, 0);
         break;
       case '1y':
-        start.setFullYear(end.getFullYear() - 1);
-        start.setDate(1);
+        // Exactly 12 monthly buckets (11 prior months + current month)
+        start = new Date(end.getFullYear(), end.getMonth() - 11, 1, 0, 0, 0, 0);
         break;
       case '6m':
       default:
-        start.setMonth(end.getMonth() - 5, 1);
+        start = new Date(end.getFullYear(), end.getMonth() - 5, 1, 0, 0, 0, 0);
         break;
     }
   }
@@ -264,7 +257,6 @@ function buildTrendSeries(
       const bucket = buckets.get(key);
       if (bucket) bucket.value += Number(s.amount) || 0;
     });
-    // Ensure current-month bar reconciles with authoritative MTD when ledger lacks current MTD entries
     const curBucket = buckets.get(endMonthKey);
     if (curBucket && authoritativeCurrentMtd > 0 && curBucket.value === 0) {
       curBucket.value = authoritativeCurrentMtd;
@@ -278,7 +270,7 @@ function buildTrendSeries(
     '1m': 'Weekly sales over the past 30 days',
     '3m': 'Monthly sales over the past 3 months',
     '6m': 'Monthly sales over the past 6 months',
-    '1y': 'Monthly sales over the past 12 months',
+    '1y': 'Monthly sales over 12 months (rolling year)',
     custom: 'Sales across selected date range',
   };
 
@@ -287,7 +279,7 @@ function buildTrendSeries(
     startDate: toLocalIsoDate(start),
     endDate: toLocalIsoDate(end),
     points,
-    mtdComparison: buildMtdComparison(sales, authoritativeCurrentMtd, now),
+    mtdComparison: buildMtdComparison(sales, authoritativeCurrentMtd, cutoffEnd),
     footnote: `Total recorded sales in window: ${formatLakh(totalInRange)}`,
     partialNote: points.some((p) => p.isPartial) ? 'Current month is partial MTD (see above for same-day comparison).' : undefined,
   };
@@ -299,7 +291,6 @@ const Dashboard: React.FC = () => {
     sales,
     invoices,
     tasks,
-    remarks,
     userSettings,
     loading,
     lastSyncedAt,
@@ -311,9 +302,12 @@ const Dashboard: React.FC = () => {
     setSearchQuery,
     addCustomer,
     updateCustomerTags,
+    updateCustomerFlag,
+    addPaymentRecord,
+    addTask,
+    toggleTaskComplete,
     addRemark,
     openDetailModal,
-    openAddTaskModal,
   } = useApp();
   const { user, userRole, authError, session, signOut } = useAuth();
   const { addToast } = useToast();
@@ -323,7 +317,8 @@ const Dashboard: React.FC = () => {
     territory: 'all',
     division: 'all',
   });
-  const [statusFilter, setStatusFilter] = useState<PartnerStatusFilter>('all');
+  // Default worklist tab to 'needs-action' so urgent work surfaces first
+  const [worklistTab, setWorklistTab] = useState<WorklistTab>('needs-action');
   const [trendRange, setTrendRange] = useState<TrendRange>('6m');
   const [customStartDate, setCustomStartDate] = useState<string>(() => {
     const d = new Date();
@@ -331,16 +326,22 @@ const Dashboard: React.FC = () => {
     return toLocalIsoDate(d);
   });
   const [customEndDate, setCustomEndDate] = useState<string>(() => toLocalIsoDate(new Date()));
+
   const [selectedPartnerId, setSelectedPartnerId] = useState<string | null>(null);
+  const [drawerSection, setDrawerSection] = useState<DrawerSection>('overview');
   const [selectedTerritoryState, setSelectedTerritoryState] = useState<string | null>(null);
   const [drilldownKpi, setDrilldownKpi] = useState<KpiMetric['id'] | null>(null);
   const [isAddClientOpen, setIsAddClientOpen] = useState(false);
 
+  // Single consistent dated cutoff used across KPIs, Trend chart, and Target pacing
   const now = new Date();
-  const dayOfMonth = now.getDate();
-  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  const periodMonthLabel = now.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
-  const shortMonthName = now.toLocaleDateString('en-US', { month: 'short' });
+  const cutoffEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+  const dayOfMonth = cutoffEnd.getDate();
+  const daysInMonth = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth() + 1, 0).getDate();
+  const remainingDaysAfterToday = Math.max(0, daysInMonth - dayOfMonth);
+  const periodMonthLabel = cutoffEnd.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  const shortMonthName = cutoffEnd.toLocaleDateString('en-US', { month: 'short' });
+  const currentUserName = user?.email?.split('@')[0]?.toLowerCase() || '';
 
   const territoryOptions = useMemo(() => {
     const states = Array.from(new Set(customers.map((c) => c.state).filter(Boolean))).sort();
@@ -375,39 +376,40 @@ const Dashboard: React.FC = () => {
   const scopedCustomerIds = useMemo(() => new Set(scopedCustomers.map((c) => c.id)), [scopedCustomers]);
 
   const scopedSales = useMemo(
-    () => sales.filter((s) => scopedCustomerIds.has(s.customerId)),
-    [sales, scopedCustomerIds],
+    () =>
+      sales.filter((s) => {
+        if (!scopedCustomerIds.has(s.customerId)) return false;
+        const sd = parseLocalDate(s.date);
+        return !Number.isNaN(sd.getTime()) && sd <= cutoffEnd;
+      }),
+    [sales, scopedCustomerIds, dayOfMonth],
   );
 
-  // Compute sales strictly within selected period (using sales ledger)
   const periodLedgerStats = useMemo(() => {
-    let cutoff: Date | null = null;
+    let cutoffStart: Date | null = null;
     if (filters.period === 'this-month') {
-      cutoff = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+      cutoffStart = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), 1, 0, 0, 0, 0);
     } else if (filters.period === 'last-30d') {
-      cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30, 0, 0, 0, 0);
+      cutoffStart = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), cutoffEnd.getDate() - 29, 0, 0, 0, 0);
     } else if (filters.period === 'last-90d') {
-      cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 90, 0, 0, 0, 0);
+      cutoffStart = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), cutoffEnd.getDate() - 89, 0, 0, 0, 0);
     }
 
     const matchingSales = scopedSales.filter((s) => {
-      if (!cutoff) return true;
+      if (!cutoffStart) return true;
       const sd = parseLocalDate(s.date);
-      return !Number.isNaN(sd.getTime()) && sd >= cutoff;
+      return !Number.isNaN(sd.getTime()) && sd >= cutoffStart && sd <= cutoffEnd;
     });
 
     const sum = matchingSales.reduce((acc, s) => acc + (Number(s.amount) || 0), 0);
     return { matchingSales, sum };
-  }, [scopedSales, filters.period]);
+  }, [scopedSales, filters.period, dayOfMonth]);
 
   const customerMtdTotal = useMemo(
     () => scopedCustomers.reduce((sum, c) => sum + (Number(c.salesThisMonth) || 0), 0),
     [scopedCustomers],
   );
 
-  // Reconciled authoritative sales headline:
-  // - For 'this-month' (MTD), use customer monthly billed sum when populated (so KPI #1, Target %, Sales vs Target, and Territory sums reconcile to the exact rupee), else MTD sales ledger.
-  // - For 'last-30d', 'last-90d', 'all', use the sales ledger filtered to that exact window.
   const authoritativeSales = useMemo(() => {
     if (filters.period === 'this-month') {
       return customerMtdTotal > 0 ? customerMtdTotal : periodLedgerStats.sum;
@@ -416,7 +418,6 @@ const Dashboard: React.FC = () => {
   }, [filters.period, customerMtdTotal, periodLedgerStats.sum]);
 
   const monthlyTarget = userSettings?.monthlyRevenueTarget || 5000000;
-  // Scale target to selected territory scope if filtered by state/division
   const fullPortfolioBaseline = useMemo(
     () => customers.reduce((sum, c) => sum + (Number(c.avg6MoSales) || 0), 0),
     [customers],
@@ -449,18 +450,24 @@ const Dashboard: React.FC = () => {
           ? 'Last 90 days'
           : 'All recorded';
 
-  // Target pacing calculations
+  // Target pacing calculations using consistent elapsed (1..dayOfMonth) + remaining (dayOfMonth+1..daysInMonth)
   const targetToDate = useMemo(
     () => (scopedMonthlyTarget * dayOfMonth) / Math.max(daysInMonth, 1),
     [scopedMonthlyTarget, dayOfMonth, daysInMonth],
   );
-  const remainingDaysInMonth = Math.max(1, daysInMonth - dayOfMonth + 1);
   const currentMtdBilled = customerMtdTotal > 0 ? customerMtdTotal : periodLedgerStats.sum;
-  const requiredDailyRunRate = Math.max(0, scopedMonthlyTarget - currentMtdBilled) / remainingDaysInMonth;
+  const remainingToTarget = Math.max(0, scopedMonthlyTarget - currentMtdBilled);
+  const paceDivisorDays = remainingDaysAfterToday > 0 ? remainingDaysAfterToday : 1;
+  const requiredDailyRunRate = remainingToTarget / paceDivisorDays;
+  const remainingLabel =
+    remainingDaysAfterToday > 0
+      ? `${remainingDaysAfterToday} remaining ${remainingDaysAfterToday === 1 ? 'day' : 'days'} (${shortMonthName} ${dayOfMonth + 1}–${daysInMonth})`
+      : `final day (${shortMonthName} ${daysInMonth})`;
 
-  // Build partner-level overdue, oldest overdue invoice, owner, and task due date
   const allPartners: FranchisePartner[] = useMemo(() => {
-    const todayMs = now.getTime();
+    const todayMs = cutoffEnd.getTime();
+    const todayStart = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), cutoffEnd.getDate(), 0, 0, 0, 0);
+
     const invoicesByCustomer = new Map<string, Invoice[]>();
     invoices.forEach((inv) => {
       const list = invoicesByCustomer.get(inv.customerId) || [];
@@ -468,13 +475,18 @@ const Dashboard: React.FC = () => {
       invoicesByCustomer.set(inv.customerId, list);
     });
 
-    const nextTaskByCustomer = new Map<string, string>();
+    const nextTaskByCustomer = new Map<string, { dueDate: string; hasPastDueTask: boolean }>();
     tasks
       .filter((t) => !t.completed)
       .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime())
       .forEach((t) => {
-        if (!nextTaskByCustomer.has(t.customerId)) {
-          nextTaskByCustomer.set(t.customerId, t.dueDate);
+        const d = new Date(t.dueDate);
+        const isPastTask = !Number.isNaN(d.getTime()) && d < todayStart;
+        const existing = nextTaskByCustomer.get(t.customerId);
+        if (!existing) {
+          nextTaskByCustomer.set(t.customerId, { dueDate: t.dueDate, hasPastDueTask: isPastTask });
+        } else if (isPastTask && !existing.hasPastDueTask) {
+          existing.hasPastDueTask = true;
         }
       });
 
@@ -486,7 +498,6 @@ const Dashboard: React.FC = () => {
           .slice()
           .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
-        // Overdue = invoices aged >= 30 days (capped at current outstanding balance) or outstanding if account has no order in >=30 days
         let agedInvoiceSum = 0;
         let oldestOverdueInvoiceNo: string | undefined;
         let oldestOverdueDays: number | undefined;
@@ -515,6 +526,17 @@ const Dashboard: React.FC = () => {
                 ? outstanding
                 : 0;
 
+        const hasCreditHold =
+          c.flag === 'Red' || (c.tags || []).some((t) => t.toLowerCase().includes('credit hold'));
+        const taskInfo = nextTaskByCustomer.get(c.id);
+        const isPastDue = overdueAmount > 0 || Boolean(taskInfo?.hasPastDueTask);
+        const needsAction =
+          overdueAmount > 0 ||
+          hasCreditHold ||
+          Boolean(taskInfo) ||
+          !owner ||
+          (c.salesThisMonth === 0 && c.daysSinceLastOrder >= 30);
+
         const cls = classifyCustomerAccount(c, overdueAmount, owner);
 
         return {
@@ -533,11 +555,11 @@ const Dashboard: React.FC = () => {
           oldestOverdueDays,
           outstanding,
           status: cls.status,
+          needsAction,
+          isPastDue,
           owner,
-          nextDueDate: nextTaskByCustomer.get(c.id) || null,
-          hasCreditHold:
-            c.flag === 'Red' ||
-            (c.tags || []).some((t) => t.toLowerCase().includes('credit hold')),
+          nextDueDate: taskInfo?.dueDate || null,
+          hasCreditHold,
           phone: c.contact,
           email: c.email,
           nextAction: {
@@ -547,7 +569,7 @@ const Dashboard: React.FC = () => {
         };
       })
       .sort((a, b) => b.overdueAmount - a.overdueAmount || b.outstanding - a.outstanding);
-  }, [scopedCustomers, invoices, tasks]);
+  }, [scopedCustomers, invoices, tasks, dayOfMonth]);
 
   const totalOverdueAmount = useMemo(
     () => allPartners.reduce((sum, p) => sum + p.overdueAmount, 0),
@@ -569,7 +591,7 @@ const Dashboard: React.FC = () => {
       customerMtdTotal > 0 &&
       Math.abs(periodLedgerStats.sum - customerMtdTotal) > 1
         ? `Customer MTD billing · Txn ledger: ${formatLakh(periodLedgerStats.sum)}`
-        : `${scopedSales.length} recorded sales in ledger`;
+        : `${scopedSales.length} recorded sales through ${shortMonthName} ${dayOfMonth}`;
 
     return [
       {
@@ -595,7 +617,7 @@ const Dashboard: React.FC = () => {
         label: 'Total receivables',
         value: totalOutstandingAmount,
         format: 'inr-lakh',
-        periodScope: `As of today · ${scopeLabel}`,
+        periodScope: `Through ${shortMonthName} ${dayOfMonth} · ${scopeLabel}`,
         caption: `${formatLakh(totalOverdueAmount)} overdue now (${overdueCount}/${receivablesCount} accts)`,
         icon: 'receivables',
       },
@@ -605,8 +627,8 @@ const Dashboard: React.FC = () => {
         value: activeCount,
         total: scopedCustomers.length,
         format: 'fraction',
-        periodScope: `${shortMonthName} MTD · ${scopeLabel}`,
-        caption: `${scopedCustomers.length - activeCount} partners with ₹0 billed this month`,
+        periodScope: `${shortMonthName} 1–${dayOfMonth} · ${scopeLabel}`,
+        caption: `${scopedCustomers.length - activeCount} partners with ₹0 billed MTD`,
         icon: 'partners',
       },
     ];
@@ -622,27 +644,49 @@ const Dashboard: React.FC = () => {
     periodBadgeLabel,
     scopeLabel,
     shortMonthName,
+    dayOfMonth,
     totalOutstandingAmount,
     totalOverdueAmount,
   ]);
 
+  const matchesSearch = (p: FranchisePartner, q: string) => {
+    if (!q) return true;
+    return [p.name, p.contactName, p.territory, p.district || '', p.owner || 'Unassigned'].some((f) =>
+      f.toLowerCase().includes(q),
+    );
+  };
+
+  const worklistCounts: WorklistCounts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const searched = allPartners.filter((p) => matchesSearch(p, q));
+    return {
+      'needs-action': searched.filter((p) => p.needsAction).length,
+      'my-work': searched.filter(
+        (p) => Boolean(p.owner && currentUserName && p.owner.toLowerCase().includes(currentUserName)),
+      ).length,
+      unassigned: searched.filter((p) => !p.owner).length,
+      'past-due': searched.filter((p) => p.isPastDue).length,
+      all: searched.length,
+    };
+  }, [allPartners, searchQuery, currentUserName]);
+
   const visiblePartners = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allPartners.filter((p) => {
-      if (statusFilter !== 'all' && p.status !== statusFilter) return false;
-      if (!q) return true;
-      return [p.name, p.contactName, p.territory, p.district || '', p.owner || 'Unassigned'].some((f) =>
-        f.toLowerCase().includes(q),
-      );
+      if (!matchesSearch(p, q)) return false;
+      if (worklistTab === 'needs-action') return p.needsAction;
+      if (worklistTab === 'my-work')
+        return Boolean(p.owner && currentUserName && p.owner.toLowerCase().includes(currentUserName));
+      if (worklistTab === 'unassigned') return !p.owner;
+      if (worklistTab === 'past-due') return p.isPastDue;
+      return true;
     });
-  }, [allPartners, statusFilter, searchQuery]);
+  }, [allPartners, worklistTab, searchQuery, currentUserName]);
 
-  // Priority 5: Pharma PCD commercial exceptions & accountable blockers
   const attentionItems: AttentionItem[] = useMemo(() => {
     const items: AttentionItem[] = [];
     const seenCustomers = new Set<string>();
 
-    // 1. Credit hold blocking dispatch
     const creditHoldPartner = allPartners.find((p) => p.hasCreditHold && p.outstanding > 0);
     if (creditHoldPartner) {
       seenCustomers.add(creditHoldPartner.id);
@@ -661,7 +705,6 @@ const Dashboard: React.FC = () => {
       });
     }
 
-    // 2. Required distributor document / DL / GST nearing expiry (from tasks/tags/remarks)
     const docTask = tasks.find(
       (t) =>
         !t.completed &&
@@ -680,7 +723,7 @@ const Dashboard: React.FC = () => {
         partnerId: docCustomer.id,
         category: 'Doc expiry',
         title: `DL / Doc renewal: ${docCustomer.name}`,
-        detail: docTask ? docTask.task : 'Distributor Drug License / GST verification nearing expiry',
+        detail: docTask ? docTask.task : 'Distributor Drug License / GST nearing expiry',
         owner: docCustomer.owner,
         dueDate: docTask?.dueDate || docCustomer.nextDueDate,
         actionType: 'schedule-follow-up',
@@ -690,7 +733,6 @@ const Dashboard: React.FC = () => {
       });
     }
 
-    // 3. Franchise / Monopoly renewal due soon
     const renewalTask = tasks.find(
       (t) =>
         !t.completed &&
@@ -719,7 +761,6 @@ const Dashboard: React.FC = () => {
       });
     }
 
-    // 4. Highest collectible overdue invoice or unassigned overdue account
     const nextOverdue = allPartners.find((p) => p.overdueAmount > 0 && !seenCustomers.has(p.id));
     if (nextOverdue) {
       seenCustomers.add(nextOverdue.id);
@@ -740,30 +781,9 @@ const Dashboard: React.FC = () => {
       });
     }
 
-    // 5. Fallback: any unassigned partner needing follow-up
-    if (items.length < 4) {
-      const unassigned = allPartners.find((p) => !p.owner && !seenCustomers.has(p.id) && (p.outstanding > 0 || p.daysSinceLastOrder >= 30));
-      if (unassigned) {
-        items.push({
-          id: `pcd-unassigned-${unassigned.id}`,
-          partnerId: unassigned.id,
-          category: 'Unassigned',
-          title: `Unassigned account: ${unassigned.name}`,
-          detail: `${unassigned.territory} · ${unassigned.daysSinceLastOrder}d since last order`,
-          owner: null,
-          dueDate: unassigned.nextDueDate,
-          actionType: 'assign-owner',
-          actionLabel: 'Assign owner',
-          tone: 'info',
-          badgeLabel: 'Unassigned',
-        });
-      }
-    }
-
-    return items.slice(0, 4);
+    return items;
   }, [allPartners, tasks, customers, scopedCustomerIds]);
 
-  // Priority 4: Ranked Territory Performance explaining gap to target
   const territories: TerritoryPerformance[] = useMemo(() => {
     const byState = new Map<
       string,
@@ -780,23 +800,20 @@ const Dashboard: React.FC = () => {
     });
 
     const totalStateBaseline = Array.from(byState.values()).reduce((s, e) => s + e.baseline, 0);
-    const totalStateCount = allPartners.length;
 
     return Array.from(byState.entries()).map(([state, e]) => {
-      const share =
-        totalStateBaseline > 0
-          ? e.baseline / totalStateBaseline
-          : totalStateCount > 0
-            ? e.count / totalStateCount
-            : 0;
-      const stateTarget = Math.round(scopedMonthlyTarget * share);
-      const targetPct = stateTarget > 0 ? (e.billed / stateTarget) * 100 : null;
-      const gap = e.billed - stateTarget;
+      // Do not fabricate targets when a territory has 0 historical baseline; mark target as missing (null)
+      const hasTargetBasis = totalStateBaseline > 0 && e.baseline > 0;
+      const allocatedTarget = hasTargetBasis
+        ? Math.round(scopedMonthlyTarget * (e.baseline / totalStateBaseline))
+        : null;
+      const targetPct = allocatedTarget && allocatedTarget > 0 ? (e.billed / allocatedTarget) * 100 : null;
+      const gap = allocatedTarget !== null ? e.billed - allocatedTarget : null;
 
       return {
         state,
         billed: e.billed,
-        target: stateTarget,
+        allocatedTarget,
         targetPct,
         gap,
         overdueReceivables: e.overdue,
@@ -806,8 +823,8 @@ const Dashboard: React.FC = () => {
   }, [allPartners, scopedMonthlyTarget]);
 
   const activeTrendSeries = useMemo(
-    () => buildTrendSeries(scopedSales, currentMtdBilled, trendRange, customStartDate, customEndDate),
-    [scopedSales, currentMtdBilled, trendRange, customStartDate, customEndDate],
+    () => buildTrendSeries(scopedSales, currentMtdBilled, cutoffEnd, trendRange, customStartDate, customEndDate),
+    [scopedSales, currentMtdBilled, dayOfMonth, trendRange, customStartDate, customEndDate],
   );
 
   const availableOwners = useMemo(() => {
@@ -821,6 +838,25 @@ const Dashboard: React.FC = () => {
   }, [customers, user?.email]);
 
   const selectedPartner = allPartners.find((p) => p.id === selectedPartnerId) ?? null;
+  const selectedPartnerInvoices = useMemo(
+    () =>
+      selectedPartnerId
+        ? invoices
+            .filter((i) => i.customerId === selectedPartnerId)
+            .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+        : [],
+    [invoices, selectedPartnerId],
+  );
+  const selectedPartnerTasks = useMemo(
+    () =>
+      selectedPartnerId
+        ? tasks
+            .filter((t) => t.customerId === selectedPartnerId)
+            .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime())
+        : [],
+    [tasks, selectedPartnerId],
+  );
+
   const selectedTerritoryPartners = useMemo(
     () =>
       selectedTerritoryState
@@ -828,6 +864,11 @@ const Dashboard: React.FC = () => {
         : [],
     [allPartners, selectedTerritoryState],
   );
+
+  const openPartnerSidePanel = (partnerId: string, section: DrawerSection = 'overview') => {
+    setDrawerSection(section);
+    setSelectedPartnerId(partnerId);
+  };
 
   const handleOpenFullProfile = (partnerId: string, tab = 'overview') => {
     const fullCustomer = customers.find((c) => c.id === partnerId);
@@ -839,45 +880,27 @@ const Dashboard: React.FC = () => {
     }
   };
 
-  const handleScheduleFollowUp = (partner: FranchisePartner) => {
-    const defaultDue = new Date();
-    defaultDue.setDate(defaultDue.getDate() + 1);
-    const defaultNote =
-      partner.overdueAmount > 0
-        ? `Collect overdue ₹${partner.overdueAmount.toLocaleString('en-IN')}${
-            partner.oldestOverdueInvoiceNo ? ` (${partner.oldestOverdueInvoiceNo})` : ''
-          }`
-        : `Follow up with ${partner.name} for monthly order`;
-    openAddTaskModal({
-      customerId: partner.id,
-      task: defaultNote,
-      dueDate: toDateTimeLocalInput(defaultDue),
-    });
-  };
-
   const handlePartnerAction = (partner: FranchisePartner, action: PartnerActionType) => {
     if (action === 'open-overdue-invoices') {
-      handleOpenFullProfile(partner.id, 'invoices');
+      openPartnerSidePanel(partner.id, 'invoices');
     } else if (action === 'schedule-follow-up') {
-      handleScheduleFollowUp(partner);
+      openPartnerSidePanel(partner.id, 'schedule');
     } else {
-      setSelectedPartnerId(partner.id);
+      openPartnerSidePanel(partner.id, 'assign');
     }
   };
 
   const handleAttentionAction = (item: AttentionItem) => {
     if (!item.partnerId) {
-      if (item.filterStatus) setStatusFilter(item.filterStatus);
+      if (item.filterStatus) setWorklistTab(item.filterStatus);
       return;
     }
-    const partner = allPartners.find((p) => p.id === item.partnerId);
-    if (!partner) return;
     if (item.actionType === 'open-overdue-invoices') {
-      handleOpenFullProfile(partner.id, 'invoices');
+      openPartnerSidePanel(item.partnerId, 'invoices');
     } else if (item.actionType === 'schedule-follow-up') {
-      handleScheduleFollowUp(partner);
+      openPartnerSidePanel(item.partnerId, 'schedule');
     } else {
-      setSelectedPartnerId(partner.id);
+      openPartnerSidePanel(item.partnerId, 'assign');
     }
   };
 
@@ -891,6 +914,67 @@ const Dashboard: React.FC = () => {
       addToast(ownerName ? `Assigned ${ownerName} to ${customer.firmName}` : 'Cleared owner assignment', 'success');
     } catch (err: any) {
       addToast(err?.message || 'Failed to assign owner', 'error');
+      throw err;
+    }
+  };
+
+  const handleToggleCreditHold = async (partnerId: string, hold: boolean) => {
+    const customer = customers.find((c) => c.id === partnerId);
+    if (!customer) return;
+    const baseTags = (customer.tags || []).filter((t) => !t.toLowerCase().includes('credit hold'));
+    const nextTags = hold ? [...baseTags, 'Credit Hold'] : baseTags;
+    try {
+      await updateCustomerFlag(partnerId, hold ? 'Red' : 'Green');
+      await updateCustomerTags(partnerId, nextTags);
+      addToast(hold ? `Placed credit hold on ${customer.firmName}` : `Lifted credit hold for ${customer.firmName}`, 'success');
+    } catch (err: any) {
+      addToast(err?.message || 'Failed to update credit hold', 'error');
+      throw err;
+    }
+  };
+
+  const handleRecordPayment = async (
+    partnerId: string,
+    amount: number,
+    paymentMode: string,
+    referenceNo?: string,
+  ) => {
+    try {
+      await addPaymentRecord({
+        customerId: partnerId,
+        amount,
+        date: toLocalIsoDate(new Date()),
+        paymentMode,
+        referenceNo,
+      });
+      addToast(`Recorded payment of ${formatINR(amount)}`, 'success');
+    } catch (err: any) {
+      addToast(err?.message || 'Failed to record payment', 'error');
+      throw err;
+    }
+  };
+
+  const handleCreateTaskInline = async (
+    partnerId: string,
+    customerName: string,
+    task: string,
+    dueDate: string,
+  ) => {
+    try {
+      await addTask({ customerId: partnerId, customerName, task, dueDate });
+      addToast('Follow-up task scheduled', 'success');
+    } catch (err: any) {
+      addToast(err?.message || 'Failed to schedule task', 'error');
+      throw err;
+    }
+  };
+
+  const handleToggleTaskInline = async (taskId: string) => {
+    try {
+      await toggleTaskComplete(taskId);
+      addToast('Follow-up status updated', 'success');
+    } catch (err: any) {
+      addToast(err?.message || 'Failed to update task', 'error');
       throw err;
     }
   };
@@ -932,7 +1016,7 @@ const Dashboard: React.FC = () => {
   }, [lastSyncedAt]);
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-5">
       {authError && (
         <div className="rounded-lg border border-destructive/40 bg-destructive-soft p-4 text-destructive">
           <h3 className="font-semibold text-sm mb-1">Authentication Database Error</h3>
@@ -1009,7 +1093,7 @@ const Dashboard: React.FC = () => {
 
       <PageHeader
         title="Commercial Overview"
-        subtitle="Reconciled sales pacing, pharma compliance blockers, and territory gap tracking."
+        subtitle="Reconciled sales pacing, PCD blockers, and accountable territory actions."
         filters={filters}
         filterOptions={{
           periods: [
@@ -1043,12 +1127,15 @@ const Dashboard: React.FC = () => {
               <SalesTargetCard
                 target={{
                   periodLabel: `${periodMonthLabel} (${scopeLabel})`,
+                  cutoffLabel: `Through ${shortMonthName} ${dayOfMonth} (Day ${dayOfMonth} of ${daysInMonth})`,
+                  remainingLabel,
                   badgeLabel: isDemoMode ? 'Demo goal' : 'Monthly goal',
                   billed: currentMtdBilled,
                   target: scopedMonthlyTarget,
                   targetToDate,
                   dayOfMonth,
                   daysInMonth,
+                  remainingDaysAfterToday,
                   requiredDailyRunRate,
                   source: 'Target from Settings',
                 }}
@@ -1057,13 +1144,13 @@ const Dashboard: React.FC = () => {
             <div className="lg:col-span-2">
               <AttentionCard
                 items={attentionItems}
-                footnote={
-                  attentionItems.length > 0
-                    ? 'Click an item to inspect partner, assign owner, or schedule follow-up.'
-                    : undefined
-                }
+                totalAlertCount={worklistCounts['needs-action']}
+                onViewAll={() => {
+                  setWorklistTab('needs-action');
+                  document.getElementById('franchise-follow-ups')?.scrollIntoView({ behavior: 'smooth' });
+                }}
                 onSelectItem={(item) => {
-                  if (item.partnerId) setSelectedPartnerId(item.partnerId);
+                  if (item.partnerId) openPartnerSidePanel(item.partnerId, 'overview');
                 }}
                 onItemAction={handleAttentionAction}
               />
@@ -1072,18 +1159,18 @@ const Dashboard: React.FC = () => {
 
           <FranchiseTable
             partners={visiblePartners}
-            totalCount={allPartners.length}
-            subtitle={`${visiblePartners.length} of ${allPartners.length} franchise partners · Sorted by overdue collectibles`}
-            statusFilter={statusFilter}
+            counts={worklistCounts}
+            activeTab={worklistTab}
+            subtitle={`${visiblePartners.length} accounts in view · Sorted by collectible overdue`}
             searchQuery={searchQuery}
-            footnote="Click any row to assign owner, schedule follow-up, or log call notes directly."
-            onStatusFilterChange={setStatusFilter}
-            onRowClick={(partner) => setSelectedPartnerId(partner.id)}
+            footnote="All actions resolve in the side panel so you stay on your current worklist."
+            onTabChange={setWorklistTab}
+            onRowClick={(partner) => openPartnerSidePanel(partner.id, 'overview')}
             onAction={handlePartnerAction}
             onExportCsv={() => downloadPartnersCsv(visiblePartners)}
             onClearFilters={() => {
               setSearchQuery('');
-              setStatusFilter('all');
+              setWorklistTab('all');
               setFilters({ ...filters, territory: 'all', division: 'all' });
             }}
           />
@@ -1102,19 +1189,26 @@ const Dashboard: React.FC = () => {
 
           <TerritoryCard
             territories={territories}
+            allocationNote={`Planning estimate only: ${formatLakh(scopedMonthlyTarget)} monthly target split proportionally across territories by 6-month baseline sales share. Territories with ₹0 baseline show "No target" and rank below targeted territories.`}
             onSelectTerritory={(stateName) => setSelectedTerritoryState(stateName)}
           />
         </>
       )}
 
-      {/* Partner Quick Action & Owner Assignment Drawer */}
+      {/* Contextual Side Panel — keeps manager on dashboard & preserves row/filters */}
       <PartnerDrawer
         partner={selectedPartner}
+        initialSection={drawerSection}
+        partnerInvoices={selectedPartnerInvoices}
+        partnerTasks={selectedPartnerTasks}
         availableOwners={availableOwners}
+        isDemoMode={isDemoMode}
         onClose={() => setSelectedPartnerId(null)}
-        onAction={handlePartnerAction}
         onAssignOwner={handleAssignOwner}
-        onScheduleFollowUp={handleScheduleFollowUp}
+        onToggleCreditHold={handleToggleCreditHold}
+        onRecordPayment={handleRecordPayment}
+        onCreateTask={handleCreateTaskInline}
+        onToggleTask={handleToggleTaskInline}
         onOpenFullProfile={(partner, tab) => handleOpenFullProfile(partner.id, tab)}
         onLogFollowUp={handleLogFollowUp}
       />
@@ -1137,7 +1231,7 @@ const Dashboard: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setSelectedTerritoryState(null);
-                  setSelectedPartnerId(p.id);
+                  openPartnerSidePanel(p.id, 'overview');
                 }}
                 className="flex flex-col gap-2 rounded-lg border border-border p-3.5 text-left hover:bg-muted/50 cursor-pointer"
               >
@@ -1199,7 +1293,7 @@ const Dashboard: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setDrilldownKpi(null);
-                    if (cust) setSelectedPartnerId(cust.id);
+                    if (cust) openPartnerSidePanel(cust.id, 'overview');
                   }}
                   className="flex items-center justify-between py-2.5 text-left hover:bg-muted/50 px-1 rounded cursor-pointer"
                 >
@@ -1225,7 +1319,7 @@ const Dashboard: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setDrilldownKpi(null);
-                    setSelectedPartnerId(p.id);
+                    openPartnerSidePanel(p.id, drilldownKpi === 'total-receivables' ? 'invoices' : 'overview');
                   }}
                   className="flex items-center justify-between py-2.5 text-left hover:bg-muted/50 px-1 rounded cursor-pointer"
                 >
