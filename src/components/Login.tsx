@@ -65,7 +65,7 @@ const Login: React.FC = () => {
                     </div>
                     <div>
                         <span className="font-bold text-lg tracking-tight text-white">Madrosc Enterprise</span>
-                        <p className="text-xs text-slate-400">SJS Pharma Distribution Intelligence</p>
+                        <p className="text-xs text-slate-400">Madrosc Pharma Distribution Intelligence</p>
                     </div>
                 </div>
 

@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { getInvoicePdfUrl } from '../../services/api'
 import type { Invoice, Task } from '../../types'
-import { formatDisplayDate, formatINR } from './format'
+import { formatDisplayDate, formatINR, formatLakh } from './format'
+import { getOverdueFollowUpDays } from '@/lib/workspace'
 import { OverlayDialog } from './overlay-dialog'
 import { StatusPill } from './panel'
 import type { FranchisePartner } from './types'
@@ -208,7 +209,7 @@ function PartnerDetails({
           <StatusPill tone={STATUS_TONE[partner.status]}>{STATUS_LABEL[partner.status]}</StatusPill>
           <span className="text-xs text-muted-foreground">
             Owner:{' '}
-            <strong className={partner.owner ? 'text-foreground' : 'text-warning'}>
+            <strong className={partner.owner ? 'text-foreground' : 'text-destructive font-semibold'}>
               {partner.owner ?? 'Unassigned'}
             </strong>
           </span>
@@ -325,6 +326,42 @@ function PartnerDetails({
               )}
             </div>
           </dl>
+
+          {/* 4-Month Partner Billing Trajectory */}
+          {partner.monthlyTrajectory.length > 0 && (
+            <div className="rounded-lg border border-border p-3.5 flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground">4-Month Order Trajectory</span>
+                <span
+                  className={cn(
+                    'text-[11px] font-semibold tabular-nums',
+                    partner.isSilentChurnRisk
+                      ? 'text-destructive'
+                      : (partner.momDeltaPct ?? 0) >= 0
+                        ? 'text-primary'
+                        : 'text-warning',
+                  )}
+                >
+                  {partner.momDeltaPct !== null
+                    ? `${partner.momDeltaPct >= 0 ? '+' : ''}${partner.momDeltaPct}% vs 6m avg (${formatLakh(partner.avg6MoSales)})`
+                    : `6m avg ${formatLakh(partner.avg6MoSales)}`}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-2 text-center">
+                {partner.monthlyTrajectory.map((pt) => (
+                  <div key={pt.label} className="rounded-md bg-muted/45 px-2 py-1.5">
+                    <p className="text-[10px] text-muted-foreground">
+                      {pt.label}
+                      {pt.isPartial ? ' (MTD)' : ''}
+                    </p>
+                    <p className="text-xs font-semibold tabular-nums text-foreground mt-0.5">
+                      {pt.amount > 0 ? formatLakh(pt.amount) : '₹0'}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Inline Owner Assignment */}
           <form onSubmit={handleOwnerSave} className="rounded-lg border border-border bg-muted/30 p-3.5 flex flex-col gap-2">
@@ -585,13 +622,21 @@ function PartnerDetails({
             ) : (
               <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
                 {openTasks.map((t) => {
-                  const isLate = new Date(t.dueDate) < new Date()
+                  const lateDays = getOverdueFollowUpDays(t.dueDate)
+                  const isLate = lateDays > 0
                   return (
-                    <li key={t.id} className="flex items-start justify-between gap-2 p-3 text-xs">
+                    <li
+                      key={t.id}
+                      className={cn(
+                        'flex items-start justify-between gap-2 p-3 text-xs',
+                        isLate && 'bg-destructive-soft/35',
+                      )}
+                    >
                       <div>
                         <p className="font-medium text-foreground">{t.task}</p>
                         <p className={cn('text-[11px] mt-0.5', isLate ? 'text-destructive font-semibold' : 'text-muted-foreground')}>
                           Follow-up due: {formatDisplayDate(t.dueDate.slice(0, 10))}
+                          {isLate ? ` (${lateDays}d overdue)` : ''}
                         </p>
                       </div>
                       <button

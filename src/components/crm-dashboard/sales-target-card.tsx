@@ -35,10 +35,18 @@ export function SalesTargetCard({ target }: { target: SalesTarget }) {
             </span>
           </div>
           <div className="flex flex-col gap-0.5">
-            <span className="text-xs text-muted-foreground">Target to date</span>
+            <span className="text-xs text-muted-foreground">
+              Seasonal target to date
+              {target.seasonalSharePct !== undefined ? ` (${target.seasonalSharePct}%)` : ''}
+            </span>
             <span className="text-xl font-bold tracking-tight text-foreground tabular-nums md:text-2xl">
               {formatLakh(target.targetToDate)}
             </span>
+            {target.linearTargetToDate !== undefined && (
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                Linear ref: {formatLakh(target.linearTargetToDate)}
+              </span>
+            )}
           </div>
           <div className="flex flex-col items-end gap-0.5">
             <span className="text-xs text-muted-foreground">Monthly target</span>
@@ -85,7 +93,7 @@ export function SalesTargetCard({ target }: { target: SalesTarget }) {
               ? `${formatLakh(remaining)} left · Need ${formatLakh(target.requiredDailyRunRate)}/day (${target.remainingLabel})`
               : 'Monthly target achieved'}
           </span>
-          <span className="text-muted-foreground">{target.source}</span>
+          <span className="text-muted-foreground">{target.pacingModeLabel || target.source}</span>
         </div>
 
         {target.note && <p className="text-xs leading-relaxed text-muted-foreground">{target.note}</p>}

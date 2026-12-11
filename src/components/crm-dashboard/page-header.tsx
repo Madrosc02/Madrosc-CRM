@@ -69,6 +69,13 @@ export function PageHeader({
             options={filterOptions.divisions}
             onChange={update('division')}
           />
+          <FilterSelect
+            id="filter-owner"
+            label="Sales Executive"
+            value={filters.owner}
+            options={filterOptions.owners}
+            onChange={update('owner')}
+          />
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {dataSourceNote && <span>{dataSourceNote}</span>}

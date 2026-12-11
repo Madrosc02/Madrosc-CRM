@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { ChevronRight, Download, SearchX } from 'lucide-react'
+import { AlertTriangle, ChevronRight, Download, SearchX, Sparkles, TrendingDown, TrendingUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { formatDisplayDate, formatINR } from './format'
+import { getOverdueFollowUpDays } from '@/lib/workspace'
+import { formatDisplayDate, formatINR, formatLakh } from './format'
 import { Panel, StatusPill, type StatusTone } from './panel'
 import type { FranchisePartner, PartnerActionType, PartnerStatus, WorklistTab } from './types'
 
@@ -16,6 +17,7 @@ export interface WorklistCounts {
   'my-work': number
   unassigned: number
   'past-due': number
+  cooling: number
   all: number
 }
 
@@ -26,9 +28,11 @@ interface FranchiseTableProps {
   subtitle?: string
   searchQuery: string
   footnote?: string
+  isRouting?: boolean
   onTabChange: (tab: WorklistTab) => void
   onRowClick: (partner: FranchisePartner) => void
   onAction: (partner: FranchisePartner, action: PartnerActionType) => void
+  onAutoRouteUnassigned?: () => void
   onExportCsv: () => void
   onClearFilters: () => void
 }
@@ -40,9 +44,11 @@ export function FranchiseTable({
   subtitle,
   searchQuery,
   footnote,
+  isRouting = false,
   onTabChange,
   onRowClick,
   onAction,
+  onAutoRouteUnassigned,
   onExportCsv,
   onClearFilters,
 }: FranchiseTableProps) {
@@ -54,6 +60,7 @@ export function FranchiseTable({
     { value: 'my-work', label: 'My work', count: counts['my-work'] },
     { value: 'unassigned', label: 'Unassigned', count: counts.unassigned },
     { value: 'past-due', label: 'Past due', count: counts['past-due'] },
+    { value: 'cooling', label: 'Silent churn', count: counts.cooling },
     { value: 'all', label: 'All accounts', count: counts.all },
   ]
 
@@ -64,15 +71,28 @@ export function FranchiseTable({
       subtitle={subtitle ?? 'Prioritized by overdue collectibles & commercial blockers'}
       bodyClassName="px-0 pb-0 md:px-0 md:pb-0"
       action={
-        <button
-          type="button"
-          onClick={onExportCsv}
-          disabled={partners.length === 0}
-          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-        >
-          <Download className="size-3.5" aria-hidden="true" />
-          Export CSV
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onAutoRouteUnassigned && counts.unassigned > 0 && activeTab === 'unassigned' && (
+            <button
+              type="button"
+              disabled={isRouting}
+              onClick={onAutoRouteUnassigned}
+              className="inline-flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-60 cursor-pointer"
+            >
+              <Sparkles className="size-3.5" aria-hidden="true" />
+              {isRouting ? 'Routing…' : `Auto-route (${counts.unassigned})`}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onExportCsv}
+            disabled={partners.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+          >
+            <Download className="size-3.5" aria-hidden="true" />
+            Export CSV
+          </button>
+        </div>
       }
     >
       <div
@@ -121,6 +141,7 @@ export function FranchiseTable({
                 <tr>
                   <th scope="col" className="px-5 py-2.5 font-medium">Franchise partner</th>
                   <th scope="col" className="px-3 py-2.5 font-medium">Territory</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">3M Trajectory</th>
                   <th scope="col" className="px-3 py-2.5 text-right font-medium">Overdue now</th>
                   <th scope="col" className="px-3 py-2.5 font-medium">Oldest overdue</th>
                   <th scope="col" className="px-3 py-2.5 text-right font-medium">Total outstanding</th>
@@ -131,7 +152,10 @@ export function FranchiseTable({
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {visibleRows.map((partner) => (
+                {visibleRows.map((partner) => {
+                  const followUpOverdueDays = getOverdueFollowUpDays(partner.nextDueDate)
+                  const isFollowUpBreached = followUpOverdueDays > 0
+                  return (
                   <tr
                     key={partner.id}
                     onClick={() => onRowClick(partner)}
@@ -155,6 +179,9 @@ export function FranchiseTable({
                         <span>{partner.territory}</span>
                         <span className="text-[11px] text-muted-foreground">{partner.daysSinceLastOrder}d since order</span>
                       </div>
+                    </td>
+                    <td className="px-3 py-3">
+                      <TrajectorySparkline partner={partner} />
                     </td>
                     <td
                       className={cn(
@@ -183,13 +210,31 @@ export function FranchiseTable({
                       {partner.owner ? (
                         <span className="font-medium text-foreground">{partner.owner}</span>
                       ) : (
-                        <span className="rounded bg-warning-soft px-1.5 py-0.5 text-[11px] font-medium text-warning">
+                        <span className="rounded bg-destructive-soft px-1.5 py-0.5 text-[11px] font-semibold text-destructive">
                           Unassigned
                         </span>
                       )}
                     </td>
-                    <td className="px-3 py-3 text-xs text-muted-foreground tabular-nums">
-                      {partner.nextDueDate ? formatDisplayDate(partner.nextDueDate.slice(0, 10)) : '—'}
+                    <td className="px-3 py-3 text-xs tabular-nums">
+                      {partner.nextDueDate ? (
+                        isFollowUpBreached ? (
+                          <div className="flex flex-col gap-0.5">
+                            <span className="inline-flex items-center gap-1 font-semibold text-destructive">
+                              <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                              {formatDisplayDate(partner.nextDueDate.slice(0, 10))}
+                            </span>
+                            <span className="text-[10px] font-bold uppercase tracking-wide text-destructive">
+                              {followUpOverdueDays}d SLA breach
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">
+                            {formatDisplayDate(partner.nextDueDate.slice(0, 10))}
+                          </span>
+                        )
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
                     </td>
                     <td className="px-3 py-3">
                       <StatusPill tone={STATUS_META[partner.status].tone}>{STATUS_META[partner.status].label}</StatusPill>
@@ -198,13 +243,17 @@ export function FranchiseTable({
                       <ActionLink partner={partner} onAction={onAction} />
                     </td>
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           </div>
 
           <ul className="flex flex-col divide-y divide-border border-t border-border md:hidden">
-            {visibleRows.map((partner) => (
+            {visibleRows.map((partner) => {
+              const followUpOverdueDays = getOverdueFollowUpDays(partner.nextDueDate)
+              const isFollowUpBreached = followUpOverdueDays > 0
+              return (
               <li key={partner.id} className="flex flex-col gap-3 px-4 py-4">
                 <button
                   type="button"
@@ -226,18 +275,29 @@ export function FranchiseTable({
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <dt className="text-muted-foreground">Follow-up due</dt>
-                    <dd className="font-medium tabular-nums text-foreground">
-                      {partner.nextDueDate ? formatDisplayDate(partner.nextDueDate.slice(0, 10)) : '—'}
+                    <dd className={cn('font-medium tabular-nums', isFollowUpBreached ? 'text-destructive font-semibold' : 'text-foreground')}>
+                      {partner.nextDueDate ? (
+                        <>
+                          {formatDisplayDate(partner.nextDueDate.slice(0, 10))}
+                          {isFollowUpBreached ? ` (${followUpOverdueDays}d late)` : ''}
+                        </>
+                      ) : (
+                        '—'
+                      )}
                     </dd>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <dt className="text-muted-foreground">Owner</dt>
-                    <dd className="font-medium text-foreground">{partner.owner ?? 'Unassigned'}</dd>
+                    <dd className={cn('font-medium', partner.owner ? 'text-foreground' : 'text-destructive font-semibold')}>
+                      {partner.owner ?? 'Unassigned'}
+                    </dd>
                   </div>
                 </dl>
+                <TrajectorySparkline partner={partner} />
                 <ActionLink partner={partner} onAction={onAction} />
               </li>
-            ))}
+              )
+            })}
           </ul>
 
           {partners.length > 12 && (
@@ -261,6 +321,63 @@ export function FranchiseTable({
         <p className="border-t border-border px-4 py-3 text-xs text-muted-foreground md:px-5">{footnote}</p>
       )}
     </Panel>
+  )
+}
+
+function TrajectorySparkline({ partner }: { partner: FranchisePartner }) {
+  const pts = partner.monthlyTrajectory
+  const maxVal = Math.max(1, ...pts.map((p) => p.amount))
+  const delta = partner.momDeltaPct
+
+  return (
+    <div className="flex items-center gap-2.5">
+      <div
+        className="flex h-6 items-end gap-0.5"
+        title={pts.map((p) => `${p.label}: ${formatLakh(p.amount)}`).join(' · ')}
+      >
+        {pts.map((pt) => {
+          const pct = Math.max(pt.amount > 0 ? 18 : 6, Math.round((pt.amount / maxVal) * 100))
+          return (
+            <span
+              key={pt.label}
+              className={cn(
+                'w-2 rounded-t-[2px] transition-all',
+                pt.amount === 0
+                  ? 'bg-muted-foreground/25'
+                  : pt.isPartial
+                    ? partner.isSilentChurnRisk
+                      ? 'bg-destructive/80'
+                      : 'bg-primary'
+                    : 'bg-chart-1/75',
+              )}
+              style={{ height: `${pct}%` }}
+            />
+          )
+        })}
+      </div>
+      <div className="flex flex-col leading-tight">
+        {delta !== null ? (
+          <span
+            className={cn(
+              'inline-flex items-center gap-0.5 text-[11px] font-semibold tabular-nums',
+              delta <= -25 ? 'text-destructive' : delta < 0 ? 'text-warning' : 'text-primary',
+            )}
+          >
+            {delta >= 0 ? (
+              <TrendingUp className="size-3 shrink-0" aria-hidden="true" />
+            ) : (
+              <TrendingDown className="size-3 shrink-0" aria-hidden="true" />
+            )}
+            {delta >= 0 ? `+${delta}%` : `${delta}%`}
+          </span>
+        ) : (
+          <span className="text-[11px] text-muted-foreground">No baseline</span>
+        )}
+        <span className="text-[10px] text-muted-foreground tabular-nums">
+          {partner.isSilentChurnRisk ? 'Silent churn' : `Avg ${formatLakh(partner.avg6MoSales)}`}
+        </span>
+      </div>
+    </div>
   )
 }
 
@@ -311,7 +428,9 @@ function EmptyState({
             ? 'No accounts assigned to you in this scope'
             : activeTab === 'unassigned'
               ? 'No unassigned accounts'
-              : 'No partners match this worklist filter'}
+              : activeTab === 'cooling'
+                ? 'No cooling or silent-churn accounts detected'
+                : 'No partners match this worklist filter'}
         </p>
         <p className="text-pretty text-xs text-muted-foreground">
           {searchQuery ? `Nothing found for "${searchQuery}". ` : ''}Switch to All accounts or clear filters to browse the full portfolio.

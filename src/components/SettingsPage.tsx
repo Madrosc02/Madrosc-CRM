@@ -1,9 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../contexts/AppContext';
+import { getWorkspaceBranding, setWorkspaceBranding } from '../lib/workspace';
 
 const SettingsPage: React.FC = () => {
     const { userSettings, updateSettings, isDemoMode, toggleDemoMode, resetDemoData } = useApp();
     const [revenueTarget, setRevenueTarget] = useState<number>(2000);
+    const [companyName, setCompanyName] = useState<string>(() => getWorkspaceBranding().companyName);
+    const [editionLabel, setEditionLabel] = useState<string>(() => getWorkspaceBranding().editionLabel);
     const [isSaving, setIsSaving] = useState(false);
     const [message, setMessage] = useState<{type: 'success'|'error', text: string} | null>(null);
 
@@ -22,6 +25,7 @@ const SettingsPage: React.FC = () => {
         setIsSaving(true);
         setMessage(null);
         try {
+            setWorkspaceBranding({ companyName, editionLabel });
             await updateSettings(revenueTarget);
             setMessage({ type: 'success', text: 'Settings saved successfully!' });
             setTimeout(() => setMessage(null), 3000);
@@ -72,6 +76,37 @@ const SettingsPage: React.FC = () => {
                             <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
                                 This value is used to calculate the Monthly Run Rate and target percentages across the app.
                             </p>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-200 dark:border-slate-700">
+                            <div>
+                                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
+                                    Active Company / Workspace Name
+                                </label>
+                                <input
+                                    type="text"
+                                    required
+                                    maxLength={60}
+                                    value={companyName}
+                                    onChange={(e) => setCompanyName(e.target.value)}
+                                    className="block w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg shadow-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand focus:border-brand sm:text-sm"
+                                    placeholder="Madrosc Pharma"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
+                                    Workspace Edition Label
+                                </label>
+                                <input
+                                    type="text"
+                                    required
+                                    maxLength={30}
+                                    value={editionLabel}
+                                    onChange={(e) => setEditionLabel(e.target.value)}
+                                    className="block w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg shadow-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand focus:border-brand sm:text-sm"
+                                    placeholder="Enterprise"
+                                />
+                            </div>
                         </div>
 
                         {message && (

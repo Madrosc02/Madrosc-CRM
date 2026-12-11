@@ -4,11 +4,13 @@ import { BarChart3, Calendar, LogOut, Moon, Sun, Phone, Users, Package, FileText
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useApp } from '../../contexts/AppContext';
+import { formatWorkspaceSubtitle, getWorkspaceBranding } from '../../lib/workspace';
 
 export function Sidebar() {
   const { signOut, userRole } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { customers, remarks } = useApp();
+  const branding = getWorkspaceBranding();
 
   const todayStr = new Date().toDateString();
   const interactionsToday = remarks.filter(r => {
@@ -46,7 +48,7 @@ export function Sidebar() {
               CRM
             </span>
           </div>
-          <p className="text-[10px] text-slate-400 font-medium mt-1 truncate">SJS Pharma • Enterprise</p>
+          <p className="text-[10px] text-slate-400 font-medium mt-1 truncate">{formatWorkspaceSubtitle(branding)}</p>
         </div>
       </div>
 

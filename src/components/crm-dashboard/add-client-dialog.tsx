@@ -11,6 +11,7 @@ const EMPTY_CLIENT: NewClientInput = {
   district: '',
   division: '',
   tier: '',
+  owner: '',
 }
 
 type FieldErrors = Partial<Record<keyof NewClientInput, string>>
@@ -22,6 +23,7 @@ function validate(input: NewClientInput): FieldErrors {
   if (!/^\+?[0-9\s-]{10,15}$/.test(input.phone.trim())) errors.phone = 'Enter a valid phone number.'
   if (input.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) errors.email = 'Enter a valid email.'
   if (!input.territory) errors.territory = 'Select a territory.'
+  if (!input.owner.trim()) errors.owner = 'Assign an inside-sales executive.'
   return errors
 }
 
@@ -29,19 +31,45 @@ interface AddClientDialogProps {
   open: boolean
   territories: FilterOption[]
   divisions: FilterOption[]
+  owners: string[]
+  recommendOwner?: (territory: string) => string | null
   onClose: () => void
   onSubmit: (input: NewClientInput) => void | Promise<void>
 }
 
-export function AddClientDialog({ open, territories, divisions, onClose, onSubmit }: AddClientDialogProps) {
+export function AddClientDialog({
+  open,
+  territories,
+  divisions,
+  owners,
+  recommendOwner,
+  onClose,
+  onSubmit,
+}: AddClientDialogProps) {
   const [values, setValues] = useState<NewClientInput>(EMPTY_CLIENT)
+  const [ownerManuallyChosen, setOwnerManuallyChosen] = useState(false)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [isSubmitting, setIsSubmitting] = useState(false)
 
-  const set = (key: keyof NewClientInput) => (value: string) => setValues((prev) => ({ ...prev, [key]: value }))
+  const set = (key: keyof NewClientInput) => (value: string) => {
+    if (key === 'territory') {
+      const suggested = !ownerManuallyChosen && recommendOwner ? recommendOwner(value) || '' : undefined
+      setValues((prev) => ({
+        ...prev,
+        territory: value,
+        ...(suggested !== undefined ? { owner: suggested } : {}),
+      }))
+      return
+    }
+    if (key === 'owner') {
+      setOwnerManuallyChosen(Boolean(value.trim()))
+    }
+    setValues((prev) => ({ ...prev, [key]: value }))
+  }
 
   function handleClose() {
     setValues(EMPTY_CLIENT)
+    setOwnerManuallyChosen(false)
     setErrors({})
     onClose()
   }
@@ -189,6 +217,28 @@ export function AddClientDialog({ open, territories, divisions, onClose, onSubmi
             <option value="Gold">Gold</option>
             <option value="Platinum">Platinum</option>
           </select>
+        </Field>
+        <Field
+          id="client-owner"
+          label="Assigned executive (auto-routed by territory)"
+          error={errors.owner}
+          className="sm:col-span-2"
+        >
+          <input
+            id="client-owner"
+            list="available-executive-owners"
+            value={values.owner}
+            onChange={(e) => set('owner')(e.target.value)}
+            placeholder="Select or type executive name (e.g. Rajesh K.)"
+            className={inputClass}
+            aria-invalid={Boolean(errors.owner)}
+            aria-describedby={errors.owner ? 'client-owner-error' : undefined}
+          />
+          <datalist id="available-executive-owners">
+            {owners.map((ownerName) => (
+              <option key={ownerName} value={ownerName} />
+            ))}
+          </datalist>
         </Field>
       </form>
     </OverlayDialog>

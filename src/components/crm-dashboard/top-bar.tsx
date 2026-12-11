@@ -18,6 +18,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import type { Task, Customer } from '../../types'
+import { getOverdueFollowUpDays } from '../../lib/workspace'
 import type { CurrentUser } from './types'
 
 interface TopBarProps {
@@ -187,6 +188,7 @@ export function TopBar({
               ) : (
                 pendingTasks.map((task) => {
                   const cust = customers.find((c) => c.id === task.customerId)
+                  const lateDays = getOverdueFollowUpDays(task.dueDate)
                   return (
                     <DropdownMenuItem
                       key={task.id}
@@ -194,8 +196,13 @@ export function TopBar({
                       className="flex flex-col items-start gap-0.5 py-2.5 px-3.5 cursor-pointer"
                     >
                       <span className="text-xs font-medium text-foreground line-clamp-1">{task.task}</span>
-                      <span className="text-[11px] text-muted-foreground flex items-center gap-1">
+                      <span
+                        className={`text-[11px] flex items-center gap-1 ${
+                          lateDays > 0 ? 'text-destructive font-semibold' : 'text-muted-foreground'
+                        }`}
+                      >
                         <Clock className="size-3" /> {cust?.firmName || task.customerName || 'Task'}
+                        {lateDays > 0 ? ` · ${lateDays}d overdue` : ''}
                       </span>
                     </DropdownMenuItem>
                   )

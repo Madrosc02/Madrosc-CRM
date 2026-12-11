@@ -4,6 +4,7 @@ import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
 import { CustomerFormData } from '../types';
 import { indianStatesAndDistricts } from '../data/indianStatesAndDistricts';
+import { extractOwnerTag, recommendOwnerForTerritory } from '../lib/pacingAndRouting';
 import Spinner from './ui/Spinner';
 
 const AddCustomerModal: React.FC = () => {
@@ -20,15 +21,34 @@ const AddCustomerModal: React.FC = () => {
         tier: 'Bronze',
         monopolyStatus: 'Non-Monopoly',
     });
+    const [ownerName, setOwnerName] = useState('');
+    const [ownerManuallySet, setOwnerManuallySet] = useState(false);
+    const [ownerError, setOwnerError] = useState('');
     const [districts, setDistricts] = useState<string[]>([]);
     const [errors, setErrors] = useState<Partial<Record<keyof CustomerFormData, string>>>({});
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [territoryWarning, setTerritoryWarning] = useState<string>('');
 
+    const availableOwners = React.useMemo(() => {
+        const set = new Set<string>();
+        customers.forEach((c) => {
+            const o = extractOwnerTag(c.tags);
+            if (o) set.add(o);
+        });
+        return Array.from(set).sort();
+    }, [customers]);
+
     useEffect(() => {
         if (formData.state && indianStatesAndDistricts[formData.state]) {
             setDistricts(indianStatesAndDistricts[formData.state]);
             setFormData(prev => ({ ...prev, district: '' })); // Reset district on state change
+            if (!ownerManuallySet) {
+                const suggested = recommendOwnerForTerritory(formData.state, customers, availableOwners);
+                if (suggested) {
+                    setOwnerName(suggested);
+                    setOwnerError('');
+                }
+            }
         } else {
             setDistricts([]);
         }
@@ -73,8 +93,10 @@ const AddCustomerModal: React.FC = () => {
         }
         if (!formData.state) newErrors.state = "State is required.";
         if (!formData.district) newErrors.district = "District is required.";
+        const hasOwner = Boolean(ownerName.trim());
+        setOwnerError(hasOwner ? '' : 'Assigned inside-sales executive is required.');
         setErrors(newErrors);
-        return Object.keys(newErrors).length === 0;
+        return Object.keys(newErrors).length === 0 && hasOwner;
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -96,8 +118,12 @@ const AddCustomerModal: React.FC = () => {
 
         setIsSubmitting(true);
         try {
-            await addCustomer(formData);
-            addToast('Customer added successfully!', 'success');
+            const trimmedOwner = ownerName.trim();
+            await addCustomer({
+                ...formData,
+                tags: trimmedOwner ? [...(formData.tags || []), `Owner:${trimmedOwner}`] : formData.tags,
+            });
+            addToast(`Customer added & assigned to ${trimmedOwner}!`, 'success');
             closeAddCustomerModal();
         } catch (error) {
             addToast('Failed to add customer. Please try again.', 'error');
@@ -200,6 +226,32 @@ const AddCustomerModal: React.FC = () => {
                                     <option value="Monopoly">Monopoly</option>
                                 </select>
                             </div>
+                        </div>
+
+                        {/* Assigned Executive (Auto-routed by territory) */}
+                        <div>
+                            <label className="block text-sm font-medium mb-1">
+                                Assigned Inside-Sales Executive <span className="text-red-500">*</span>
+                            </label>
+                            <input
+                                type="text"
+                                list="add-customer-modal-owners"
+                                value={ownerName}
+                                onChange={(e) => {
+                                    setOwnerName(e.target.value);
+                                    setOwnerManuallySet(Boolean(e.target.value.trim()));
+                                    if (ownerError) setOwnerError('');
+                                }}
+                                placeholder="Auto-filled by territory or type executive name (e.g. Rajesh K.)"
+                                className="input-style"
+                                required
+                            />
+                            <datalist id="add-customer-modal-owners">
+                                {availableOwners.map((owner) => (
+                                    <option key={owner} value={owner} />
+                                ))}
+                            </datalist>
+                            {ownerError && <p className="text-red-500 text-xs mt-1">{ownerError}</p>}
                         </div>
                     </div>
                     <div className="p-5 border-t border-[var(--border-light)] dark:border-[var(--border-dark)] flex justify-end gap-3 sticky bottom-0 bg-white dark:bg-gray-800">

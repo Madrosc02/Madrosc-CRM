@@ -58,6 +58,9 @@ export interface SalesTarget {
   billed: number
   target: number
   targetToDate: number
+  linearTargetToDate?: number
+  seasonalSharePct?: number
+  pacingModeLabel?: string
   dayOfMonth: number
   daysInMonth: number
   remainingDaysAfterToday: number
@@ -86,8 +89,14 @@ export interface AttentionItem {
 
 export type PartnerTier = 'Platinum' | 'Gold' | 'Silver' | 'Bronze' | 'Dead'
 export type PartnerStatus = 'overdue' | 'reactivation' | 'upsell'
-export type WorklistTab = 'needs-action' | 'my-work' | 'unassigned' | 'past-due' | 'all'
+export type WorklistTab = 'needs-action' | 'my-work' | 'unassigned' | 'past-due' | 'cooling' | 'all'
 export type PartnerActionType = 'open-overdue-invoices' | 'schedule-follow-up' | 'assign-owner'
+
+export interface PartnerMonthlyPoint {
+  label: string
+  amount: number
+  isPartial?: boolean
+}
 
 export interface FranchisePartner {
   id: string
@@ -107,6 +116,9 @@ export interface FranchisePartner {
   status: PartnerStatus
   needsAction: boolean
   isPastDue: boolean
+  isSilentChurnRisk: boolean
+  momDeltaPct: number | null
+  monthlyTrajectory: PartnerMonthlyPoint[]
   owner: string | null
   nextDueDate?: string | null
   hasCreditHold?: boolean
@@ -141,9 +153,26 @@ export interface SalesTrendSeries {
   startDate: string
   endDate: string
   points: SalesTrendPoint[]
+  comparisonSeries?: {
+    partnerName: string
+    points: SalesTrendPoint[]
+  }
   mtdComparison?: MtdComparison
   footnote?: string
   partialNote?: string
+}
+
+export interface ExecutivePerformance {
+  owner: string
+  isUnassigned?: boolean
+  accountCount: number
+  activeAccountCount: number
+  billedMtd: number
+  quota: number
+  quotaSource: 'custom' | 'baseline-share'
+  attainmentPct: number | null
+  overdueReceivables: number
+  breachedFollowUps: number
 }
 
 export interface TerritoryPerformance {
@@ -165,12 +194,14 @@ export interface DashboardFilters {
   period: string
   territory: string
   division: string
+  owner: string
 }
 
 export interface DashboardFilterOptions {
   periods: FilterOption[]
   territories: FilterOption[]
   divisions: FilterOption[]
+  owners: FilterOption[]
 }
 
 export interface NewClientInput {
@@ -182,4 +213,5 @@ export interface NewClientInput {
   district: string
   division: string
   tier: PartnerTier | ''
+  owner: string
 }

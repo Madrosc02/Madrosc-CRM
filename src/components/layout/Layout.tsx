@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AppSidebar } from '../crm-dashboard/app-sidebar';
 import { TopBar } from '../crm-dashboard/top-bar';
@@ -7,6 +7,13 @@ import AIChatAssistant from '../ai/AIChatAssistant';
 import { useApp } from '../../contexts/AppContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
+import {
+  formatWorkspaceSubtitle,
+  getOverdueFollowUpDays,
+  getWorkspaceBranding,
+  WORKSPACE_UPDATED_EVENT,
+  type WorkspaceBranding,
+} from '../../lib/workspace';
 
 const ROUTE_TITLES: Record<string, string> = {
   '/dashboard': 'Dashboard',
@@ -21,8 +28,19 @@ const ROUTE_TITLES: Record<string, string> = {
 
 const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [branding, setBranding] = useState<WorkspaceBranding>(() => getWorkspaceBranding());
   const location = useLocation();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const syncBranding = () => setBranding(getWorkspaceBranding());
+    window.addEventListener(WORKSPACE_UPDATED_EVENT, syncBranding);
+    window.addEventListener('storage', syncBranding);
+    return () => {
+      window.removeEventListener(WORKSPACE_UPDATED_EVENT, syncBranding);
+      window.removeEventListener('storage', syncBranding);
+    };
+  }, []);
   const { user, userRole, signOut } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const {
@@ -63,12 +81,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
   const pendingTasks = useMemo(() => tasks.filter((t) => !t.completed).slice(0, 5), [tasks]);
   const overdueCount = useMemo(
-    () =>
-      tasks.filter((t) => {
-        if (t.completed) return false;
-        const d = new Date(t.dueDate);
-        return !Number.isNaN(d.getTime()) && d < new Date();
-      }).length,
+    () => tasks.filter((t) => !t.completed && getOverdueFollowUpDays(t.dueDate) > 0).length,
     [tasks],
   );
 
@@ -76,8 +89,8 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     <div className="flex min-h-dvh bg-background text-foreground font-sans">
       <AppSidebar
         workspace={{
-          appName: 'Madrosc CRM',
-          companyName: 'SJS Pharma · Enterprise',
+          appName: branding.appName,
+          companyName: formatWorkspaceSubtitle(branding),
           isDemo: isDemoMode,
           footerLabel: isDemoMode ? 'Demo Sandbox Active' : 'Live Supabase Workspace',
         }}

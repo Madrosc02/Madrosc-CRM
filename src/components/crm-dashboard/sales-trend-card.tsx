@@ -2,7 +2,7 @@ import { Calendar, TrendingDown, TrendingUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { formatDisplayDate, formatLakh, formatLakhAxis, fromLakh, toLakh } from './format'
 import { Panel, StatusPill } from './panel'
-import type { SalesTrendSeries, TrendRange } from './types'
+import type { FilterOption, SalesTrendSeries, TrendRange } from './types'
 
 const RANGE_TABS: { value: TrendRange; label: string }[] = [
   { value: '7d', label: '7 Days' },
@@ -27,6 +27,9 @@ interface SalesTrendCardProps {
   series: SalesTrendSeries
   customStartDate?: string
   customEndDate?: string
+  partnerOptions?: FilterOption[]
+  selectedComparePartnerId?: string
+  onSelectComparePartner?: (partnerId: string) => void
   onCustomDateChange?: (start: string, end: string) => void
   onRangeChange: (range: TrendRange) => void
 }
@@ -36,10 +39,18 @@ export function SalesTrendCard({
   series,
   customStartDate,
   customEndDate,
+  partnerOptions,
+  selectedComparePartnerId = 'all',
+  onSelectComparePartner,
   onCustomDateChange,
   onRangeChange,
 }: SalesTrendCardProps) {
-  const maxValue = Math.max(0, ...series.points.map((p) => p.value))
+  const comparePoints = series.comparisonSeries?.points
+  const maxValue = Math.max(
+    0,
+    ...series.points.map((p) => p.value),
+    ...(comparePoints ? comparePoints.map((p) => p.value) : [0]),
+  )
   const axisMax = niceAxisMax(maxValue)
   const gridValues = Array.from({ length: GRID_LINES + 1 }, (_, i) => (axisMax / GRID_LINES) * (GRID_LINES - i))
   const hasPartial = series.points.some((p) => p.isPartial)
@@ -51,11 +62,27 @@ export function SalesTrendCard({
       title="Sales Trend"
       subtitle={series.subtitle}
       action={
-        <div
-          role="tablist"
-          aria-label="Trend range"
-          className="flex max-w-full gap-0.5 overflow-x-auto rounded-md border border-border bg-muted/60 p-0.5"
-        >
+        <div className="flex flex-wrap items-center gap-2">
+          {partnerOptions && onSelectComparePartner && (
+            <select
+              aria-label="Compare partner trajectory"
+              value={selectedComparePartnerId}
+              onChange={(e) => onSelectComparePartner(e.target.value)}
+              className="h-8 max-w-52 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground focus:border-primary focus:outline-none cursor-pointer"
+            >
+              <option value="all">Portfolio aggregate (no overlay)</option>
+              {partnerOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  Overlay: {opt.label}
+                </option>
+              ))}
+            </select>
+          )}
+          <div
+            role="tablist"
+            aria-label="Trend range"
+            className="flex max-w-full gap-0.5 overflow-x-auto rounded-md border border-border bg-muted/60 p-0.5"
+          >
           {RANGE_TABS.map((tab) => {
             const isActive = tab.value === range
             return (
@@ -75,6 +102,7 @@ export function SalesTrendCard({
               </button>
             )
           })}
+          </div>
         </div>
       }
     >
@@ -112,6 +140,32 @@ export function SalesTrendCard({
           </div>
         )}
 
+        {/* Partner Comparison Summary Strip */}
+        {series.comparisonSeries && (() => {
+          const pts = series.comparisonSeries.points
+          const partnerTotal = pts.reduce((s, p) => s + p.value, 0)
+          const portfolioTotal = series.points.reduce((s, p) => s + p.value, 0)
+          const sharePct = portfolioTotal > 0 ? Math.round((partnerTotal / portfolioTotal) * 1000) / 10 : 0
+          const prevBucket = pts.length >= 2 ? pts[pts.length - 2].value : 0
+          const currBucket = pts.length >= 1 ? pts[pts.length - 1].value : 0
+          const bucketDelta = prevBucket > 0 ? Math.round(((currBucket - prevBucket) / prevBucket) * 100) : null
+          return (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning/35 bg-warning-soft/40 px-3.5 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-semibold text-foreground">{series.comparisonSeries.partnerName}</span>
+                <span className="text-muted-foreground tabular-nums">
+                  Window billed: <strong className="text-foreground">{formatLakh(partnerTotal)}</strong> ({sharePct}% of scope)
+                </span>
+              </div>
+              {bucketDelta !== null && (
+                <span className={cn('font-semibold tabular-nums', bucketDelta < 0 ? 'text-destructive' : 'text-primary')}>
+                  Latest vs prior bucket: {bucketDelta >= 0 ? `+${bucketDelta}%` : `${bucketDelta}%`}
+                </span>
+              )}
+            </div>
+          )
+        })()}
+
         <div className="flex flex-wrap items-center justify-between gap-3">
           {range === 'custom' && onCustomDateChange ? (
             <div className="flex flex-wrap items-center gap-2 text-xs text-foreground">
@@ -139,15 +193,21 @@ export function SalesTrendCard({
             </div>
           )}
 
-          <ul className="flex items-center gap-4 text-xs text-muted-foreground" aria-label="Legend">
+          <ul className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground" aria-label="Legend">
             <li className="flex items-center gap-1.5">
               <span aria-hidden="true" className="size-2.5 rounded-sm bg-chart-1" />
-              Full months
+              {series.comparisonSeries ? 'Portfolio' : 'Full months'}
             </li>
             {hasPartial && (
               <li className="flex items-center gap-1.5">
                 <span aria-hidden="true" className="size-2.5 rounded-sm border border-chart-1/40 bg-chart-2" />
                 Current MTD (partial)
+              </li>
+            )}
+            {series.comparisonSeries && (
+              <li className="flex items-center gap-1.5 font-medium text-foreground">
+                <span aria-hidden="true" className="size-2.5 rounded-sm bg-warning" />
+                {series.comparisonSeries.partnerName}
               </li>
             )}
           </ul>
@@ -172,18 +232,30 @@ export function SalesTrendCard({
                 ))}
               </div>
               <div className="relative flex h-full items-end justify-around gap-1 px-1">
-                {series.points.map((point) => (
-                  <div key={point.label} className="flex h-full w-full max-w-14 items-end justify-center">
-                    <div
-                      title={`${point.label}: ${formatLakh(point.value)}${point.isPartial ? ' (partial month)' : ''}`}
-                      className={cn(
-                        'w-full rounded-t-sm transition-[height] duration-500',
-                        point.isPartial ? 'border border-chart-1/40 bg-chart-2' : 'bg-chart-1',
+                {series.points.map((point, idx) => {
+                  const partnerPoint = comparePoints?.[idx]
+                  return (
+                    <div key={point.label} className="flex h-full w-full max-w-14 items-end justify-center gap-1">
+                      <div
+                        title={`${point.label} (Portfolio): ${formatLakh(point.value)}${point.isPartial ? ' (partial month)' : ''}`}
+                        className={cn(
+                          'w-full rounded-t-sm transition-[height] duration-500',
+                          point.isPartial ? 'border border-chart-1/40 bg-chart-2' : 'bg-chart-1',
+                        )}
+                        style={{ height: `${axisMax > 0 ? Math.max(point.value > 0 ? 3 : 0, (point.value / axisMax) * 100) : 0}%` }}
+                      />
+                      {partnerPoint && (
+                        <div
+                          title={`${point.label} (${series.comparisonSeries?.partnerName}): ${formatLakh(partnerPoint.value)}`}
+                          className="w-full rounded-t-sm bg-warning transition-[height] duration-500"
+                          style={{
+                            height: `${axisMax > 0 ? Math.max(partnerPoint.value > 0 ? 3 : 0, (partnerPoint.value / axisMax) * 100) : 0}%`,
+                          }}
+                        />
                       )}
-                      style={{ height: `${axisMax > 0 ? Math.max(point.value > 0 ? 3 : 0, (point.value / axisMax) * 100) : 0}%` }}
-                    />
-                  </div>
-                ))}
+                    </div>
+                  )
+                })}
               </div>
             </div>
           </div>
