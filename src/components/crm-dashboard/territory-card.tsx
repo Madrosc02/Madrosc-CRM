@@ -6,12 +6,16 @@ import {
   GitCompareArrows,
   Info,
   RefreshCw,
+  Sparkles,
+  UserCheck,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { PartnerCohort } from '@/lib/partnerTrajectory'
+import type { ExecutiveRole } from '@/lib/workspace'
+import { ExecutiveMatrixView } from './executive-card'
 import { formatLakh } from './format'
 import { Panel, StatusPill } from './panel'
-import type { FranchisePartner, TerritoryPerformance } from './types'
+import type { ExecutivePerformance, FranchisePartner, TerritoryPerformance } from './types'
 
 type MatrixViewMode = 'territory' | 'partner' | 'executive'
 type SortKey = 'gap' | 'billed' | 'overdue'
@@ -27,23 +31,45 @@ const COHORT_TONE: Record<PartnerCohort, 'info' | 'warning' | 'critical'> = {
 interface TerritoryCardProps {
   territories: TerritoryPerformance[]
   partners: FranchisePartner[]
+  executivePartners?: FranchisePartner[]
+  executives?: ExecutivePerformance[]
+  selectedOwner?: string
+  dayOfMonth?: number
+  unassignedCount?: number
+  unassignedOverdue?: number
+  isRouting?: boolean
   allocationNote?: string
   isSyncingTiers?: boolean
   onSelectTerritory?: (stateName: string) => void
   onSelectPartner?: (partnerId: string) => void
   onOpenCompare?: (partnerIds: string[]) => void
   onSyncSuggestedTiers?: () => void
+  onSelectOwner?: (owner: string) => void
+  onAutoRouteUnassigned?: () => void
+  onUpdateQuota?: (owner: string, quota: number | null) => void
+  onUpdateRole?: (owner: string, role: ExecutiveRole) => void
 }
 
 export function TerritoryCard({
   territories,
   partners,
+  executivePartners,
+  executives = [],
+  selectedOwner = 'all',
+  dayOfMonth = 1,
+  unassignedCount = 0,
+  unassignedOverdue = 0,
+  isRouting = false,
   allocationNote,
   isSyncingTiers = false,
   onSelectTerritory,
   onSelectPartner,
   onOpenCompare,
   onSyncSuggestedTiers,
+  onSelectOwner,
+  onAutoRouteUnassigned,
+  onUpdateQuota,
+  onUpdateRole,
 }: TerritoryCardProps) {
   const [viewMode, setViewMode] = useState<MatrixViewMode>('territory')
   const [sortBy, setSortBy] = useState<SortKey>('gap')
@@ -93,65 +119,6 @@ export function TerritoryCard({
     [partners],
   )
 
-  const executiveTrajectories = useMemo(() => {
-    const groups = new Map<
-      string,
-      {
-        owner: string
-        isUnassigned: boolean
-        partnerCount: number
-        monthlySums: number[]
-        monthLabels: string[]
-        billedMtd: number
-        rolling3mAvg: number
-        rolling90d: number
-        scaling: number
-        steady: number
-        slipping: number
-        atRisk: number
-        tierChanges: number
-      }
-    >()
-
-    partners.forEach((p) => {
-      const key = p.owner ?? 'Unassigned'
-      const existing = groups.get(key) || {
-        owner: key,
-        isUnassigned: !p.owner,
-        partnerCount: 0,
-        monthlySums: p.monthlyTrajectory.map(() => 0),
-        monthLabels: p.monthlyTrajectory.map((m) => m.label),
-        billedMtd: 0,
-        rolling3mAvg: 0,
-        rolling90d: 0,
-        scaling: 0,
-        steady: 0,
-        slipping: 0,
-        atRisk: 0,
-        tierChanges: 0,
-      }
-      existing.partnerCount += 1
-      existing.billedMtd += p.billedThisMonth
-      existing.rolling3mAvg += p.rolling3mAvg
-      existing.rolling90d += p.rolling90dRevenue
-      p.monthlyTrajectory.forEach((m, i) => {
-        existing.monthlySums[i] = (existing.monthlySums[i] ?? 0) + m.amount
-      })
-      if (p.cohort === 'Scaling') existing.scaling += 1
-      else if (p.cohort === 'Steady') existing.steady += 1
-      else if (p.cohort === 'Slipping') existing.slipping += 1
-      else existing.atRisk += 1
-      if (p.tierDelta !== 'match') existing.tierChanges += 1
-      groups.set(key, existing)
-    })
-
-    return Array.from(groups.values()).sort((a, b) => {
-      if (a.isUnassigned && !b.isUnassigned) return 1
-      if (!a.isUnassigned && b.isUnassigned) return -1
-      return b.rolling90d - a.rolling90d
-    })
-  }, [partners])
-
   const toggleCompareId = (id: string, event: React.MouseEvent | React.ChangeEvent) => {
     event.stopPropagation()
     setSelectedCompareIds((prev) => {
@@ -170,7 +137,7 @@ export function TerritoryCard({
           ? 'Ranked by gap against allocated baseline estimate (not a committed quota)'
           : viewMode === 'partner'
             ? '6-month rolling order trajectory, RFM behavioral cohorts & 90-day dynamic tier governance'
-            : '6-month rolling portfolio trajectory & cohort health grouped by inside-sales executive'
+            : 'In-depth executive scorecard: quota pacing, collections vs. overdue, activity telemetry, AOV & 6M trend'
       }
       bodyClassName="px-0 pb-0 md:px-0 md:pb-0"
       action={
@@ -262,6 +229,26 @@ export function TerritoryCard({
                 </button>
               )}
             </>
+          )}
+          {viewMode === 'executive' && (
+            unassignedCount > 0 && onAutoRouteUnassigned ? (
+              <button
+                type="button"
+                disabled={isRouting}
+                onClick={onAutoRouteUnassigned}
+                className="inline-flex items-center gap-1.5 rounded-md bg-destructive px-2.5 py-1 text-xs font-semibold text-white shadow-xs hover:bg-destructive/90 disabled:opacity-60 cursor-pointer"
+              >
+                <Sparkles className="size-3.5" aria-hidden="true" />
+                {isRouting
+                  ? 'Routing…'
+                  : `Auto-route ${unassignedCount} unassigned${unassignedOverdue > 0 ? ` (${formatLakh(unassignedOverdue)} overdue)` : ''}`}
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-md bg-info-soft px-2.5 py-1 text-xs font-medium text-primary">
+                <UserCheck className="size-3.5" aria-hidden="true" />
+                100% accounts owned
+              </span>
+            )
           )}
         </div>
       }
@@ -563,82 +550,18 @@ export function TerritoryCard({
         </div>
       )}
 
-      {/* VIEW 3: EXECUTIVE 6-MONTH TRAJECTORY */}
+      {/* VIEW 3: IN-DEPTH EXECUTIVE PERFORMANCE & QUOTA MATRIX */}
       {viewMode === 'executive' && (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[780px] text-left text-sm">
-            <thead className="border-y border-border bg-muted/60 text-xs font-medium text-muted-foreground">
-              <tr>
-                <th scope="col" className="px-5 py-2.5 font-medium">Executive</th>
-                <th scope="col" className="px-3 py-2.5 font-medium">6M portfolio trajectory</th>
-                <th scope="col" className="px-3 py-2.5 font-medium">Partner cohorts</th>
-                <th scope="col" className="px-3 py-2.5 text-right font-medium">MTD vs. 3M avg</th>
-                <th scope="col" className="px-3 py-2.5 text-right font-medium">90D realized</th>
-                <th scope="col" className="px-5 py-2.5 text-right font-medium">Tier shifts</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {executiveTrajectories.map((ex) => {
-                const maxVal = Math.max(1, ...ex.monthlySums)
-                return (
-                  <tr key={ex.owner} className={cn(ex.isUnassigned && 'bg-destructive-soft/30')}>
-                    <td className="px-5 py-3">
-                      <span className={cn('font-semibold block', ex.isUnassigned ? 'text-destructive' : 'text-foreground')}>
-                        {ex.owner}
-                      </span>
-                      <span className="text-[11px] text-muted-foreground">{ex.partnerCount} accounts</span>
-                    </td>
-                    <td className="px-3 py-3">
-                      <div
-                        className="flex h-7 items-end gap-1"
-                        title={ex.monthlySums
-                          .map((amt, idx) => `${ex.monthLabels[idx]}: ${formatLakh(amt)}`)
-                          .join(' · ')}
-                      >
-                        {ex.monthlySums.map((amt, idx) => (
-                          <span
-                            key={ex.monthLabels[idx] || idx}
-                            className={cn(
-                              'w-2.5 rounded-t-[2px]',
-                              amt === 0
-                                ? 'bg-muted-foreground/25'
-                                : idx === ex.monthlySums.length - 1
-                                  ? 'bg-primary'
-                                  : 'bg-chart-1/75',
-                            )}
-                            style={{ height: `${Math.max(amt > 0 ? 18 : 6, Math.round((amt / maxVal) * 100))}%` }}
-                          />
-                        ))}
-                      </div>
-                    </td>
-                    <td className="px-3 py-3 text-xs tabular-nums">
-                      <div className="flex flex-wrap gap-1.5">
-                        {ex.scaling > 0 && <StatusPill tone="info">{ex.scaling} scaling</StatusPill>}
-                        {ex.steady > 0 && (
-                          <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-foreground">
-                            {ex.steady} steady
-                          </span>
-                        )}
-                        {ex.slipping > 0 && <StatusPill tone="warning">{ex.slipping} slipping</StatusPill>}
-                        {ex.atRisk > 0 && <StatusPill tone="critical">{ex.atRisk} at-risk</StatusPill>}
-                      </div>
-                    </td>
-                    <td className="px-3 py-3 text-right tabular-nums">
-                      <span className="font-semibold text-foreground block">{formatLakh(ex.billedMtd)}</span>
-                      <span className="text-[11px] text-muted-foreground">3M avg: {formatLakh(ex.rolling3mAvg)}</span>
-                    </td>
-                    <td className="px-3 py-3 text-right font-semibold tabular-nums text-foreground">
-                      {formatLakh(ex.rolling90d)}
-                    </td>
-                    <td className="px-5 py-3 text-right text-xs tabular-nums text-muted-foreground">
-                      {ex.tierChanges > 0 ? `${ex.tierChanges} pending` : 'Aligned'}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
+        <ExecutiveMatrixView
+          executives={executives}
+          partners={executivePartners ?? partners}
+          selectedOwner={selectedOwner}
+          dayOfMonth={dayOfMonth}
+          onSelectOwner={(owner) => onSelectOwner?.(owner)}
+          onUpdateQuota={(owner, quota) => onUpdateQuota?.(owner, quota)}
+          onUpdateRole={(owner, role) => onUpdateRole?.(owner, role)}
+          onSelectPartner={(partnerId) => onSelectPartner?.(partnerId)}
+        />
       )}
     </Panel>
   )

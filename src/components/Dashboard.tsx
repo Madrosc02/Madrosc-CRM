@@ -8,7 +8,6 @@ import type { Customer, Invoice, Sale } from '../types';
 import { AddClientDialog } from './crm-dashboard/add-client-dialog';
 import { AttentionCard } from './crm-dashboard/attention-card';
 import { DashboardSkeleton } from './crm-dashboard/dashboard-skeleton';
-import { ExecutiveCard } from './crm-dashboard/executive-card';
 import { downloadPartnersCsv } from './crm-dashboard/export-csv';
 import { formatINR, formatLakh } from './crm-dashboard/format';
 import { FranchiseTable, type WorklistCounts } from './crm-dashboard/franchise-table';
@@ -1697,24 +1696,6 @@ const Dashboard: React.FC = () => {
         <>
           <KpiGrid metrics={kpis} onMetricClick={(metric) => setDrilldownKpi(metric.id)} />
 
-          <ExecutiveCard
-            executives={executives}
-            partners={territoryDivisionPartners}
-            selectedOwner={filters.owner}
-            dayOfMonth={dayOfMonth}
-            unassignedCount={unassignedCount}
-            unassignedOverdue={unassignedOverdue}
-            isRouting={isRoutingUnassigned}
-            onSelectOwner={(owner) => {
-              setFilters((prev) => ({ ...prev, owner }));
-              if (owner === 'unassigned') setWorklistTab('unassigned');
-            }}
-            onAutoRouteUnassigned={handleAutoRouteUnassigned}
-            onUpdateQuota={handleUpdateExecutiveQuota}
-            onUpdateRole={handleUpdateExecutiveRole}
-            onSelectPartner={(partnerId) => openPartnerSidePanel(partnerId, 'overview')}
-          />
-
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
             <div className="lg:col-span-3">
               <SalesTargetCard
@@ -1792,12 +1773,26 @@ const Dashboard: React.FC = () => {
           <TerritoryCard
             territories={territories}
             partners={allPartners}
+            executivePartners={territoryDivisionPartners}
+            executives={executives}
+            selectedOwner={filters.owner}
+            dayOfMonth={dayOfMonth}
+            unassignedCount={unassignedCount}
+            unassignedOverdue={unassignedOverdue}
+            isRouting={isRoutingUnassigned}
             isSyncingTiers={isSyncingTiers}
             allocationNote={`Planning estimate only: ${formatLakh(scopedMonthlyTarget)} monthly target split proportionally across territories by 6-month baseline sales share. Territories with ₹0 baseline show "No target" and rank below targeted territories.`}
             onSelectTerritory={(stateName) => setSelectedTerritoryState(stateName)}
             onSelectPartner={(partnerId) => openPartnerSidePanel(partnerId, 'overview')}
             onOpenCompare={(ids) => setCompareDrawerPartnerIds(ids)}
             onSyncSuggestedTiers={handleSyncSuggestedTiers}
+            onSelectOwner={(owner) => {
+              setFilters((prev) => ({ ...prev, owner }));
+              if (owner === 'unassigned') setWorklistTab('unassigned');
+            }}
+            onAutoRouteUnassigned={handleAutoRouteUnassigned}
+            onUpdateQuota={handleUpdateExecutiveQuota}
+            onUpdateRole={handleUpdateExecutiveRole}
           />
         </>
       )}

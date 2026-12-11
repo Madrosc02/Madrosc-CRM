@@ -25,19 +25,22 @@ const ROLE_OPTIONS: ExecutiveRole[] = [
   'Inside Sales Exec',
 ]
 
-interface ExecutiveCardProps {
+export interface ExecutiveMatrixProps {
   executives: ExecutivePerformance[]
   partners: FranchisePartner[]
   selectedOwner: string
   dayOfMonth: number
-  unassignedCount: number
-  unassignedOverdue: number
-  isRouting?: boolean
   onSelectOwner: (owner: string) => void
-  onAutoRouteUnassigned: () => void
   onUpdateQuota: (owner: string, quota: number | null) => void
   onUpdateRole: (owner: string, role: ExecutiveRole) => void
   onSelectPartner: (partnerId: string) => void
+}
+
+interface ExecutiveCardProps extends ExecutiveMatrixProps {
+  unassignedCount: number
+  unassignedOverdue: number
+  isRouting?: boolean
+  onAutoRouteUnassigned: () => void
 }
 
 function getCoachingDiagnosis(exec: ExecutivePerformance, dayOfMonth: number): {
@@ -76,20 +79,16 @@ function getCoachingDiagnosis(exec: ExecutivePerformance, dayOfMonth: number): {
   }
 }
 
-export function ExecutiveCard({
+export function ExecutiveMatrixView({
   executives,
   partners,
   selectedOwner,
   dayOfMonth,
-  unassignedCount,
-  unassignedOverdue,
-  isRouting = false,
   onSelectOwner,
-  onAutoRouteUnassigned,
   onUpdateQuota,
   onUpdateRole,
   onSelectPartner,
-}: ExecutiveCardProps) {
+}: ExecutiveMatrixProps) {
   const [editingOwner, setEditingOwner] = useState<string | null>(null)
   const [quotaInput, setQuotaInput] = useState('')
   const [coachingOwner, setCoachingOwner] = useState<string | null>(null)
@@ -115,93 +114,86 @@ export function ExecutiveCard({
     setEditingOwner(null)
   }
 
+  // Aggregate 6M monthly sparkline & 90D realized revenue per executive from partners
+  const sixMonthByExec = new Map<string, { sums: number[]; labels: string[]; realized90d: number }>()
+  partners.forEach((p) => {
+    const key = p.owner ?? 'Unassigned Pool'
+    const existing = sixMonthByExec.get(key) || {
+      sums: p.monthlyTrajectory.map(() => 0),
+      labels: p.monthlyTrajectory.map((m) => m.label),
+      realized90d: 0,
+    }
+    p.monthlyTrajectory.forEach((m, i) => {
+      existing.sums[i] = (existing.sums[i] ?? 0) + m.amount
+    })
+    existing.realized90d += p.rolling90dRevenue
+    sixMonthByExec.set(key, existing)
+  })
+
   return (
     <>
-      <Panel
-        id="executive-leaderboard"
-        title="Sales Executive Performance & Quota Matrix"
-        subtitle="Lagging outcomes (billing & cash collected) + leading effort (calls, WhatsApp, emails, connect & conversion)"
-        bodyClassName="px-0 pb-0 md:px-0 md:pb-0"
-        action={
-          unassignedCount > 0 ? (
-            <button
-              type="button"
-              disabled={isRouting}
-              onClick={onAutoRouteUnassigned}
-              className="inline-flex items-center gap-1.5 rounded-md bg-destructive px-2.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-destructive/90 disabled:opacity-60 cursor-pointer"
-            >
-              <Sparkles className="size-3.5" aria-hidden="true" />
-              {isRouting
-                ? 'Routing…'
-                : `Auto-route ${unassignedCount} unassigned${unassignedOverdue > 0 ? ` (${formatLakh(unassignedOverdue)} overdue)` : ''}`}
-            </button>
-          ) : (
-            <span className="inline-flex items-center gap-1 rounded-md bg-info-soft px-2.5 py-1 text-xs font-medium text-primary">
-              <UserCheck className="size-3.5" aria-hidden="true" />
-              100% accounts owned
-            </span>
-          )
-        }
-      >
-        {executives.length === 0 ? (
-          <p className="px-5 py-8 text-center text-sm text-muted-foreground">
-            No executive data matches the current filters.
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] text-left text-sm">
-              <thead className="border-y border-border bg-muted/60 text-xs font-medium text-muted-foreground">
-                <tr>
-                  <th scope="col" className="px-5 py-2.5 font-medium">Executive &amp; parties</th>
-                  <th scope="col" className="px-3 py-2.5 font-medium">Target vs. billed MTD</th>
-                  <th scope="col" className="px-3 py-2.5 font-medium">Collections vs. overdue</th>
-                  <th scope="col" className="px-3 py-2.5 font-medium">Activity telemetry (MTD)</th>
-                  <th scope="col" className="px-3 py-2.5 font-medium">Conversion &amp; AOV</th>
-                  <th scope="col" className="px-5 py-2.5 text-right font-medium">SLA &amp; coach</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {executives.map((exec, index) => {
-                  const filterKey = exec.isUnassigned ? 'unassigned' : exec.owner
-                  const isSelected = selectedOwner === filterKey
-                  const pct = exec.attainmentPct ?? 0
-                  const barWidth = Math.min(100, Math.max(0, pct))
-                  const isEditing = editingOwner === exec.owner && !exec.isUnassigned
+      {executives.length === 0 ? (
+        <p className="px-5 py-8 text-center text-sm text-muted-foreground">
+          No executive data matches the current filters.
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[980px] text-left text-sm">
+            <thead className="border-y border-border bg-muted/60 text-xs font-medium text-muted-foreground">
+              <tr>
+                <th scope="col" className="px-5 py-2.5 font-medium">Executive &amp; 6M trend</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">Target vs. billed MTD</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">Collections vs. overdue</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">Activity telemetry (MTD)</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">Conversion &amp; AOV</th>
+                <th scope="col" className="px-5 py-2.5 text-right font-medium">SLA &amp; coach</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {executives.map((exec, index) => {
+                const filterKey = exec.isUnassigned ? 'unassigned' : exec.owner
+                const isSelected = selectedOwner === filterKey
+                const pct = exec.attainmentPct ?? 0
+                const barWidth = Math.min(100, Math.max(0, pct))
+                const isEditing = editingOwner === exec.owner && !exec.isUnassigned
+                const hist = sixMonthByExec.get(exec.owner)
+                const maxHist = hist ? Math.max(1, ...hist.sums) : 1
 
-                  return (
-                    <tr
-                      key={exec.owner}
-                      onClick={() => onSelectOwner(isSelected ? 'all' : filterKey)}
-                      className={cn(
-                        'cursor-pointer transition-colors hover:bg-muted/50',
-                        exec.isUnassigned && 'bg-destructive-soft/35 hover:bg-destructive-soft/50',
-                        isSelected && 'bg-primary/8 ring-1 ring-inset ring-primary/30',
-                      )}
-                    >
-                      {/* 1. Executive & Assigned Parties */}
-                      <td className="px-5 py-3">
-                        <div className="flex items-start gap-2.5">
-                          <span
-                            className={cn(
-                              'mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold',
-                              exec.isUnassigned
-                                ? 'bg-destructive/15 text-destructive'
-                                : index === 0
-                                  ? 'bg-primary text-primary-foreground'
-                                  : 'bg-muted text-muted-foreground',
-                            )}
-                          >
-                            {exec.isUnassigned ? '!' : index + 1}
-                          </span>
-                          <div className="flex flex-col gap-0.5">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className={cn('font-semibold', exec.isUnassigned ? 'text-destructive' : 'text-foreground')}>
-                                {exec.owner}
-                              </span>
-                              <span className="rounded bg-muted px-1.5 py-0.2 text-[10px] font-medium text-muted-foreground">
-                                {exec.role}
-                              </span>
-                            </div>
+                return (
+                  <tr
+                    key={exec.owner}
+                    onClick={() => onSelectOwner(isSelected ? 'all' : filterKey)}
+                    className={cn(
+                      'cursor-pointer transition-colors hover:bg-muted/50',
+                      exec.isUnassigned && 'bg-destructive-soft/35 hover:bg-destructive-soft/50',
+                      isSelected && 'bg-primary/8 ring-1 ring-inset ring-primary/30',
+                    )}
+                  >
+                    {/* 1. Executive, Role, Active/Dormant & 6M Sparkline */}
+                    <td className="px-5 py-3">
+                      <div className="flex items-start gap-2.5">
+                        <span
+                          className={cn(
+                            'mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold',
+                            exec.isUnassigned
+                              ? 'bg-destructive/15 text-destructive'
+                              : index === 0
+                                ? 'bg-primary text-primary-foreground'
+                                : 'bg-muted text-muted-foreground',
+                          )}
+                        >
+                          {exec.isUnassigned ? '!' : index + 1}
+                        </span>
+                        <div className="flex flex-col gap-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className={cn('font-semibold', exec.isUnassigned ? 'text-destructive' : 'text-foreground')}>
+                              {exec.owner}
+                            </span>
+                            <span className="rounded bg-muted px-1.5 py-0.2 text-[10px] font-medium text-muted-foreground">
+                              {exec.role}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2.5">
                             <span className="text-[11px] tabular-nums text-muted-foreground">
                               <strong className="text-foreground">{exec.activeAccountCount}</strong> active ·{' '}
                               <strong className={exec.dormantAccountCount > 0 ? 'text-warning' : 'text-foreground'}>
@@ -209,9 +201,31 @@ export function ExecutiveCard({
                               </strong>{' '}
                               dormant
                             </span>
+                            {hist && (
+                              <div
+                                className="flex h-4 items-end gap-0.5"
+                                title={`6M trajectory: ${hist.sums.map((amt, i) => `${hist.labels[i]}: ${formatLakh(amt)}`).join(' · ')} (90D: ${formatLakh(hist.realized90d)})`}
+                              >
+                                {hist.sums.map((amt, i) => (
+                                  <span
+                                    key={hist.labels[i] || i}
+                                    className={cn(
+                                      'w-1.5 rounded-t-[1px]',
+                                      amt === 0
+                                        ? 'bg-muted-foreground/25'
+                                        : i === hist.sums.length - 1
+                                          ? 'bg-primary'
+                                          : 'bg-chart-1/75',
+                                    )}
+                                    style={{ height: `${Math.max(amt > 0 ? 22 : 10, Math.round((amt / maxHist) * 100))}%` }}
+                                  />
+                                ))}
+                              </div>
+                            )}
                           </div>
                         </div>
-                      </td>
+                      </div>
+                    </td>
 
                       {/* 2. Allocated Target vs Billed MTD + Run-Rate */}
                       <td className="px-3 py-3">
@@ -324,7 +338,7 @@ export function ExecutiveCard({
                           <div className="flex flex-col gap-0.5 text-xs">
                             <span className="inline-flex items-center gap-1.5 text-foreground">
                               <Phone className="size-3 text-primary" aria-hidden="true" />
-                              <strong>{exec.callsLogged}</strong> calls
+                              <strong>{exec.callsLogged}</strong> {exec.callsLogged === 1 ? 'call' : 'calls'}
                               {exec.connectRatePct !== null && (
                                 <span className="rounded bg-muted px-1 text-[10px] font-semibold text-foreground">
                                   {exec.connectRatePct}% conn
@@ -334,7 +348,7 @@ export function ExecutiveCard({
                             <span className="inline-flex items-center gap-2 text-[11px] text-muted-foreground">
                               <span className="inline-flex items-center gap-1">
                                 <MessageCircle className="size-3 text-emerald-600" aria-hidden="true" />
-                                {exec.whatsappSent} WA ({exec.quotesSent} quotes)
+                                {exec.whatsappSent} WA ({exec.quotesSent} {exec.quotesSent === 1 ? 'quote' : 'quotes'})
                               </span>
                               <span className="inline-flex items-center gap-1">
                                 <Mail className="size-3" aria-hidden="true" />
@@ -392,8 +406,7 @@ export function ExecutiveCard({
               </tbody>
             </table>
           </div>
-        )}
-      </Panel>
+      )}
 
       {/* Executive Coaching & Effort Diagnostics Drawer */}
       <OverlayDialog
@@ -510,5 +523,46 @@ export function ExecutiveCard({
         )}
       </OverlayDialog>
     </>
+  )
+}
+
+export function ExecutiveCard(props: ExecutiveCardProps) {
+  const {
+    unassignedCount,
+    unassignedOverdue,
+    isRouting = false,
+    onAutoRouteUnassigned,
+    ...matrixProps
+  } = props
+
+  return (
+    <Panel
+      id="executive-leaderboard"
+      title="Sales Executive Performance & Quota Matrix"
+      subtitle="Lagging outcomes (billing & cash collected) + leading effort (calls, WhatsApp, emails, connect & conversion)"
+      bodyClassName="px-0 pb-0 md:px-0 md:pb-0"
+      action={
+        unassignedCount > 0 ? (
+          <button
+            type="button"
+            disabled={isRouting}
+            onClick={onAutoRouteUnassigned}
+            className="inline-flex items-center gap-1.5 rounded-md bg-destructive px-2.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-destructive/90 disabled:opacity-60 cursor-pointer"
+          >
+            <Sparkles className="size-3.5" aria-hidden="true" />
+            {isRouting
+              ? 'Routing…'
+              : `Auto-route ${unassignedCount} unassigned${unassignedOverdue > 0 ? ` (${formatLakh(unassignedOverdue)} overdue)` : ''}`}
+          </button>
+        ) : (
+          <span className="inline-flex items-center gap-1 rounded-md bg-info-soft px-2.5 py-1 text-xs font-medium text-primary">
+            <UserCheck className="size-3.5" aria-hidden="true" />
+            100% accounts owned
+          </span>
+        )
+      }
+    >
+      <ExecutiveMatrixView {...matrixProps} />
+    </Panel>
   )
 }
