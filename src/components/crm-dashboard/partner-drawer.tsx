@@ -356,11 +356,11 @@ function PartnerDetails({
             </div>
           </dl>
 
-          {/* 4-Month Partner Billing Trajectory */}
+          {/* 6-Month Partner Billing Trajectory */}
           {partner.monthlyTrajectory.length > 0 && (
             <div className="rounded-lg border border-border p-3.5 flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-foreground">4-Month Order Trajectory</span>
+                <span className="text-xs font-semibold text-foreground">6-Month Order Trajectory</span>
                 <span
                   className={cn(
                     'text-[11px] font-semibold tabular-nums',
@@ -372,11 +372,11 @@ function PartnerDetails({
                   )}
                 >
                   {partner.momDeltaPct !== null
-                    ? `${partner.momDeltaPct >= 0 ? '+' : ''}${partner.momDeltaPct}% vs 6m avg (${formatLakh(partner.avg6MoSales)})`
-                    : `6m avg ${formatLakh(partner.avg6MoSales)}`}
+                    ? `${partner.momDeltaPct >= 0 ? '+' : ''}${partner.momDeltaPct}% MoM · 3M avg ${formatLakh(partner.rolling3mAvg)}`
+                    : `3M avg ${formatLakh(partner.rolling3mAvg)}`}
                 </span>
               </div>
-              <div className="grid grid-cols-4 gap-2 text-center">
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-center">
                 {partner.monthlyTrajectory.map((pt) => (
                   <div key={pt.label} className="rounded-md bg-muted/45 px-2 py-1.5">
                     <p className="text-[10px] text-muted-foreground">

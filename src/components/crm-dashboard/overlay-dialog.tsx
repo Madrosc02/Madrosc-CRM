@@ -7,13 +7,23 @@ interface OverlayDialogProps {
   title: string
   description?: string
   variant: 'drawer' | 'modal'
+  size?: 'default' | 'wide'
   onClose: () => void
   children: ReactNode
   footer?: ReactNode
 }
 
 /** Native <dialog> wrapper: focus trapping, Escape and top-layer stacking come from the browser. */
-export function OverlayDialog({ open, title, description, variant, onClose, children, footer }: OverlayDialogProps) {
+export function OverlayDialog({
+  open,
+  title,
+  description,
+  variant,
+  size = 'default',
+  onClose,
+  children,
+  footer,
+}: OverlayDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const descriptionId = useId()
@@ -40,8 +50,14 @@ export function OverlayDialog({ open, title, description, variant, onClose, chil
       className={cn(
         'bg-card p-0 text-card-foreground shadow-xl backdrop:bg-foreground/40',
         variant === 'drawer'
-          ? 'ml-auto mr-0 h-dvh max-h-dvh w-full max-w-md border-l border-border'
-          : 'm-auto w-[calc(100%-2rem)] max-w-lg rounded-xl border border-border',
+          ? cn(
+              'ml-auto mr-0 h-dvh max-h-dvh w-full border-l border-border',
+              size === 'wide' ? 'max-w-4xl' : 'max-w-md',
+            )
+          : cn(
+              'm-auto w-[calc(100%-2rem)] rounded-xl border border-border',
+              size === 'wide' ? 'max-w-5xl' : 'max-w-lg',
+            ),
       )}
     >
       <div className={cn('flex flex-col', variant === 'drawer' ? 'h-full' : 'max-h-[85dvh]')}>

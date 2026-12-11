@@ -16,6 +16,7 @@ import { KpiGrid } from './crm-dashboard/kpi-grid';
 import { OverlayDialog } from './crm-dashboard/overlay-dialog';
 import { PageHeader } from './crm-dashboard/page-header';
 import { StatusPill } from './crm-dashboard/panel';
+import { PartnerComparisonDrawer } from './crm-dashboard/partner-comparison-drawer';
 import { PartnerDrawer, type DrawerSection } from './crm-dashboard/partner-drawer';
 import { SalesTargetCard } from './crm-dashboard/sales-target-card';
 import { SalesTrendCard } from './crm-dashboard/sales-trend-card';
@@ -26,6 +27,11 @@ import {
   recommendOwnerForTerritory,
 } from '../lib/pacingAndRouting';
 import { parseActivityRemark } from '../lib/activityTelemetry';
+import {
+  buildPartnerComparisonProfile,
+  computePartnerTrajectory,
+  type PartnerComparisonData,
+} from '../lib/partnerTrajectory';
 import {
   type ExecutiveRole,
   getExecutiveQuotas,
@@ -326,6 +332,7 @@ function buildTrendSeries(
 const Dashboard: React.FC = () => {
   const {
     customers,
+    products,
     sales,
     invoices,
     allPayments,
@@ -341,6 +348,7 @@ const Dashboard: React.FC = () => {
     searchQuery,
     setSearchQuery,
     addCustomer,
+    updateCustomer,
     updateCustomerTags,
     updateCustomerFlag,
     addPaymentRecord,
@@ -365,6 +373,8 @@ const Dashboard: React.FC = () => {
   const [execQuotas, setExecQuotas] = useState<Record<string, number>>(() => getExecutiveQuotas());
   const [execRoles, setExecRoles] = useState<Record<string, ExecutiveRole>>(() => getExecutiveRoles());
   const [isRoutingUnassigned, setIsRoutingUnassigned] = useState(false);
+  const [compareDrawerPartnerIds, setCompareDrawerPartnerIds] = useState<string[]>([]);
+  const [isSyncingTiers, setIsSyncingTiers] = useState(false);
   const [customStartDate, setCustomStartDate] = useState<string>(() => {
     const d = new Date();
     d.setMonth(d.getMonth() - 2);
@@ -582,25 +592,11 @@ const Dashboard: React.FC = () => {
         }
       });
 
-    const monthlyBuckets: { key: string; label: string; isPartial: boolean }[] = [];
-    for (let offset = 3; offset >= 0; offset--) {
-      const mDate = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth() - offset, 1);
-      const key = `${mDate.getFullYear()}-${String(mDate.getMonth() + 1).padStart(2, '0')}`;
-      const label = mDate.toLocaleDateString('en-US', { month: 'short' });
-      monthlyBuckets.push({ key, label, isPartial: offset === 0 });
-    }
-
-    const salesByCustomerMonth = new Map<string, Map<string, number>>();
+    const salesByCustomer = new Map<string, Sale[]>();
     sales.forEach((s) => {
-      const sd = parseLocalDate(s.date);
-      if (Number.isNaN(sd.getTime()) || sd > cutoffEnd) return;
-      const key = `${sd.getFullYear()}-${String(sd.getMonth() + 1).padStart(2, '0')}`;
-      let map = salesByCustomerMonth.get(s.customerId);
-      if (!map) {
-        map = new Map<string, number>();
-        salesByCustomerMonth.set(s.customerId, map);
-      }
-      map.set(key, (map.get(key) ?? 0) + (Number(s.amount) || 0));
+      const list = salesByCustomer.get(s.customerId) || [];
+      list.push(s);
+      salesByCustomer.set(s.customerId, list);
     });
 
     return territoryDivisionCustomers
@@ -639,25 +635,18 @@ const Dashboard: React.FC = () => {
                 ? outstanding
                 : 0;
 
-        const custMonthMap = salesByCustomerMonth.get(c.id);
+        const custSales = salesByCustomer.get(c.id) || [];
+        const traj = computePartnerTrajectory(c, custSales, cutoffEnd);
         const billedThisMonth = Number(c.salesThisMonth) || 0;
         const avg6MoSales = Number(c.avg6MoSales) || 0;
-        const monthlyTrajectory: PartnerMonthlyPoint[] = monthlyBuckets.map((b) => {
-          const ledgerAmt = custMonthMap?.get(b.key) ?? 0;
-          const amount = b.isPartial && billedThisMonth > 0 && ledgerAmt === 0 ? billedThisMonth : ledgerAmt;
-          return { label: b.label, amount, isPartial: b.isPartial };
-        });
-
-        // Compare current month (or prior full month if early MTD is ₹0) against 6-month baseline to catch silent churn
-        const prevFullMonthAmt = monthlyTrajectory[monthlyTrajectory.length - 2]?.amount ?? 0;
-        const trajectoryBasis = billedThisMonth > 0 ? billedThisMonth : prevFullMonthAmt;
-        const momDeltaPct =
-          avg6MoSales > 0 ? Math.round(((trajectoryBasis - avg6MoSales) / avg6MoSales) * 100) : null;
+        const monthlyTrajectory: PartnerMonthlyPoint[] = traj.monthlyTrajectory6m.map((m) => ({
+          label: m.label,
+          amount: m.amount,
+          isPartial: m.isPartial,
+        }));
         const isSilentChurnRisk =
-          avg6MoSales >= 50000 &&
           c.tier !== 'Dead' &&
-          ((momDeltaPct !== null && momDeltaPct <= -25) ||
-            (c.daysSinceLastOrder >= 25 && billedThisMonth === 0));
+          (traj.cohort === 'Slipping' || (traj.cohort === 'At-Risk' && avg6MoSales >= 50000));
 
         const hasCreditHold =
           c.flag === 'Red' || (c.tags || []).some((t) => t.toLowerCase().includes('credit hold'));
@@ -692,8 +681,15 @@ const Dashboard: React.FC = () => {
           needsAction,
           isPastDue,
           isSilentChurnRisk,
-          momDeltaPct,
+          momDeltaPct: traj.applesToApplesMomPct,
           monthlyTrajectory,
+          rolling3mAvg: traj.rolling3mAvg,
+          avgReorderCycleDays: traj.avgReorderCycleDays,
+          reorderCycleRatio: traj.reorderCycleRatio,
+          cohort: traj.cohort,
+          rolling90dRevenue: traj.rolling90dRevenue,
+          recommendedTier: traj.recommendedTier,
+          tierDelta: traj.tierDelta,
           owner,
           nextDueDate: taskInfo?.dueDate || null,
           hasCreditHold,
@@ -954,18 +950,21 @@ const Dashboard: React.FC = () => {
     );
     if (silentChurnPartner) {
       seenCustomers.add(silentChurnPartner.id);
+      const isAtRiskCycle = silentChurnPartner.cohort === 'At-Risk';
       items.push({
         id: `pcd-churn-${silentChurnPartner.id}`,
         partnerId: silentChurnPartner.id,
-        category: 'Silent churn',
-        title: `Cooling partner: ${silentChurnPartner.name}`,
-        detail: `${silentChurnPartner.momDeltaPct ?? 0}% vs 6-mo avg (${formatLakh(silentChurnPartner.avg6MoSales)}/mo)`,
+        category: isAtRiskCycle ? 'At-Risk cycle' : 'Silent churn',
+        title: `${isAtRiskCycle ? 'Reorder cycle breached' : 'Slipping volume'}: ${silentChurnPartner.name}`,
+        detail: isAtRiskCycle
+          ? `${silentChurnPartner.daysSinceLastOrder}d quiet (${silentChurnPartner.reorderCycleRatio}× normal ${silentChurnPartner.avgReorderCycleDays}d cycle)`
+          : `${silentChurnPartner.momDeltaPct ?? 0}% MoM · 3M avg ${formatLakh(silentChurnPartner.rolling3mAvg)}/mo`,
         owner: silentChurnPartner.owner,
         dueDate: silentChurnPartner.nextDueDate,
         actionType: silentChurnPartner.owner ? 'schedule-follow-up' : 'assign-owner',
         actionLabel: silentChurnPartner.owner ? 'Schedule follow-up' : 'Assign owner',
-        tone: 'warning',
-        badgeLabel: 'Silent churn',
+        tone: isAtRiskCycle ? 'critical' : 'warning',
+        badgeLabel: silentChurnPartner.cohort,
       });
     }
 
@@ -1536,6 +1535,43 @@ const Dashboard: React.FC = () => {
     addToast(`Updated ${owner} role to ${role}`, 'success');
   };
 
+  const handleSyncSuggestedTiers = async () => {
+    const mismatched = allPartners.filter((p) => p.tierDelta !== 'match');
+    if (mismatched.length === 0) return;
+    setIsSyncingTiers(true);
+    try {
+      for (const p of mismatched) {
+        await updateCustomer(p.id, { tier: p.recommendedTier });
+      }
+      addToast(`Synced ${mismatched.length} partner tiers based on 90-day realized revenue`, 'success');
+    } catch (err: any) {
+      addToast(err?.message || 'Failed to sync dynamic tiers', 'error');
+    } finally {
+      setIsSyncingTiers(false);
+    }
+  };
+
+  const comparisonProfiles: PartnerComparisonData[] = useMemo(() => {
+    if (compareDrawerPartnerIds.length < 2) return [];
+    return compareDrawerPartnerIds
+      .map((id) => {
+        const cust = customers.find((c) => c.id === id);
+        if (!cust) return null;
+        const custSales = sales.filter((s) => s.customerId === id);
+        const traj = computePartnerTrajectory(cust, custSales, cutoffEnd);
+        return buildPartnerComparisonProfile({
+          customer: cust,
+          owner: extractOwnerTag(cust.tags),
+          trajectory: traj,
+          invoices: invoices.filter((i) => i.customerId === id),
+          payments: allPayments.filter((p) => p.customerId === id),
+          products,
+          remarks: remarks.filter((r) => r.customerId === id),
+        });
+      })
+      .filter((x): x is PartnerComparisonData => x !== null);
+  }, [compareDrawerPartnerIds, customers, sales, invoices, allPayments, products, remarks, dayOfMonth]);
+
   const handleLogFollowUp = async (partnerId: string, note: string) => {
     try {
       await addRemark(partnerId, note);
@@ -1755,8 +1791,13 @@ const Dashboard: React.FC = () => {
 
           <TerritoryCard
             territories={territories}
+            partners={allPartners}
+            isSyncingTiers={isSyncingTiers}
             allocationNote={`Planning estimate only: ${formatLakh(scopedMonthlyTarget)} monthly target split proportionally across territories by 6-month baseline sales share. Territories with ₹0 baseline show "No target" and rank below targeted territories.`}
             onSelectTerritory={(stateName) => setSelectedTerritoryState(stateName)}
+            onSelectPartner={(partnerId) => openPartnerSidePanel(partnerId, 'overview')}
+            onOpenCompare={(ids) => setCompareDrawerPartnerIds(ids)}
+            onSyncSuggestedTiers={handleSyncSuggestedTiers}
           />
         </>
       )}
@@ -1917,6 +1958,13 @@ const Dashboard: React.FC = () => {
           )}
         </div>
       </OverlayDialog>
+
+      <PartnerComparisonDrawer
+        open={compareDrawerPartnerIds.length >= 2}
+        profiles={comparisonProfiles}
+        onClose={() => setCompareDrawerPartnerIds([])}
+        onSelectPartner={(partnerId) => openPartnerSidePanel(partnerId, 'overview')}
+      />
 
       <AddClientDialog
         open={isAddClientOpen}

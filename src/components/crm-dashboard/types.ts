@@ -1,3 +1,5 @@
+import type { PartnerCohort, TierDelta } from '@/lib/partnerTrajectory'
+
 export type NavIconKey =
   | 'dashboard'
   | 'analytics'
@@ -119,6 +121,13 @@ export interface FranchisePartner {
   isSilentChurnRisk: boolean
   momDeltaPct: number | null
   monthlyTrajectory: PartnerMonthlyPoint[]
+  rolling3mAvg: number
+  avgReorderCycleDays: number
+  reorderCycleRatio: number
+  cohort: PartnerCohort
+  rolling90dRevenue: number
+  recommendedTier: PartnerTier
+  tierDelta: TierDelta
   owner: string | null
   nextDueDate?: string | null
   hasCreditHold?: boolean
