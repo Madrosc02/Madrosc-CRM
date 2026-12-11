@@ -1,4 +1,4 @@
-import { Calendar, ChevronDown, Plus } from 'lucide-react'
+import { Calendar, ChevronDown, Plus, RefreshCw } from 'lucide-react'
 import type { DashboardFilterOptions, DashboardFilters, FilterOption } from './types'
 
 interface PageHeaderProps {
@@ -7,6 +7,8 @@ interface PageHeaderProps {
   filters: DashboardFilters
   filterOptions: DashboardFilterOptions
   dataSourceNote?: string
+  lastRefreshedLabel?: string
+  onRefresh?: () => void
   onFilterChange: (filters: DashboardFilters) => void
   onCreateNew: () => void
 }
@@ -17,6 +19,8 @@ export function PageHeader({
   filters,
   filterOptions,
   dataSourceNote,
+  lastRefreshedLabel,
+  onRefresh,
   onFilterChange,
   onCreateNew,
 }: PageHeaderProps) {
@@ -66,7 +70,26 @@ export function PageHeader({
             onChange={update('division')}
           />
         </div>
-        {dataSourceNote && <p className="text-xs text-muted-foreground">{dataSourceNote}</p>}
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          {dataSourceNote && <span>{dataSourceNote}</span>}
+          {lastRefreshedLabel && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>Last refreshed {lastRefreshedLabel}</span>
+            </>
+          )}
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              title="Refresh data"
+              className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted cursor-pointer"
+            >
+              <RefreshCw className="size-3" aria-hidden="true" />
+              Refresh
+            </button>
+          )}
+        </div>
       </div>
     </section>
   )

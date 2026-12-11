@@ -38,13 +38,14 @@ export type KpiIcon = 'sales' | 'target' | 'receivables' | 'partners'
 export type KpiFormat = 'inr-lakh' | 'percent' | 'fraction'
 
 export interface KpiMetric {
-  id: string
+  id: 'billed-sales' | 'target-attainment' | 'total-receivables' | 'active-partners'
   label: string
   /** Raw value: rupees for inr-lakh, 0-100 for percent, numerator for fraction. */
   value: number
   /** Denominator, required when format is 'fraction'. */
   total?: number
   format: KpiFormat
+  periodScope: string
   caption: string
   icon: KpiIcon
 }
@@ -54,25 +55,35 @@ export interface SalesTarget {
   badgeLabel: string
   billed: number
   target: number
+  targetToDate: number
+  dayOfMonth: number
+  daysInMonth: number
+  requiredDailyRunRate: number
   source: string
   note?: string
 }
 
 export type AttentionTone = 'critical' | 'warning' | 'info'
+export type AttentionActionType = 'open-overdue-invoices' | 'schedule-follow-up' | 'assign-owner'
 
 export interface AttentionItem {
   id: string
   partnerId?: string
   filterStatus?: PartnerStatus
+  category: string
   title: string
   detail: string
+  owner: string | null
+  dueDate?: string | null
+  actionType: AttentionActionType
+  actionLabel: string
   tone: AttentionTone
   badgeLabel: string
 }
 
 export type PartnerTier = 'Platinum' | 'Gold' | 'Silver' | 'Bronze' | 'Dead'
 export type PartnerStatus = 'overdue' | 'reactivation' | 'upsell'
-export type PartnerActionType = 'review-collections' | 'plan-reactivation' | 'start-sales-follow-up'
+export type PartnerActionType = 'open-overdue-invoices' | 'schedule-follow-up' | 'assign-owner'
 
 export interface FranchisePartner {
   id: string
@@ -82,10 +93,17 @@ export interface FranchisePartner {
   territory: string
   district?: string
   division: string
+  billedThisMonth: number
+  avg6MoSales: number
   daysSinceLastOrder: number
+  overdueAmount: number
+  oldestOverdueInvoiceNo?: string
+  oldestOverdueDays?: number
   outstanding: number
   status: PartnerStatus
   owner: string | null
+  nextDueDate?: string | null
+  hasCreditHold?: boolean
   phone?: string
   email?: string
   nextAction: {
@@ -102,18 +120,34 @@ export interface SalesTrendPoint {
   isPartial?: boolean
 }
 
+export interface MtdComparison {
+  currentLabel: string
+  currentValue: number
+  previousLabel: string
+  previousValue: number
+  deltaAmount: number
+  deltaPct: number | null
+  hasPreviousLedger: boolean
+}
+
 export interface SalesTrendSeries {
   subtitle: string
   startDate: string
   endDate: string
   points: SalesTrendPoint[]
+  mtdComparison?: MtdComparison
   footnote?: string
   partialNote?: string
 }
 
 export interface TerritoryPerformance {
   state: string
-  amount: number | null
+  billed: number
+  target: number
+  targetPct: number | null
+  gap: number
+  overdueReceivables: number
+  accountCount: number
 }
 
 export interface FilterOption {

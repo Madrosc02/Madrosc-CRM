@@ -1,7 +1,7 @@
-import { Calendar } from 'lucide-react'
+import { Calendar, TrendingDown, TrendingUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { formatDisplayDate, formatLakh, formatLakhAxis, fromLakh, toLakh } from './format'
-import { Panel } from './panel'
+import { Panel, StatusPill } from './panel'
 import type { SalesTrendSeries, TrendRange } from './types'
 
 const RANGE_TABS: { value: TrendRange; label: string }[] = [
@@ -43,6 +43,7 @@ export function SalesTrendCard({
   const axisMax = niceAxisMax(maxValue)
   const gridValues = Array.from({ length: GRID_LINES + 1 }, (_, i) => (axisMax / GRID_LINES) * (GRID_LINES - i))
   const hasPartial = series.points.some((p) => p.isPartial)
+  const comp = series.mtdComparison
 
   return (
     <Panel
@@ -78,6 +79,39 @@ export function SalesTrendCard({
       }
     >
       <div className="flex flex-col gap-4">
+        {/* Same-day MTD vs Previous Month Same-Day Apple-to-Apple Comparison */}
+        {comp && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-muted/40 px-3.5 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-4">
+              <div>
+                <span className="text-muted-foreground">{comp.currentLabel}: </span>
+                <span className="font-bold text-foreground tabular-nums">{formatLakh(comp.currentValue)}</span>
+              </div>
+              <span className="text-muted-foreground">vs.</span>
+              <div>
+                <span className="text-muted-foreground">{comp.previousLabel}: </span>
+                <span className="font-bold text-foreground tabular-nums">
+                  {comp.hasPreviousLedger ? formatLakh(comp.previousValue) : 'No prior daily ledger'}
+                </span>
+              </div>
+            </div>
+            {comp.hasPreviousLedger && (
+              <StatusPill tone={comp.deltaAmount >= 0 ? 'info' : 'warning'}>
+                <span className="inline-flex items-center gap-1 tabular-nums">
+                  {comp.deltaAmount >= 0 ? (
+                    <TrendingUp className="size-3" aria-hidden="true" />
+                  ) : (
+                    <TrendingDown className="size-3" aria-hidden="true" />
+                  )}
+                  {comp.deltaAmount >= 0 ? '+' : '-'}
+                  {formatLakh(Math.abs(comp.deltaAmount))}
+                  {comp.deltaPct !== null ? ` (${comp.deltaPct >= 0 ? '+' : ''}${comp.deltaPct}%)` : ''} same-day pace
+                </span>
+              </StatusPill>
+            )}
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-3">
           {range === 'custom' && onCustomDateChange ? (
             <div className="flex flex-wrap items-center gap-2 text-xs text-foreground">
@@ -108,12 +142,12 @@ export function SalesTrendCard({
           <ul className="flex items-center gap-4 text-xs text-muted-foreground" aria-label="Legend">
             <li className="flex items-center gap-1.5">
               <span aria-hidden="true" className="size-2.5 rounded-sm bg-chart-1" />
-              Completed periods
+              Full months
             </li>
             {hasPartial && (
               <li className="flex items-center gap-1.5">
                 <span aria-hidden="true" className="size-2.5 rounded-sm border border-chart-1/40 bg-chart-2" />
-                Period to date
+                Current MTD (partial)
               </li>
             )}
           </ul>
@@ -141,7 +175,7 @@ export function SalesTrendCard({
                 {series.points.map((point) => (
                   <div key={point.label} className="flex h-full w-full max-w-14 items-end justify-center">
                     <div
-                      title={`${point.label}: ${formatLakh(point.value)}`}
+                      title={`${point.label}: ${formatLakh(point.value)}${point.isPartial ? ' (partial month)' : ''}`}
                       className={cn(
                         'w-full rounded-t-sm transition-[height] duration-500',
                         point.isPartial ? 'border border-chart-1/40 bg-chart-2' : 'bg-chart-1',

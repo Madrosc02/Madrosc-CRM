@@ -18,6 +18,22 @@ const daysAgoIso = (days: number) =>
 const daysFromNowIso = (days: number) =>
   new Date(Date.now() + days * 24 * 3600 * 1000).toISOString();
 
+// Clamp day inside current calendar month (1..today) so MTD ledger always equals customers.salesThisMonth
+const currentMonthDayIso = (preferredDay: number) => {
+  const now = new Date();
+  const clampedDay = Math.max(1, Math.min(preferredDay, now.getDate()));
+  return new Date(now.getFullYear(), now.getMonth(), clampedDay, 10, 0, 0).toISOString();
+};
+
+// Same-month-offset helper (guaranteed inside target past month 1..28)
+const prevMonthDayIso = (monthsBack: number, dayOfMonth: number) => {
+  const now = new Date();
+  const targetMonth = new Date(now.getFullYear(), now.getMonth() - monthsBack, 1, 10, 0, 0);
+  const maxDay = new Date(targetMonth.getFullYear(), targetMonth.getMonth() + 1, 0).getDate();
+  targetMonth.setDate(Math.min(dayOfMonth, maxDay));
+  return targetMonth.toISOString();
+};
+
 export const createDemoDataset = () => {
   const customers: Customer[] = [
     {
@@ -41,7 +57,7 @@ export const createDemoDataset = () => {
       daysSinceLastOrder: 4,
       lastUpdated: daysAgoIso(1),
       flag: 'Green',
-      tags: ['Key Account', 'Cardio-Diabetic', 'Monopoly'],
+      tags: ['Key Account', 'Cardio-Diabetic', 'Monopoly', 'Owner:Rajesh K.'],
     },
     {
       id: 'demo-c2',
@@ -63,7 +79,7 @@ export const createDemoDataset = () => {
       daysSinceLastOrder: 6,
       lastUpdated: daysAgoIso(2),
       flag: 'Green',
-      tags: ['Key Account', 'Antibiotics'],
+      tags: ['Key Account', 'Antibiotics', 'Owner:Sneha M.'],
     },
     {
       id: 'demo-c3',
@@ -86,7 +102,7 @@ export const createDemoDataset = () => {
       daysSinceLastOrder: 3,
       lastUpdated: daysAgoIso(1),
       flag: 'Green',
-      tags: ['Zero Dues', 'Pediatric'],
+      tags: ['Zero Dues', 'Pediatric', 'Owner:Arjun V.'],
     },
     {
       id: 'demo-c4',
@@ -129,7 +145,7 @@ export const createDemoDataset = () => {
       daysSinceLastOrder: 48,
       lastUpdated: daysAgoIso(9),
       flag: 'Red',
-      tags: ['Overdue', 'Follow-Up'],
+      tags: ['Overdue', 'Credit Hold', 'Follow-Up'],
     },
     {
       id: 'demo-c6',
@@ -150,7 +166,7 @@ export const createDemoDataset = () => {
       outstandingBalance: 65000,
       daysSinceLastOrder: 8,
       lastUpdated: daysAgoIso(2),
-      tags: ['North Zone', 'Orthopedic'],
+      tags: ['North Zone', 'Orthopedic', 'Owner:Sneha M.'],
     },
     {
       id: 'demo-c7',
@@ -192,7 +208,7 @@ export const createDemoDataset = () => {
       outstandingBalance: 0,
       daysSinceLastOrder: 33,
       lastUpdated: daysAgoIso(7),
-      tags: ['Upsell Ready', 'Zero Dues'],
+      tags: ['Upsell Ready', 'Zero Dues', 'DL Expiry', 'Owner:Rajesh K.'],
     },
     {
       id: 'demo-c9',
@@ -213,7 +229,7 @@ export const createDemoDataset = () => {
       outstandingBalance: 74000,
       daysSinceLastOrder: 9,
       lastUpdated: daysAgoIso(3),
-      tags: ['East Zone', 'Critical Care'],
+      tags: ['East Zone', 'Critical Care', 'Owner:Arjun V.'],
     },
     {
       id: 'demo-c10',
@@ -256,7 +272,7 @@ export const createDemoDataset = () => {
       daysSinceLastOrder: 64,
       lastUpdated: daysAgoIso(14),
       flag: 'Red',
-      tags: ['Overdue', 'Churn Risk'],
+      tags: ['Overdue', 'Churn Risk', 'Credit Hold'],
     },
     {
       id: 'demo-c12',
@@ -405,40 +421,43 @@ export const createDemoDataset = () => {
   ];
 
   const sales: Sale[] = [
-    // Current month (last 15 days)
-    { id: 'demo-s1', customerId: 'demo-c1', amount: 345000, date: daysAgoIso(4) },
-    { id: 'demo-s2', customerId: 'demo-c1', amount: 300000, date: daysAgoIso(12) },
-    { id: 'demo-s3', customerId: 'demo-c2', amount: 310000, date: daysAgoIso(6) },
-    { id: 'demo-s4', customerId: 'demo-c2', amount: 210000, date: daysAgoIso(15) },
-    { id: 'demo-s5', customerId: 'demo-c3', amount: 385000, date: daysAgoIso(3) },
-    { id: 'demo-s6', customerId: 'demo-c4', amount: 290000, date: daysAgoIso(11) },
-    { id: 'demo-s7', customerId: 'demo-c6', amount: 410000, date: daysAgoIso(8) },
-    { id: 'demo-s8', customerId: 'demo-c7', amount: 175000, date: daysAgoIso(14) },
-    { id: 'demo-s9', customerId: 'demo-c9', amount: 340000, date: daysAgoIso(9) },
-    { id: 'demo-s10', customerId: 'demo-c10', amount: 88000, date: daysAgoIso(17) },
-    // Prior 6-12 months for trend charts, cohorts, and forecasting
-    { id: 'demo-s11', customerId: 'demo-c1', amount: 560000, date: daysAgoIso(35) },
-    { id: 'demo-s12', customerId: 'demo-c2', amount: 465000, date: daysAgoIso(38) },
-    { id: 'demo-s13', customerId: 'demo-c3', amount: 335000, date: daysAgoIso(41) },
-    { id: 'demo-s14', customerId: 'demo-c4', amount: 305000, date: daysAgoIso(44) },
-    { id: 'demo-s15', customerId: 'demo-c5', amount: 170000, date: daysAgoIso(48) },
-    { id: 'demo-s16', customerId: 'demo-c6', amount: 350000, date: daysAgoIso(52) },
-    { id: 'demo-s17', customerId: 'demo-c9', amount: 280000, date: daysAgoIso(55) },
-    { id: 'demo-s18', customerId: 'demo-c1', amount: 590000, date: daysAgoIso(68) },
-    { id: 'demo-s19', customerId: 'demo-c2', amount: 440000, date: daysAgoIso(72) },
-    { id: 'demo-s20', customerId: 'demo-c3', amount: 320000, date: daysAgoIso(75) },
-    { id: 'demo-s21', customerId: 'demo-c8', amount: 165000, date: daysAgoIso(80) },
-    { id: 'demo-s22', customerId: 'demo-c1', amount: 520000, date: daysAgoIso(98) },
-    { id: 'demo-s23', customerId: 'demo-c4', amount: 295000, date: daysAgoIso(104) },
-    { id: 'demo-s24', customerId: 'demo-c6', amount: 330000, date: daysAgoIso(112) },
-    { id: 'demo-s25', customerId: 'demo-c1', amount: 540000, date: daysAgoIso(132) },
-    { id: 'demo-s26', customerId: 'demo-c2', amount: 430000, date: daysAgoIso(140) },
-    { id: 'demo-s27', customerId: 'demo-c7', amount: 210000, date: daysAgoIso(148) },
-    { id: 'demo-s28', customerId: 'demo-c1', amount: 495000, date: daysAgoIso(165) },
-    { id: 'demo-s29', customerId: 'demo-c3', amount: 290000, date: daysAgoIso(172) },
-    { id: 'demo-s30', customerId: 'demo-c9', amount: 260000, date: daysAgoIso(210) },
-    { id: 'demo-s31', customerId: 'demo-c2', amount: 410000, date: daysAgoIso(250) },
-    { id: 'demo-s32', customerId: 'demo-c1', amount: 470000, date: daysAgoIso(300) },
+    // Current calendar month MTD (sums strictly to ₹28.53L matching customers.salesThisMonth)
+    { id: 'demo-s1', customerId: 'demo-c1', amount: 345000, date: currentMonthDayIso(1) },
+    { id: 'demo-s2', customerId: 'demo-c1', amount: 300000, date: currentMonthDayIso(7) },
+    { id: 'demo-s3', customerId: 'demo-c2', amount: 310000, date: currentMonthDayIso(2) },
+    { id: 'demo-s4', customerId: 'demo-c2', amount: 210000, date: currentMonthDayIso(8) },
+    { id: 'demo-s5', customerId: 'demo-c3', amount: 385000, date: currentMonthDayIso(3) },
+    { id: 'demo-s6', customerId: 'demo-c4', amount: 290000, date: currentMonthDayIso(5) },
+    { id: 'demo-s7', customerId: 'demo-c6', amount: 410000, date: currentMonthDayIso(4) },
+    { id: 'demo-s8', customerId: 'demo-c7', amount: 175000, date: currentMonthDayIso(6) },
+    { id: 'demo-s9', customerId: 'demo-c9', amount: 340000, date: currentMonthDayIso(9) },
+    { id: 'demo-s10', customerId: 'demo-c10', amount: 88000, date: currentMonthDayIso(10) },
+    // Last month (same-day early month + mid/late month for fair MTD-vs-MTD comparison)
+    { id: 'demo-s11', customerId: 'demo-c1', amount: 310000, date: prevMonthDayIso(1, 2) },
+    { id: 'demo-s12', customerId: 'demo-c2', amount: 255000, date: prevMonthDayIso(1, 4) },
+    { id: 'demo-s13', customerId: 'demo-c3', amount: 195000, date: prevMonthDayIso(1, 6) },
+    { id: 'demo-s14', customerId: 'demo-c4', amount: 165000, date: prevMonthDayIso(1, 9) },
+    { id: 'demo-s15', customerId: 'demo-c5', amount: 170000, date: prevMonthDayIso(1, 15) },
+    { id: 'demo-s16', customerId: 'demo-c6', amount: 350000, date: prevMonthDayIso(1, 19) },
+    { id: 'demo-s17', customerId: 'demo-c9', amount: 280000, date: prevMonthDayIso(1, 22) },
+    { id: 'demo-s17b', customerId: 'demo-c1', amount: 250000, date: prevMonthDayIso(1, 24) },
+    { id: 'demo-s17c', customerId: 'demo-c2', amount: 210000, date: prevMonthDayIso(1, 26) },
+    // Prior 2-11 months for trend charts, cohorts, and forecasting
+    { id: 'demo-s18', customerId: 'demo-c1', amount: 590000, date: prevMonthDayIso(2, 8) },
+    { id: 'demo-s19', customerId: 'demo-c2', amount: 440000, date: prevMonthDayIso(2, 14) },
+    { id: 'demo-s20', customerId: 'demo-c3', amount: 320000, date: prevMonthDayIso(2, 19) },
+    { id: 'demo-s21', customerId: 'demo-c8', amount: 165000, date: prevMonthDayIso(2, 23) },
+    { id: 'demo-s22', customerId: 'demo-c1', amount: 520000, date: prevMonthDayIso(3, 6) },
+    { id: 'demo-s23', customerId: 'demo-c4', amount: 295000, date: prevMonthDayIso(3, 15) },
+    { id: 'demo-s24', customerId: 'demo-c6', amount: 330000, date: prevMonthDayIso(3, 21) },
+    { id: 'demo-s25', customerId: 'demo-c1', amount: 540000, date: prevMonthDayIso(4, 10) },
+    { id: 'demo-s26', customerId: 'demo-c2', amount: 430000, date: prevMonthDayIso(4, 18) },
+    { id: 'demo-s27', customerId: 'demo-c7', amount: 210000, date: prevMonthDayIso(4, 24) },
+    { id: 'demo-s28', customerId: 'demo-c1', amount: 495000, date: prevMonthDayIso(5, 11) },
+    { id: 'demo-s29', customerId: 'demo-c3', amount: 290000, date: prevMonthDayIso(5, 20) },
+    { id: 'demo-s30', customerId: 'demo-c9', amount: 260000, date: prevMonthDayIso(7, 14) },
+    { id: 'demo-s31', customerId: 'demo-c2', amount: 410000, date: prevMonthDayIso(8, 12) },
+    { id: 'demo-s32', customerId: 'demo-c1', amount: 470000, date: prevMonthDayIso(10, 9) },
   ];
 
   const invoices: Invoice[] = [
@@ -574,7 +593,7 @@ export const createDemoDataset = () => {
       id: 'demo-t1',
       customerId: 'demo-c5',
       customerName: 'Awadh Medicos & Surgicals',
-      task: 'Collect overdue ₹1.95L payment confirmation before next dispatch',
+      task: 'Credit hold: collect ₹1.95L overdue payment before dispatch',
       dueDate: daysAgoIso(2),
       completed: false,
     },
@@ -588,6 +607,22 @@ export const createDemoDataset = () => {
     },
     {
       id: 'demo-t3',
+      customerId: 'demo-c8',
+      customerName: 'Rajputana Pharma Hub',
+      task: 'Collect Drug License (DL 20B/21B) renewal document before expiry',
+      dueDate: daysFromNowIso(2),
+      completed: false,
+    },
+    {
+      id: 'demo-t4',
+      customerId: 'demo-c4',
+      customerName: 'Nizamabad LifeCare Pharma',
+      task: 'Annual franchise monopoly agreement renewal review',
+      dueDate: daysFromNowIso(4),
+      completed: false,
+    },
+    {
+      id: 'demo-t5',
       customerId: 'demo-c1',
       customerName: 'MedPlus Pharma Distributors',
       task: 'Share updated Q4 rate card & scheme slab for CARDIOMAD-AM',
@@ -595,15 +630,7 @@ export const createDemoDataset = () => {
       completed: false,
     },
     {
-      id: 'demo-t4',
-      customerId: 'demo-c8',
-      customerName: 'Rajputana Pharma Hub',
-      task: 'Pitch VITAMAD-GOLD & DERMAMAD bundle (zero dues upsell)',
-      dueDate: daysFromNowIso(3),
-      completed: false,
-    },
-    {
-      id: 'demo-t5',
+      id: 'demo-t6',
       customerId: 'demo-c3',
       customerName: 'Sri Sai Meditech Solutions',
       task: 'Confirm receipt of Pediamad Syrup sample stock',

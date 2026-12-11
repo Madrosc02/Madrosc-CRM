@@ -47,6 +47,7 @@ export const useCrmData = () => {
   });
   const [loading, setLoading] = useState(true);
   const [isAnalyticsLoading, setIsAnalyticsLoading] = useState(true);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [crmError, setCrmError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [dataLoadAttempt, setDataLoadAttempt] = useState(0);
@@ -85,6 +86,7 @@ export const useCrmData = () => {
     setDemoGoals(demo.goals);
     setDemoMilestones(demo.milestones);
     setCrmError(null);
+    setLastSyncedAt(new Date().toISOString());
     setLoading(false);
     setIsAnalyticsLoading(false);
   }, []);
@@ -189,6 +191,7 @@ export const useCrmData = () => {
         setProducts(productsData);
         setTasks(tasksData.sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()));
         setUserSettings(settingsData);
+        setLastSyncedAt(new Date().toISOString());
 
         // Unblock the main UI immediately
         setLoading(false);
@@ -926,6 +929,7 @@ export const useCrmData = () => {
   return useMemo(() => ({
     loading,
     isAnalyticsLoading,
+    lastSyncedAt,
     crmError,
     isDemoMode,
     enterDemoMode,
@@ -984,7 +988,7 @@ export const useCrmData = () => {
     toggleMilestoneComplete,
     updateCustomerFlag,
   }), [
-    loading, isAnalyticsLoading, crmError, isDemoMode, enterDemoMode, exitDemoMode,
+    loading, isAnalyticsLoading, lastSyncedAt, crmError, isDemoMode, enterDemoMode, exitDemoMode,
     toggleDemoMode, resetDemoData, customers, products, tasks, remarks, sales,
     invoices, allPayments, userSettings, historicalSnapshots, filteredCustomers, searchTerm,
     filters, setFilter, retryLoadData, addProduct, updateProduct, deleteProduct,

@@ -8,16 +8,34 @@ function escapeCell(value: string | number): string {
 }
 
 export function downloadPartnersCsv(partners: FranchisePartner[], fileName = 'franchise-follow-ups.csv') {
-  const header = ['Partner', 'Contact', 'Tier', 'Territory', 'Days since last order', 'Outstanding (INR)', 'Status', 'Owner', 'Next action']
+  const header = [
+    'Partner',
+    'Contact',
+    'Tier',
+    'Territory',
+    'Billed MTD (INR)',
+    'Overdue Now (INR)',
+    'Oldest Overdue Invoice',
+    'Total Outstanding (INR)',
+    'Days Since Last Order',
+    'Status',
+    'Owner',
+    'Due Date',
+    'Next Action',
+  ]
   const rows = partners.map((p) => [
     p.name,
     p.contactName,
     p.tier ?? '',
     p.territory,
-    p.daysSinceLastOrder,
+    p.billedThisMonth,
+    p.overdueAmount,
+    p.oldestOverdueInvoiceNo ? `${p.oldestOverdueInvoiceNo} (${p.oldestOverdueDays ?? 0}d)` : '',
     p.outstanding,
+    p.daysSinceLastOrder,
     p.status,
-    p.owner ?? '',
+    p.owner ?? 'Unassigned',
+    p.nextDueDate ? p.nextDueDate.slice(0, 10) : '',
     p.nextAction.label,
   ])
   const csv = [header, ...rows].map((row) => row.map(escapeCell).join(',')).join('\n')

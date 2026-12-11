@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ChevronRight, Download, SearchX } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { formatINR } from './format'
+import { formatDisplayDate, formatINR } from './format'
 import { Panel, StatusPill, type StatusTone } from './panel'
 import type { FranchisePartner, PartnerActionType, PartnerStatus } from './types'
 
@@ -53,8 +53,8 @@ export function FranchiseTable({
   return (
     <Panel
       id="franchise-follow-ups"
-      title="Franchise follow-ups"
-      subtitle={subtitle ?? `${totalCount} franchise partners in this segment`}
+      title="Action Queue & Accounts"
+      subtitle={subtitle ?? `${totalCount} franchise partners · Prioritized by overdue collectibles`}
       bodyClassName="px-0 pb-0 md:px-0 md:pb-0"
       action={
         <button
@@ -101,16 +101,18 @@ export function FranchiseTable({
       ) : (
         <>
           <div className="hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[760px] text-left text-sm">
+            <table className="w-full min-w-[920px] text-left text-sm">
               <thead className="border-y border-border bg-muted/60 text-xs font-medium text-muted-foreground">
                 <tr>
                   <th scope="col" className="px-5 py-2.5 font-medium">Franchise partner</th>
                   <th scope="col" className="px-3 py-2.5 font-medium">Territory</th>
-                  <th scope="col" className="px-3 py-2.5 font-medium">Last order</th>
-                  <th scope="col" className="px-3 py-2.5 text-right font-medium">Outstanding</th>
-                  <th scope="col" className="px-3 py-2.5 font-medium">Status</th>
+                  <th scope="col" className="px-3 py-2.5 text-right font-medium">Overdue now</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">Oldest overdue</th>
+                  <th scope="col" className="px-3 py-2.5 text-right font-medium">Total outstanding</th>
                   <th scope="col" className="px-3 py-2.5 font-medium">Owner</th>
-                  <th scope="col" className="px-5 py-2.5 font-medium">Suggested next action</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">Due</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">Status</th>
+                  <th scope="col" className="px-5 py-2.5 font-medium">Next action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -133,21 +135,49 @@ export function FranchiseTable({
                         <span className="text-xs text-muted-foreground">{partnerMeta(partner)}</span>
                       </button>
                     </td>
-                    <td className="px-3 py-3 text-foreground/80">{partner.territory}</td>
-                    <td className="px-3 py-3 text-foreground/80">{partner.daysSinceLastOrder} days</td>
+                    <td className="px-3 py-3 text-foreground/80">
+                      <div className="flex flex-col">
+                        <span>{partner.territory}</span>
+                        <span className="text-[11px] text-muted-foreground">{partner.daysSinceLastOrder}d since order</span>
+                      </div>
+                    </td>
                     <td
                       className={cn(
                         'px-3 py-3 text-right font-semibold tabular-nums',
-                        partner.status === 'overdue' ? 'text-destructive' : 'text-foreground',
+                        partner.overdueAmount > 0 ? 'text-destructive' : 'text-muted-foreground',
                       )}
                     >
+                      {partner.overdueAmount > 0 ? formatINR(partner.overdueAmount) : '—'}
+                    </td>
+                    <td className="px-3 py-3 text-xs text-foreground/80 tabular-nums">
+                      {partner.oldestOverdueInvoiceNo ? (
+                        <div className="flex flex-col">
+                          <span className="font-medium text-foreground">{partner.oldestOverdueInvoiceNo}</span>
+                          <span className="text-[11px] text-destructive">{partner.oldestOverdueDays ?? 0}d overdue</span>
+                        </div>
+                      ) : partner.overdueAmount > 0 ? (
+                        <span className="text-muted-foreground">Balance &gt;30d</span>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 text-right font-medium tabular-nums text-foreground">
                       {formatINR(partner.outstanding)}
+                    </td>
+                    <td className="px-3 py-3 text-xs">
+                      {partner.owner ? (
+                        <span className="font-medium text-foreground">{partner.owner}</span>
+                      ) : (
+                        <span className="rounded bg-warning-soft px-1.5 py-0.5 text-[11px] font-medium text-warning">
+                          Unassigned
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 text-xs text-muted-foreground tabular-nums">
+                      {partner.nextDueDate ? formatDisplayDate(partner.nextDueDate.slice(0, 10)) : '—'}
                     </td>
                     <td className="px-3 py-3">
                       <StatusPill tone={STATUS_META[partner.status].tone}>{STATUS_META[partner.status].label}</StatusPill>
-                    </td>
-                    <td className="px-3 py-3 text-muted-foreground">
-                      {partner.owner ?? <span aria-label="Unassigned">—</span>}
                     </td>
                     <td className="px-5 py-3">
                       <ActionLink partner={partner} onAction={onAction} />
@@ -174,23 +204,18 @@ export function FranchiseTable({
                 </button>
                 <dl className="grid grid-cols-3 gap-2 text-xs">
                   <div className="flex flex-col gap-0.5">
-                    <dt className="text-muted-foreground">Territory</dt>
-                    <dd className="font-medium text-foreground">{partner.territory}</dd>
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <dt className="text-muted-foreground">Last order</dt>
-                    <dd className="font-medium text-foreground">{partner.daysSinceLastOrder} days</dd>
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <dt className="text-muted-foreground">Outstanding</dt>
-                    <dd
-                      className={cn(
-                        'font-semibold tabular-nums',
-                        partner.status === 'overdue' ? 'text-destructive' : 'text-foreground',
-                      )}
-                    >
-                      {formatINR(partner.outstanding)}
+                    <dt className="text-muted-foreground">Overdue now</dt>
+                    <dd className={cn('font-semibold tabular-nums', partner.overdueAmount > 0 ? 'text-destructive' : 'text-foreground')}>
+                      {partner.overdueAmount > 0 ? formatINR(partner.overdueAmount) : '—'}
                     </dd>
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <dt className="text-muted-foreground">Total outst.</dt>
+                    <dd className="font-medium tabular-nums text-foreground">{formatINR(partner.outstanding)}</dd>
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <dt className="text-muted-foreground">Owner</dt>
+                    <dd className="font-medium text-foreground">{partner.owner ?? 'Unassigned'}</dd>
                   </div>
                 </dl>
                 <ActionLink partner={partner} onAction={onAction} />
@@ -240,7 +265,7 @@ function ActionLink({
         event.stopPropagation()
         onAction(partner, partner.nextAction.type)
       }}
-      className="inline-flex items-center gap-1 self-start text-sm font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
+      className="inline-flex items-center gap-1 self-start text-sm font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary cursor-pointer whitespace-nowrap"
     >
       {partner.nextAction.label}
       <ChevronRight className="size-3.5" aria-hidden="true" />

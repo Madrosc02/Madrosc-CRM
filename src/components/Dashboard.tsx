@@ -4,15 +4,17 @@ import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { indianStatesAndDistricts } from '../data/indianStatesAndDistricts';
-import type { Customer, Sale } from '../types';
+import type { Customer, Invoice, Sale } from '../types';
 import { AddClientDialog } from './crm-dashboard/add-client-dialog';
 import { AttentionCard } from './crm-dashboard/attention-card';
 import { DashboardSkeleton } from './crm-dashboard/dashboard-skeleton';
 import { downloadPartnersCsv } from './crm-dashboard/export-csv';
-import { formatLakh } from './crm-dashboard/format';
+import { formatINR, formatLakh } from './crm-dashboard/format';
 import { FranchiseTable, type PartnerStatusFilter } from './crm-dashboard/franchise-table';
 import { KpiGrid } from './crm-dashboard/kpi-grid';
+import { OverlayDialog } from './crm-dashboard/overlay-dialog';
 import { PageHeader } from './crm-dashboard/page-header';
+import { StatusPill } from './crm-dashboard/panel';
 import { PartnerDrawer } from './crm-dashboard/partner-drawer';
 import { SalesTargetCard } from './crm-dashboard/sales-target-card';
 import { SalesTrendCard } from './crm-dashboard/sales-trend-card';
@@ -22,6 +24,7 @@ import type {
   DashboardFilters,
   FranchisePartner,
   KpiMetric,
+  MtdComparison,
   NewClientInput,
   PartnerActionType,
   PartnerStatus,
@@ -38,6 +41,13 @@ const toLocalIsoDate = (d: Date): string => {
   return `${y}-${m}-${day}`;
 };
 
+const toDateTimeLocalInput = (d: Date): string => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}T10:00`;
+};
+
 const parseLocalDate = (dateStr: string): Date => {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
   if (match) {
@@ -46,34 +56,121 @@ const parseLocalDate = (dateStr: string): Date => {
   return new Date(dateStr);
 };
 
-function classifyCustomerStatus(c: Customer): {
+function extractOwnerFromTags(tags?: string[]): string | null {
+  if (!tags || tags.length === 0) return null;
+  const ownerTag = tags.find((t) => t.toLowerCase().startsWith('owner:'));
+  if (!ownerTag) return null;
+  const value = ownerTag.slice(6).trim();
+  return value || null;
+}
+
+function classifyCustomerAccount(
+  c: Customer,
+  overdueAmount: number,
+  owner: string | null,
+): {
   status: PartnerStatus;
   actionType: PartnerActionType;
   actionLabel: string;
 } {
-  if (c.outstandingBalance > 0 && (c.daysSinceLastOrder >= 30 || c.salesThisMonth === 0)) {
+  if (overdueAmount > 0) {
     return {
       status: 'overdue',
-      actionType: 'review-collections',
-      actionLabel: 'Review collections',
+      actionType: 'open-overdue-invoices',
+      actionLabel: 'Open overdue invoices',
+    };
+  }
+  if (!owner && (c.outstandingBalance > 0 || c.daysSinceLastOrder >= 20)) {
+    return {
+      status: 'reactivation',
+      actionType: 'assign-owner',
+      actionLabel: 'Assign owner',
     };
   }
   if (c.salesThisMonth === 0 && c.daysSinceLastOrder >= 30) {
     return {
       status: 'reactivation',
-      actionType: 'plan-reactivation',
-      actionLabel: 'Plan reactivation',
+      actionType: 'schedule-follow-up',
+      actionLabel: 'Schedule follow-up',
     };
   }
   return {
     status: 'upsell',
-    actionType: 'start-sales-follow-up',
-    actionLabel: 'Start sales follow-up',
+    actionType: 'schedule-follow-up',
+    actionLabel: 'Schedule follow-up',
+  };
+}
+
+function buildMtdComparison(
+  sales: Sale[],
+  authoritativeCurrentMtd: number,
+  now: Date,
+): MtdComparison {
+  const day = now.getDate();
+  const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+  const currentMonthEnd = new Date(now.getFullYear(), now.getMonth(), day, 23, 59, 59, 999);
+
+  const prevMonthFirst = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
+  const prevMonthDays = new Date(prevMonthFirst.getFullYear(), prevMonthFirst.getMonth() + 1, 0).getDate();
+  const clampedPrevDay = Math.min(day, prevMonthDays);
+  const prevMonthSameDayEnd = new Date(
+    prevMonthFirst.getFullYear(),
+    prevMonthFirst.getMonth(),
+    clampedPrevDay,
+    23,
+    59,
+    59,
+    999,
+  );
+  const prevMonthFullEnd = new Date(
+    prevMonthFirst.getFullYear(),
+    prevMonthFirst.getMonth(),
+    prevMonthDays,
+    23,
+    59,
+    59,
+    999,
+  );
+
+  let currentLedger = 0;
+  let prevSameDayLedger = 0;
+  let hasAnyPrevMonthLedger = false;
+
+  sales.forEach((s) => {
+    const sd = parseLocalDate(s.date);
+    if (Number.isNaN(sd.getTime())) return;
+    const amt = Number(s.amount) || 0;
+    if (sd >= currentMonthStart && sd <= currentMonthEnd) {
+      currentLedger += amt;
+    } else if (sd >= prevMonthFirst && sd <= prevMonthSameDayEnd) {
+      prevSameDayLedger += amt;
+      hasAnyPrevMonthLedger = true;
+    } else if (sd >= prevMonthFirst && sd <= prevMonthFullEnd) {
+      hasAnyPrevMonthLedger = true;
+    }
+  });
+
+  const currentVal = authoritativeCurrentMtd > 0 ? authoritativeCurrentMtd : currentLedger;
+  const deltaAmount = currentVal - prevSameDayLedger;
+  const deltaPct = prevSameDayLedger > 0 ? Math.round((deltaAmount / prevSameDayLedger) * 100) : null;
+
+  const curMonthName = now.toLocaleDateString('en-US', { month: 'short' });
+  const prevMonthName = prevMonthFirst.toLocaleDateString('en-US', { month: 'short' });
+
+  return {
+    currentLabel: `${curMonthName} 1–${day} MTD`,
+    currentValue: currentVal,
+    previousLabel: `${prevMonthName} 1–${clampedPrevDay}`,
+    previousValue: prevSameDayLedger,
+    deltaAmount,
+    deltaPct,
+    hasPreviousLedger: hasAnyPrevMonthLedger,
   };
 }
 
 function buildTrendSeries(
   sales: Sale[],
+  authoritativeCurrentMtd: number,
   range: TrendRange,
   customStart: string,
   customEnd: string,
@@ -167,6 +264,11 @@ function buildTrendSeries(
       const bucket = buckets.get(key);
       if (bucket) bucket.value += Number(s.amount) || 0;
     });
+    // Ensure current-month bar reconciles with authoritative MTD when ledger lacks current MTD entries
+    const curBucket = buckets.get(endMonthKey);
+    if (curBucket && authoritativeCurrentMtd > 0 && curBucket.value === 0) {
+      curBucket.value = authoritativeCurrentMtd;
+    }
   }
 
   const points: SalesTrendPoint[] = Array.from(buckets.values());
@@ -185,8 +287,9 @@ function buildTrendSeries(
     startDate: toLocalIsoDate(start),
     endDate: toLocalIsoDate(end),
     points,
+    mtdComparison: buildMtdComparison(sales, authoritativeCurrentMtd, now),
     footnote: `Total recorded sales in window: ${formatLakh(totalInRange)}`,
-    partialNote: points.some((p) => p.isPartial) ? 'Current period is in progress.' : undefined,
+    partialNote: points.some((p) => p.isPartial) ? 'Current month is partial MTD (see above for same-day comparison).' : undefined,
   };
 }
 
@@ -194,9 +297,12 @@ const Dashboard: React.FC = () => {
   const {
     customers,
     sales,
+    invoices,
     tasks,
+    remarks,
     userSettings,
     loading,
+    lastSyncedAt,
     crmError,
     retryLoadData,
     isDemoMode,
@@ -204,8 +310,10 @@ const Dashboard: React.FC = () => {
     searchQuery,
     setSearchQuery,
     addCustomer,
+    updateCustomerTags,
     addRemark,
     openDetailModal,
+    openAddTaskModal,
   } = useApp();
   const { user, userRole, authError, session, signOut } = useAuth();
   const { addToast } = useToast();
@@ -224,7 +332,15 @@ const Dashboard: React.FC = () => {
   });
   const [customEndDate, setCustomEndDate] = useState<string>(() => toLocalIsoDate(new Date()));
   const [selectedPartnerId, setSelectedPartnerId] = useState<string | null>(null);
+  const [selectedTerritoryState, setSelectedTerritoryState] = useState<string | null>(null);
+  const [drilldownKpi, setDrilldownKpi] = useState<KpiMetric['id'] | null>(null);
   const [isAddClientOpen, setIsAddClientOpen] = useState(false);
+
+  const now = new Date();
+  const dayOfMonth = now.getDate();
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const periodMonthLabel = now.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  const shortMonthName = now.toLocaleDateString('en-US', { month: 'short' });
 
   const territoryOptions = useMemo(() => {
     const states = Array.from(new Set(customers.map((c) => c.state).filter(Boolean))).sort();
@@ -263,52 +379,206 @@ const Dashboard: React.FC = () => {
     [sales, scopedCustomerIds],
   );
 
-  const periodSalesTotal = useMemo(() => {
-    const now = new Date();
+  // Compute sales strictly within selected period (using sales ledger)
+  const periodLedgerStats = useMemo(() => {
     let cutoff: Date | null = null;
     if (filters.period === 'this-month') {
-      cutoff = new Date(now.getFullYear(), now.getMonth(), 1);
+      cutoff = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
     } else if (filters.period === 'last-30d') {
-      cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
+      cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30, 0, 0, 0, 0);
     } else if (filters.period === 'last-90d') {
-      cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 90);
+      cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 90, 0, 0, 0, 0);
     }
 
-    const ledgerSum = scopedSales
-      .filter((s) => {
-        if (!cutoff) return true;
-        const sd = parseLocalDate(s.date);
-        return !Number.isNaN(sd.getTime()) && sd >= cutoff;
-      })
-      .reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
+    const matchingSales = scopedSales.filter((s) => {
+      if (!cutoff) return true;
+      const sd = parseLocalDate(s.date);
+      return !Number.isNaN(sd.getTime()) && sd >= cutoff;
+    });
 
-    if (filters.period === 'this-month' && ledgerSum === 0) {
-      return scopedCustomers.reduce((sum, c) => sum + (Number(c.salesThisMonth) || 0), 0);
-    }
-    return ledgerSum > 0
-      ? ledgerSum
-      : scopedCustomers.reduce((sum, c) => sum + (Number(c.salesThisMonth) || 0), 0);
-  }, [scopedSales, scopedCustomers, filters.period]);
+    const sum = matchingSales.reduce((acc, s) => acc + (Number(s.amount) || 0), 0);
+    return { matchingSales, sum };
+  }, [scopedSales, filters.period]);
 
-  const monthlyTarget = userSettings?.monthlyRevenueTarget || 5000000;
-  const currentMonthSales = useMemo(
+  const customerMtdTotal = useMemo(
     () => scopedCustomers.reduce((sum, c) => sum + (Number(c.salesThisMonth) || 0), 0),
     [scopedCustomers],
   );
 
+  // Reconciled authoritative sales headline:
+  // - For 'this-month' (MTD), use customer monthly billed sum when populated (so KPI #1, Target %, Sales vs Target, and Territory sums reconcile to the exact rupee), else MTD sales ledger.
+  // - For 'last-30d', 'last-90d', 'all', use the sales ledger filtered to that exact window.
+  const authoritativeSales = useMemo(() => {
+    if (filters.period === 'this-month') {
+      return customerMtdTotal > 0 ? customerMtdTotal : periodLedgerStats.sum;
+    }
+    return periodLedgerStats.sum;
+  }, [filters.period, customerMtdTotal, periodLedgerStats.sum]);
+
+  const monthlyTarget = userSettings?.monthlyRevenueTarget || 5000000;
+  // Scale target to selected territory scope if filtered by state/division
+  const fullPortfolioBaseline = useMemo(
+    () => customers.reduce((sum, c) => sum + (Number(c.avg6MoSales) || 0), 0),
+    [customers],
+  );
+  const scopedBaseline = useMemo(
+    () => scopedCustomers.reduce((sum, c) => sum + (Number(c.avg6MoSales) || 0), 0),
+    [scopedCustomers],
+  );
+  const scopedMonthlyTarget = useMemo(() => {
+    if (filters.territory === 'all' && filters.division === 'all') return monthlyTarget;
+    if (fullPortfolioBaseline > 0) {
+      return Math.round(monthlyTarget * (scopedBaseline / fullPortfolioBaseline));
+    }
+    return customers.length > 0 ? Math.round(monthlyTarget * (scopedCustomers.length / customers.length)) : monthlyTarget;
+  }, [filters.territory, filters.division, monthlyTarget, fullPortfolioBaseline, scopedBaseline, customers.length, scopedCustomers.length]);
+
+  const scopeLabel =
+    filters.territory === 'all' && filters.division === 'all'
+      ? 'All territories'
+      : [filters.territory !== 'all' ? filters.territory : null, filters.division !== 'all' ? filters.division : null]
+          .filter(Boolean)
+          .join(' · ');
+
+  const periodBadgeLabel =
+    filters.period === 'this-month'
+      ? `${shortMonthName} 1–${dayOfMonth} MTD`
+      : filters.period === 'last-30d'
+        ? 'Last 30 days'
+        : filters.period === 'last-90d'
+          ? 'Last 90 days'
+          : 'All recorded';
+
+  // Target pacing calculations
+  const targetToDate = useMemo(
+    () => (scopedMonthlyTarget * dayOfMonth) / Math.max(daysInMonth, 1),
+    [scopedMonthlyTarget, dayOfMonth, daysInMonth],
+  );
+  const remainingDaysInMonth = Math.max(1, daysInMonth - dayOfMonth + 1);
+  const currentMtdBilled = customerMtdTotal > 0 ? customerMtdTotal : periodLedgerStats.sum;
+  const requiredDailyRunRate = Math.max(0, scopedMonthlyTarget - currentMtdBilled) / remainingDaysInMonth;
+
+  // Build partner-level overdue, oldest overdue invoice, owner, and task due date
+  const allPartners: FranchisePartner[] = useMemo(() => {
+    const todayMs = now.getTime();
+    const invoicesByCustomer = new Map<string, Invoice[]>();
+    invoices.forEach((inv) => {
+      const list = invoicesByCustomer.get(inv.customerId) || [];
+      list.push(inv);
+      invoicesByCustomer.set(inv.customerId, list);
+    });
+
+    const nextTaskByCustomer = new Map<string, string>();
+    tasks
+      .filter((t) => !t.completed)
+      .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime())
+      .forEach((t) => {
+        if (!nextTaskByCustomer.has(t.customerId)) {
+          nextTaskByCustomer.set(t.customerId, t.dueDate);
+        }
+      });
+
+    return scopedCustomers
+      .map((c) => {
+        const owner = extractOwnerFromTags(c.tags);
+        const outstanding = Number(c.outstandingBalance) || 0;
+        const custInvoices = (invoicesByCustomer.get(c.id) || [])
+          .slice()
+          .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+
+        // Overdue = invoices aged >= 30 days (capped at current outstanding balance) or outstanding if account has no order in >=30 days
+        let agedInvoiceSum = 0;
+        let oldestOverdueInvoiceNo: string | undefined;
+        let oldestOverdueDays: number | undefined;
+
+        if (outstanding > 0) {
+          for (const inv of custInvoices) {
+            const invDate = parseLocalDate(inv.date);
+            if (Number.isNaN(invDate.getTime())) continue;
+            const ageDays = Math.floor((todayMs - invDate.getTime()) / (1000 * 60 * 60 * 24));
+            if (ageDays >= 30) {
+              agedInvoiceSum += Number(inv.totalAmount) || 0;
+              if (!oldestOverdueInvoiceNo) {
+                oldestOverdueInvoiceNo = inv.invoiceNo;
+                oldestOverdueDays = ageDays;
+              }
+            }
+          }
+        }
+
+        const overdueAmount =
+          outstanding <= 0
+            ? 0
+            : agedInvoiceSum > 0
+              ? Math.min(outstanding, agedInvoiceSum)
+              : c.daysSinceLastOrder >= 30 || c.flag === 'Red'
+                ? outstanding
+                : 0;
+
+        const cls = classifyCustomerAccount(c, overdueAmount, owner);
+
+        return {
+          id: c.id,
+          name: c.firmName || c.name,
+          contactName: c.personName || c.name,
+          tier: c.tier || null,
+          territory: c.state || 'Unknown',
+          district: c.district,
+          division: c.monopolyStatus || 'Non-Monopoly',
+          billedThisMonth: Number(c.salesThisMonth) || 0,
+          avg6MoSales: Number(c.avg6MoSales) || 0,
+          daysSinceLastOrder: c.daysSinceLastOrder || 0,
+          overdueAmount,
+          oldestOverdueInvoiceNo,
+          oldestOverdueDays,
+          outstanding,
+          status: cls.status,
+          owner,
+          nextDueDate: nextTaskByCustomer.get(c.id) || null,
+          hasCreditHold:
+            c.flag === 'Red' ||
+            (c.tags || []).some((t) => t.toLowerCase().includes('credit hold')),
+          phone: c.contact,
+          email: c.email,
+          nextAction: {
+            type: cls.actionType,
+            label: cls.actionLabel,
+          },
+        };
+      })
+      .sort((a, b) => b.overdueAmount - a.overdueAmount || b.outstanding - a.outstanding);
+  }, [scopedCustomers, invoices, tasks]);
+
+  const totalOverdueAmount = useMemo(
+    () => allPartners.reduce((sum, p) => sum + p.overdueAmount, 0),
+    [allPartners],
+  );
+  const totalOutstandingAmount = useMemo(
+    () => allPartners.reduce((sum, p) => sum + p.outstanding, 0),
+    [allPartners],
+  );
+
   const kpis: KpiMetric[] = useMemo(() => {
-    const receivables = scopedCustomers.reduce((sum, c) => sum + (Number(c.outstandingBalance) || 0), 0);
-    const receivablesCount = scopedCustomers.filter((c) => (c.outstandingBalance || 0) > 0).length;
+    const receivablesCount = allPartners.filter((p) => p.outstanding > 0).length;
+    const overdueCount = allPartners.filter((p) => p.overdueAmount > 0).length;
     const activeCount = scopedCustomers.filter((c) => (c.salesThisMonth || 0) > 0).length;
-    const targetPct = monthlyTarget > 0 ? (currentMonthSales / monthlyTarget) * 100 : 0;
+    const targetPct = scopedMonthlyTarget > 0 ? (authoritativeSales / scopedMonthlyTarget) * 100 : 0;
+
+    const ledgerNote =
+      filters.period === 'this-month' &&
+      customerMtdTotal > 0 &&
+      Math.abs(periodLedgerStats.sum - customerMtdTotal) > 1
+        ? `Customer MTD billing · Txn ledger: ${formatLakh(periodLedgerStats.sum)}`
+        : `${scopedSales.length} recorded sales in ledger`;
 
     return [
       {
         id: 'billed-sales',
         label: 'Billed sales',
-        value: periodSalesTotal,
+        value: authoritativeSales,
         format: 'inr-lakh',
-        caption: `${scopedSales.length} recorded transactions`,
+        periodScope: `${periodBadgeLabel} · ${scopeLabel}`,
+        caption: ledgerNote,
         icon: 'sales',
       },
       {
@@ -316,15 +586,17 @@ const Dashboard: React.FC = () => {
         label: 'Target attainment',
         value: targetPct,
         format: 'percent',
-        caption: `Target ${formatLakh(monthlyTarget)} this month`,
+        periodScope: `${shortMonthName} target · ${scopeLabel}`,
+        caption: `${formatLakh(authoritativeSales)} of ${formatLakh(scopedMonthlyTarget)} target`,
         icon: 'target',
       },
       {
         id: 'total-receivables',
         label: 'Total receivables',
-        value: receivables,
+        value: totalOutstandingAmount,
         format: 'inr-lakh',
-        caption: `${receivablesCount} accounts with open balance`,
+        periodScope: `As of today · ${scopeLabel}`,
+        caption: `${formatLakh(totalOverdueAmount)} overdue now (${overdueCount}/${receivablesCount} accts)`,
         icon: 'receivables',
       },
       {
@@ -333,140 +605,294 @@ const Dashboard: React.FC = () => {
         value: activeCount,
         total: scopedCustomers.length,
         format: 'fraction',
-        caption: 'Ordered this month',
+        periodScope: `${shortMonthName} MTD · ${scopeLabel}`,
+        caption: `${scopedCustomers.length - activeCount} partners with ₹0 billed this month`,
         icon: 'partners',
       },
     ];
-  }, [periodSalesTotal, scopedSales.length, currentMonthSales, monthlyTarget, scopedCustomers]);
-
-  const allPartners: FranchisePartner[] = useMemo(() => {
-    return scopedCustomers.map((c) => {
-      const cls = classifyCustomerStatus(c);
-      return {
-        id: c.id,
-        name: c.firmName || c.name,
-        contactName: c.personName || c.name,
-        tier: c.tier || null,
-        territory: c.state || 'Unknown',
-        district: c.district,
-        division: c.monopolyStatus || 'Non-Monopoly',
-        daysSinceLastOrder: c.daysSinceLastOrder || 0,
-        outstanding: c.outstandingBalance || 0,
-        status: cls.status,
-        owner: c.monopolyStatus === 'Monopoly' ? 'Monopoly' : 'Standard',
-        phone: c.contact,
-        email: c.email,
-        nextAction: {
-          type: cls.actionType,
-          label: cls.actionLabel,
-        },
-      };
-    });
-  }, [scopedCustomers]);
+  }, [
+    allPartners,
+    scopedCustomers,
+    scopedMonthlyTarget,
+    authoritativeSales,
+    filters.period,
+    customerMtdTotal,
+    periodLedgerStats.sum,
+    scopedSales.length,
+    periodBadgeLabel,
+    scopeLabel,
+    shortMonthName,
+    totalOutstandingAmount,
+    totalOverdueAmount,
+  ]);
 
   const visiblePartners = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allPartners.filter((p) => {
       if (statusFilter !== 'all' && p.status !== statusFilter) return false;
       if (!q) return true;
-      return [p.name, p.contactName, p.territory, p.district || ''].some((f) =>
+      return [p.name, p.contactName, p.territory, p.district || '', p.owner || 'Unassigned'].some((f) =>
         f.toLowerCase().includes(q),
       );
     });
   }, [allPartners, statusFilter, searchQuery]);
 
+  // Priority 5: Pharma PCD commercial exceptions & accountable blockers
   const attentionItems: AttentionItem[] = useMemo(() => {
     const items: AttentionItem[] = [];
+    const seenCustomers = new Set<string>();
 
-    const topOverdue = [...allPartners]
-      .filter((p) => p.status === 'overdue')
-      .sort((a, b) => b.outstanding - a.outstanding)[0];
-    if (topOverdue) {
+    // 1. Credit hold blocking dispatch
+    const creditHoldPartner = allPartners.find((p) => p.hasCreditHold && p.outstanding > 0);
+    if (creditHoldPartner) {
+      seenCustomers.add(creditHoldPartner.id);
       items.push({
-        id: `att-overdue-${topOverdue.id}`,
-        partnerId: topOverdue.id,
-        title: topOverdue.name,
-        detail: `${formatLakh(topOverdue.outstanding)} outstanding · ${topOverdue.daysSinceLastOrder}d since last order`,
+        id: `pcd-hold-${creditHoldPartner.id}`,
+        partnerId: creditHoldPartner.id,
+        category: 'Credit hold',
+        title: `Credit hold: ${creditHoldPartner.name}`,
+        detail: `${formatLakh(creditHoldPartner.overdueAmount || creditHoldPartner.outstanding)} overdue · Dispatch blocked`,
+        owner: creditHoldPartner.owner,
+        dueDate: creditHoldPartner.nextDueDate,
+        actionType: 'open-overdue-invoices',
+        actionLabel: 'Open overdue invoices',
+        tone: 'critical',
+        badgeLabel: 'Credit hold',
+      });
+    }
+
+    // 2. Required distributor document / DL / GST nearing expiry (from tasks/tags/remarks)
+    const docTask = tasks.find(
+      (t) =>
+        !t.completed &&
+        scopedCustomerIds.has(t.customerId) &&
+        /(dl|drug license|gst|document|expiry|kyc)/i.test(t.task),
+    );
+    const docCustomer = docTask
+      ? allPartners.find((p) => p.id === docTask.customerId)
+      : allPartners.find((p) =>
+          (customers.find((c) => c.id === p.id)?.tags || []).some((tag) => /(dl|gst|expiry|doc)/i.test(tag)),
+        );
+    if (docCustomer && !seenCustomers.has(docCustomer.id)) {
+      seenCustomers.add(docCustomer.id);
+      items.push({
+        id: `pcd-doc-${docCustomer.id}`,
+        partnerId: docCustomer.id,
+        category: 'Doc expiry',
+        title: `DL / Doc renewal: ${docCustomer.name}`,
+        detail: docTask ? docTask.task : 'Distributor Drug License / GST verification nearing expiry',
+        owner: docCustomer.owner,
+        dueDate: docTask?.dueDate || docCustomer.nextDueDate,
+        actionType: 'schedule-follow-up',
+        actionLabel: 'Schedule follow-up',
+        tone: 'warning',
+        badgeLabel: 'Doc expiry',
+      });
+    }
+
+    // 3. Franchise / Monopoly renewal due soon
+    const renewalTask = tasks.find(
+      (t) =>
+        !t.completed &&
+        scopedCustomerIds.has(t.customerId) &&
+        /(renewal|agreement|monopoly)/i.test(t.task),
+    );
+    const renewalPartner = renewalTask
+      ? allPartners.find((p) => p.id === renewalTask.customerId)
+      : allPartners.find((p) => p.division === 'Monopoly' && p.daysSinceLastOrder >= 30);
+    if (renewalPartner && !seenCustomers.has(renewalPartner.id)) {
+      seenCustomers.add(renewalPartner.id);
+      items.push({
+        id: `pcd-renewal-${renewalPartner.id}`,
+        partnerId: renewalPartner.id,
+        category: 'Renewal due',
+        title: `Franchise renewal: ${renewalPartner.name}`,
+        detail: renewalTask
+          ? renewalTask.task
+          : `${renewalPartner.territory} monopoly review (${renewalPartner.daysSinceLastOrder}d quiet)`,
+        owner: renewalPartner.owner,
+        dueDate: renewalTask?.dueDate || renewalPartner.nextDueDate,
+        actionType: renewalPartner.owner ? 'schedule-follow-up' : 'assign-owner',
+        actionLabel: renewalPartner.owner ? 'Schedule follow-up' : 'Assign owner',
+        tone: 'warning',
+        badgeLabel: 'Renewal due',
+      });
+    }
+
+    // 4. Highest collectible overdue invoice or unassigned overdue account
+    const nextOverdue = allPartners.find((p) => p.overdueAmount > 0 && !seenCustomers.has(p.id));
+    if (nextOverdue) {
+      seenCustomers.add(nextOverdue.id);
+      items.push({
+        id: `pcd-overdue-${nextOverdue.id}`,
+        partnerId: nextOverdue.id,
+        category: 'Overdue',
+        title: `Overdue: ${nextOverdue.name}`,
+        detail: nextOverdue.oldestOverdueInvoiceNo
+          ? `${formatLakh(nextOverdue.overdueAmount)} collectible · ${nextOverdue.oldestOverdueInvoiceNo} (${nextOverdue.oldestOverdueDays}d)`
+          : `${formatLakh(nextOverdue.overdueAmount)} overdue receivable`,
+        owner: nextOverdue.owner,
+        dueDate: nextOverdue.nextDueDate,
+        actionType: nextOverdue.owner ? 'open-overdue-invoices' : 'assign-owner',
+        actionLabel: nextOverdue.owner ? 'Open overdue invoices' : 'Assign owner',
         tone: 'critical',
         badgeLabel: 'Overdue',
       });
     }
 
-    const overdueTask = tasks.find((t) => {
-      if (t.completed) return false;
-      const d = new Date(t.dueDate);
-      return !Number.isNaN(d.getTime()) && d < new Date();
-    });
-    if (overdueTask) {
-      items.push({
-        id: `att-task-${overdueTask.id}`,
-        partnerId: overdueTask.customerId,
-        title: overdueTask.customerName || 'Pending Follow-up Task',
-        detail: overdueTask.task,
-        tone: 'warning',
-        badgeLabel: 'Task due',
-      });
-    }
-
-    const dormantCount = allPartners.filter((p) => p.status === 'reactivation').length;
-    if (dormantCount > 0) {
-      items.push({
-        id: 'att-reactivation',
-        filterStatus: 'reactivation',
-        title: `${dormantCount} accounts need reactivation`,
-        detail: 'No orders in 30+ days — prioritize call follow-ups',
-        tone: 'warning',
-        badgeLabel: 'Reactivation',
-      });
-    }
-
-    const upsellCount = scopedCustomers.filter(
-      (c) => c.salesThisMonth === 0 && c.outstandingBalance === 0,
-    ).length;
-    if (upsellCount > 0) {
-      items.push({
-        id: 'att-upsell',
-        filterStatus: 'upsell',
-        title: `${upsellCount} zero-dues upsell targets`,
-        detail: 'Clean credit standing ready for fresh monthly indent',
-        tone: 'info',
-        badgeLabel: 'Upsell ready',
-      });
+    // 5. Fallback: any unassigned partner needing follow-up
+    if (items.length < 4) {
+      const unassigned = allPartners.find((p) => !p.owner && !seenCustomers.has(p.id) && (p.outstanding > 0 || p.daysSinceLastOrder >= 30));
+      if (unassigned) {
+        items.push({
+          id: `pcd-unassigned-${unassigned.id}`,
+          partnerId: unassigned.id,
+          category: 'Unassigned',
+          title: `Unassigned account: ${unassigned.name}`,
+          detail: `${unassigned.territory} · ${unassigned.daysSinceLastOrder}d since last order`,
+          owner: null,
+          dueDate: unassigned.nextDueDate,
+          actionType: 'assign-owner',
+          actionLabel: 'Assign owner',
+          tone: 'info',
+          badgeLabel: 'Unassigned',
+        });
+      }
     }
 
     return items.slice(0, 4);
-  }, [allPartners, tasks, scopedCustomers]);
+  }, [allPartners, tasks, customers, scopedCustomerIds]);
 
+  // Priority 4: Ranked Territory Performance explaining gap to target
   const territories: TerritoryPerformance[] = useMemo(() => {
-    const stateTotals = new Map<string, number>();
-    scopedCustomers.forEach((c) => {
-      const state = c.state || 'Unknown';
-      stateTotals.set(state, (stateTotals.get(state) || 0) + (Number(c.salesThisMonth) || 0));
+    const byState = new Map<
+      string,
+      { billed: number; baseline: number; overdue: number; count: number }
+    >();
+
+    allPartners.forEach((p) => {
+      const entry = byState.get(p.territory) || { billed: 0, baseline: 0, overdue: 0, count: 0 };
+      entry.billed += p.billedThisMonth;
+      entry.baseline += p.avg6MoSales;
+      entry.overdue += p.overdueAmount;
+      entry.count += 1;
+      byState.set(p.territory, entry);
     });
-    return Array.from(stateTotals.entries()).map(([state, amount]) => ({
-      state,
-      amount: amount > 0 ? amount : null,
-    }));
-  }, [scopedCustomers]);
+
+    const totalStateBaseline = Array.from(byState.values()).reduce((s, e) => s + e.baseline, 0);
+    const totalStateCount = allPartners.length;
+
+    return Array.from(byState.entries()).map(([state, e]) => {
+      const share =
+        totalStateBaseline > 0
+          ? e.baseline / totalStateBaseline
+          : totalStateCount > 0
+            ? e.count / totalStateCount
+            : 0;
+      const stateTarget = Math.round(scopedMonthlyTarget * share);
+      const targetPct = stateTarget > 0 ? (e.billed / stateTarget) * 100 : null;
+      const gap = e.billed - stateTarget;
+
+      return {
+        state,
+        billed: e.billed,
+        target: stateTarget,
+        targetPct,
+        gap,
+        overdueReceivables: e.overdue,
+        accountCount: e.count,
+      };
+    });
+  }, [allPartners, scopedMonthlyTarget]);
 
   const activeTrendSeries = useMemo(
-    () => buildTrendSeries(scopedSales, trendRange, customStartDate, customEndDate),
-    [scopedSales, trendRange, customStartDate, customEndDate],
+    () => buildTrendSeries(scopedSales, currentMtdBilled, trendRange, customStartDate, customEndDate),
+    [scopedSales, currentMtdBilled, trendRange, customStartDate, customEndDate],
   );
 
+  const availableOwners = useMemo(() => {
+    const set = new Set<string>();
+    customers.forEach((c) => {
+      const o = extractOwnerFromTags(c.tags);
+      if (o) set.add(o);
+    });
+    if (user?.email) set.add(user.email.split('@')[0]);
+    return Array.from(set).sort();
+  }, [customers, user?.email]);
+
   const selectedPartner = allPartners.find((p) => p.id === selectedPartnerId) ?? null;
+  const selectedTerritoryPartners = useMemo(
+    () =>
+      selectedTerritoryState
+        ? allPartners.filter((p) => p.territory === selectedTerritoryState)
+        : [],
+    [allPartners, selectedTerritoryState],
+  );
 
   const handleOpenFullProfile = (partnerId: string, tab = 'overview') => {
     const fullCustomer = customers.find((c) => c.id === partnerId);
     if (fullCustomer) {
       setSelectedPartnerId(null);
+      setSelectedTerritoryState(null);
+      setDrilldownKpi(null);
       openDetailModal(fullCustomer, tab);
     }
   };
 
+  const handleScheduleFollowUp = (partner: FranchisePartner) => {
+    const defaultDue = new Date();
+    defaultDue.setDate(defaultDue.getDate() + 1);
+    const defaultNote =
+      partner.overdueAmount > 0
+        ? `Collect overdue ₹${partner.overdueAmount.toLocaleString('en-IN')}${
+            partner.oldestOverdueInvoiceNo ? ` (${partner.oldestOverdueInvoiceNo})` : ''
+          }`
+        : `Follow up with ${partner.name} for monthly order`;
+    openAddTaskModal({
+      customerId: partner.id,
+      task: defaultNote,
+      dueDate: toDateTimeLocalInput(defaultDue),
+    });
+  };
+
   const handlePartnerAction = (partner: FranchisePartner, action: PartnerActionType) => {
-    const tab = action === 'review-collections' ? 'invoices' : 'remarks';
-    handleOpenFullProfile(partner.id, tab);
+    if (action === 'open-overdue-invoices') {
+      handleOpenFullProfile(partner.id, 'invoices');
+    } else if (action === 'schedule-follow-up') {
+      handleScheduleFollowUp(partner);
+    } else {
+      setSelectedPartnerId(partner.id);
+    }
+  };
+
+  const handleAttentionAction = (item: AttentionItem) => {
+    if (!item.partnerId) {
+      if (item.filterStatus) setStatusFilter(item.filterStatus);
+      return;
+    }
+    const partner = allPartners.find((p) => p.id === item.partnerId);
+    if (!partner) return;
+    if (item.actionType === 'open-overdue-invoices') {
+      handleOpenFullProfile(partner.id, 'invoices');
+    } else if (item.actionType === 'schedule-follow-up') {
+      handleScheduleFollowUp(partner);
+    } else {
+      setSelectedPartnerId(partner.id);
+    }
+  };
+
+  const handleAssignOwner = async (partnerId: string, ownerName: string) => {
+    const customer = customers.find((c) => c.id === partnerId);
+    if (!customer) return;
+    const baseTags = (customer.tags || []).filter((t) => !t.toLowerCase().startsWith('owner:'));
+    const nextTags = ownerName ? [...baseTags, `Owner:${ownerName}`] : baseTags;
+    try {
+      await updateCustomerTags(partnerId, nextTags);
+      addToast(ownerName ? `Assigned ${ownerName} to ${customer.firmName}` : 'Cleared owner assignment', 'success');
+    } catch (err: any) {
+      addToast(err?.message || 'Failed to assign owner', 'error');
+      throw err;
+    }
   };
 
   const handleCreateClient = async (input: NewClientInput) => {
@@ -498,10 +924,12 @@ const Dashboard: React.FC = () => {
     }
   };
 
-  const periodMonthLabel = new Date().toLocaleDateString('en-IN', {
-    month: 'long',
-    year: 'numeric',
-  });
+  const lastRefreshedLabel = useMemo(() => {
+    if (!lastSyncedAt) return undefined;
+    const d = new Date(lastSyncedAt);
+    if (Number.isNaN(d.getTime())) return undefined;
+    return d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  }, [lastSyncedAt]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -581,7 +1009,7 @@ const Dashboard: React.FC = () => {
 
       <PageHeader
         title="Commercial Overview"
-        subtitle="Sales performance, receivables and franchise follow-ups."
+        subtitle="Reconciled sales pacing, pharma compliance blockers, and territory gap tracking."
         filters={filters}
         filterOptions={{
           periods: [
@@ -598,6 +1026,8 @@ const Dashboard: React.FC = () => {
             ? `Demo dataset · ${scopedCustomers.length} sample accounts`
             : `Live Supabase · ${scopedCustomers.length} accounts`
         }
+        lastRefreshedLabel={lastRefreshedLabel}
+        onRefresh={retryLoadData}
         onFilterChange={setFilters}
         onCreateNew={() => setIsAddClientOpen(true)}
       />
@@ -606,21 +1036,21 @@ const Dashboard: React.FC = () => {
         <DashboardSkeleton />
       ) : (
         <>
-          <KpiGrid metrics={kpis} />
+          <KpiGrid metrics={kpis} onMetricClick={(metric) => setDrilldownKpi(metric.id)} />
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
             <div className="lg:col-span-3">
               <SalesTargetCard
                 target={{
-                  periodLabel: periodMonthLabel,
+                  periodLabel: `${periodMonthLabel} (${scopeLabel})`,
                   badgeLabel: isDemoMode ? 'Demo goal' : 'Monthly goal',
-                  billed: currentMonthSales,
-                  target: monthlyTarget,
-                  source: 'Configured in Settings',
-                  note:
-                    currentMonthSales >= monthlyTarget
-                      ? 'Monthly revenue target achieved.'
-                      : `${Math.round((currentMonthSales / Math.max(monthlyTarget, 1)) * 100)}% of monthly revenue target billed so far.`,
+                  billed: currentMtdBilled,
+                  target: scopedMonthlyTarget,
+                  targetToDate,
+                  dayOfMonth,
+                  daysInMonth,
+                  requiredDailyRunRate,
+                  source: 'Target from Settings',
                 }}
               />
             </div>
@@ -629,16 +1059,13 @@ const Dashboard: React.FC = () => {
                 items={attentionItems}
                 footnote={
                   attentionItems.length > 0
-                    ? 'Click any item to open account actions or filter follow-ups.'
+                    ? 'Click an item to inspect partner, assign owner, or schedule follow-up.'
                     : undefined
                 }
-                onItemClick={(item) => {
-                  if (item.partnerId) {
-                    setSelectedPartnerId(item.partnerId);
-                  } else if (item.filterStatus) {
-                    setStatusFilter(item.filterStatus);
-                  }
+                onSelectItem={(item) => {
+                  if (item.partnerId) setSelectedPartnerId(item.partnerId);
                 }}
+                onItemAction={handleAttentionAction}
               />
             </div>
           </div>
@@ -646,10 +1073,10 @@ const Dashboard: React.FC = () => {
           <FranchiseTable
             partners={visiblePartners}
             totalCount={allPartners.length}
-            subtitle={`${visiblePartners.length} of ${allPartners.length} franchise partners shown`}
+            subtitle={`${visiblePartners.length} of ${allPartners.length} franchise partners · Sorted by overdue collectibles`}
             statusFilter={statusFilter}
             searchQuery={searchQuery}
-            footnote="Click any row to open quick follow-up notes, or choose Suggested next action to inspect invoices and remarks."
+            footnote="Click any row to assign owner, schedule follow-up, or log call notes directly."
             onStatusFilterChange={setStatusFilter}
             onRowClick={(partner) => setSelectedPartnerId(partner.id)}
             onAction={handlePartnerAction}
@@ -673,17 +1100,163 @@ const Dashboard: React.FC = () => {
             onRangeChange={setTrendRange}
           />
 
-          <TerritoryCard territories={territories} />
+          <TerritoryCard
+            territories={territories}
+            onSelectTerritory={(stateName) => setSelectedTerritoryState(stateName)}
+          />
         </>
       )}
 
+      {/* Partner Quick Action & Owner Assignment Drawer */}
       <PartnerDrawer
         partner={selectedPartner}
+        availableOwners={availableOwners}
         onClose={() => setSelectedPartnerId(null)}
         onAction={handlePartnerAction}
-        onOpenFullProfile={(partner) => handleOpenFullProfile(partner.id, 'overview')}
+        onAssignOwner={handleAssignOwner}
+        onScheduleFollowUp={handleScheduleFollowUp}
+        onOpenFullProfile={(partner, tab) => handleOpenFullProfile(partner.id, tab)}
         onLogFollowUp={handleLogFollowUp}
       />
+
+      {/* Territory Contributing Partners Drawer */}
+      <OverlayDialog
+        open={selectedTerritoryState !== null}
+        variant="drawer"
+        title={selectedTerritoryState ? `${selectedTerritoryState} Partners` : 'Territory Breakdown'}
+        description={`${selectedTerritoryPartners.length} contributing accounts in ${selectedTerritoryState ?? ''}`}
+        onClose={() => setSelectedTerritoryState(null)}
+      >
+        <div className="flex flex-col gap-3">
+          {selectedTerritoryPartners
+            .slice()
+            .sort((a, b) => b.billedThisMonth - a.billedThisMonth)
+            .map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => {
+                  setSelectedTerritoryState(null);
+                  setSelectedPartnerId(p.id);
+                }}
+                className="flex flex-col gap-2 rounded-lg border border-border p-3.5 text-left hover:bg-muted/50 cursor-pointer"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-semibold text-foreground">{p.name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {p.district || p.territory} · Owner: {p.owner ?? 'Unassigned'}
+                    </p>
+                  </div>
+                  <StatusPill tone={p.overdueAmount > 0 ? 'critical' : p.billedThisMonth > 0 ? 'info' : 'warning'}>
+                    {p.overdueAmount > 0 ? 'Overdue' : p.billedThisMonth > 0 ? 'Active' : 'No order MTD'}
+                  </StatusPill>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-xs pt-1 border-t border-border">
+                  <div>
+                    <span className="text-muted-foreground block">Billed MTD</span>
+                    <span className="font-semibold tabular-nums">{formatINR(p.billedThisMonth)}</span>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground block">6-Mo Avg</span>
+                    <span className="font-medium tabular-nums">{formatINR(p.avg6MoSales)}</span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-muted-foreground block">Overdue</span>
+                    <span className={p.overdueAmount > 0 ? 'font-semibold text-destructive tabular-nums' : 'text-muted-foreground'}>
+                      {p.overdueAmount > 0 ? formatINR(p.overdueAmount) : '—'}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            ))}
+        </div>
+      </OverlayDialog>
+
+      {/* KPI Audit Drill-Down Modal */}
+      <OverlayDialog
+        open={drilldownKpi !== null}
+        variant="modal"
+        title={
+          drilldownKpi === 'billed-sales'
+            ? `Billed Sales Breakdown (${periodBadgeLabel})`
+            : drilldownKpi === 'target-attainment'
+              ? `Monthly Target Contributors (${shortMonthName})`
+              : drilldownKpi === 'total-receivables'
+                ? 'Receivables & Overdue Breakdown'
+                : 'Active vs. Inactive Partners'
+        }
+        description={`Scoped to ${scopeLabel} · Click any partner to inspect`}
+        onClose={() => setDrilldownKpi(null)}
+      >
+        <div className="flex flex-col divide-y divide-border">
+          {drilldownKpi === 'billed-sales' && filters.period !== 'this-month' ? (
+            periodLedgerStats.matchingSales.slice(0, 30).map((s) => {
+              const cust = scopedCustomers.find((c) => c.id === s.customerId);
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    setDrilldownKpi(null);
+                    if (cust) setSelectedPartnerId(cust.id);
+                  }}
+                  className="flex items-center justify-between py-2.5 text-left hover:bg-muted/50 px-1 rounded cursor-pointer"
+                >
+                  <div>
+                    <p className="text-sm font-medium text-foreground">{cust?.firmName || 'Customer'}</p>
+                    <p className="text-xs text-muted-foreground">{s.date.slice(0, 10)}</p>
+                  </div>
+                  <span className="text-sm font-semibold tabular-nums text-foreground">{formatINR(s.amount)}</span>
+                </button>
+              );
+            })
+          ) : (
+            allPartners
+              .slice()
+              .sort((a, b) =>
+                drilldownKpi === 'total-receivables'
+                  ? b.overdueAmount - a.overdueAmount || b.outstanding - a.outstanding
+                  : b.billedThisMonth - a.billedThisMonth,
+              )
+              .map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => {
+                    setDrilldownKpi(null);
+                    setSelectedPartnerId(p.id);
+                  }}
+                  className="flex items-center justify-between py-2.5 text-left hover:bg-muted/50 px-1 rounded cursor-pointer"
+                >
+                  <div className="min-w-0 pr-3">
+                    <p className="text-sm font-medium text-foreground truncate">{p.name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {p.territory} · Owner: {p.owner ?? 'Unassigned'}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    {drilldownKpi === 'total-receivables' ? (
+                      <>
+                        <p className="text-sm font-semibold tabular-nums text-foreground">{formatINR(p.outstanding)}</p>
+                        {p.overdueAmount > 0 && (
+                          <p className="text-[11px] font-medium text-destructive tabular-nums">
+                            {formatINR(p.overdueAmount)} overdue
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-sm font-semibold tabular-nums text-foreground">{formatINR(p.billedThisMonth)}</p>
+                        <p className="text-[11px] text-muted-foreground tabular-nums">Avg {formatINR(p.avg6MoSales)}</p>
+                      </>
+                    )}
+                  </div>
+                </button>
+              ))
+          )}
+        </div>
+      </OverlayDialog>
 
       <AddClientDialog
         open={isAddClientOpen}
