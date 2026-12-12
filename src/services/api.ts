@@ -29,6 +29,19 @@ const mapCustomer = (data: any): Customer => ({
     pincode: data.pincode || undefined,
     gstin: data.gstin || undefined,
     dlExpiryDate: data.dl_expiry_date || undefined,
+    dl20bExpiry: data.dl_20b_expiry || undefined,
+    dl21bExpiry: data.dl_21b_expiry || undefined,
+    agreementSigned: data.agreement_signed ?? undefined,
+    agreementStatus: data.agreement_status || undefined,
+    coveredDivisions: Array.isArray(data.covered_divisions) ? data.covered_divisions : undefined,
+    openDivisions: Array.isArray(data.open_divisions) ? data.open_divisions : undefined,
+    lockedPincodes: Array.isArray(data.locked_pincodes) ? data.locked_pincodes : undefined,
+    monopolyExpiry: data.monopoly_expiry || undefined,
+    monthlyPotential: data.monthly_potential !== null && data.monthly_potential !== undefined ? Number(data.monthly_potential) : undefined,
+    mrCount: data.mr_count !== null && data.mr_count !== undefined ? Number(data.mr_count) : undefined,
+    promoSpendYtd: data.promo_spend_ytd !== null && data.promo_spend_ytd !== undefined ? Number(data.promo_spend_ytd) : undefined,
+    preferredPaymentMode: data.preferred_payment_mode || undefined,
+    chequeReturnCount: data.cheque_return_count !== null && data.cheque_return_count !== undefined ? Number(data.cheque_return_count) : undefined,
     latitude: data.latitude !== null && data.latitude !== undefined ? Number(data.latitude) : undefined,
     longitude: data.longitude !== null && data.longitude !== undefined ? Number(data.longitude) : undefined,
     salesThisMonth: Number(data.sales_this_month) || 0,
@@ -202,6 +215,19 @@ export const updateCustomer = async (customerId: string, updateData: Partial<Cus
     if (updateData.pincode !== undefined) extendedUpdateData.pincode = updateData.pincode || null;
     if (updateData.gstin !== undefined) extendedUpdateData.gstin = updateData.gstin || null;
     if (updateData.dlExpiryDate !== undefined) extendedUpdateData.dl_expiry_date = updateData.dlExpiryDate || null;
+    if (updateData.dl20bExpiry !== undefined) extendedUpdateData.dl_20b_expiry = updateData.dl20bExpiry || null;
+    if (updateData.dl21bExpiry !== undefined) extendedUpdateData.dl_21b_expiry = updateData.dl21bExpiry || null;
+    if (updateData.agreementSigned !== undefined) extendedUpdateData.agreement_signed = updateData.agreementSigned;
+    if (updateData.agreementStatus !== undefined) extendedUpdateData.agreement_status = updateData.agreementStatus;
+    if (updateData.coveredDivisions !== undefined) extendedUpdateData.covered_divisions = updateData.coveredDivisions;
+    if (updateData.openDivisions !== undefined) extendedUpdateData.open_divisions = updateData.openDivisions;
+    if (updateData.lockedPincodes !== undefined) extendedUpdateData.locked_pincodes = updateData.lockedPincodes;
+    if (updateData.monopolyExpiry !== undefined) extendedUpdateData.monopoly_expiry = updateData.monopolyExpiry || null;
+    if (updateData.monthlyPotential !== undefined) extendedUpdateData.monthly_potential = updateData.monthlyPotential;
+    if (updateData.mrCount !== undefined) extendedUpdateData.mr_count = updateData.mrCount;
+    if (updateData.promoSpendYtd !== undefined) extendedUpdateData.promo_spend_ytd = updateData.promoSpendYtd;
+    if (updateData.preferredPaymentMode !== undefined) extendedUpdateData.preferred_payment_mode = updateData.preferredPaymentMode;
+    if (updateData.chequeReturnCount !== undefined) extendedUpdateData.cheque_return_count = updateData.chequeReturnCount;
 
     const { data, error } = await supabase
         .from('customers')
@@ -1170,8 +1196,37 @@ const mapQuote = (r: any): Quote => ({
     items: (r.quote_items || []).map(mapQuoteItem),
 });
 
+const mapCallQuoteRow = (r: any): Quote => ({
+    id: r.id,
+    quoteNo: r.quote_no,
+    customerId: r.customer_id,
+    createdByExec: r.created_by_exec ?? null,
+    status: (r.status as QuoteStatus) || 'Draft',
+    subtotalAmount: Number(r.subtotal_amount) || 0,
+    gstAmount: Number(r.gst_amount) || 0,
+    totalAmount: Number(r.total_amount) || 0,
+    notes: r.notes ?? null,
+    margErpRef: null,
+    approvedBy: r.approved_by ?? null,
+    approvedAt: r.approved_at ?? null,
+    createdAt: r.created_at,
+    items: Array.isArray(r.items_json) ? r.items_json : [],
+});
+
 export const fetchQuotes = async (): Promise<Quote[]> => {
     await ensureAuthenticatedSession();
+
+    // Prefer V2 `call_quotes` table if migrated, falling back cleanly to `quotes`
+    const v2Res = await supabase
+        .from('call_quotes')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(200);
+
+    if (!v2Res.error && Array.isArray(v2Res.data)) {
+        return v2Res.data.map(mapCallQuoteRow);
+    }
+
     const { data, error } = await supabase
         .from('quotes')
         .select('*, quote_items(*)')
@@ -1195,7 +1250,32 @@ export const createQuote = async (input: {
     const subtotalAmount = input.items.reduce((s, i) => s + i.quantity * i.ptrRate, 0);
     const gstAmount = input.items.reduce((s, i) => s + i.gstAmount, 0);
     const totalAmount = Math.round((subtotalAmount + gstAmount) * 100) / 100;
+    const totalBoxes = input.items.reduce((s, i) => s + i.quantity, 0);
+    const totalFreeStrips = input.items.reduce((s, i) => s + i.freeSchemeUnits, 0);
     const quoteNo = `QT-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    // Try V2 `call_quotes` table first
+    const v2Insert = await supabase
+        .from('call_quotes')
+        .insert([{
+            quote_no: quoteNo,
+            customer_id: input.customerId,
+            created_by_exec: input.createdByExec ?? null,
+            status: input.status || 'Draft',
+            items_json: input.items,
+            total_boxes: totalBoxes,
+            total_free_strips: totalFreeStrips,
+            subtotal_amount: Math.round(subtotalAmount * 100) / 100,
+            gst_amount: Math.round(gstAmount * 100) / 100,
+            total_amount: totalAmount,
+            notes: input.notes ?? null,
+        }])
+        .select()
+        .single();
+
+    if (!v2Insert.error && v2Insert.data) {
+        return mapCallQuoteRow(v2Insert.data);
+    }
 
     const { data: quoteRow, error: qErr } = await supabase
         .from('quotes')
@@ -1253,6 +1333,18 @@ export const updateQuoteStatus = async (
         dbUpdates.approved_by = approvedBy ?? 'Admin';
         dbUpdates.approved_at = new Date().toISOString();
     }
+
+    const v2Upd = await supabase
+        .from('call_quotes')
+        .update(dbUpdates)
+        .eq('id', quoteId)
+        .select()
+        .maybeSingle();
+
+    if (!v2Upd.error && v2Upd.data) {
+        return mapCallQuoteRow(v2Upd.data);
+    }
+
     const { data, error } = await supabase
         .from('quotes')
         .update(dbUpdates)

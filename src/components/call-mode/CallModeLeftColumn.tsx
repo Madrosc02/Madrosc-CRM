@@ -237,6 +237,10 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                 pincode: editPincode.trim() || undefined,
                 gstin: editGstin.trim().toUpperCase() || undefined,
                 dlExpiryDate: editDl20b || editDl21b || undefined,
+                dl20bExpiry: editDl20b || undefined,
+                dl21bExpiry: editDl21b || undefined,
+                agreementSigned: editAgreement === 'Signed',
+                agreementStatus: editAgreement,
                 state: editState.trim() || customer.state || 'Maharashtra',
                 district: editDistrict.trim() || customer.district || '',
                 monopolyStatus: editMonopoly,
@@ -260,8 +264,18 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
             nextTags = upsertStructuredTag(nextTags, 'Divs:', editCoveredDivs.join(', '));
             nextTags = upsertStructuredTag(nextTags, 'MonoExp:', editMonoExpiry);
 
+            const parsedPins = editLockedPins
+                .split(/[,;\s]+/)
+                .map((s) => s.trim())
+                .filter(Boolean);
+            const openDivs = MADROSC_DIVISIONS.filter((d) => !editCoveredDivs.includes(d));
+
             await updateCustomer(customer.id, {
                 monopolyStatus: editMonopoly,
+                coveredDivisions: editCoveredDivs,
+                openDivisions: openDivs,
+                lockedPincodes: parsedPins,
+                monopolyExpiry: editMonoExpiry || undefined,
                 tags: nextTags,
             });
             setEditSection('none');
@@ -284,7 +298,14 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
             nextTags = upsertStructuredTag(nextTags, 'PayMode:', editPayMode);
             nextTags = upsertStructuredTag(nextTags, 'ChqRet:', editChequeReturns);
 
-            await updateCustomer(customer.id, { tags: nextTags });
+            await updateCustomer(customer.id, {
+                monthlyPotential: Math.max(0, Number(editDistrictPotential) || 0),
+                mrCount: Math.max(0, Math.round(Number(editFieldMrs) || 0)),
+                promoSpendYtd: Math.max(0, Number(editPromoSpendYtd) || 0),
+                preferredPaymentMode: editPayMode,
+                chequeReturnCount: Math.max(0, Math.round(Number(editChequeReturns) || 0)),
+                tags: nextTags,
+            });
             setEditSection('none');
             addToast('Wallet Share & Cheque Discipline updated', 'success');
         } catch (err: any) {
@@ -308,7 +329,14 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
         ];
         const nextTags = replaceBuyingCommitteeTags(customer.tags, nextList);
         try {
-            await updateCustomer(customer.id, { tags: nextTags });
+            await updateCustomer(customer.id, {
+                monthlyPotential: Math.max(0, Number(editDistrictPotential) || 0),
+                mrCount: Math.max(0, Math.round(Number(editFieldMrs) || 0)),
+                promoSpendYtd: Math.max(0, Number(editPromoSpendYtd) || 0),
+                preferredPaymentMode: editPayMode,
+                chequeReturnCount: Math.max(0, Math.round(Number(editChequeReturns) || 0)),
+                tags: nextTags,
+            });
             setNewContactName('');
             setNewContactPhone('');
             setShowAddContact(false);
@@ -322,7 +350,14 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
         const nextList = partnerMeta.buyingCommittee.filter((c) => c.id !== contactId);
         const nextTags = replaceBuyingCommitteeTags(customer.tags, nextList);
         try {
-            await updateCustomer(customer.id, { tags: nextTags });
+            await updateCustomer(customer.id, {
+                monthlyPotential: Math.max(0, Number(editDistrictPotential) || 0),
+                mrCount: Math.max(0, Math.round(Number(editFieldMrs) || 0)),
+                promoSpendYtd: Math.max(0, Number(editPromoSpendYtd) || 0),
+                preferredPaymentMode: editPayMode,
+                chequeReturnCount: Math.max(0, Math.round(Number(editChequeReturns) || 0)),
+                tags: nextTags,
+            });
             addToast('Contact removed', 'success');
         } catch (err: any) {
             addToast(err?.message || 'Failed to remove contact', 'error');

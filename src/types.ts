@@ -30,6 +30,19 @@ export interface Customer {
   pincode?: string; // Postal pincode for geocoding
   gstin?: string;
   dlExpiryDate?: string;
+  dl20bExpiry?: string;
+  dl21bExpiry?: string;
+  agreementSigned?: boolean;
+  agreementStatus?: string;
+  coveredDivisions?: string[];
+  openDivisions?: string[];
+  lockedPincodes?: string[];
+  monopolyExpiry?: string;
+  monthlyPotential?: number;
+  mrCount?: number;
+  promoSpendYtd?: number;
+  preferredPaymentMode?: string;
+  chequeReturnCount?: number;
   latitude?: number;
   longitude?: number;
   territories?: CustomerTerritory[]; // All territories (loaded separately)
@@ -131,6 +144,19 @@ export interface CustomerFormData {
   pincode?: string;
   gstin?: string;
   dlExpiryDate?: string;
+  dl20bExpiry?: string;
+  dl21bExpiry?: string;
+  agreementSigned?: boolean;
+  agreementStatus?: string;
+  coveredDivisions?: string[];
+  openDivisions?: string[];
+  lockedPincodes?: string[];
+  monopolyExpiry?: string;
+  monthlyPotential?: number;
+  mrCount?: number;
+  promoSpendYtd?: number;
+  preferredPaymentMode?: string;
+  chequeReturnCount?: number;
   tier: CustomerTier;
   monopolyStatus: MonopolyStatus;
   territories?: CustomerTerritory[]; // For multi-district support

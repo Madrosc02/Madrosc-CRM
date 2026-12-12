@@ -105,52 +105,69 @@ export function extractPartnerMeta(customer: Customer): ParsedPartnerMeta {
   const gstin = (customer.gstin || findTagValue(tags, 'GSTIN:')).toUpperCase().trim()
 
   const baseDl = (customer.dlExpiryDate || findTagValue(tags, 'DLExp:')).trim()
-  const dl20bExpiry = (findTagValue(tags, 'DL20B:') || baseDl).trim()
-  const dl21bExpiry = (findTagValue(tags, 'DL21B:') || baseDl).trim()
+  const dl20bExpiry = (customer.dl20bExpiry || findTagValue(tags, 'DL20B:') || baseDl).trim()
+  const dl21bExpiry = (customer.dl21bExpiry || findTagValue(tags, 'DL21B:') || baseDl).trim()
 
-  const rawAgreement = findTagValue(tags, 'Agreement:')
+  const rawAgreement = customer.agreementStatus || findTagValue(tags, 'Agreement:')
   const agreementStatus: AgreementStatus =
     rawAgreement === 'Unsigned' || rawAgreement === 'Pending Renewal' || rawAgreement === 'Signed'
       ? rawAgreement
-      : gstin || dl20bExpiry || customer.monopolyStatus === 'Monopoly'
-        ? 'Signed'
-        : 'Pending Renewal'
+      : customer.agreementSigned === false
+        ? 'Unsigned'
+        : gstin || dl20bExpiry || customer.monopolyStatus === 'Monopoly' || customer.agreementSigned === true
+          ? 'Signed'
+          : 'Pending Renewal'
 
-  const monopolyExpiryDate = findTagValue(tags, 'MonoExp:')
+  const monopolyExpiryDate = (customer.monopolyExpiry || findTagValue(tags, 'MonoExp:')).trim()
   const lockedPinsRaw = findTagValue(tags, 'LockedPins:')
-  const lockedPincodes = lockedPinsRaw
-    ? lockedPinsRaw
-        .split(/[,;\s]+/)
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : pincode
-      ? [pincode]
-      : []
+  const lockedPincodes =
+    customer.lockedPincodes && customer.lockedPincodes.length > 0
+      ? customer.lockedPincodes
+      : lockedPinsRaw
+        ? lockedPinsRaw
+            .split(/[,;\s]+/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : pincode
+          ? [pincode]
+          : []
 
-  const coveredDivisions = parseDivisionList(findTagValue(tags, 'Divs:'), tags)
-  const openDivisions = MADROSC_DIVISIONS.filter(
-    (d) => !coveredDivisions.some((c) => c.toLowerCase() === d.toLowerCase()),
-  )
+  const coveredDivisions =
+    customer.coveredDivisions && customer.coveredDivisions.length > 0
+      ? customer.coveredDivisions
+      : parseDivisionList(findTagValue(tags, 'Divs:'), tags)
+  const openDivisions =
+    customer.openDivisions && customer.openDivisions.length > 0
+      ? customer.openDivisions
+      : MADROSC_DIVISIONS.filter(
+          (d) => !coveredDivisions.some((c) => c.toLowerCase() === d.toLowerCase()),
+        )
 
-  const potentialRaw = Number(findTagValue(tags, 'Potential:'))
+  const potentialRaw = customer.monthlyPotential ?? Number(findTagValue(tags, 'Potential:'))
   const districtPotential =
     Number.isFinite(potentialRaw) && potentialRaw > 0
       ? potentialRaw
       : Math.max(800000, Math.round(((customer.avg6MoSales || 250000) * 3) / 100000) * 100000)
 
-  const mrsRaw = Number(findTagValue(tags, 'FieldMRs:'))
-  const fieldMrsCount = Number.isFinite(mrsRaw) && mrsRaw >= 0 && findTagValue(tags, 'FieldMRs:') !== '' ? Math.round(mrsRaw) : 2
+  const mrsRaw = customer.mrCount ?? Number(findTagValue(tags, 'FieldMRs:'))
+  const fieldMrsCount =
+    Number.isFinite(mrsRaw) && mrsRaw >= 0 && (customer.mrCount !== undefined || findTagValue(tags, 'FieldMRs:') !== '')
+      ? Math.round(mrsRaw)
+      : 2
 
-  const promoRaw = Number(findTagValue(tags, 'PromoYTD:'))
-  const promoSpendYtd = Number.isFinite(promoRaw) && promoRaw >= 0 && findTagValue(tags, 'PromoYTD:') !== '' ? Math.round(promoRaw) : 0
+  const promoRaw = customer.promoSpendYtd ?? Number(findTagValue(tags, 'PromoYTD:'))
+  const promoSpendYtd =
+    Number.isFinite(promoRaw) && promoRaw >= 0 && (customer.promoSpendYtd !== undefined || findTagValue(tags, 'PromoYTD:') !== '')
+      ? Math.round(promoRaw)
+      : 0
 
-  const payModeRaw = findTagValue(tags, 'PayMode:').toUpperCase()
+  const payModeRaw = (customer.preferredPaymentMode || findTagValue(tags, 'PayMode:')).toUpperCase()
   const preferredPayMode: PreferredPayMode | null =
     payModeRaw === 'NEFT' || payModeRaw === 'RTGS' || payModeRaw === 'UPI' || payModeRaw === 'PDC'
       ? (payModeRaw as PreferredPayMode)
       : null
 
-  const chqRetRaw = Number(findTagValue(tags, 'ChqRet:'))
+  const chqRetRaw = customer.chequeReturnCount ?? Number(findTagValue(tags, 'ChqRet:'))
   const chequeReturnCount = Number.isFinite(chqRetRaw) && chqRetRaw > 0 ? Math.round(chqRetRaw) : 0
 
   const creditRaw = Number(findTagValue(tags, 'CreditLimit:'))
