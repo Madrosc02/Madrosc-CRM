@@ -52,14 +52,15 @@ const AIChatAssistant: React.FC = () => {
             {/* Floating Toggle Button */}
             <button
                 onClick={() => setIsOpen(!isOpen)}
-                className="fixed bottom-6 right-6 w-14 h-14 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-full shadow-lg hover:shadow-xl transition-all transform hover:scale-105 flex items-center justify-center z-50"
+                aria-label="Toggle AI Assistant"
+                className="fixed bottom-16 right-6 w-12 h-12 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-full shadow-lg hover:shadow-xl transition-all transform hover:scale-105 flex items-center justify-center z-50"
             >
-                {isOpen ? <i className="fas fa-times text-xl"></i> : <i className="fas fa-robot text-xl"></i>}
+                {isOpen ? <i className="fas fa-times text-lg"></i> : <i className="fas fa-robot text-lg"></i>}
             </button>
 
             {/* Chat Window */}
             {isOpen && (
-                <div className="fixed bottom-24 right-6 w-96 h-[500px] bg-white dark:bg-[var(--color-surface-dark)] rounded-xl shadow-2xl border border-[var(--color-border-light)] dark:border-[var(--color-border-dark)] flex flex-col z-50 overflow-hidden animate-fade-in-up">
+                <div className="fixed bottom-32 right-6 w-96 h-[500px] bg-white dark:bg-[var(--color-surface-dark)] rounded-xl shadow-2xl border border-[var(--color-border-light)] dark:border-[var(--color-border-dark)] flex flex-col z-50 overflow-hidden animate-fade-in-up">
                     {/* Header */}
                     <div className="p-4 bg-gradient-to-r from-blue-600 to-indigo-600 text-white flex justify-between items-center">
                         <h3 className="font-semibold flex items-center">

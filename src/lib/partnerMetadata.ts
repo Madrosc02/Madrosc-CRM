@@ -2,11 +2,47 @@ import type { Customer, MonopolyStatus } from '../types'
 
 const DEFAULT_EXECUTIVES = ['Rajesh K.', 'Sneha M.', 'Arjun V.']
 
+export const MADROSC_DIVISIONS = [
+  'Cardio-Diabetic',
+  'Antibiotics',
+  'Gastroenterology',
+  'Ortho-Neuro',
+  'Pediatrics',
+  'Derma',
+  'General',
+] as const
+
+export type BuyingRole = 'Proprietor' | 'Purchase Manager' | 'Accounts' | 'Store Incharge'
+export type AgreementStatus = 'Signed' | 'Pending Renewal' | 'Unsigned'
+export type PreferredPayMode = 'NEFT' | 'RTGS' | 'UPI' | 'PDC'
+
+export interface BuyingContact {
+  id: string
+  role: BuyingRole
+  name: string
+  phone: string
+  isPrimaryFallback?: boolean
+}
+
 export interface ParsedPartnerMeta {
   city: string
   pincode: string
   gstin: string
   dlExpiryDate: string
+  dl20bExpiry: string
+  dl21bExpiry: string
+  agreementStatus: AgreementStatus
+  monopolyExpiryDate: string
+  lockedPincodes: string[]
+  coveredDivisions: string[]
+  openDivisions: string[]
+  districtPotential: number
+  fieldMrsCount: number
+  promoSpendYtd: number
+  preferredPayMode: PreferredPayMode | null
+  chequeReturnCount: number
+  creditLimitOverride: number | null
+  buyingCommittee: BuyingContact[]
   owner: string | null
   monopolyStatus: MonopolyStatus
 }
@@ -16,6 +52,15 @@ function findTagValue(tags: string[] | undefined, prefix: string): string {
   const lowerPrefix = prefix.toLowerCase()
   const found = tags.find((t) => t.toLowerCase().startsWith(lowerPrefix))
   return found ? found.slice(prefix.length).trim() : ''
+}
+
+function findAllTagValues(tags: string[] | undefined, prefix: string): string[] {
+  if (!tags || tags.length === 0) return []
+  const lowerPrefix = prefix.toLowerCase()
+  return tags
+    .filter((t) => t.toLowerCase().startsWith(lowerPrefix))
+    .map((t) => t.slice(prefix.length).trim())
+    .filter(Boolean)
 }
 
 export function normalizeMonopolyStatus(raw?: string | null): MonopolyStatus {
@@ -32,20 +77,148 @@ export function normalizeTerritoryPart(raw?: string | null): string {
   return trimmed
 }
 
+export function isValidGstin(gstin: string): boolean {
+  if (!gstin) return false
+  return /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin.trim().toUpperCase())
+}
+
+function parseDivisionList(raw: string, fallbackTags: string[]): string[] {
+  const fromCsv = raw
+    ? raw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : []
+  if (fromCsv.length > 0) return Array.from(new Set(fromCsv))
+
+  // Infer from legacy category tags if Divs: tag isn't explicitly saved yet
+  const inferred = fallbackTags.filter((t) =>
+    MADROSC_DIVISIONS.some((div) => div.toLowerCase() === t.trim().toLowerCase()),
+  )
+  return Array.from(new Set(inferred))
+}
+
 export function extractPartnerMeta(customer: Customer): ParsedPartnerMeta {
   const tags = customer.tags || []
-  const cityFromTag = findTagValue(tags, 'City:')
-  const pinFromTag = findTagValue(tags, 'Pin:')
-  const gstinFromTag = findTagValue(tags, 'GSTIN:')
-  const dlFromTag = findTagValue(tags, 'DLExp:')
-  const ownerFromTag = findTagValue(tags, 'Owner:')
+  const city = normalizeTerritoryPart(customer.city || customer.town || findTagValue(tags, 'City:'))
+  const pincode = (customer.pincode || findTagValue(tags, 'Pin:')).trim()
+  const gstin = (customer.gstin || findTagValue(tags, 'GSTIN:')).toUpperCase().trim()
+
+  const baseDl = (customer.dlExpiryDate || findTagValue(tags, 'DLExp:')).trim()
+  const dl20bExpiry = (findTagValue(tags, 'DL20B:') || baseDl).trim()
+  const dl21bExpiry = (findTagValue(tags, 'DL21B:') || baseDl).trim()
+
+  const rawAgreement = findTagValue(tags, 'Agreement:')
+  const agreementStatus: AgreementStatus =
+    rawAgreement === 'Unsigned' || rawAgreement === 'Pending Renewal' || rawAgreement === 'Signed'
+      ? rawAgreement
+      : gstin || dl20bExpiry || customer.monopolyStatus === 'Monopoly'
+        ? 'Signed'
+        : 'Pending Renewal'
+
+  const monopolyExpiryDate = findTagValue(tags, 'MonoExp:')
+  const lockedPinsRaw = findTagValue(tags, 'LockedPins:')
+  const lockedPincodes = lockedPinsRaw
+    ? lockedPinsRaw
+        .split(/[,;\s]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : pincode
+      ? [pincode]
+      : []
+
+  const coveredDivisions = parseDivisionList(findTagValue(tags, 'Divs:'), tags)
+  const openDivisions = MADROSC_DIVISIONS.filter(
+    (d) => !coveredDivisions.some((c) => c.toLowerCase() === d.toLowerCase()),
+  )
+
+  const potentialRaw = Number(findTagValue(tags, 'Potential:'))
+  const districtPotential =
+    Number.isFinite(potentialRaw) && potentialRaw > 0
+      ? potentialRaw
+      : Math.max(800000, Math.round(((customer.avg6MoSales || 250000) * 3) / 100000) * 100000)
+
+  const mrsRaw = Number(findTagValue(tags, 'FieldMRs:'))
+  const fieldMrsCount = Number.isFinite(mrsRaw) && mrsRaw >= 0 && findTagValue(tags, 'FieldMRs:') !== '' ? Math.round(mrsRaw) : 2
+
+  const promoRaw = Number(findTagValue(tags, 'PromoYTD:'))
+  const promoSpendYtd = Number.isFinite(promoRaw) && promoRaw >= 0 && findTagValue(tags, 'PromoYTD:') !== '' ? Math.round(promoRaw) : 0
+
+  const payModeRaw = findTagValue(tags, 'PayMode:').toUpperCase()
+  const preferredPayMode: PreferredPayMode | null =
+    payModeRaw === 'NEFT' || payModeRaw === 'RTGS' || payModeRaw === 'UPI' || payModeRaw === 'PDC'
+      ? (payModeRaw as PreferredPayMode)
+      : null
+
+  const chqRetRaw = Number(findTagValue(tags, 'ChqRet:'))
+  const chequeReturnCount = Number.isFinite(chqRetRaw) && chqRetRaw > 0 ? Math.round(chqRetRaw) : 0
+
+  const creditRaw = Number(findTagValue(tags, 'CreditLimit:'))
+  const creditLimitOverride = Number.isFinite(creditRaw) && creditRaw > 0 ? Math.round(creditRaw) : null
+
+  const owner = findTagValue(tags, 'Owner:') || null
+
+  // Buying committee contacts from `Contact:<Role>|<Name>|<Phone>` tags
+  const taggedContacts: BuyingContact[] = findAllTagValues(tags, 'Contact:')
+    .map((raw, idx) => {
+      const [roleRaw, nameRaw, phoneRaw] = raw.split('|')
+      const role: BuyingRole =
+        roleRaw === 'Purchase Manager' ||
+        roleRaw === 'Accounts' ||
+        roleRaw === 'Store Incharge' ||
+        roleRaw === 'Proprietor'
+          ? (roleRaw as BuyingRole)
+          : 'Purchase Manager'
+      return {
+        id: `tag-contact-${idx}-${role}-${(phoneRaw || nameRaw || '').trim()}`,
+        role,
+        name: (nameRaw || 'Desk Contact').trim(),
+        phone: (phoneRaw || '').trim(),
+      }
+    })
+    .filter((c) => Boolean(c.name || c.phone))
+
+  const hasProprietor = taggedContacts.some((c) => c.role === 'Proprietor')
+  const buyingCommittee: BuyingContact[] = [...taggedContacts]
+  if (!hasProprietor && (customer.personName || customer.contact || customer.phone)) {
+    buyingCommittee.unshift({
+      id: 'primary-proprietor',
+      role: 'Proprietor',
+      name: customer.personName || 'Primary Proprietor',
+      phone: customer.contact || customer.phone || '',
+      isPrimaryFallback: true,
+    })
+  }
+  if (!hasProprietor && customer.alternateContact && !buyingCommittee.some((c) => c.phone === customer.alternateContact)) {
+    buyingCommittee.push({
+      id: 'alt-purchase',
+      role: 'Purchase Manager',
+      name: 'Desk Order Desk',
+      phone: customer.alternateContact,
+      isPrimaryFallback: true,
+    })
+  }
 
   return {
-    city: normalizeTerritoryPart(customer.city || customer.town || cityFromTag),
-    pincode: (customer.pincode || pinFromTag).trim(),
-    gstin: (customer.gstin || gstinFromTag).toUpperCase().trim(),
-    dlExpiryDate: (customer.dlExpiryDate || dlFromTag).trim(),
-    owner: ownerFromTag || null,
+    city,
+    pincode,
+    gstin,
+    dlExpiryDate: baseDl,
+    dl20bExpiry,
+    dl21bExpiry,
+    agreementStatus,
+    monopolyExpiryDate,
+    lockedPincodes,
+    coveredDivisions,
+    openDivisions,
+    districtPotential,
+    fieldMrsCount,
+    promoSpendYtd,
+    preferredPayMode,
+    chequeReturnCount,
+    creditLimitOverride,
+    buyingCommittee,
+    owner,
     monopolyStatus: normalizeMonopolyStatus(customer.monopolyStatus),
   }
 }
@@ -60,6 +233,19 @@ export function upsertStructuredTag(
   const trimmed = value?.trim()
   if (trimmed) {
     cleaned.push(`${prefix}${trimmed}`)
+  }
+  return cleaned
+}
+
+export function replaceBuyingCommitteeTags(
+  tags: string[] | undefined,
+  contacts: BuyingContact[],
+): string[] {
+  const cleaned = (tags || []).filter((t) => !t.toLowerCase().startsWith('contact:'))
+  for (const c of contacts) {
+    if (c.isPrimaryFallback) continue
+    if (!c.name.trim() && !c.phone.trim()) continue
+    cleaned.push(`Contact:${c.role}|${c.name.trim()}|${c.phone.trim()}`)
   }
   return cleaned
 }

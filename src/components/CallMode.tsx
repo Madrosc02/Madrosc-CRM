@@ -12,7 +12,10 @@ import { InvoiceUploadModal } from './call-mode/InvoiceUploadModal';
 import { TemplateDispatchModal } from './call-mode/TemplateDispatchModal';
 import { formatActivityRemark } from '../lib/activityTelemetry';
 import { extractOwnerTag } from '../lib/pacingAndRouting';
+import { computePartnerLedger } from '../lib/partnerLedger';
 import { getAvailableExecutives, upsertStructuredTag } from '../lib/partnerMetadata';
+import { formatLakh } from './crm-dashboard/format';
+import { ArrowDownRight, Check, Copy, MessageCircle, Phone } from 'lucide-react';
 
 const QUEUE_LABELS: Record<string, string> = {
     All: 'Overdue & Reorder Queue',
@@ -28,6 +31,7 @@ const QUEUE_LABELS: Record<string, string> = {
 const CallMode: React.FC = () => {
     const {
         customers,
+        products,
         sales,
         remarks,
         invoices,
@@ -48,6 +52,8 @@ const CallMode: React.FC = () => {
     const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
     const [templateChannel, setTemplateChannel] = useState<'WhatsApp' | 'Email' | null>(null);
     const [remarkText, setRemarkText] = useState('');
+    const [showStickyMiniBar, setShowStickyMiniBar] = useState(false);
+    const [miniPhoneCopied, setMiniPhoneCopied] = useState(false);
 
     const availableOwners = useMemo(() => getAvailableExecutives(customers), [customers]);
 
@@ -56,6 +62,8 @@ const CallMode: React.FC = () => {
     const [callDuration, setCallDuration] = useState(0);
     const [autoAdvance, setAutoAdvance] = useState(false);
 
+    const mainScrollRef = useRef<HTMLDivElement>(null);
+    const executionRowRef = useRef<HTMLDivElement>(null);
     const remarkTextareaRef = useRef<HTMLTextAreaElement>(null);
 
     const filteredCustomers = useMemo(() => {
@@ -79,10 +87,12 @@ const CallMode: React.FC = () => {
 
     const currentCustomer = filteredCustomers[currentIndex];
 
-    // Reset timer to Ready (00:00) whenever active partner switches
+    // Reset timer & scroll position whenever active partner switches
     useEffect(() => {
         setCallState('ready');
         setCallDuration(0);
+        setShowStickyMiniBar(false);
+        mainScrollRef.current?.scrollTo({ top: 0 });
     }, [currentCustomer?.id]);
 
     // Tick ONLY while callState === 'live'
@@ -120,6 +130,46 @@ const CallMode: React.FC = () => {
         () => (currentCustomer ? tasks.filter((t) => t.customerId === currentCustomer.id) : []),
         [tasks, currentCustomer],
     );
+
+    const partnerLedger = useMemo(
+        () =>
+            currentCustomer
+                ? computePartnerLedger({
+                      customer: currentCustomer,
+                      sales: customerSales,
+                      invoices: customerInvoices,
+                      payments: customerPayments,
+                      products,
+                      remarks: customerRemarks,
+                  })
+                : null,
+        [currentCustomer, customerSales, customerInvoices, customerPayments, products, customerRemarks],
+    );
+
+    const jumpToCallLog = useCallback((prefillText?: string) => {
+        if (prefillText) {
+            setRemarkText((prev) =>
+                prev.trim() ? `${prev.trim()}\n${prefillText}` : prefillText,
+            );
+        }
+        executionRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => {
+            remarkTextareaRef.current?.focus();
+        }, 280);
+    }, []);
+
+    const handleCopyMiniPhone = async () => {
+        const phone = currentCustomer?.contact || currentCustomer?.phone;
+        if (!phone) return;
+        try {
+            await navigator.clipboard.writeText(phone);
+            setMiniPhoneCopied(true);
+            addToast('Phone copied', 'success');
+            setTimeout(() => setMiniPhoneCopied(false), 1600);
+        } catch {
+            addToast('Copy failed', 'error');
+        }
+    };
 
     const handleNext = useCallback(() => {
         if (isAnimating || currentIndex >= filteredCustomers.length - 1) return;
@@ -294,7 +344,78 @@ const CallMode: React.FC = () => {
             />
 
             {/* 2-Column Asymmetric Cockpit: 32% Left Client Dossier + 68% Wide Analytical & Execution Stage */}
-            <main className="flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-5">
+            <main
+                ref={mainScrollRef}
+                onScroll={(e) => setShowStickyMiniBar(e.currentTarget.scrollTop > 180)}
+                className="flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-5"
+            >
+                {/* Sticky Mini-Header on Scroll */}
+                {showStickyMiniBar && currentCustomer && (
+                    <div className="sticky top-0 z-20 -mt-2 mb-3 mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-2.5 rounded-xl border border-blue-500/30 bg-[#0b1220]/95 px-4 py-2 text-xs shadow-lg backdrop-blur">
+                        <div className="flex flex-wrap items-center gap-3 min-w-0">
+                            <span className="font-bold text-white truncate max-w-[260px]">
+                                {currentCustomer.firmName || currentCustomer.name}
+                            </span>
+                            <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-bold uppercase text-cyan-300">
+                                {currentCustomer.tier || 'Bronze'}
+                            </span>
+                            {(currentCustomer.contact || currentCustomer.phone) && (
+                                <button
+                                    type="button"
+                                    onClick={handleCopyMiniPhone}
+                                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-200 hover:border-blue-500 cursor-pointer"
+                                    title="Copy primary phone"
+                                >
+                                    {miniPhoneCopied ? (
+                                        <Check className="h-3 w-3 text-emerald-400" />
+                                    ) : (
+                                        <Copy className="h-3 w-3 text-slate-400" />
+                                    )}
+                                    {currentCustomer.contact || currentCustomer.phone}
+                                </button>
+                            )}
+                            {partnerLedger && (
+                                <span
+                                    className={`font-semibold tabular-nums ${
+                                        partnerLedger.availableCredit > 0
+                                            ? 'text-emerald-300'
+                                            : 'text-red-300'
+                                    }`}
+                                >
+                                    Avail Credit: {formatLakh(partnerLedger.availableCredit)}
+                                </span>
+                            )}
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                            <button
+                                type="button"
+                                onClick={handleWhatsApp}
+                                className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+                            >
+                                <MessageCircle className="h-3 w-3" />
+                                WhatsApp
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleCallNow}
+                                className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-500 cursor-pointer"
+                            >
+                                <Phone className="h-3 w-3" />
+                                Call Now
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => jumpToCallLog()}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-800 cursor-pointer"
+                            >
+                                <ArrowDownRight className="h-3 w-3 text-blue-400" />
+                                Jump to Call Log
+                            </button>
+                        </div>
+                    </div>
+                )}
+
                 <div
                     className={`mx-auto grid max-w-[1680px] grid-cols-1 gap-4 lg:grid-cols-[minmax(320px,32%)_minmax(0,1fr)] items-start transition-all duration-200 ${
                         isAnimating ? 'opacity-0 translate-x-3' : 'opacity-100 translate-x-0'
@@ -311,6 +432,9 @@ const CallMode: React.FC = () => {
                             customerTasks={customerTasks}
                             onOpenFullProfile={() => openDetailModal(currentCustomer, 'overview')}
                             onOpenInvoiceScan={() => setIsInvoiceModalOpen(true)}
+                            onQuickPitchDivision={(division) =>
+                                jumpToCallLog(`Vacant Division Cross-Sell Pitch (${division}): `)
+                            }
                         />
                     </div>
 
@@ -319,6 +443,10 @@ const CallMode: React.FC = () => {
                         <SalesPerformanceChart
                             customer={currentCustomer}
                             customerSales={customerSales}
+                            customerPayments={customerPayments}
+                            onLogZeroOrderGap={(periodLabel) =>
+                                jumpToCallLog(`Zero-Order Gap Review (${periodLabel}): `)
+                            }
                         />
 
                         <ProductIntelligenceGrid
@@ -326,17 +454,19 @@ const CallMode: React.FC = () => {
                             customerInvoices={customerInvoices}
                         />
 
-                        <CallModeRightColumn
-                            customer={currentCustomer}
-                            customerRemarks={customerRemarks}
-                            customerInvoices={customerInvoices}
-                            customerPayments={customerPayments}
-                            remarkText={remarkText}
-                            setRemarkText={setRemarkText}
-                            callDuration={callDuration}
-                            textareaRef={remarkTextareaRef}
-                            onNoteSaved={handleNoteSaved}
-                        />
+                        <div id="call-mode-execution-row" ref={executionRowRef}>
+                            <CallModeRightColumn
+                                customer={currentCustomer}
+                                customerRemarks={customerRemarks}
+                                customerInvoices={customerInvoices}
+                                customerPayments={customerPayments}
+                                remarkText={remarkText}
+                                setRemarkText={setRemarkText}
+                                callDuration={callDuration}
+                                textareaRef={remarkTextareaRef}
+                                onNoteSaved={handleNoteSaved}
+                            />
+                        </div>
                     </div>
                 </div>
             </main>

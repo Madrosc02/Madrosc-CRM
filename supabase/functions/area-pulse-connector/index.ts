@@ -58,34 +58,6 @@ function buildSeasonalTip(areaLabel: string, weather: any): string {
   return `${areaLabel}: Steady seasonal demand — reinforce chronic cardio/diabetic (CARDIOMAD-AM) & PPI schemes.`
 }
 
-function buildFallbackNews(areaLabel: string, stateLabel: string) {
-  const cleanArea = areaLabel || stateLabel || 'Regional'
-  const cleanState = stateLabel || cleanArea
-  return [
-    {
-      id: 'fb-1',
-      title: `${cleanArea} chemists report uptick in chronic cardiac & gastro refill demand ahead of month-end`,
-      source: 'Pharma Pulse Desk',
-      time: 'Today',
-      url: `https://news.google.com/search?q=${encodeURIComponent(`${cleanArea} pharma healthcare`)}`,
-    },
-    {
-      id: 'fb-2',
-      title: `${cleanState} drug control drive emphasizes timely Form 20B/21B wholesale license renewals`,
-      source: 'Regulatory Watch',
-      time: '1d ago',
-      url: `https://news.google.com/search?q=${encodeURIComponent(`${cleanState} pharmacy healthcare`)}`,
-    },
-    {
-      id: 'fb-3',
-      title: `Clinic OPD footfall across ${cleanArea} boosts cefixime & PPI prescriber volume`,
-      source: 'Channel Brief',
-      time: '2d ago',
-      url: `https://news.google.com/search?q=${encodeURIComponent(`${cleanArea} hospitals clinics`)}`,
-    },
-  ]
-}
-
 async function fetchWeatherOpenMeteo(lat: number, lon: number, resolvedPlace: string) {
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=5&timezone=auto`
   const res = await fetch(url)
@@ -182,7 +154,7 @@ async function fetchNewsDataIo(areaLabel: string, stateLabel: string) {
     // Fall through
   }
 
-  return { items: buildFallbackNews(areaLabel, stateLabel), isLive: false }
+  return { items: [], isLive: false }
 }
 
 Deno.serve(async (req) => {

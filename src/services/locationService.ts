@@ -83,34 +83,6 @@ export function buildPharmaSeasonalTip(
     return `${areaLabel}: Steady seasonal weather — reinforce high-margin chronic cardio/diabetic (CARDIOMAD-AM) & PPI schemes.`;
 }
 
-function buildFallbackNews(areaLabel: string, stateLabel: string): NewsItem[] {
-    const cleanArea = areaLabel || stateLabel || 'Regional';
-    const cleanState = stateLabel || cleanArea;
-    return [
-        {
-            id: 'fb-1',
-            title: `${cleanArea} chemists report uptick in chronic cardiac & gastro refill demand ahead of month-end`,
-            source: 'Pharma Pulse Desk',
-            time: 'Today',
-            url: `https://news.google.com/search?q=${encodeURIComponent(`${cleanArea} pharma healthcare`)}`,
-        },
-        {
-            id: 'fb-2',
-            title: `${cleanState} FDA & drug control drive stresses timely Form 20B/21B wholesale license renewals`,
-            source: 'Regulatory Watch',
-            time: '1d ago',
-            url: `https://news.google.com/search?q=${encodeURIComponent(`${cleanState} pharmacy healthcare`)}`,
-        },
-        {
-            id: 'fb-3',
-            title: `Private clinic footfall across ${cleanArea} boosts fast-moving cefixime & PPI prescriber volume`,
-            source: 'Channel Brief',
-            time: '2d ago',
-            url: `https://news.google.com/search?q=${encodeURIComponent(`${cleanArea} hospitals clinics`)}`,
-        },
-    ];
-}
-
 export const locationService = {
     async getCoordinates(query: string): Promise<{ lat: number; lon: number; name?: string } | null> {
         const clean = query.trim();
@@ -216,7 +188,7 @@ export const locationService = {
         } catch {
             // Fall through to deterministic area-aware healthcare headlines
         }
-        return { items: buildFallbackNews(cleanArea, state), isLive: false };
+        return { items: [], isLive: false };
     },
 
     async getAreaPulse(

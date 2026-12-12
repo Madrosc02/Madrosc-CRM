@@ -1,21 +1,28 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
     Bar,
-    BarChart,
     CartesianGrid,
+    Cell,
     ComposedChart,
     Line,
-    LineChart,
     ResponsiveContainer,
     Tooltip,
     XAxis,
     YAxis,
 } from 'recharts';
-import { BarChart3, Calendar, GitCompare, TrendingDown, TrendingUp } from 'lucide-react';
+import {
+    AlertTriangle,
+    Banknote,
+    BarChart3,
+    Calendar,
+    GitCompare,
+    TrendingDown,
+    TrendingUp,
+} from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import * as api from '../../services/api';
 import { formatINR, formatLakh, formatLakhAxis } from '../crm-dashboard/format';
-import type { Customer, Sale, SalesTimeseriesPoint } from '../../types';
+import type { Customer, Payment, Sale, SalesTimeseriesPoint } from '../../types';
 
 type ChartKind = 'bar' | 'line';
 type Granularity = 'monthly' | 'yearly';
@@ -24,14 +31,18 @@ type RangePreset = '3M' | '6M' | '1Y' | '2Y' | 'ALL' | 'CUSTOM';
 interface SalesPerformanceChartProps {
     customer: Customer;
     customerSales: Sale[];
+    customerPayments: Payment[];
+    onLogZeroOrderGap?: (periodLabel: string) => void;
 }
 
 interface MonthDatum {
     key: string;
     label: string;
     currentAmount: number;
+    collectionsAmount: number;
     prevYearAmount: number;
     isCurrentMonth: boolean;
+    isZeroGap: boolean;
 }
 
 function toMonthKey(d: Date): string {
@@ -45,13 +56,16 @@ function toLocalIsoDate(d: Date): string {
 export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
     customer,
     customerSales,
+    customerPayments,
+    onLogZeroOrderGap,
 }) => {
     const { isDemoMode } = useApp();
     const now = useMemo(() => new Date(), []);
     const [chartKind, setChartKind] = useState<ChartKind>('bar');
     const [granularity, setGranularity] = useState<Granularity>('monthly');
     const [preset, setPreset] = useState<RangePreset>('1Y');
-    const [compareYoY, setCompareYoY] = useState<boolean>(true);
+    const [compareYoY, setCompareYoY] = useState<boolean>(false);
+    const [showCollections, setShowCollections] = useState<boolean>(true);
     const [fromDate, setFromDate] = useState<string>(() => {
         const d = new Date(now.getFullYear(), now.getMonth() - 11, 1);
         return toLocalIsoDate(d);
@@ -122,9 +136,10 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
         };
     }, [isDemoMode, customer.id, resolvedStartIso, resolvedEndIso, granularity]);
 
-    const { chartData, kpis, windowSubtitle } = useMemo(() => {
-        // Bucket all recorded customer sales by YYYY-MM
+    const { chartData, zeroGaps, kpis, windowSubtitle } = useMemo(() => {
         const monthTotals = new Map<string, number>();
+        const paymentMonthTotals = new Map<string, number>();
+        const paymentYearTotals = new Map<string, number>();
         let earliestMs = new Date(now.getFullYear(), now.getMonth() - 11, 1).getTime();
 
         customerSales.forEach((s) => {
@@ -137,13 +152,22 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
             if (d.getTime() < earliestMs) earliestMs = d.getTime();
         });
 
-        // Ensure current month reflects customer.salesThisMonth if sales ledger has 0 for it
+        customerPayments.forEach((p) => {
+            const d = new Date(p.date);
+            if (Number.isNaN(d.getTime())) return;
+            const amt = Number(p.amount) || 0;
+            if (amt <= 0) return;
+            const mk = toMonthKey(d);
+            const yk = String(d.getFullYear());
+            paymentMonthTotals.set(mk, (paymentMonthTotals.get(mk) ?? 0) + amt);
+            paymentYearTotals.set(yk, (paymentYearTotals.get(yk) ?? 0) + amt);
+        });
+
         const currentMonthKey = toMonthKey(now);
         if ((monthTotals.get(currentMonthKey) ?? 0) === 0 && (customer.salesThisMonth || 0) > 0) {
             monthTotals.set(currentMonthKey, Number(customer.salesThisMonth) || 0);
         }
 
-        // Determine start & end month window
         let startMonth: Date;
         let endMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
@@ -169,7 +193,6 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
             startMonth = new Date(now.getFullYear(), now.getMonth() - 11, 1);
         }
 
-        // For CUSTOM date range, optionally respect day-level filtering on sales inside window
         const customStartMs =
             preset === 'CUSTOM' && fromDate ? new Date(`${fromDate}T00:00:00`).getTime() : null;
         const customEndMs =
@@ -186,13 +209,18 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
             });
         }
 
-        const points: MonthDatum[] = [];
+        const rawPoints: Omit<MonthDatum, 'isZeroGap'>[] = [];
+
         if (rpcSeries && rpcSeries.length > 0) {
             rpcSeries.forEach((pt) => {
-                points.push({
+                rawPoints.push({
                     key: pt.periodKey,
                     label: pt.periodLabel,
                     currentAmount: pt.currentAmount,
+                    collectionsAmount:
+                        granularity === 'yearly'
+                            ? paymentYearTotals.get(pt.periodKey) ?? 0
+                            : paymentMonthTotals.get(pt.periodKey) ?? 0,
                     prevYearAmount: pt.prevYearAmount,
                     isCurrentMonth: pt.periodKey === currentMonthKey,
                 });
@@ -207,10 +235,11 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                 yearTotals.set(d.getFullYear(), (yearTotals.get(d.getFullYear()) ?? 0) + (Number(s.amount) || 0));
             });
             for (let yr = startYear; yr <= endYear; yr++) {
-                points.push({
+                rawPoints.push({
                     key: String(yr),
                     label: String(yr),
                     currentAmount: yearTotals.get(yr) ?? 0,
+                    collectionsAmount: paymentYearTotals.get(String(yr)) ?? 0,
                     prevYearAmount: yearTotals.get(yr - 1) ?? 0,
                     isCurrentMonth: yr === now.getFullYear(),
                 });
@@ -229,13 +258,17 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                         ? filteredMonthTotals.get(key) ?? 0
                         : monthTotals.get(key) ?? 0;
 
-                points.push({
+                rawPoints.push({
                     key,
                     label: cursor.toLocaleDateString('en-US', {
                         month: 'short',
-                        year: points.length === 0 || cursor.getMonth() === 0 || guard > 12 ? '2-digit' : undefined,
+                        year:
+                            rawPoints.length === 0 || cursor.getMonth() === 0 || guard > 12
+                                ? '2-digit'
+                                : undefined,
                     }),
                     currentAmount,
+                    collectionsAmount: paymentMonthTotals.get(key) ?? 0,
                     prevYearAmount: monthTotals.get(prevYearKey) ?? 0,
                     isCurrentMonth: key === currentMonthKey,
                 });
@@ -243,7 +276,15 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
             }
         }
 
+        // Flag Zero-Order Gaps (₹0 billing periods once partner has historical billing or across the selected window)
+        const points: MonthDatum[] = rawPoints.map((pt) => ({
+            ...pt,
+            isZeroGap: pt.currentAmount <= 0,
+        }));
+        const zeroGapPoints = points.filter((p) => p.isZeroGap);
+
         const periodSales = points.reduce((s, p) => s + p.currentAmount, 0);
+        const totalCollections = points.reduce((s, p) => s + p.collectionsAmount, 0);
         const prevYearTotal = points.reduce((s, p) => s + p.prevYearAmount, 0);
         const monthlyAvg = points.length > 0 ? Math.round(periodSales / points.length) : 0;
 
@@ -252,20 +293,31 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
             if (!peakPoint || p.currentAmount > peakPoint.currentAmount) peakPoint = p;
         }
 
-        // Compute Growth %: YoY comparison when Compare YoY is active & prior year has billing, else 2nd-half vs 1st-half window growth
+        // Honest Growth % math: YoY when Compare YoY active & prior-year > 0; otherwise strict MoM (no inflated 2H vs 1H)
         let growthPct: number | null = null;
-        let growthLabel = 'Window Growth';
+        let growthLabel = 'MoM Growth';
 
         if (compareYoY && prevYearTotal > 0) {
             growthPct = Math.round(((periodSales - prevYearTotal) / prevYearTotal) * 1000) / 10;
-            growthLabel = 'vs Prior Year';
+            growthLabel = 'YoY Growth';
         } else if (points.length >= 2) {
-            const mid = Math.floor(points.length / 2);
-            const firstHalf = points.slice(0, mid).reduce((s, p) => s + p.currentAmount, 0);
-            const secondHalf = points.slice(mid).reduce((s, p) => s + p.currentAmount, 0);
-            if (firstHalf > 0) {
-                growthPct = Math.round(((secondHalf - firstHalf) / firstHalf) * 1000) / 10;
-                growthLabel = '2H vs 1H Trend';
+            // Prefer comparing last completed month (index -2) vs the month before it (index -3) if current month is partial,
+            // or current (index -1) vs previous (index -2) when current month already exceeds/equals previous pace.
+            const latest = points[points.length - 1];
+            const prev = points[points.length - 2];
+            const priorPrev = points.length >= 3 ? points[points.length - 3] : null;
+
+            if (latest.currentAmount > 0 && prev.currentAmount > 0) {
+                growthPct =
+                    Math.round(((latest.currentAmount - prev.currentAmount) / prev.currentAmount) * 1000) / 10;
+                growthLabel = `${latest.label} vs ${prev.label} MoM`;
+            } else if (priorPrev && prev.currentAmount > 0 && priorPrev.currentAmount > 0) {
+                growthPct =
+                    Math.round(((prev.currentAmount - priorPrev.currentAmount) / priorPrev.currentAmount) * 1000) / 10;
+                growthLabel = `${prev.label} vs ${priorPrev.label} MoM`;
+            } else {
+                growthPct = null;
+                growthLabel = 'MoM (Insufficient Baseline)';
             }
         }
 
@@ -274,9 +326,11 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
 
         return {
             chartData: points,
+            zeroGaps: zeroGapPoints,
             windowSubtitle: `${startLabel} – ${endLabel} (${points.length} ${granularity === 'yearly' ? 'yr' : 'mo'})`,
             kpis: {
                 periodSales,
+                totalCollections,
                 monthlyAvg,
                 peakMonthLabel: peakPoint && peakPoint.currentAmount > 0 ? peakPoint.label : '—',
                 peakMonthValue: peakPoint?.currentAmount ?? 0,
@@ -286,6 +340,7 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
         };
     }, [
         customerSales,
+        customerPayments,
         customer.salesThisMonth,
         preset,
         fromDate,
@@ -302,14 +357,12 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
         <section className="rounded-xl border border-slate-800/90 bg-[#0e1525] p-4 shadow-sm">
             {/* Top Header & Interactive Controls */}
             <div className="flex flex-wrap items-center justify-between gap-3 mb-3.5">
-                <div>
-                    <div className="flex items-center gap-2">
-                        <BarChart3 className="h-4 w-4 text-blue-400" />
-                        <h3 className="text-sm font-bold text-white">Sales Performance Trajectory</h3>
-                        <span className="rounded border border-slate-800 bg-slate-950 px-2 py-0.5 text-[10px] font-medium text-slate-400">
-                            {windowSubtitle}
-                        </span>
-                    </div>
+                <div className="flex items-center gap-2">
+                    <BarChart3 className="h-4 w-4 text-blue-400" />
+                    <h3 className="text-sm font-bold text-white">Sales Performance Trajectory</h3>
+                    <span className="rounded border border-slate-800 bg-slate-950 px-2 py-0.5 text-[10px] font-medium text-slate-400">
+                        {windowSubtitle}
+                    </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -339,7 +392,7 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                         </button>
                     </div>
 
-                    {/* Monthly | Yearly Granularity Switcher */}
+                    {/* Monthly | Yearly Granularity */}
                     <div className="inline-flex rounded-lg border border-slate-700/80 bg-slate-950 p-0.5 text-[11px]">
                         <button
                             type="button"
@@ -400,7 +453,7 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                                 setFromDate(e.target.value);
                                 setPreset('CUSTOM');
                             }}
-                            className="bg-transparent text-[11px] text-slate-200 focus:outline-none w-[104px]"
+                            className="bg-transparent text-[11px] text-slate-200 focus:outline-none w-[102px]"
                         />
                         <span className="text-slate-500">–</span>
                         <input
@@ -411,7 +464,7 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                                 setToDate(e.target.value);
                                 setPreset('CUSTOM');
                             }}
-                            className="bg-transparent text-[11px] text-slate-200 focus:outline-none w-[104px]"
+                            className="bg-transparent text-[11px] text-slate-200 focus:outline-none w-[102px]"
                         />
                     </div>
 
@@ -428,6 +481,20 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                         <GitCompare className="h-3 w-3" />
                         Compare YoY
                     </button>
+
+                    {/* Show Collections Overlay Toggle */}
+                    <button
+                        type="button"
+                        onClick={() => setShowCollections((prev) => !prev)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                            showCollections
+                                ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                                : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-slate-200'
+                        }`}
+                    >
+                        <Banknote className="h-3 w-3" />
+                        Show Collections
+                    </button>
                 </div>
             </div>
 
@@ -435,11 +502,18 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
             <div className="mb-3.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                 <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
-                        Period Sales
+                        Period Sales {showCollections ? '· Collected' : ''}
                     </span>
-                    <span className="mt-0.5 block text-base font-bold tabular-nums text-white">
-                        {formatLakh(kpis.periodSales)}
-                    </span>
+                    <div className="mt-0.5 flex items-baseline gap-2">
+                        <span className="text-base font-bold tabular-nums text-white">
+                            {formatLakh(kpis.periodSales)}
+                        </span>
+                        {showCollections && (
+                            <span className="text-xs font-semibold tabular-nums text-amber-300">
+                                ({formatLakh(kpis.totalCollections)})
+                            </span>
+                        )}
+                    </div>
                 </div>
                 <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
@@ -458,8 +532,8 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                     </span>
                 </div>
                 <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
-                        Growth % ({kpis.growthLabel})
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block truncate">
+                        {kpis.growthLabel}
                     </span>
                     {kpis.growthPct !== null ? (
                         <span
@@ -476,7 +550,9 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                             {kpis.growthPct}%
                         </span>
                     ) : (
-                        <span className="mt-0.5 block text-base font-bold text-slate-500">—</span>
+                        <span className="mt-0.5 block text-sm font-semibold text-slate-400">
+                            N/A
+                        </span>
                     )}
                 </div>
             </div>
@@ -484,106 +560,145 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
             {/* Interactive Recharts Canvas */}
             <div className="h-[225px] w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                    {chartKind === 'bar' ? (
-                        <ComposedChart data={chartData} margin={{ top: 8, right: 10, left: -12, bottom: 0 }}>
-                            <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
-                            <XAxis
-                                dataKey="label"
-                                tick={{ fill: '#94a3b8', fontSize: 11 }}
-                                axisLine={{ stroke: '#1e293b' }}
-                                tickLine={false}
-                            />
-                            <YAxis
-                                tickFormatter={formatLakhAxis}
-                                tick={{ fill: '#94a3b8', fontSize: 11 }}
-                                axisLine={false}
-                                tickLine={false}
-                            />
-                            <Tooltip
-                                cursor={{ fill: 'rgba(59, 130, 246, 0.08)' }}
-                                contentStyle={{
-                                    backgroundColor: '#0b1220',
-                                    borderColor: '#334155',
-                                    borderRadius: '0.75rem',
-                                    fontSize: '12px',
-                                    color: '#f8fafc',
-                                }}
-                                formatter={(value: any, name: any) => [
-                                    formatINR(Number(value) || 0),
-                                    name === 'prevYearAmount' ? 'Prior Year (YoY)' : 'Period Sales',
-                                ]}
-                            />
+                    <ComposedChart
+                        data={chartData}
+                        margin={{ top: 8, right: 10, left: -12, bottom: 0 }}
+                        onClick={(state: any) => {
+                            const active = state?.activePayload?.[0]?.payload as MonthDatum | undefined;
+                            if (active?.isZeroGap && onLogZeroOrderGap) {
+                                onLogZeroOrderGap(active.label);
+                            }
+                        }}
+                    >
+                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
+                        <XAxis
+                            dataKey="label"
+                            tick={{ fill: '#94a3b8', fontSize: 11 }}
+                            axisLine={{ stroke: '#1e293b' }}
+                            tickLine={false}
+                        />
+                        <YAxis
+                            tickFormatter={formatLakhAxis}
+                            tick={{ fill: '#94a3b8', fontSize: 11 }}
+                            axisLine={false}
+                            tickLine={false}
+                        />
+                        <Tooltip
+                            cursor={{ fill: 'rgba(59, 130, 246, 0.08)' }}
+                            contentStyle={{
+                                backgroundColor: '#0b1220',
+                                borderColor: '#334155',
+                                borderRadius: '0.75rem',
+                                fontSize: '12px',
+                                color: '#f8fafc',
+                            }}
+                            formatter={(value: any, name: any) => [
+                                formatINR(Number(value) || 0),
+                                name === 'prevYearAmount'
+                                    ? 'Prior Year (YoY)'
+                                    : name === 'collectionsAmount'
+                                      ? 'Collections Received'
+                                      : 'Billed Sales',
+                            ]}
+                        />
+                        {chartKind === 'bar' ? (
                             <Bar
                                 dataKey="currentAmount"
                                 name="currentAmount"
-                                fill="#3b82f6"
                                 radius={[5, 5, 0, 0]}
-                                maxBarSize={38}
-                            />
-                            {compareYoY && (
-                                <Line
-                                    type="monotone"
-                                    dataKey="prevYearAmount"
-                                    name="prevYearAmount"
-                                    stroke="#10b981"
-                                    strokeWidth={2}
-                                    strokeDasharray="4 4"
-                                    dot={{ r: 2.5, fill: '#10b981' }}
-                                />
-                            )}
-                        </ComposedChart>
-                    ) : (
-                        <LineChart data={chartData} margin={{ top: 8, right: 10, left: -12, bottom: 0 }}>
-                            <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
-                            <XAxis
-                                dataKey="label"
-                                tick={{ fill: '#94a3b8', fontSize: 11 }}
-                                axisLine={{ stroke: '#1e293b' }}
-                                tickLine={false}
-                            />
-                            <YAxis
-                                tickFormatter={formatLakhAxis}
-                                tick={{ fill: '#94a3b8', fontSize: 11 }}
-                                axisLine={false}
-                                tickLine={false}
-                            />
-                            <Tooltip
-                                contentStyle={{
-                                    backgroundColor: '#0b1220',
-                                    borderColor: '#334155',
-                                    borderRadius: '0.75rem',
-                                    fontSize: '12px',
-                                    color: '#f8fafc',
-                                }}
-                                formatter={(value: any, name: any) => [
-                                    formatINR(Number(value) || 0),
-                                    name === 'prevYearAmount' ? 'Prior Year (YoY)' : 'Period Sales',
-                                ]}
-                            />
+                                maxBarSize={32}
+                            >
+                                {chartData.map((entry) => (
+                                    <Cell
+                                        key={entry.key}
+                                        fill={entry.isZeroGap ? '#ef4444' : '#3b82f6'}
+                                        fillOpacity={entry.isZeroGap ? 0.35 : 0.95}
+                                    />
+                                ))}
+                            </Bar>
+                        ) : (
                             <Line
                                 type="monotone"
                                 dataKey="currentAmount"
                                 name="currentAmount"
                                 stroke="#3b82f6"
                                 strokeWidth={2.5}
-                                dot={{ r: 3.5, fill: '#3b82f6', strokeWidth: 0 }}
+                                dot={(props: any) => {
+                                    const { cx, cy, payload } = props;
+                                    if (typeof cx !== 'number' || typeof cy !== 'number') return <g />;
+                                    return (
+                                        <circle
+                                            key={payload?.key}
+                                            cx={cx}
+                                            cy={cy}
+                                            r={payload?.isZeroGap ? 4.5 : 3.5}
+                                            fill={payload?.isZeroGap ? '#ef4444' : '#3b82f6'}
+                                            stroke={payload?.isZeroGap ? '#fca5a5' : 'none'}
+                                            strokeWidth={payload?.isZeroGap ? 1.5 : 0}
+                                        />
+                                    );
+                                }}
                                 activeDot={{ r: 5 }}
                             />
-                            {compareYoY && (
+                        )}
+
+                        {showCollections &&
+                            (chartKind === 'bar' ? (
+                                <Bar
+                                    dataKey="collectionsAmount"
+                                    name="collectionsAmount"
+                                    fill="#f59e0b"
+                                    radius={[4, 4, 0, 0]}
+                                    maxBarSize={24}
+                                />
+                            ) : (
                                 <Line
                                     type="monotone"
-                                    dataKey="prevYearAmount"
-                                    name="prevYearAmount"
-                                    stroke="#10b981"
+                                    dataKey="collectionsAmount"
+                                    name="collectionsAmount"
+                                    stroke="#f59e0b"
                                     strokeWidth={2}
-                                    strokeDasharray="4 4"
-                                    dot={{ r: 2.5, fill: '#10b981' }}
+                                    dot={{ r: 2.5, fill: '#f59e0b' }}
                                 />
-                            )}
-                        </LineChart>
-                    )}
+                            ))}
+
+                        {compareYoY && (
+                            <Line
+                                type="monotone"
+                                dataKey="prevYearAmount"
+                                name="prevYearAmount"
+                                stroke="#10b981"
+                                strokeWidth={2}
+                                strokeDasharray="4 4"
+                                dot={{ r: 2.5, fill: '#10b981' }}
+                            />
+                        )}
+                    </ComposedChart>
                 </ResponsiveContainer>
             </div>
+
+            {/* Clickable Zero-Order Gap Indicators */}
+            {zeroGaps.length > 0 && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-red-500/25 bg-red-500/10 px-3 py-2 text-[11px]">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-red-300 shrink-0">
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                        Zero-Order Gaps ({zeroGaps.length}):
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        {zeroGaps.slice(0, 8).map((gap) => (
+                            <button
+                                key={gap.key}
+                                type="button"
+                                onClick={() => onLogZeroOrderGap?.(gap.label)}
+                                title={`Log pause reason for ${gap.label}`}
+                                className="rounded border border-red-400/35 bg-red-950/60 px-2 py-0.5 text-[10px] font-semibold text-red-200 hover:bg-red-500/30 hover:text-white transition-colors cursor-pointer"
+                            >
+                                {gap.label} (₹0) + Log Reason
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            )}
         </section>
     );
 };
