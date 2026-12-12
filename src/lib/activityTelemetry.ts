@@ -1,7 +1,13 @@
 import type { Remark } from '../types'
 
 export type ActivityChannel = 'Call' | 'WhatsApp' | 'Email'
-export type ActivityOutcome = 'Connected' | 'NoAnswer' | 'QuoteSent' | 'Sent'
+export type ActivityOutcome =
+  | 'Connected'
+  | 'PaymentPromised'
+  | 'OrderTaken'
+  | 'NoAnswer'
+  | 'QuoteSent'
+  | 'Sent'
 
 export interface ParsedActivityLog {
   channel: ActivityChannel | 'Note'
@@ -11,7 +17,8 @@ export interface ParsedActivityLog {
   isConnectedCall: boolean
 }
 
-const TAG_REGEX = /^\[Channel:(Call|WhatsApp|Email)(?:\s*\|\s*Outcome:(Connected|NoAnswer|QuoteSent|Sent))?(?:\s*\|\s*Exec:([^\]]+))?\]\s*/i
+const TAG_REGEX =
+  /^\[Channel:(Call|WhatsApp|Email)(?:\s*\|\s*Outcome:(Connected|PaymentPromised|OrderTaken|NoAnswer|QuoteSent|Sent))?(?:\s*\|\s*Exec:([^\]]+))?\]\s*/i
 
 /**
  * Formats an interaction remark with a structured metadata prefix so it works
@@ -51,7 +58,11 @@ export function parseActivityRemark(remark: Remark): ParsedActivityLog {
     const isQuote = outcome === 'QuoteSent' || /(quote|rate card|slab|proforma)/i.test(text)
     const isConnectedCall =
       channel === 'Call' &&
-      (outcome === 'Connected' || outcome === 'QuoteSent' || /\[Call Duration:\s*(?!00:00)\d{2}:\d{2}\]/i.test(text))
+      (outcome === 'Connected' ||
+        outcome === 'PaymentPromised' ||
+        outcome === 'OrderTaken' ||
+        outcome === 'QuoteSent' ||
+        /\[Call Duration:\s*(?!00:00)\d{2}:\d{2}\]/i.test(text))
 
     return { channel, outcome, execName, isQuote, isConnectedCall }
   }

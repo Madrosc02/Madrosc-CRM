@@ -1,13 +1,34 @@
 import React, { useRef } from 'react';
+import {
+    Bell,
+    ChevronDown,
+    ChevronLeft,
+    Mail,
+    MessageCircle,
+    Phone,
+    Play,
+    Plus,
+    RotateCcw,
+    Search,
+    Square,
+    UserCheck,
+} from 'lucide-react';
 import { Customer } from '../../types';
-import { ChevronLeft, Search, Bell, Filter } from 'lucide-react';
+import { extractOwnerTag } from '../../lib/pacingAndRouting';
+
+export type CallTimerState = 'ready' | 'live' | 'wrapup';
 
 interface CallModeHeaderProps {
     currentIndex: number;
     totalCustomers: number;
     currentCustomer: Customer | undefined;
     selectedTier: string;
+    queueLabel: string;
     callDuration: number;
+    callState: CallTimerState;
+    onStartCall: () => void;
+    onWrapUpCall: () => void;
+    onResetTimer: () => void;
     handleExit: () => void;
     handleTierChange: (e: React.ChangeEvent<HTMLSelectElement>) => void;
     handleCreateTask: () => void;
@@ -18,14 +39,17 @@ interface CallModeHeaderProps {
     onOpenTasks?: () => void;
 }
 
-const baseButtonClasses = "inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 h-9 px-4 py-2";
-
 export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
     currentIndex,
     totalCustomers,
     currentCustomer,
     selectedTier,
+    queueLabel,
     callDuration,
+    callState,
+    onStartCall,
+    onWrapUpCall,
+    onResetTimer,
     handleExit,
     handleTierChange,
     handleCreateTask,
@@ -33,124 +57,193 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
     handleEmail,
     handleCallNow,
     onOpenSearch,
-    onOpenTasks
+    onOpenTasks,
 }) => {
     const tierSelectRef = useRef<HTMLSelectElement>(null);
+    const owner = extractOwnerTag(currentCustomer?.tags);
+
     const formatDuration = (seconds: number) => {
         const m = Math.floor(seconds / 60).toString().padStart(2, '0');
         const s = (seconds % 60).toString().padStart(2, '0');
         return `${m}:${s}`;
     };
+
     return (
-        <div className="bg-white border-b border-border px-6 py-4 sticky top-0 z-[100]">
-            <div className="flex items-center justify-between gap-6">
-                {/* Left: Back button and Call Mode info */}
-                <div className="flex items-center gap-4 flex-shrink-0">
-                    <button 
+        <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-[#0b1220]/95 px-4 py-3 backdrop-blur md:px-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                {/* Left: Back button, High-Contrast Title, Queue Subtitle & Owner Pill */}
+                <div className="flex min-w-0 items-center gap-3">
+                    <button
+                        type="button"
                         onClick={handleExit}
-                        className="text-foreground hover:bg-muted p-2 rounded-lg transition-colors"
+                        title="Back to Dashboard"
+                        className="rounded-lg border border-slate-800 bg-slate-900/80 p-2 text-slate-300 hover:bg-slate-800 hover:text-white transition-colors cursor-pointer"
                     >
-                        <ChevronLeft className="w-5 h-5" />
+                        <ChevronLeft className="h-4 w-4" />
                     </button>
-                    <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-full bg-primary flex items-center justify-center flex-shrink-0 shadow-sm">
-                            <span className="text-white font-bold text-lg">☎</span>
+
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#0F4C81] to-[#2563EB] text-white shadow-sm ring-1 ring-white/15">
+                        <Phone className="h-4 w-4" />
+                    </div>
+
+                    <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <h1 className="text-base font-bold tracking-tight text-white">Call Mode</h1>
+                            <span
+                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                                    owner
+                                        ? 'bg-blue-500/15 text-blue-300 border-blue-400/25'
+                                        : 'bg-red-500/15 text-red-300 border-red-400/30'
+                                }`}
+                            >
+                                <UserCheck className="h-3 w-3" />
+                                Owner: {owner ?? 'Unassigned'}
+                            </span>
                         </div>
-                        <div className="min-w-0 flex flex-col">
-                            <div className="font-semibold text-foreground">Call Mode</div>
-                            <div className="text-xs text-muted-foreground truncate">
-                                Client {currentIndex + 1} of {totalCustomers} • {currentCustomer?.state || 'Unknown'} Territory
-                            </div>
-                        </div>
+                        <p className="text-xs text-slate-400 truncate mt-0.5">
+                            {queueLabel} • Client {totalCustomers > 0 ? currentIndex + 1 : 0} of {totalCustomers} •{' '}
+                            {currentCustomer?.state || 'Unknown'} Territory
+                        </p>
                     </div>
                 </div>
 
-                {/* Middle: Timer, Search, notifications, filters */}
-                <div className="flex items-center gap-4 flex-shrink-0">
-                    <div className="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-full border border-slate-200">
-                        <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse"></div>
-                        <span className="text-sm font-mono font-medium text-slate-700 tracking-wider">
+                {/* Middle: Manual 3-State Call Timer (Ready / Live Call / Wrap-Up) + Utility Icons */}
+                <div className="flex items-center gap-2">
+                    <div
+                        className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                            callState === 'live'
+                                ? 'border-red-500/40 bg-red-500/10 text-red-200'
+                                : callState === 'wrapup'
+                                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                                  : 'border-slate-700/80 bg-slate-900/90 text-slate-300'
+                        }`}
+                    >
+                        <span
+                            className={`h-2 w-2 rounded-full ${
+                                callState === 'live'
+                                    ? 'bg-red-500 animate-pulse'
+                                    : callState === 'wrapup'
+                                      ? 'bg-amber-400'
+                                      : 'bg-emerald-400'
+                            }`}
+                        />
+                        <span className="font-semibold">
+                            {callState === 'live' ? 'Live Call' : callState === 'wrapup' ? 'Wrap-Up' : 'Ready'}
+                        </span>
+                        <span className="font-mono font-bold tabular-nums text-white">
                             {formatDuration(callDuration)}
                         </span>
+
+                        {callState === 'ready' && (
+                            <button
+                                type="button"
+                                onClick={onStartCall}
+                                className="ml-1 inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+                            >
+                                <Play className="h-2.5 w-2.5 fill-current" />
+                                Start
+                            </button>
+                        )}
+                        {callState === 'live' && (
+                            <button
+                                type="button"
+                                onClick={onWrapUpCall}
+                                className="ml-1 inline-flex items-center gap-1 rounded bg-amber-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-500 cursor-pointer"
+                            >
+                                <Square className="h-2.5 w-2.5 fill-current" />
+                                Wrap-Up
+                            </button>
+                        )}
+                        {callState === 'wrapup' && (
+                            <button
+                                type="button"
+                                onClick={onResetTimer}
+                                title="Reset call timer"
+                                className="ml-1 inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
+                            >
+                                <RotateCcw className="h-2.5 w-2.5" />
+                                Reset
+                            </button>
+                        )}
                     </div>
-                    <div className="h-6 w-px bg-slate-200 mx-1"></div>
+
                     <button
                         type="button"
                         onClick={onOpenSearch}
                         title="Search Customers (Ctrl+K)"
-                        className="text-muted-foreground hover:text-foreground p-2 rounded-lg hover:bg-muted transition-colors"
+                        className="rounded-lg border border-slate-800 bg-slate-900/80 p-2 text-slate-300 hover:bg-slate-800 hover:text-white transition-colors cursor-pointer"
                     >
-                        <Search className="w-5 h-5" />
+                        <Search className="h-4 w-4" />
                     </button>
                     <button
                         type="button"
                         onClick={onOpenTasks}
                         title="View Customer Tasks"
-                        className="relative text-muted-foreground hover:text-foreground p-2 rounded-lg hover:bg-muted transition-colors"
+                        className="rounded-lg border border-slate-800 bg-slate-900/80 p-2 text-slate-300 hover:bg-slate-800 hover:text-white transition-colors cursor-pointer"
                     >
-                        <Bell className="w-5 h-5" />
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => tierSelectRef.current?.focus()}
-                        title="Filter by Tier"
-                        className="text-muted-foreground hover:text-foreground p-2 rounded-lg hover:bg-muted transition-colors"
-                    >
-                        <Filter className="w-5 h-5" />
+                        <Bell className="h-4 w-4" />
                     </button>
                 </div>
 
-                {/* Right: Action buttons */}
-                <div className="flex items-center gap-2 flex-wrap justify-end">
-                    <div className="relative group">
+                {/* Right: Queue Filter + Omnichannel Actions */}
+                <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
                         <select
                             ref={tierSelectRef}
+                            aria-label="Filter Call Mode queue"
                             value={selectedTier}
                             onChange={handleTierChange}
-                            className={`${baseButtonClasses} border border-border text-foreground bg-white hover:bg-muted appearance-none cursor-pointer pr-8`}
+                            className="h-9 appearance-none rounded-lg border border-slate-700/80 bg-slate-900 pl-3 pr-8 text-xs font-medium text-slate-200 hover:bg-slate-800 focus:border-blue-500 focus:outline-none cursor-pointer"
                         >
-                            <option value="All">All Tiers</option>
+                            <option value="All">Overdue &amp; Reorder Queue</option>
                             <option value="High Risk">Smart: High Risk</option>
                             <option value="Upsell">Smart: Easy Upsell</option>
                             <option value="Platinum">Platinum</option>
                             <option value="Gold">Gold</option>
                             <option value="Silver">Silver</option>
                             <option value="Bronze">Bronze</option>
+                            <option value="Dead">Dead</option>
                         </select>
-                        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-foreground">
-                            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path></svg>
-                        </div>
+                        <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                     </div>
 
-                    <button 
+                    <button
+                        type="button"
                         onClick={handleCreateTask}
-                        className={`${baseButtonClasses} bg-white text-primary border border-primary/20 hover:bg-primary/5 gap-1.5`}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 text-xs font-semibold text-slate-100 hover:bg-slate-800 transition-colors cursor-pointer"
                     >
-                        <span className="text-lg leading-none">+</span> Create Task
+                        <Plus className="h-3.5 w-3.5 text-blue-400" />
+                        Create Task
                     </button>
-                    
-                    <button 
+
+                    <button
+                        type="button"
                         onClick={handleWhatsApp}
-                        className={`${baseButtonClasses} bg-green-600 hover:bg-green-700 text-white gap-1.5 rounded-lg px-4 shadow-sm`}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-500 shadow-sm transition-colors cursor-pointer"
                     >
-                        <span className="text-base leading-none">💬</span> WhatsApp
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        WhatsApp
                     </button>
-                    
-                    <button 
+
+                    <button
+                        type="button"
                         onClick={handleEmail}
-                        className={`${baseButtonClasses} bg-blue-600 hover:bg-blue-700 text-white gap-1.5 rounded-lg px-4 shadow-sm`}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-800 border border-slate-700 px-3 text-xs font-semibold text-slate-100 hover:bg-slate-700 transition-colors cursor-pointer"
                     >
-                        <span className="text-base leading-none">📧</span> Email
+                        <Mail className="h-3.5 w-3.5 text-blue-400" />
+                        Email
                     </button>
-                    
-                    <button 
+
+                    <button
+                        type="button"
                         onClick={handleCallNow}
-                        className={`${baseButtonClasses} bg-primary hover:bg-primary/90 text-white gap-1.5 rounded-lg px-4 shadow-sm`}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white hover:bg-blue-500 shadow-sm transition-colors cursor-pointer"
                     >
-                        <span className="text-base leading-none">☎</span> Call Now
+                        <Phone className="h-3.5 w-3.5" />
+                        Call Now
                     </button>
                 </div>
             </div>
-        </div>
+        </header>
     );
 };

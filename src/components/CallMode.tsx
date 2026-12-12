@@ -1,16 +1,10 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../contexts/AppContext';
-
-// New Componentized Imports
-import { CallModeHeader } from './call-mode/CallModeHeader';
-import { ClientCard } from './call-mode/ClientCard';
-import { CustomerHealth } from './call-mode/CustomerHealth';
-import { InsightsGrid } from './call-mode/InsightsGrid';
-import { TerritoryInsights } from './call-mode/TerritoryInsights';
-import { SalesTrend } from './call-mode/SalesTrend';
-import { ChatPanel } from './call-mode/ChatPanel';
-import { RightSidebar } from './call-mode/RightSidebar';
+import { CallModeHeader, type CallTimerState } from './call-mode/CallModeHeader';
+import { CallModeLeftColumn } from './call-mode/CallModeLeftColumn';
+import { CallModeCenterColumn } from './call-mode/CallModeCenterColumn';
+import { CallModeRightColumn } from './call-mode/CallModeRightColumn';
 import { CustomerNavigator } from './call-mode/CustomerNavigator';
 import { InvoiceUploadModal } from './call-mode/InvoiceUploadModal';
 import { useAIActions } from '../hooks/useAIActions';
@@ -18,29 +12,59 @@ import { formatActivityRemark } from '../lib/activityTelemetry';
 import { extractOwnerTag } from '../lib/pacingAndRouting';
 import { buildWhatsAppUrl } from '../utils';
 
+const QUEUE_LABELS: Record<string, string> = {
+    All: 'Overdue & Reorder Queue',
+    'High Risk': 'High Risk Queue',
+    Upsell: 'Easy Upsell Queue',
+    Platinum: 'Platinum Tier',
+    Gold: 'Gold Tier',
+    Silver: 'Silver Tier',
+    Bronze: 'Bronze Tier',
+    Dead: 'Dead / Reactivation',
+};
+
 const CallMode: React.FC = () => {
-    const { customers, remarks, invoices, addRemark, openAddTaskModal, openDetailModal, openCommandPalette } = useApp();
+    const {
+        customers,
+        sales,
+        remarks,
+        invoices,
+        allPayments,
+        tasks,
+        addRemark,
+        openAddTaskModal,
+        openDetailModal,
+        openCommandPalette,
+    } = useApp();
     const navigate = useNavigate();
+
     const [currentIndex, setCurrentIndex] = useState(0);
     const [isAnimating, setIsAnimating] = useState(false);
     const [selectedTier, setSelectedTier] = useState<string>('All');
     const [showAICallPrep, setShowAICallPrep] = useState(false);
     const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
     const [remarkText, setRemarkText] = useState('');
+
+    // Manual 3-state call timer: Ready -> Live Call -> Wrap-Up (never auto-starts on page load)
+    const [callState, setCallState] = useState<CallTimerState>('ready');
     const [callDuration, setCallDuration] = useState(0);
+    const [autoAdvance, setAutoAdvance] = useState(false);
+
+    const remarkTextareaRef = useRef<HTMLTextAreaElement>(null);
 
     const filteredCustomers = useMemo(() => {
         if (selectedTier === 'All') return customers;
         if (selectedTier === 'High Risk') {
-            return customers.filter(c => (c.outstandingBalance || 0) > (c.avg6MoSales || 1) && (c.daysSinceLastOrder || 0) > 30);
+            return customers.filter(
+                (c) => (c.outstandingBalance || 0) > (c.avg6MoSales || 1) || (c.daysSinceLastOrder || 0) > 30,
+            );
         }
         if (selectedTier === 'Upsell') {
-            return customers.filter(c => (c.outstandingBalance || 0) <= 0 && (c.daysSinceLastOrder || 0) > 30);
+            return customers.filter((c) => (c.outstandingBalance || 0) <= 0 && (c.daysSinceLastOrder || 0) > 20);
         }
-        return customers.filter(c => c.tier === selectedTier);
+        return customers.filter((c) => c.tier === selectedTier);
     }, [customers, selectedTier]);
 
-    // Clamp currentIndex whenever filteredCustomers shrinks (e.g. after delete)
     useEffect(() => {
         if (filteredCustomers.length > 0 && currentIndex >= filteredCustomers.length) {
             setCurrentIndex(filteredCustomers.length - 1);
@@ -49,67 +73,85 @@ const CallMode: React.FC = () => {
 
     const currentCustomer = filteredCustomers[currentIndex];
 
-    // Timer logic
+    // Reset timer to Ready (00:00) whenever active partner switches
     useEffect(() => {
+        setCallState('ready');
         setCallDuration(0);
+    }, [currentCustomer?.id]);
+
+    // Tick ONLY while callState === 'live'
+    useEffect(() => {
+        if (callState !== 'live') return;
         const timer = setInterval(() => {
-            setCallDuration(prev => prev + 1);
+            setCallDuration((prev) => prev + 1);
         }, 1000);
         return () => clearInterval(timer);
-    }, [currentCustomer?.id]);
-    
-    // Calculate AI Actions for the Modal
+    }, [callState]);
+
     const aiActions = useAIActions(currentCustomer, invoices);
 
-    // Real Interaction History from Context
+    const customerSales = useMemo(
+        () => (currentCustomer ? sales.filter((s) => s.customerId === currentCustomer.id) : []),
+        [sales, currentCustomer],
+    );
+
+    const customerInvoices = useMemo(
+        () => (currentCustomer ? invoices.filter((inv) => inv.customerId === currentCustomer.id) : []),
+        [invoices, currentCustomer],
+    );
+
+    const customerPayments = useMemo(
+        () => (currentCustomer ? allPayments.filter((p) => p.customerId === currentCustomer.id) : []),
+        [allPayments, currentCustomer],
+    );
+
     const customerRemarks = useMemo(() => {
         if (!currentCustomer) return [];
         return remarks
-            .filter(r => r.customerId === currentCustomer.id)
+            .filter((r) => r.customerId === currentCustomer.id)
             .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
     }, [remarks, currentCustomer]);
 
-    // --- Handlers ---
+    const customerTasks = useMemo(
+        () => (currentCustomer ? tasks.filter((t) => t.customerId === currentCustomer.id) : []),
+        [tasks, currentCustomer],
+    );
+
     const handleNext = useCallback(() => {
-        if (isAnimating) return;
+        if (isAnimating || currentIndex >= filteredCustomers.length - 1) return;
         setIsAnimating(true);
         setTimeout(() => {
-            setCurrentIndex(prev => (prev < filteredCustomers.length - 1 ? prev + 1 : prev));
+            setCurrentIndex((prev) => (prev < filteredCustomers.length - 1 ? prev + 1 : prev));
             setIsAnimating(false);
-        }, 300);
-    }, [filteredCustomers.length, isAnimating]);
+        }, 200);
+    }, [filteredCustomers.length, currentIndex, isAnimating]);
 
     const handlePrevious = useCallback(() => {
-        if (isAnimating) return;
+        if (isAnimating || currentIndex <= 0) return;
         setIsAnimating(true);
         setTimeout(() => {
-            setCurrentIndex(prev => (prev > 0 ? prev - 1 : prev));
+            setCurrentIndex((prev) => (prev > 0 ? prev - 1 : prev));
             setIsAnimating(false);
-        }, 300);
-    }, [isAnimating]);
+        }, 200);
+    }, [currentIndex, isAnimating]);
 
-    // Global keyboard shortcuts
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
-            // Ignore if user is typing in an input or textarea
-            if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+            if (
+                e.target instanceof HTMLInputElement ||
+                e.target instanceof HTMLTextAreaElement ||
+                e.target instanceof HTMLSelectElement
+            ) {
                 return;
             }
-            
-            if (e.key === 'ArrowRight') {
-                handleNext();
-            } else if (e.key === 'ArrowLeft') {
-                handlePrevious();
-            }
+            if (e.key === 'ArrowRight') handleNext();
+            else if (e.key === 'ArrowLeft') handlePrevious();
         };
-
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
     }, [handleNext, handlePrevious]);
 
-    const handleExit = () => {
-        navigate('/');
-    };
+    const handleExit = () => navigate('/dashboard');
 
     const handleTierChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
         setSelectedTier(e.target.value);
@@ -117,23 +159,23 @@ const CallMode: React.FC = () => {
     };
 
     const handleCreateTask = () => {
-        if (currentCustomer) {
-            const now = new Date();
-            const localIso = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-            openAddTaskModal({
-                customerId: currentCustomer.id,
-                task: '',
-                dueDate: localIso
-            });
-        }
+        if (!currentCustomer) return;
+        const now = new Date();
+        const localIso = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+        openAddTaskModal({
+            customerId: currentCustomer.id,
+            task: '',
+            dueDate: localIso,
+        });
     };
 
     const handleWhatsApp = () => {
         const phoneToUse = currentCustomer?.contact || currentCustomer?.phone;
         const balance = currentCustomer?.outstandingBalance || 0;
-        const greeting = `Hi ${currentCustomer?.personName || currentCustomer?.firmName}, this is regarding your account.`;
-        const paymentReminder = balance > 0 ? ` We noticed an outstanding balance of ₹${balance.toLocaleString('en-IN')}.` : '';
-        const textToSend = remarkText.trim() || (greeting + paymentReminder);
+        const greeting = `Hi ${currentCustomer?.personName || currentCustomer?.firmName}, this is regarding your Madrosc Pharma account.`;
+        const paymentReminder =
+            balance > 0 ? ` We noticed an outstanding balance of ₹${balance.toLocaleString('en-IN')}.` : '';
+        const textToSend = remarkText.trim() || greeting + paymentReminder;
         const url = buildWhatsAppUrl(phoneToUse, textToSend);
         if (url) {
             if (currentCustomer) {
@@ -143,7 +185,7 @@ const CallMode: React.FC = () => {
                         channel: 'WhatsApp',
                         outcome: /(quote|rate|slab|order)/i.test(textToSend) ? 'QuoteSent' : 'Sent',
                         execName: extractOwnerTag(currentCustomer.tags),
-                        body: `Sent WhatsApp message in Call Mode`,
+                        body: 'Sent WhatsApp message in Call Mode',
                     }),
                 ).catch(() => {});
             }
@@ -163,12 +205,14 @@ const CallMode: React.FC = () => {
                         channel: 'Email',
                         outcome: 'Sent',
                         execName: extractOwnerTag(currentCustomer.tags),
-                        body: `Sent email follow-up in Call Mode`,
+                        body: 'Sent email follow-up in Call Mode',
                     }),
                 ).catch(() => {});
             }
             const subject = encodeURIComponent('Following up regarding your account');
-            const body = encodeURIComponent(`Hi ${currentCustomer?.personName || currentCustomer?.firmName},\n\nHope you are doing well.\n\nBest regards,\nMadrosc Team`);
+            const body = encodeURIComponent(
+                `Hi ${currentCustomer?.personName || currentCustomer?.firmName},\n\nHope you are doing well.\n\nBest regards,\nMadrosc Team`,
+            );
             window.location.href = `mailto:${email}?subject=${subject}&body=${body}`;
         } else {
             alert('No email address available for this customer.');
@@ -178,6 +222,9 @@ const CallMode: React.FC = () => {
     const handleCallNow = () => {
         const phoneToUse = currentCustomer?.contact || currentCustomer?.phone;
         if (phoneToUse) {
+            if (callState === 'ready') {
+                setCallState('live');
+            }
             if (currentCustomer) {
                 void addRemark(
                     currentCustomer.id,
@@ -195,42 +242,70 @@ const CallMode: React.FC = () => {
         }
     };
 
-    const handleViewCustomerDetails = () => {
-        if (currentCustomer) {
-            openDetailModal(currentCustomer, 'overview');
+    const handleWrapUpCall = () => {
+        setCallState('wrapup');
+        remarkTextareaRef.current?.focus();
+    };
+
+    const handleResetTimer = () => {
+        setCallState('ready');
+        setCallDuration(0);
+    };
+
+    const handleUseScript = (snippet: string) => {
+        setRemarkText(snippet);
+        remarkTextareaRef.current?.focus();
+    };
+
+    const handleNoteSaved = () => {
+        setCallState('ready');
+        setCallDuration(0);
+        if (autoAdvance && currentIndex < filteredCustomers.length - 1) {
+            handleNext();
         }
     };
 
-    const onRemarkAdded = () => {
-        console.log("Remark added in Call Mode");
-    };
-
-    // --- Action Button Handlers ---
-    const openGoals = () => currentCustomer && openDetailModal(currentCustomer, 'goals');
-    const openSalesHistory = () => currentCustomer && openDetailModal(currentCustomer, 'sales');
-    const openTasks = () => currentCustomer && openDetailModal(currentCustomer, 'tasks');
-    const openQuickActions = () => currentCustomer && openDetailModal(currentCustomer, 'actions');
-
-    if (!currentCustomer && filteredCustomers.length > 0) return <div>Loading...</div>;
-    if (filteredCustomers.length === 0) return (
-        <div className="min-h-screen flex items-center justify-center bg-[#F4F7FB] text-[#111827]">
-            <div className="text-center">
-                <h2 className="text-2xl font-bold mb-2">No Customers Found</h2>
-                <p className="text-[#6B7280] mb-4">No customers match the selected filter: {selectedTier}</p>
-                <button onClick={() => setSelectedTier('All')} className="px-6 py-2 bg-[#00B894] text-white rounded-lg hover:bg-[#008C6E] transition-colors">Reset Filter</button>
+    if (!currentCustomer && filteredCustomers.length > 0) {
+        return (
+            <div className="fixed inset-0 lg:left-60 z-40 flex items-center justify-center bg-[#060a13] text-slate-300">
+                Loading Call Mode cockpit…
             </div>
-        </div>
-    );
+        );
+    }
+
+    if (filteredCustomers.length === 0) {
+        return (
+            <div className="fixed inset-0 lg:left-60 z-40 flex items-center justify-center bg-[#060a13] text-slate-100 p-6">
+                <div className="rounded-xl border border-slate-800 bg-[#0e1525] p-8 text-center max-w-md shadow-xl">
+                    <h2 className="text-xl font-bold text-white mb-2">No Partners in Queue</h2>
+                    <p className="text-sm text-slate-400 mb-5">
+                        No franchise partners match the selected filter ({QUEUE_LABELS[selectedTier] || selectedTier}).
+                    </p>
+                    <button
+                        type="button"
+                        onClick={() => setSelectedTier('All')}
+                        className="rounded-lg bg-blue-600 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-500 cursor-pointer"
+                    >
+                        Reset to Overdue &amp; Reorder Queue
+                    </button>
+                </div>
+            </div>
+        );
+    }
 
     return (
-        <div className="fixed top-0 left-[240px] right-0 bottom-0 z-[60] bg-slate-50 text-slate-900 font-sans flex flex-col overflow-hidden">
-            
-            <CallModeHeader 
+        <div className="fixed inset-0 lg:left-60 z-40 flex flex-col overflow-hidden bg-[#060a13] text-slate-100 font-sans">
+            <CallModeHeader
                 currentIndex={currentIndex}
                 totalCustomers={filteredCustomers.length}
                 currentCustomer={currentCustomer}
                 selectedTier={selectedTier}
+                queueLabel={QUEUE_LABELS[selectedTier] || selectedTier}
                 callDuration={callDuration}
+                callState={callState}
+                onStartCall={() => setCallState('live')}
+                onWrapUpCall={handleWrapUpCall}
+                onResetTimer={handleResetTimer}
                 handleExit={handleExit}
                 handleTierChange={handleTierChange}
                 handleCreateTask={handleCreateTask}
@@ -238,131 +313,122 @@ const CallMode: React.FC = () => {
                 handleEmail={handleEmail}
                 handleCallNow={handleCallNow}
                 onOpenSearch={openCommandPalette}
-                onOpenTasks={openTasks}
+                onOpenTasks={() => currentCustomer && openDetailModal(currentCustomer, 'tasks')}
             />
 
-            <div className="flex flex-1 overflow-hidden relative">
-                {/* Background Mesh Gradient Effect */}
-                <div className="absolute top-0 left-0 w-full h-full overflow-hidden pointer-events-none z-0">
-                    <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-purple-200/30 rounded-full blur-[120px]"></div>
-                    <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-teal-200/30 rounded-full blur-[120px]"></div>
-                </div>
-
-                {/* Main Content Area */}
-                <main className="flex-1 overflow-y-auto relative z-10 pb-32">
-                    <div className={`p-6 space-y-6 transition-all duration-500 ease-in-out ${isAnimating ? 'opacity-0 translate-x-8' : 'opacity-100 translate-x-0'}`}>
-                        {/* Section 1: Client Card */}
-                        <ClientCard 
-                            currentCustomer={currentCustomer}
+            {/* 3-Column Inside-Sales Cockpit */}
+            <main className="flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-5">
+                <div
+                    className={`mx-auto grid max-w-[1600px] grid-cols-1 gap-4 lg:grid-cols-12 transition-all duration-200 ${
+                        isAnimating ? 'opacity-0 translate-x-3' : 'opacity-100 translate-x-0'
+                    }`}
+                >
+                    {/* Left Column: Partner 360 & Compliance */}
+                    <div className="lg:col-span-3">
+                        <CallModeLeftColumn
+                            customer={currentCustomer}
+                            customerSales={customerSales}
+                            customerInvoices={customerInvoices}
                             customerRemarks={customerRemarks}
-                            handleCallNow={handleCallNow}
+                            customerTasks={customerTasks}
+                            onOpenFullProfile={() => openDetailModal(currentCustomer, 'overview')}
+                            onOpenInvoiceScan={() => setIsInvoiceModalOpen(true)}
                         />
+                    </div>
 
-                        {/* Section 2: Customer Health + Territory Insights */}
-                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 h-auto">
-                            <div className="h-full">
-                                <CustomerHealth customer={currentCustomer} remarks={customerRemarks} onActionClick={openQuickActions} />
-                            </div>
-                            <div className="h-full">
-                                <TerritoryInsights customer={currentCustomer} />
-                            </div>
-                        </div>
+                    {/* Center Column: Pitch, Products & Quick Order */}
+                    <div className="lg:col-span-5">
+                        <CallModeCenterColumn
+                            customer={currentCustomer}
+                            customerInvoices={customerInvoices}
+                            onUseScript={handleUseScript}
+                            onOpenAICallPrep={() => setShowAICallPrep(true)}
+                        />
+                    </div>
 
-                        {/* Section 3: Sales Trend */}
-                        <SalesTrend customer={currentCustomer} invoices={invoices} />
-
-                        {/* Section 4: Chat Panel (replaces ActivityTimeline) */}
-                        <ChatPanel 
+                    {/* Right Column: Omnichannel Log & Notes */}
+                    <div className="lg:col-span-4">
+                        <CallModeRightColumn
                             customer={currentCustomer}
                             customerRemarks={customerRemarks}
-                            setShowAICallPrep={setShowAICallPrep}
+                            customerInvoices={customerInvoices}
+                            customerPayments={customerPayments}
                             remarkText={remarkText}
                             setRemarkText={setRemarkText}
                             callDuration={callDuration}
-                            onViewDetails={handleViewCustomerDetails}
+                            textareaRef={remarkTextareaRef}
+                            onNoteSaved={handleNoteSaved}
                         />
-
-                        {/* Section 6: Additional Insights */}
-                        <InsightsGrid customer={currentCustomer} invoices={invoices} />
                     </div>
-                </main>
+                </div>
+            </main>
 
-                {/* Right Sidebar */}
-                <RightSidebar 
-                    customer={currentCustomer}
-                    openGoals={openGoals}
-                    openSalesHistory={openSalesHistory}
-                    openTasks={openTasks}
-                    openQuickActions={openQuickActions}
-                    openInvoiceModal={() => setIsInvoiceModalOpen(true)}
-                    setShowAICallPrep={setShowAICallPrep}
-                />
-            </div>
-
-            <CustomerNavigator 
+            <CustomerNavigator
                 currentIndex={currentIndex}
                 totalCustomers={filteredCustomers.length}
+                autoAdvance={autoAdvance}
+                onToggleAutoAdvance={() => setAutoAdvance((prev) => !prev)}
                 handlePrevious={handlePrevious}
                 handleNext={handleNext}
             />
 
             {/* AI Invoice Scanner Modal */}
-            <InvoiceUploadModal 
+            <InvoiceUploadModal
                 isOpen={isInvoiceModalOpen}
                 onClose={() => setIsInvoiceModalOpen(false)}
                 customerId={currentCustomer?.id || ''}
             />
 
-            {/* AI Call Prep Modal */}
+            {/* AI Call Prep Modal (Dark-Slate Theme) */}
             {showAICallPrep && (
-                <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[150] flex items-center justify-center p-4" onClick={() => setShowAICallPrep(false)}>
-                    <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[80vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-                        <div className="sticky top-0 bg-gradient-to-r from-indigo-500 to-purple-600 text-white p-6 rounded-t-2xl">
-                            <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-3">
-                                    <div className="w-10 h-10 rounded-lg bg-white/20 flex items-center justify-center">
-                                        <i className="fas fa-sparkles text-xl"></i>
-                                    </div>
-                                    <h2 className="text-2xl font-bold">AI Call Prep</h2>
-                                </div>
-                                <button onClick={() => setShowAICallPrep(false)} className="w-8 h-8 rounded-full hover:bg-white/20 transition-colors flex items-center justify-center">
-                                    <i className="fas fa-times text-xl"></i>
-                                </button>
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+                    onClick={() => setShowAICallPrep(false)}
+                >
+                    <div
+                        className="max-h-[82vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-800 bg-[#0e1525] text-slate-100 shadow-2xl"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="sticky top-0 flex items-center justify-between border-b border-slate-800 bg-[#0b1220] px-6 py-4">
+                            <div>
+                                <h2 className="text-lg font-bold text-white">AI Call Prep · {currentCustomer.firmName}</h2>
+                                <p className="text-xs text-slate-400">Prioritized commercial hooks &amp; scripts</p>
                             </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowAICallPrep(false)}
+                                className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-white cursor-pointer"
+                            >
+                                Close
+                            </button>
                         </div>
 
-                        <div className="p-6 space-y-6">
+                        <div className="space-y-4 p-6">
                             {aiActions.map((action, idx) => (
-                                <div key={idx} className={`${action.priorityBg} rounded-xl p-5 border`}>
-                                    <div className="flex items-start gap-3">
-                                        <div className={`w-10 h-10 rounded-lg ${action.priorityIconBg} flex items-center justify-center shrink-0`}>
-                                            <i className={`fas fa-lightbulb ${action.iconColor} text-lg`}></i>
-                                        </div>
-                                        <div className="flex-1">
-                                            <div className="flex items-center gap-2 mb-1">
-                                                <h3 className="font-bold text-slate-900">{action.title}</h3>
-                                                <span className={`${action.priorityBg} ${action.priorityColor} text-[10px] uppercase font-bold px-2 py-0.5 rounded border`}>
-                                                    {action.priority}
-                                                </span>
-                                            </div>
-                                            <p className="text-slate-700 text-sm mb-3">
-                                                {action.desc}
-                                            </p>
-                                            <div className="bg-white rounded-lg p-3 border shadow-inner">
-                                                <p className="text-sm font-medium text-slate-800 italic">
-                                                    "{action.scriptSnippet}"
-                                                </p>
-                                            </div>
-                                            <button 
-                                                onClick={() => {
-                                                    setRemarkText(action.scriptSnippet);
-                                                    setShowAICallPrep(false);
-                                                }}
-                                                className="mt-3 text-sm font-bold text-indigo-600 hover:text-indigo-700 flex items-center gap-1 transition-colors"
-                                            >
-                                                <i className="fas fa-copy"></i> Use this script
-                                            </button>
-                                        </div>
+                                <div
+                                    key={idx}
+                                    className="rounded-xl border border-slate-800 bg-slate-950/70 p-4"
+                                >
+                                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-blue-400">
+                                            {action.priority}
+                                        </span>
+                                        <span className="text-[11px] text-slate-400">{action.suggested}</span>
+                                    </div>
+                                    <h3 className="text-sm font-bold text-white">{action.title}</h3>
+                                    <p className="mt-1 text-xs text-slate-300">{action.desc}</p>
+                                    <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-[#0e1525] p-3 text-xs text-slate-200">
+                                        <span className="italic">&ldquo;{action.scriptSnippet}&rdquo;</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                handleUseScript(action.scriptSnippet);
+                                                setShowAICallPrep(false);
+                                            }}
+                                            className="shrink-0 rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-500 cursor-pointer"
+                                        >
+                                            Use Script
+                                        </button>
                                     </div>
                                 </div>
                             ))}
