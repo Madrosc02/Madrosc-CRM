@@ -3,7 +3,8 @@ import { supabase } from '../lib/supabase';
 import {
     Customer, Sale, Remark, Task, CustomerFormData, Goal, Milestone, CustomerTerritory,
     UserSettings, HistoricalSnapshot, Invoice, InvoiceItem, Payment, Product, ProductFormData,
-    CustomerHealthSummary, MessageTemplate, Quote, QuoteItem, QuoteStatus, PaymentCommitment
+    CustomerHealthSummary, MessageTemplate, Quote, QuoteItem, QuoteStatus, PaymentCommitment,
+    ClientProductIntelligenceRow, CompanyTopSkuRow, SalesTimeseriesPoint
 } from '../types';
 import { analyzeRemarkSentiment } from './geminiService';
 
@@ -24,6 +25,12 @@ const mapCustomer = (data: any): Customer => ({
     state: data.state,
     district: data.district,
     town: data.town || data.city || undefined,
+    city: data.city || data.town || undefined,
+    pincode: data.pincode || undefined,
+    gstin: data.gstin || undefined,
+    dlExpiryDate: data.dl_expiry_date || undefined,
+    latitude: data.latitude !== null && data.latitude !== undefined ? Number(data.latitude) : undefined,
+    longitude: data.longitude !== null && data.longitude !== undefined ? Number(data.longitude) : undefined,
     salesThisMonth: Number(data.sales_this_month) || 0,
     avg6MoSales: Number(data.avg_6_mo_sales) || 0,
     outstandingBalance: Number(data.outstanding_balance) || 0,
@@ -174,29 +181,46 @@ export const addCustomer = async (formData: CustomerFormData): Promise<Customer>
 };
 
 export const updateCustomer = async (customerId: string, updateData: Partial<CustomerFormData>): Promise<Customer> => {
-    const dbUpdateData: any = {};
+    const baseUpdateData: any = {};
     if (updateData.firmName !== undefined) {
-        dbUpdateData.name = updateData.firmName; // Keep for backward compatibility
-        dbUpdateData.firm_name = updateData.firmName;
+        baseUpdateData.name = updateData.firmName;
+        baseUpdateData.firm_name = updateData.firmName;
     }
-    if (updateData.personName !== undefined) dbUpdateData.person_name = updateData.personName;
-    if (updateData.email !== undefined) dbUpdateData.email = updateData.email;
-    if (updateData.contact !== undefined) dbUpdateData.contact = updateData.contact;
-    if (updateData.alternateContact !== undefined) dbUpdateData.alternate_contact = updateData.alternateContact;
-    if (updateData.tier !== undefined) dbUpdateData.tier = updateData.tier;
-    if (updateData.monopolyStatus !== undefined) dbUpdateData.monopoly_status = updateData.monopolyStatus;
-    if (updateData.state !== undefined) dbUpdateData.state = updateData.state;
-    if (updateData.district !== undefined) dbUpdateData.district = updateData.district;
-    if (updateData.tags !== undefined) dbUpdateData.tags = updateData.tags;
-    
-    dbUpdateData.last_updated = new Date().toISOString();
+    if (updateData.personName !== undefined) baseUpdateData.person_name = updateData.personName;
+    if (updateData.email !== undefined) baseUpdateData.email = updateData.email;
+    if (updateData.contact !== undefined) baseUpdateData.contact = updateData.contact;
+    if (updateData.alternateContact !== undefined) baseUpdateData.alternate_contact = updateData.alternateContact;
+    if (updateData.tier !== undefined) baseUpdateData.tier = updateData.tier;
+    if (updateData.monopolyStatus !== undefined) baseUpdateData.monopoly_status = updateData.monopolyStatus;
+    if (updateData.state !== undefined) baseUpdateData.state = updateData.state;
+    if (updateData.district !== undefined) baseUpdateData.district = updateData.district;
+    if (updateData.tags !== undefined) baseUpdateData.tags = updateData.tags;
+    baseUpdateData.last_updated = new Date().toISOString();
+
+    const extendedUpdateData: any = { ...baseUpdateData };
+    if (updateData.city !== undefined) extendedUpdateData.city = updateData.city || null;
+    if (updateData.pincode !== undefined) extendedUpdateData.pincode = updateData.pincode || null;
+    if (updateData.gstin !== undefined) extendedUpdateData.gstin = updateData.gstin || null;
+    if (updateData.dlExpiryDate !== undefined) extendedUpdateData.dl_expiry_date = updateData.dlExpiryDate || null;
 
     const { data, error } = await supabase
         .from('customers')
-        .update(dbUpdateData)
+        .update(extendedUpdateData)
         .eq('id', customerId)
         .select()
         .single();
+
+    // Graceful retry on pre-migration schemas that lack city/pincode/gstin/dl_expiry_date columns
+    if (error && /column|schema cache|PGRST204|42703/i.test(error.message || '')) {
+        const retry = await supabase
+            .from('customers')
+            .update(baseUpdateData)
+            .eq('id', customerId)
+            .select()
+            .single();
+        if (retry.error) throw retry.error;
+        return mapCustomer(retry.data);
+    }
 
     if (error) throw error;
     return mapCustomer(data);
@@ -1320,4 +1344,96 @@ export const invokeAiRemarkParser = async (payload: {
     });
     if (error) throw error;
     return data;
+};
+
+export const fetchClientProductIntelligence = async (
+    customerId: string,
+): Promise<ClientProductIntelligenceRow[]> => {
+    await ensureAuthenticatedSession();
+    const { data, error } = await supabase
+        .from('client_product_intelligence')
+        .select('*')
+        .eq('customer_id', customerId);
+
+    if (error) {
+        console.warn('client_product_intelligence view unavailable:', error.message);
+        return [];
+    }
+    return (data || []).map((row: any): ClientProductIntelligenceRow => ({
+        customerId: row.customer_id,
+        productId: row.product_id ?? null,
+        productKey: row.product_key,
+        brandName: row.brand_name,
+        packing: row.packing ?? null,
+        segment: row.segment ?? null,
+        ptrRate: Number(row.ptr_rate) || 0,
+        schemeLabel: row.scheme_label || 'Std PTR',
+        units90d: Number(row.units_90d) || 0,
+        revenue90d: Number(row.revenue_90d) || 0,
+        unitsPrior90d: Number(row.units_prior_90d) || 0,
+        revenuePrior90d: Number(row.revenue_prior_90d) || 0,
+        totalUnits: Number(row.total_units) || 0,
+        totalRevenue: Number(row.total_revenue) || 0,
+        lastOrderDate: row.last_order_date ?? null,
+        daysSinceLastOrder: Number(row.days_since_last_order) || 0,
+        deltaPct: Number(row.delta_pct) || 0,
+        isDeclining: Boolean(row.is_declining),
+    }));
+};
+
+export const fetchCompanyTopSkus = async (): Promise<CompanyTopSkuRow[]> => {
+    await ensureAuthenticatedSession();
+    const { data, error } = await supabase
+        .from('company_top_skus')
+        .select('*')
+        .order('national_rank', { ascending: true })
+        .limit(12);
+
+    if (error) {
+        console.warn('company_top_skus view unavailable:', error.message);
+        return [];
+    }
+    return (data || []).map((row: any): CompanyTopSkuRow => ({
+        productId: row.product_id ?? null,
+        productKey: row.product_key,
+        brandName: row.brand_name,
+        packing: row.packing ?? null,
+        segment: row.segment ?? null,
+        ptrRate: Number(row.ptr_rate) || 0,
+        schemeLabel: row.scheme_label || 'Std PTR',
+        units90d: Number(row.units_90d) || 0,
+        revenue90d: Number(row.revenue_90d) || 0,
+        totalUnits: Number(row.total_units) || 0,
+        totalRevenue: Number(row.total_revenue) || 0,
+        buyerCount: Number(row.buyer_count) || 0,
+        nationalRank: Number(row.national_rank) || 1,
+    }));
+};
+
+export const fetchClientSalesTimeseries = async (params: {
+    clientId: string;
+    startDate: string;
+    endDate: string;
+    granularity: 'monthly' | 'yearly';
+}): Promise<SalesTimeseriesPoint[]> => {
+    await ensureAuthenticatedSession();
+    const { data, error } = await supabase.rpc('get_client_sales_timeseries', {
+        p_client_id: params.clientId,
+        p_start_date: params.startDate,
+        p_end_date: params.endDate,
+        p_granularity: params.granularity,
+    });
+
+    if (error) {
+        console.warn('get_client_sales_timeseries RPC unavailable:', error.message);
+        return [];
+    }
+    return (data || []).map((row: any): SalesTimeseriesPoint => ({
+        periodKey: row.period_key,
+        periodLabel: row.period_label,
+        periodStart: row.period_start,
+        currentAmount: Number(row.current_amount) || 0,
+        prevYearAmount: Number(row.prev_year_amount) || 0,
+        orderCount: Number(row.order_count) || 0,
+    }));
 };

@@ -1,3 +1,5 @@
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+
 export interface WeatherForecastDay {
     date: string;
     dayLabel: string;
@@ -30,7 +32,11 @@ export interface AreaPulseData {
     news: NewsItem[];
     isFallbackWeather: boolean;
     isLiveNews: boolean;
+    cacheHit?: boolean;
 }
+
+const THREE_HOURS_MS = 3 * 60 * 60 * 1000;
+const clientPulseCache = new Map<string, { expiresAtMs: number; data: AreaPulseData }>();
 
 const GEO_API_URL = 'https://geocoding-api.open-meteo.com/v1/search';
 const WEATHER_API_URL = 'https://api.open-meteo.com/v1/forecast';
@@ -213,16 +219,80 @@ export const locationService = {
         return { items: buildFallbackNews(cleanArea, state), isLive: false };
     },
 
-    async getAreaPulse(city: string, district: string, state: string): Promise<AreaPulseData> {
+    async getAreaPulse(
+        city: string,
+        district: string,
+        state: string,
+        opts?: {
+            customerId?: string;
+            pincode?: string;
+            latitude?: number;
+            longitude?: number;
+            forceRefresh?: boolean;
+        },
+    ): Promise<AreaPulseData> {
         const candidates = [city, district, state]
             .map((v) => v?.trim())
             .filter((v): v is string => Boolean(v) && !/^unknown$/i.test(v));
         const areaLabel = candidates[0] || 'India';
+        const cacheKey = [city || '', district || '', state || '', opts?.pincode || '']
+            .map((v) => v.trim().toLowerCase())
+            .join('|');
 
-        let coords: { lat: number; lon: number; name?: string } | null = null;
-        for (const candidate of candidates) {
-            coords = await this.getCoordinates(candidate);
-            if (coords) break;
+        // 1. Instant browser 3-hour cache hit when switching partners
+        if (!opts?.forceRefresh) {
+            const mem = clientPulseCache.get(cacheKey);
+            if (mem && mem.expiresAtMs > Date.now()) {
+                return { ...mem.data, cacheHit: true };
+            }
+        }
+
+        // 2. Try Supabase Edge Function (Open-Meteo + NewsData.io + 3-hour DB cache)
+        if (isSupabaseConfigured) {
+            try {
+                const { data, error } = await supabase.functions.invoke('area-pulse-connector', {
+                    body: {
+                        customerId: opts?.customerId,
+                        city,
+                        district,
+                        state,
+                        pincode: opts?.pincode,
+                        latitude: opts?.latitude ?? null,
+                        longitude: opts?.longitude ?? null,
+                        forceRefresh: Boolean(opts?.forceRefresh),
+                    },
+                });
+                if (!error && data && !data.error) {
+                    const edgePulse: AreaPulseData = {
+                        weather: data.weather ?? null,
+                        seasonalTip: data.seasonalTip || buildPharmaSeasonalTip(areaLabel, data.weather ?? null),
+                        news: Array.isArray(data.news) ? data.news.slice(0, 3) : [],
+                        isFallbackWeather: Boolean(data.isFallbackWeather),
+                        isLiveNews: Boolean(data.isLiveNews),
+                        cacheHit: Boolean(data.cacheHit),
+                    };
+                    clientPulseCache.set(cacheKey, {
+                        expiresAtMs: Date.now() + THREE_HOURS_MS,
+                        data: edgePulse,
+                    });
+                    return edgePulse;
+                }
+            } catch {
+                // Graceful fallback to direct client fetch below
+            }
+        }
+
+        // 3. Direct Open-Meteo + RSS fallback (Demo Mode or pre-deployment)
+        let coords: { lat: number; lon: number; name?: string } | null =
+            typeof opts?.latitude === 'number' && typeof opts?.longitude === 'number'
+                ? { lat: opts.latitude, lon: opts.longitude, name: areaLabel }
+                : null;
+
+        if (!coords) {
+            for (const candidate of candidates) {
+                coords = await this.getCoordinates(candidate);
+                if (coords) break;
+            }
         }
 
         const [weather, newsRes] = await Promise.all([
@@ -230,12 +300,18 @@ export const locationService = {
             this.getNewsWithMeta(candidates[0] || areaLabel, state || ''),
         ]);
 
-        return {
+        const fallbackPulse: AreaPulseData = {
             weather,
             seasonalTip: buildPharmaSeasonalTip(areaLabel, weather),
             news: newsRes.items.slice(0, 3),
             isFallbackWeather: weather === null,
             isLiveNews: newsRes.isLive,
+            cacheHit: false,
         };
+        clientPulseCache.set(cacheKey, {
+            expiresAtMs: Date.now() + THREE_HOURS_MS,
+            data: fallbackPulse,
+        });
+        return fallbackPulse;
     },
 };

@@ -84,10 +84,11 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
     const [activeGoal, setActiveGoal] = useState<Goal | null>(null);
     const [copiedField, setCopiedField] = useState<'phone' | 'email' | 'gstin' | null>(null);
 
-    // Inline Dossier Editor state (City, District, State, Monopoly, GSTIN, DL Expiry)
+    // Inline Dossier Editor state (City, Pincode, District, State, Monopoly, GSTIN, DL Expiry)
     const [isEditingDossier, setIsEditingDossier] = useState(false);
     const [isSavingDossier, setIsSavingDossier] = useState(false);
     const [editCity, setEditCity] = useState('');
+    const [editPincode, setEditPincode] = useState('');
     const [editState, setEditState] = useState('');
     const [editDistrict, setEditDistrict] = useState('');
     const [editMonopoly, setEditMonopoly] = useState<MonopolyStatus>('Non-Monopoly');
@@ -97,6 +98,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
     useEffect(() => {
         setIsEditingDossier(false);
         setEditCity(partnerMeta.city);
+        setEditPincode(partnerMeta.pincode);
         setEditState(normalizeTerritoryPart(customer.state));
         setEditDistrict(normalizeTerritoryPart(customer.district));
         setEditMonopoly(partnerMeta.monopolyStatus);
@@ -138,10 +140,15 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
         setIsSavingDossier(true);
         try {
             let nextTags = upsertStructuredTag(customer.tags, 'City:', editCity);
+            nextTags = upsertStructuredTag(nextTags, 'Pin:', editPincode);
             nextTags = upsertStructuredTag(nextTags, 'GSTIN:', editGstin.toUpperCase());
             nextTags = upsertStructuredTag(nextTags, 'DLExp:', editDlExpiry);
 
             await updateCustomer(customer.id, {
+                city: editCity.trim() || undefined,
+                pincode: editPincode.trim() || undefined,
+                gstin: editGstin.trim().toUpperCase() || undefined,
+                dlExpiryDate: editDlExpiry || undefined,
                 state: editState.trim() || customer.state || 'Maharashtra',
                 district: editDistrict.trim() || customer.district || '',
                 monopolyStatus: editMonopoly,
@@ -648,6 +655,34 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                             </div>
                         </div>
 
+                        <div className="grid grid-cols-3 gap-2">
+                            <div className="col-span-2">
+                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                    City / Town
+                                </label>
+                                <input
+                                    type="text"
+                                    value={editCity}
+                                    onChange={(e) => setEditCity(e.target.value)}
+                                    placeholder="e.g. Andheri East"
+                                    className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none"
+                                />
+                            </div>
+                            <div>
+                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                    Pincode
+                                </label>
+                                <input
+                                    type="text"
+                                    maxLength={6}
+                                    value={editPincode}
+                                    onChange={(e) => setEditPincode(e.target.value.replace(/\D/g, ''))}
+                                    placeholder="400069"
+                                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 font-mono text-xs text-white focus:border-blue-500 focus:outline-none"
+                                />
+                            </div>
+                        </div>
+
                         <div className="grid grid-cols-2 gap-2">
                             <div>
                                 <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
@@ -1017,9 +1052,13 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
 
             {/* 3. Local Area Weather & Latest News Card */}
             <LocalAreaPulseCard
+                customerId={customer.id}
                 city={cleanCity}
                 district={cleanDistrict}
                 state={cleanState}
+                pincode={partnerMeta.pincode}
+                latitude={customer.latitude}
+                longitude={customer.longitude}
             />
         </aside>
     );

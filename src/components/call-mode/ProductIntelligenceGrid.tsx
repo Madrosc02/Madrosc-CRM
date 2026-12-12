@@ -24,7 +24,18 @@ import { extractOwnerTag } from '../../lib/pacingAndRouting';
 import { exportQuoteForMargErpCsv } from '../../lib/templateEngine';
 import { buildWhatsAppUrl } from '../../utils';
 import { formatDisplayDate, formatINR, formatLakh } from '../crm-dashboard/format';
-import type { Customer, Invoice, InvoiceItem, Product, Quote, QuoteItem, QuoteStatus } from '../../types';
+import * as api from '../../services/api';
+import type {
+    ClientProductIntelligenceRow,
+    CompanyTopSkuRow,
+    Customer,
+    Invoice,
+    InvoiceItem,
+    Product,
+    Quote,
+    QuoteItem,
+    QuoteStatus,
+} from '../../types';
 
 interface ProductIntelligenceGridProps {
     customer: Customer;
@@ -90,6 +101,7 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
     customerInvoices,
 }) => {
     const {
+        isDemoMode,
         products,
         invoices: allInvoices,
         addSale,
@@ -104,10 +116,39 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
     const [quoteLines, setQuoteLines] = useState<QuoteLine[]>([]);
     const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
     const [isSavingQuote, setIsSavingQuote] = useState(false);
+    const [dbClientRows, setDbClientRows] = useState<ClientProductIntelligenceRow[] | null>(null);
+    const [dbCompanyRows, setDbCompanyRows] = useState<CompanyTopSkuRow[] | null>(null);
 
     useEffect(() => {
         setQuoteLines([]);
     }, [customer.id]);
+
+    useEffect(() => {
+        if (isDemoMode || customer.id.startsWith('demo-')) {
+            setDbClientRows(null);
+            setDbCompanyRows(null);
+            return;
+        }
+        let cancelled = false;
+        Promise.all([
+            api.fetchClientProductIntelligence(customer.id),
+            api.fetchCompanyTopSkus(),
+        ])
+            .then(([clientRows, companyRows]) => {
+                if (cancelled) return;
+                setDbClientRows(clientRows.length > 0 ? clientRows : null);
+                setDbCompanyRows(companyRows.length > 0 ? companyRows : null);
+            })
+            .catch(() => {
+                if (!cancelled) {
+                    setDbClientRows(null);
+                    setDbCompanyRows(null);
+                }
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [isDemoMode, customer.id]);
 
     const customerQuotes = useMemo(
         () => quotes.filter((q) => q.customerId === customer.id),
@@ -173,49 +214,87 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
             });
         });
 
-        const topClient: ClientTopSku[] = Array.from(clientStats.entries())
-            .map(([key, st]) => {
-                const prod =
-                    productByName.get(key) ||
-                    synthesizeFallbackProduct(st.brandName, st.lastRate, st.packing);
-                return {
-                    key,
-                    brandName: prod.brandName,
-                    packing: prod.packing || st.packing,
-                    units: st.units,
-                    revenue: st.revenue,
-                    schemeLabel: deriveSchemeLabel(prod),
-                    product: prod,
-                };
-            })
-            .sort((a, b) => b.revenue - a.revenue || b.units - a.units)
-            .slice(0, 5);
+        const topClient: ClientTopSku[] =
+            dbClientRows && dbClientRows.length > 0
+                ? dbClientRows
+                      .map((row) => {
+                          const prod =
+                              productByName.get(row.productKey) ||
+                              synthesizeFallbackProduct(row.brandName, row.ptrRate, row.packing || undefined);
+                          return {
+                              key: row.productKey,
+                              brandName: row.brandName,
+                              packing: row.packing || undefined,
+                              units: row.units90d > 0 ? row.units90d : row.totalUnits,
+                              revenue: row.revenue90d > 0 ? row.revenue90d : row.totalRevenue,
+                              schemeLabel: row.schemeLabel,
+                              product: prod,
+                          };
+                      })
+                      .sort((a, b) => b.revenue - a.revenue || b.units - a.units)
+                      .slice(0, 5)
+                : Array.from(clientStats.entries())
+                      .map(([key, st]) => {
+                          const prod =
+                              productByName.get(key) ||
+                              synthesizeFallbackProduct(st.brandName, st.lastRate, st.packing);
+                          return {
+                              key,
+                              brandName: prod.brandName,
+                              packing: prod.packing || st.packing,
+                              units: st.units,
+                              revenue: st.revenue,
+                              schemeLabel: deriveSchemeLabel(prod),
+                              product: prod,
+                          };
+                      })
+                      .sort((a, b) => b.revenue - a.revenue || b.units - a.units)
+                      .slice(0, 5);
 
-        const decliningClient: ClientDecliningSku[] = Array.from(clientStats.entries())
-            .map(([key, st]) => {
-                const daysSinceLast =
-                    st.lastDateMs > 0 ? Math.max(0, Math.floor((nowMs - st.lastDateMs) / DAY_MS)) : 0;
-                let dropPct = 0;
-                if (st.priorRevenue > 0 && st.recentRevenue < st.priorRevenue) {
-                    dropPct = Math.round(((st.priorRevenue - st.recentRevenue) / st.priorRevenue) * 100);
-                } else if (daysSinceLast > 30) {
-                    dropPct = Math.min(100, Math.max(25, Math.round((daysSinceLast / 90) * 100)));
-                }
-                const prod =
-                    productByName.get(key) ||
-                    synthesizeFallbackProduct(st.brandName, st.lastRate, st.packing);
-                return {
-                    key,
-                    brandName: prod.brandName,
-                    dropPct,
-                    daysSinceLast,
-                    priorRevenue: st.priorRevenue || st.revenue,
-                    product: prod,
-                };
-            })
-            .filter((item) => item.dropPct > 0 || item.daysSinceLast > 25)
-            .sort((a, b) => b.dropPct - a.dropPct || b.daysSinceLast - a.daysSinceLast)
-            .slice(0, 5);
+        const decliningClient: ClientDecliningSku[] =
+            dbClientRows && dbClientRows.length > 0
+                ? dbClientRows
+                      .filter((r) => r.isDeclining)
+                      .map((row) => {
+                          const prod =
+                              productByName.get(row.productKey) ||
+                              synthesizeFallbackProduct(row.brandName, row.ptrRate, row.packing || undefined);
+                          return {
+                              key: row.productKey,
+                              brandName: row.brandName,
+                              dropPct: Math.abs(Math.min(0, Math.round(row.deltaPct))) || 40,
+                              daysSinceLast: row.daysSinceLastOrder,
+                              priorRevenue: row.revenuePrior90d || row.totalRevenue,
+                              product: prod,
+                          };
+                      })
+                      .sort((a, b) => b.dropPct - a.dropPct || b.daysSinceLast - a.daysSinceLast)
+                      .slice(0, 5)
+                : Array.from(clientStats.entries())
+                      .map(([key, st]) => {
+                          const daysSinceLast =
+                              st.lastDateMs > 0 ? Math.max(0, Math.floor((nowMs - st.lastDateMs) / DAY_MS)) : 0;
+                          let dropPct = 0;
+                          if (st.priorRevenue > 0 && st.recentRevenue < st.priorRevenue) {
+                              dropPct = Math.round(((st.priorRevenue - st.recentRevenue) / st.priorRevenue) * 100);
+                          } else if (daysSinceLast > 30) {
+                              dropPct = Math.min(100, Math.max(25, Math.round((daysSinceLast / 90) * 100)));
+                          }
+                          const prod =
+                              productByName.get(key) ||
+                              synthesizeFallbackProduct(st.brandName, st.lastRate, st.packing);
+                          return {
+                              key,
+                              brandName: prod.brandName,
+                              dropPct,
+                              daysSinceLast,
+                              priorRevenue: st.priorRevenue || st.revenue,
+                              product: prod,
+                          };
+                      })
+                      .filter((item) => item.dropPct > 0 || item.daysSinceLast > 25)
+                      .sort((a, b) => b.dropPct - a.dropPct || b.daysSinceLast - a.daysSinceLast)
+                      .slice(0, 5);
 
         // 3. Company Top Selling SKUs across ALL invoices + catalog flagship SKUs
         const companyStats = new Map<
@@ -259,36 +338,59 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                 }
             });
 
-        const topCompany: CompanyTopSku[] = Array.from(companyStats.entries())
-            .map(([key, st]) => {
-                const prod =
-                    productByName.get(key) ||
-                    synthesizeFallbackProduct(st.brandName, st.lastRate, st.packing);
-                const hasClientOrdered = clientStats.has(key);
-                return {
-                    key,
-                    brandName: prod.brandName,
-                    units: st.units,
-                    revenue: st.revenue,
-                    schemeLabel: deriveSchemeLabel(prod),
-                    isCrossSellGap: !hasClientOrdered,
-                    product: prod,
-                };
-            })
-            .sort((a, b) => {
-                if (b.revenue !== a.revenue) return b.revenue - a.revenue;
-                if (b.units !== a.units) return b.units - a.units;
-                // Prioritize Cross-Sell Gaps first among catalog items with zero invoice history
-                return Number(b.isCrossSellGap) - Number(a.isCrossSellGap);
-            })
-            .slice(0, 6);
+        const clientKeys =
+            dbClientRows && dbClientRows.length > 0
+                ? new Set(dbClientRows.map((r) => r.productKey))
+                : new Set(clientStats.keys());
+
+        const topCompany: CompanyTopSku[] =
+            dbCompanyRows && dbCompanyRows.length > 0
+                ? dbCompanyRows
+                      .map((row) => {
+                          const prod =
+                              productByName.get(row.productKey) ||
+                              synthesizeFallbackProduct(row.brandName, row.ptrRate, row.packing || undefined);
+                          return {
+                              key: row.productKey,
+                              brandName: row.brandName,
+                              units: row.units90d > 0 ? row.units90d : row.totalUnits,
+                              revenue: row.revenue90d > 0 ? row.revenue90d : row.totalRevenue,
+                              schemeLabel: row.schemeLabel,
+                              isCrossSellGap: !clientKeys.has(row.productKey),
+                              product: prod,
+                          };
+                      })
+                      .slice(0, 6)
+                : Array.from(companyStats.entries())
+                      .map(([key, st]) => {
+                          const prod =
+                              productByName.get(key) ||
+                              synthesizeFallbackProduct(st.brandName, st.lastRate, st.packing);
+                          const hasClientOrdered = clientKeys.has(key);
+                          return {
+                              key,
+                              brandName: prod.brandName,
+                              units: st.units,
+                              revenue: st.revenue,
+                              schemeLabel: deriveSchemeLabel(prod),
+                              isCrossSellGap: !hasClientOrdered,
+                              product: prod,
+                          };
+                      })
+                      .sort((a, b) => {
+                          if (b.revenue !== a.revenue) return b.revenue - a.revenue;
+                          if (b.units !== a.units) return b.units - a.units;
+                          // Prioritize Cross-Sell Gaps first among catalog items with zero invoice history
+                          return Number(b.isCrossSellGap) - Number(a.isCrossSellGap);
+                      })
+                      .slice(0, 6);
 
         return {
             clientTopSkus: topClient,
             clientDecliningSkus: decliningClient,
             companyTopSkus: topCompany,
         };
-    }, [customerInvoices, allInvoices, products, productByName]);
+    }, [customerInvoices, allInvoices, products, productByName, dbClientRows, dbCompanyRows]);
 
     const handleAddToQuote = (product: Product, schemeLabel: string) => {
         setQuoteLines((prev) => {

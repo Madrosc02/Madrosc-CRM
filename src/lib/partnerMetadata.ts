@@ -4,6 +4,7 @@ const DEFAULT_EXECUTIVES = ['Rajesh K.', 'Sneha M.', 'Arjun V.']
 
 export interface ParsedPartnerMeta {
   city: string
+  pincode: string
   gstin: string
   dlExpiryDate: string
   owner: string | null
@@ -34,14 +35,16 @@ export function normalizeTerritoryPart(raw?: string | null): string {
 export function extractPartnerMeta(customer: Customer): ParsedPartnerMeta {
   const tags = customer.tags || []
   const cityFromTag = findTagValue(tags, 'City:')
+  const pinFromTag = findTagValue(tags, 'Pin:')
   const gstinFromTag = findTagValue(tags, 'GSTIN:')
   const dlFromTag = findTagValue(tags, 'DLExp:')
   const ownerFromTag = findTagValue(tags, 'Owner:')
 
   return {
-    city: normalizeTerritoryPart(cityFromTag || customer.town),
-    gstin: gstinFromTag.toUpperCase(),
-    dlExpiryDate: dlFromTag,
+    city: normalizeTerritoryPart(customer.city || customer.town || cityFromTag),
+    pincode: (customer.pincode || pinFromTag).trim(),
+    gstin: (customer.gstin || gstinFromTag).toUpperCase().trim(),
+    dlExpiryDate: (customer.dlExpiryDate || dlFromTag).trim(),
     owner: ownerFromTag || null,
     monopolyStatus: normalizeMonopolyStatus(customer.monopolyStatus),
   }

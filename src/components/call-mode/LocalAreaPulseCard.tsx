@@ -15,9 +15,13 @@ import {
 import { locationService, type AreaPulseData } from '../../services/locationService';
 
 interface LocalAreaPulseCardProps {
+    customerId?: string;
     city?: string;
     district?: string;
     state?: string;
+    pincode?: string;
+    latitude?: number;
+    longitude?: number;
 }
 
 function WeatherGlyph({ condition, className = 'h-4 w-4' }: { condition: string; className?: string }) {
@@ -30,7 +34,15 @@ function WeatherGlyph({ condition, className = 'h-4 w-4' }: { condition: string;
     return <Sun className={`${className} text-amber-300`} />;
 }
 
-export const LocalAreaPulseCard: React.FC<LocalAreaPulseCardProps> = ({ city, district, state }) => {
+export const LocalAreaPulseCard: React.FC<LocalAreaPulseCardProps> = ({
+    customerId,
+    city,
+    district,
+    state,
+    pincode,
+    latitude,
+    longitude,
+}) => {
     const [pulse, setPulse] = useState<AreaPulseData | null>(null);
     const [isLoading, setIsLoading] = useState(false);
     const [refreshTick, setRefreshTick] = useState(0);
@@ -41,7 +53,13 @@ export const LocalAreaPulseCard: React.FC<LocalAreaPulseCardProps> = ({ city, di
         let cancelled = false;
         setIsLoading(true);
         locationService
-            .getAreaPulse(city || '', district || '', state || '')
+            .getAreaPulse(city || '', district || '', state || '', {
+                customerId,
+                pincode,
+                latitude,
+                longitude,
+                forceRefresh: refreshTick > 0,
+            })
             .then((data) => {
                 if (!cancelled) setPulse(data);
             })
@@ -54,7 +72,7 @@ export const LocalAreaPulseCard: React.FC<LocalAreaPulseCardProps> = ({ city, di
         return () => {
             cancelled = true;
         };
-    }, [city, district, state, refreshTick]);
+    }, [customerId, city, district, state, pincode, latitude, longitude, refreshTick]);
 
     return (
         <section className="rounded-xl border border-slate-800/90 bg-[#0e1525] p-4 shadow-sm">

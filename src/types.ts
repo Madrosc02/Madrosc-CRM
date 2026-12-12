@@ -25,7 +25,13 @@ export interface Customer {
   monopolyStatus: MonopolyStatus; // Monopoly or Non-Monopoly (primary territory)
   state: string; // Primary state
   district: string; // Primary district
-  town?: string; // Added for Call Mode
+  town?: string; // Added for Call Mode (mapped to city)
+  city?: string; // Explicit city field synced with Supabase
+  pincode?: string; // Postal pincode for geocoding
+  gstin?: string;
+  dlExpiryDate?: string;
+  latitude?: number;
+  longitude?: number;
   territories?: CustomerTerritory[]; // All territories (loaded separately)
   salesThisMonth: number;
   avg6MoSales: number;
@@ -121,6 +127,10 @@ export interface CustomerFormData {
   alternateContact?: string;
   state: string;
   district: string;
+  city?: string;
+  pincode?: string;
+  gstin?: string;
+  dlExpiryDate?: string;
   tier: CustomerTier;
   monopolyStatus: MonopolyStatus;
   territories?: CustomerTerritory[]; // For multi-district support
@@ -304,5 +314,52 @@ export interface PaymentCommitment {
   createdByExec?: string | null;
   createdAt: string;
 }
+
+export interface ClientProductIntelligenceRow {
+  customerId: string;
+  productId?: string | null;
+  productKey: string;
+  brandName: string;
+  packing?: string | null;
+  segment?: string | null;
+  ptrRate: number;
+  schemeLabel: string;
+  units90d: number;
+  revenue90d: number;
+  unitsPrior90d: number;
+  revenuePrior90d: number;
+  totalUnits: number;
+  totalRevenue: number;
+  lastOrderDate?: string | null;
+  daysSinceLastOrder: number;
+  deltaPct: number;
+  isDeclining: boolean;
+}
+
+export interface CompanyTopSkuRow {
+  productId?: string | null;
+  productKey: string;
+  brandName: string;
+  packing?: string | null;
+  segment?: string | null;
+  ptrRate: number;
+  schemeLabel: string;
+  units90d: number;
+  revenue90d: number;
+  totalUnits: number;
+  totalRevenue: number;
+  buyerCount: number;
+  nationalRank: number;
+}
+
+export interface SalesTimeseriesPoint {
+  periodKey: string;
+  periodLabel: string;
+  periodStart: string;
+  currentAmount: number;
+  prevYearAmount: number;
+  orderCount: number;
+}
+
 
 

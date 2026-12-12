@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
     Bar,
     BarChart,
@@ -12,10 +12,13 @@ import {
     YAxis,
 } from 'recharts';
 import { BarChart3, Calendar, GitCompare, TrendingDown, TrendingUp } from 'lucide-react';
+import { useApp } from '../../contexts/AppContext';
+import * as api from '../../services/api';
 import { formatINR, formatLakh, formatLakhAxis } from '../crm-dashboard/format';
-import type { Customer, Sale } from '../../types';
+import type { Customer, Sale, SalesTimeseriesPoint } from '../../types';
 
 type ChartKind = 'bar' | 'line';
+type Granularity = 'monthly' | 'yearly';
 type RangePreset = '3M' | '6M' | '1Y' | '2Y' | 'ALL' | 'CUSTOM';
 
 interface SalesPerformanceChartProps {
@@ -43,8 +46,10 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
     customer,
     customerSales,
 }) => {
+    const { isDemoMode } = useApp();
     const now = useMemo(() => new Date(), []);
     const [chartKind, setChartKind] = useState<ChartKind>('bar');
+    const [granularity, setGranularity] = useState<Granularity>('monthly');
     const [preset, setPreset] = useState<RangePreset>('1Y');
     const [compareYoY, setCompareYoY] = useState<boolean>(true);
     const [fromDate, setFromDate] = useState<string>(() => {
@@ -52,6 +57,70 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
         return toLocalIsoDate(d);
     });
     const [toDate, setToDate] = useState<string>(() => toLocalIsoDate(now));
+    const [rpcSeries, setRpcSeries] = useState<SalesTimeseriesPoint[] | null>(null);
+
+    const { resolvedStartIso, resolvedEndIso } = useMemo(() => {
+        if (preset === 'CUSTOM' && fromDate && toDate && fromDate <= toDate) {
+            return { resolvedStartIso: fromDate, resolvedEndIso: toDate };
+        }
+        const endIso = toLocalIsoDate(now);
+        if (preset === '3M') {
+            return {
+                resolvedStartIso: toLocalIsoDate(new Date(now.getFullYear(), now.getMonth() - 2, 1)),
+                resolvedEndIso: endIso,
+            };
+        }
+        if (preset === '6M') {
+            return {
+                resolvedStartIso: toLocalIsoDate(new Date(now.getFullYear(), now.getMonth() - 5, 1)),
+                resolvedEndIso: endIso,
+            };
+        }
+        if (preset === '2Y') {
+            return {
+                resolvedStartIso: toLocalIsoDate(new Date(now.getFullYear(), now.getMonth() - 23, 1)),
+                resolvedEndIso: endIso,
+            };
+        }
+        if (preset === 'ALL') {
+            let earliest = new Date(now.getFullYear(), now.getMonth() - 11, 1);
+            customerSales.forEach((s) => {
+                const d = new Date(s.date);
+                if (!Number.isNaN(d.getTime()) && d < earliest) earliest = d;
+            });
+            return {
+                resolvedStartIso: toLocalIsoDate(new Date(earliest.getFullYear(), earliest.getMonth(), 1)),
+                resolvedEndIso: endIso,
+            };
+        }
+        return {
+            resolvedStartIso: toLocalIsoDate(new Date(now.getFullYear(), now.getMonth() - 11, 1)),
+            resolvedEndIso: endIso,
+        };
+    }, [preset, fromDate, toDate, customerSales, now]);
+
+    useEffect(() => {
+        if (isDemoMode || customer.id.startsWith('demo-')) {
+            setRpcSeries(null);
+            return;
+        }
+        let cancelled = false;
+        api.fetchClientSalesTimeseries({
+            clientId: customer.id,
+            startDate: resolvedStartIso,
+            endDate: resolvedEndIso,
+            granularity,
+        })
+            .then((rows) => {
+                if (!cancelled) setRpcSeries(rows.length > 0 ? rows : null);
+            })
+            .catch(() => {
+                if (!cancelled) setRpcSeries(null);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [isDemoMode, customer.id, resolvedStartIso, resolvedEndIso, granularity]);
 
     const { chartData, kpis, windowSubtitle } = useMemo(() => {
         // Bucket all recorded customer sales by YYYY-MM
@@ -118,30 +187,60 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
         }
 
         const points: MonthDatum[] = [];
-        const cursor = new Date(startMonth.getFullYear(), startMonth.getMonth(), 1);
-        let guard = 0;
-        while (cursor <= endMonth && guard < 60) {
-            guard++;
-            const key = toMonthKey(cursor);
-            const prevYearDate = new Date(cursor.getFullYear() - 1, cursor.getMonth(), 1);
-            const prevYearKey = toMonthKey(prevYearDate);
-
-            const currentAmount =
-                preset === 'CUSTOM' && customStartMs !== null
-                    ? filteredMonthTotals.get(key) ?? 0
-                    : monthTotals.get(key) ?? 0;
-
-            points.push({
-                key,
-                label: cursor.toLocaleDateString('en-US', {
-                    month: 'short',
-                    year: points.length === 0 || cursor.getMonth() === 0 || guard > 12 ? '2-digit' : undefined,
-                }),
-                currentAmount,
-                prevYearAmount: monthTotals.get(prevYearKey) ?? 0,
-                isCurrentMonth: key === currentMonthKey,
+        if (rpcSeries && rpcSeries.length > 0) {
+            rpcSeries.forEach((pt) => {
+                points.push({
+                    key: pt.periodKey,
+                    label: pt.periodLabel,
+                    currentAmount: pt.currentAmount,
+                    prevYearAmount: pt.prevYearAmount,
+                    isCurrentMonth: pt.periodKey === currentMonthKey,
+                });
             });
-            cursor.setMonth(cursor.getMonth() + 1);
+        } else if (granularity === 'yearly') {
+            const startYear = new Date(`${resolvedStartIso}T00:00:00`).getFullYear();
+            const endYear = new Date(`${resolvedEndIso}T00:00:00`).getFullYear();
+            const yearTotals = new Map<number, number>();
+            customerSales.forEach((s) => {
+                const d = new Date(s.date);
+                if (Number.isNaN(d.getTime())) return;
+                yearTotals.set(d.getFullYear(), (yearTotals.get(d.getFullYear()) ?? 0) + (Number(s.amount) || 0));
+            });
+            for (let yr = startYear; yr <= endYear; yr++) {
+                points.push({
+                    key: String(yr),
+                    label: String(yr),
+                    currentAmount: yearTotals.get(yr) ?? 0,
+                    prevYearAmount: yearTotals.get(yr - 1) ?? 0,
+                    isCurrentMonth: yr === now.getFullYear(),
+                });
+            }
+        } else {
+            const cursor = new Date(startMonth.getFullYear(), startMonth.getMonth(), 1);
+            let guard = 0;
+            while (cursor <= endMonth && guard < 60) {
+                guard++;
+                const key = toMonthKey(cursor);
+                const prevYearDate = new Date(cursor.getFullYear() - 1, cursor.getMonth(), 1);
+                const prevYearKey = toMonthKey(prevYearDate);
+
+                const currentAmount =
+                    preset === 'CUSTOM' && customStartMs !== null
+                        ? filteredMonthTotals.get(key) ?? 0
+                        : monthTotals.get(key) ?? 0;
+
+                points.push({
+                    key,
+                    label: cursor.toLocaleDateString('en-US', {
+                        month: 'short',
+                        year: points.length === 0 || cursor.getMonth() === 0 || guard > 12 ? '2-digit' : undefined,
+                    }),
+                    currentAmount,
+                    prevYearAmount: monthTotals.get(prevYearKey) ?? 0,
+                    isCurrentMonth: key === currentMonthKey,
+                });
+                cursor.setMonth(cursor.getMonth() + 1);
+            }
         }
 
         const periodSales = points.reduce((s, p) => s + p.currentAmount, 0);
@@ -175,7 +274,7 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
 
         return {
             chartData: points,
-            windowSubtitle: `${startLabel} – ${endLabel} (${points.length} mo)`,
+            windowSubtitle: `${startLabel} – ${endLabel} (${points.length} ${granularity === 'yearly' ? 'yr' : 'mo'})`,
             kpis: {
                 periodSales,
                 monthlyAvg,
@@ -185,7 +284,19 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                 growthLabel,
             },
         };
-    }, [customerSales, customer.salesThisMonth, preset, fromDate, toDate, compareYoY, now]);
+    }, [
+        customerSales,
+        customer.salesThisMonth,
+        preset,
+        fromDate,
+        toDate,
+        compareYoY,
+        now,
+        rpcSeries,
+        granularity,
+        resolvedStartIso,
+        resolvedEndIso,
+    ]);
 
     return (
         <section className="rounded-xl border border-slate-800/90 bg-[#0e1525] p-4 shadow-sm">
@@ -225,6 +336,32 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                             }`}
                         >
                             Line
+                        </button>
+                    </div>
+
+                    {/* Monthly | Yearly Granularity Switcher */}
+                    <div className="inline-flex rounded-lg border border-slate-700/80 bg-slate-950 p-0.5 text-[11px]">
+                        <button
+                            type="button"
+                            onClick={() => setGranularity('monthly')}
+                            className={`rounded-md px-2 py-1 font-semibold transition-colors cursor-pointer ${
+                                granularity === 'monthly'
+                                    ? 'bg-slate-800 text-white'
+                                    : 'text-slate-400 hover:text-slate-200'
+                            }`}
+                        >
+                            Mo
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setGranularity('yearly')}
+                            className={`rounded-md px-2 py-1 font-semibold transition-colors cursor-pointer ${
+                                granularity === 'yearly'
+                                    ? 'bg-slate-800 text-white'
+                                    : 'text-slate-400 hover:text-slate-200'
+                            }`}
+                        >
+                            Yr
                         </button>
                     </div>
 
