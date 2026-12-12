@@ -1,16 +1,18 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../contexts/AppContext';
+import { useToast } from '../contexts/ToastContext';
 import { CallModeHeader, type CallTimerState } from './call-mode/CallModeHeader';
 import { CallModeLeftColumn } from './call-mode/CallModeLeftColumn';
-import { CallModeCenterColumn } from './call-mode/CallModeCenterColumn';
+import { SalesPerformanceChart } from './call-mode/SalesPerformanceChart';
+import { ProductIntelligenceGrid } from './call-mode/ProductIntelligenceGrid';
 import { CallModeRightColumn } from './call-mode/CallModeRightColumn';
 import { CustomerNavigator } from './call-mode/CustomerNavigator';
 import { InvoiceUploadModal } from './call-mode/InvoiceUploadModal';
-import { useAIActions } from '../hooks/useAIActions';
+import { TemplateDispatchModal } from './call-mode/TemplateDispatchModal';
 import { formatActivityRemark } from '../lib/activityTelemetry';
 import { extractOwnerTag } from '../lib/pacingAndRouting';
-import { buildWhatsAppUrl } from '../utils';
+import { getAvailableExecutives, upsertStructuredTag } from '../lib/partnerMetadata';
 
 const QUEUE_LABELS: Record<string, string> = {
     All: 'Overdue & Reorder Queue',
@@ -32,18 +34,22 @@ const CallMode: React.FC = () => {
         allPayments,
         tasks,
         addRemark,
+        updateCustomer,
         openAddTaskModal,
         openDetailModal,
         openCommandPalette,
     } = useApp();
+    const { addToast } = useToast();
     const navigate = useNavigate();
 
     const [currentIndex, setCurrentIndex] = useState(0);
     const [isAnimating, setIsAnimating] = useState(false);
     const [selectedTier, setSelectedTier] = useState<string>('All');
-    const [showAICallPrep, setShowAICallPrep] = useState(false);
     const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
+    const [templateChannel, setTemplateChannel] = useState<'WhatsApp' | 'Email' | null>(null);
     const [remarkText, setRemarkText] = useState('');
+
+    const availableOwners = useMemo(() => getAvailableExecutives(customers), [customers]);
 
     // Manual 3-state call timer: Ready -> Live Call -> Wrap-Up (never auto-starts on page load)
     const [callState, setCallState] = useState<CallTimerState>('ready');
@@ -87,8 +93,6 @@ const CallMode: React.FC = () => {
         }, 1000);
         return () => clearInterval(timer);
     }, [callState]);
-
-    const aiActions = useAIActions(currentCustomer, invoices);
 
     const customerSales = useMemo(
         () => (currentCustomer ? sales.filter((s) => s.customerId === currentCustomer.id) : []),
@@ -170,53 +174,13 @@ const CallMode: React.FC = () => {
     };
 
     const handleWhatsApp = () => {
-        const phoneToUse = currentCustomer?.contact || currentCustomer?.phone;
-        const balance = currentCustomer?.outstandingBalance || 0;
-        const greeting = `Hi ${currentCustomer?.personName || currentCustomer?.firmName}, this is regarding your Madrosc Pharma account.`;
-        const paymentReminder =
-            balance > 0 ? ` We noticed an outstanding balance of ₹${balance.toLocaleString('en-IN')}.` : '';
-        const textToSend = remarkText.trim() || greeting + paymentReminder;
-        const url = buildWhatsAppUrl(phoneToUse, textToSend);
-        if (url) {
-            if (currentCustomer) {
-                void addRemark(
-                    currentCustomer.id,
-                    formatActivityRemark({
-                        channel: 'WhatsApp',
-                        outcome: /(quote|rate|slab|order)/i.test(textToSend) ? 'QuoteSent' : 'Sent',
-                        execName: extractOwnerTag(currentCustomer.tags),
-                        body: 'Sent WhatsApp message in Call Mode',
-                    }),
-                ).catch(() => {});
-            }
-            window.open(url, '_blank', 'noopener,noreferrer');
-        } else {
-            alert('No phone number available for this customer.');
-        }
+        if (!currentCustomer) return;
+        setTemplateChannel('WhatsApp');
     };
 
     const handleEmail = () => {
-        const email = currentCustomer?.email;
-        if (email) {
-            if (currentCustomer) {
-                void addRemark(
-                    currentCustomer.id,
-                    formatActivityRemark({
-                        channel: 'Email',
-                        outcome: 'Sent',
-                        execName: extractOwnerTag(currentCustomer.tags),
-                        body: 'Sent email follow-up in Call Mode',
-                    }),
-                ).catch(() => {});
-            }
-            const subject = encodeURIComponent('Following up regarding your account');
-            const body = encodeURIComponent(
-                `Hi ${currentCustomer?.personName || currentCustomer?.firmName},\n\nHope you are doing well.\n\nBest regards,\nMadrosc Team`,
-            );
-            window.location.href = `mailto:${email}?subject=${subject}&body=${body}`;
-        } else {
-            alert('No email address available for this customer.');
-        }
+        if (!currentCustomer) return;
+        setTemplateChannel('Email');
     };
 
     const handleCallNow = () => {
@@ -252,9 +216,20 @@ const CallMode: React.FC = () => {
         setCallDuration(0);
     };
 
-    const handleUseScript = (snippet: string) => {
-        setRemarkText(snippet);
-        remarkTextareaRef.current?.focus();
+    const handleChangeOwner = async (nextOwner: string | null) => {
+        if (!currentCustomer) return;
+        try {
+            const nextTags = upsertStructuredTag(currentCustomer.tags, 'Owner:', nextOwner);
+            await updateCustomer(currentCustomer.id, { tags: nextTags });
+            addToast(
+                nextOwner
+                    ? `Assigned ${currentCustomer.firmName || currentCustomer.name} to ${nextOwner}`
+                    : `Moved ${currentCustomer.firmName || currentCustomer.name} to Unassigned`,
+                'success',
+            );
+        } catch (err: any) {
+            addToast(err?.message || 'Failed to update executive owner', 'error');
+        }
     };
 
     const handleNoteSaved = () => {
@@ -301,6 +276,8 @@ const CallMode: React.FC = () => {
                 currentCustomer={currentCustomer}
                 selectedTier={selectedTier}
                 queueLabel={QUEUE_LABELS[selectedTier] || selectedTier}
+                availableOwners={availableOwners}
+                onChangeOwner={handleChangeOwner}
                 callDuration={callDuration}
                 callState={callState}
                 onStartCall={() => setCallState('live')}
@@ -316,19 +293,20 @@ const CallMode: React.FC = () => {
                 onOpenTasks={() => currentCustomer && openDetailModal(currentCustomer, 'tasks')}
             />
 
-            {/* 3-Column Inside-Sales Cockpit */}
+            {/* 2-Column Asymmetric Cockpit: 32% Left Client Dossier + 68% Wide Analytical & Execution Stage */}
             <main className="flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-5">
                 <div
-                    className={`mx-auto grid max-w-[1600px] grid-cols-1 gap-4 lg:grid-cols-12 transition-all duration-200 ${
+                    className={`mx-auto grid max-w-[1680px] grid-cols-1 gap-4 lg:grid-cols-[minmax(320px,32%)_minmax(0,1fr)] items-start transition-all duration-200 ${
                         isAnimating ? 'opacity-0 translate-x-3' : 'opacity-100 translate-x-0'
                     }`}
                 >
-                    {/* Left Column: Partner 360 & Compliance */}
-                    <div className="lg:col-span-3">
+                    {/* Left Column (32%): Deep Client Dossier & Local Area Pulse */}
+                    <div className="min-w-0">
                         <CallModeLeftColumn
                             customer={currentCustomer}
                             customerSales={customerSales}
                             customerInvoices={customerInvoices}
+                            customerPayments={customerPayments}
                             customerRemarks={customerRemarks}
                             customerTasks={customerTasks}
                             onOpenFullProfile={() => openDetailModal(currentCustomer, 'overview')}
@@ -336,18 +314,18 @@ const CallMode: React.FC = () => {
                         />
                     </div>
 
-                    {/* Center Column: Pitch, Products & Quick Order */}
-                    <div className="lg:col-span-5">
-                        <CallModeCenterColumn
+                    {/* Right-Center Stage (68%): Wide Chart + 3-Way Product Intelligence + Side-by-Side Execution Row */}
+                    <div className="flex min-w-0 flex-col gap-3.5">
+                        <SalesPerformanceChart
+                            customer={currentCustomer}
+                            customerSales={customerSales}
+                        />
+
+                        <ProductIntelligenceGrid
                             customer={currentCustomer}
                             customerInvoices={customerInvoices}
-                            onUseScript={handleUseScript}
-                            onOpenAICallPrep={() => setShowAICallPrep(true)}
                         />
-                    </div>
 
-                    {/* Right Column: Omnichannel Log & Notes */}
-                    <div className="lg:col-span-4">
                         <CallModeRightColumn
                             customer={currentCustomer}
                             customerRemarks={customerRemarks}
@@ -379,62 +357,15 @@ const CallMode: React.FC = () => {
                 customerId={currentCustomer?.id || ''}
             />
 
-            {/* AI Call Prep Modal (Dark-Slate Theme) */}
-            {showAICallPrep && (
-                <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-                    onClick={() => setShowAICallPrep(false)}
-                >
-                    <div
-                        className="max-h-[82vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-800 bg-[#0e1525] text-slate-100 shadow-2xl"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <div className="sticky top-0 flex items-center justify-between border-b border-slate-800 bg-[#0b1220] px-6 py-4">
-                            <div>
-                                <h2 className="text-lg font-bold text-white">AI Call Prep · {currentCustomer.firmName}</h2>
-                                <p className="text-xs text-slate-400">Prioritized commercial hooks &amp; scripts</p>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => setShowAICallPrep(false)}
-                                className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-white cursor-pointer"
-                            >
-                                Close
-                            </button>
-                        </div>
-
-                        <div className="space-y-4 p-6">
-                            {aiActions.map((action, idx) => (
-                                <div
-                                    key={idx}
-                                    className="rounded-xl border border-slate-800 bg-slate-950/70 p-4"
-                                >
-                                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                                        <span className="text-[10px] font-bold uppercase tracking-wider text-blue-400">
-                                            {action.priority}
-                                        </span>
-                                        <span className="text-[11px] text-slate-400">{action.suggested}</span>
-                                    </div>
-                                    <h3 className="text-sm font-bold text-white">{action.title}</h3>
-                                    <p className="mt-1 text-xs text-slate-300">{action.desc}</p>
-                                    <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-[#0e1525] p-3 text-xs text-slate-200">
-                                        <span className="italic">&ldquo;{action.scriptSnippet}&rdquo;</span>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                handleUseScript(action.scriptSnippet);
-                                                setShowAICallPrep(false);
-                                            }}
-                                            className="shrink-0 rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-500 cursor-pointer"
-                                        >
-                                            Use Script
-                                        </button>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                </div>
+            {/* Pre-Built WhatsApp & Email Template Dispatch Modal */}
+            {currentCustomer && (
+                <TemplateDispatchModal
+                    isOpen={templateChannel !== null}
+                    channel={templateChannel || 'WhatsApp'}
+                    customer={currentCustomer}
+                    customerInvoices={customerInvoices}
+                    onClose={() => setTemplateChannel(null)}
+                />
             )}
         </div>
     );

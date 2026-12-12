@@ -1,6 +1,10 @@
 // services/api.ts
 import { supabase } from '../lib/supabase';
-import { Customer, Sale, Remark, Task, CustomerFormData, Goal, Milestone, CustomerTerritory, UserSettings, HistoricalSnapshot, Invoice, InvoiceItem, Payment, Product, ProductFormData } from '../types';
+import {
+    Customer, Sale, Remark, Task, CustomerFormData, Goal, Milestone, CustomerTerritory,
+    UserSettings, HistoricalSnapshot, Invoice, InvoiceItem, Payment, Product, ProductFormData,
+    CustomerHealthSummary, MessageTemplate, Quote, QuoteItem, QuoteStatus, PaymentCommitment
+} from '../types';
 import { analyzeRemarkSentiment } from './geminiService';
 
 // --- HELPERS ---
@@ -16,9 +20,10 @@ const mapCustomer = (data: any): Customer => ({
     alternateContact: data.alternate_contact,
     avatar: data.avatar || `https://i.pravatar.cc/150?u=${data.id}`,
     tier: data.tier,
-    monopolyStatus: data.monopoly_status || 'Non-Monopoly',
+    monopolyStatus: data.monopoly_status === 'Monopoly' ? 'Monopoly' : 'Non-Monopoly',
     state: data.state,
     district: data.district,
+    town: data.town || data.city || undefined,
     salesThisMonth: Number(data.sales_this_month) || 0,
     avg6MoSales: Number(data.avg_6_mo_sales) || 0,
     outstandingBalance: Number(data.outstanding_balance) || 0,
@@ -994,4 +999,325 @@ export const deleteProduct = async (id: string): Promise<boolean> => {
 
     if (error) throw error;
     return true;
+};
+
+
+// --- 1. UNIFIED CUSTOMER HEALTH & RISK VIEW ---
+
+const mapHealthSummary = (r: any): CustomerHealthSummary => ({
+    customerId: r.customer_id,
+    firmName: r.firm_name || '',
+    outstandingBalance: Number(r.outstanding_balance) || 0,
+    bucket0_30: Number(r.bucket_0_30) || 0,
+    bucket31_60: Number(r.bucket_31_60) || 0,
+    bucket60Plus: Number(r.bucket_60_plus) || 0,
+    overdueAmount: Number(r.overdue_amount) || 0,
+    oldestOverdueInvoiceNo: r.oldest_overdue_invoice_no ?? null,
+    oldestOverdueDays: r.oldest_overdue_days !== null && r.oldest_overdue_days !== undefined ? Number(r.oldest_overdue_days) : null,
+    avgPaymentDelayDays: r.avg_payment_delay_days !== null && r.avg_payment_delay_days !== undefined ? Number(r.avg_payment_delay_days) : null,
+    orderCount90d: Number(r.order_count_90d) || 0,
+    daysSinceLastOrder: Number(r.days_since_last_order) || 0,
+    daysSinceLastRemark: Number(r.days_since_last_remark) || 999,
+    hasCreditHold: Boolean(r.has_credit_hold),
+    dlRenewalDue: Boolean(r.dl_renewal_due),
+    paymentScore: Number(r.payment_score) || 0,
+    orderScore: Number(r.order_score) || 0,
+    engagementScore: Number(r.engagement_score) || 0,
+    healthScore: Number(r.health_score) || 0,
+    healthStatus: (r.health_status as CustomerHealthSummary['healthStatus']) || 'Watch',
+    nextBestActionPriority: r.next_best_action_priority || 'MEDIUM PRIORITY',
+    nextBestActionTitle: r.next_best_action_title || 'Routine Check-in',
+    nextBestActionDesc: r.next_best_action_desc || '',
+    nextBestActionScript: r.next_best_action_script || '',
+});
+
+export const fetchCustomerHealthSummaries = async (): Promise<Record<string, CustomerHealthSummary>> => {
+    await ensureAuthenticatedSession();
+    const { data, error } = await supabase
+        .from('customer_health_summary')
+        .select('*');
+
+    if (error) {
+        // Gracefully return empty map if migration_inside_sales_cockpit.sql has not been applied yet
+        console.warn('customer_health_summary unavailable:', error.message);
+        return {};
+    }
+
+    const map: Record<string, CustomerHealthSummary> = {};
+    (data || []).forEach((row: any) => {
+        const mapped = mapHealthSummary(row);
+        if (mapped.customerId) map[mapped.customerId] = mapped;
+    });
+    return map;
+};
+
+
+// --- 2. PRE-BUILT MESSAGE TEMPLATES & AUTOMATED ACTIVITY DISPATCH ---
+
+const mapMessageTemplate = (r: any): MessageTemplate => ({
+    id: r.id,
+    slug: r.slug,
+    name: r.name,
+    channel: r.channel,
+    category: r.category,
+    subjectTemplate: r.subject_template ?? null,
+    bodyTemplate: r.body_template,
+    outcomeTag: r.outcome_tag || 'Sent',
+    isActive: r.is_active !== false,
+});
+
+export const fetchMessageTemplates = async (): Promise<MessageTemplate[]> => {
+    await ensureAuthenticatedSession();
+    const { data, error } = await supabase
+        .from('message_templates')
+        .select('*')
+        .eq('is_active', true)
+        .order('name', { ascending: true });
+
+    if (error) {
+        console.warn('message_templates unavailable:', error.message);
+        return [];
+    }
+    return (data || []).map(mapMessageTemplate);
+};
+
+export const dispatchTemplateMessage = async (params: {
+    customerId: string;
+    templateId?: string | null;
+    templateSlug?: string | null;
+    channel: 'WhatsApp' | 'Email';
+    recipient?: string | null;
+    renderedSubject?: string | null;
+    renderedBody: string;
+    outcomeTag?: string;
+    executedBy?: string | null;
+}): Promise<{ id: string } | null> => {
+    const { data, error } = await supabase
+        .from('message_dispatch_logs')
+        .insert([{
+            customer_id: params.customerId,
+            template_id: params.templateId ?? null,
+            template_slug: params.templateSlug ?? null,
+            channel: params.channel,
+            recipient: params.recipient ?? null,
+            rendered_subject: params.renderedSubject ?? null,
+            rendered_body: params.renderedBody,
+            outcome_tag: params.outcomeTag || 'Sent',
+            executed_by: params.executedBy ?? 'Sales Team',
+        }])
+        .select('id')
+        .single();
+
+    if (error) throw error;
+    return data;
+};
+
+
+// --- 3. RELATIONAL QUOTE-TO-ORDER SCHEMA ---
+
+const mapQuoteItem = (r: any): QuoteItem => ({
+    id: r.id,
+    quoteId: r.quote_id,
+    productId: r.product_id ?? null,
+    brandName: r.brand_name,
+    packing: r.packing ?? null,
+    quantity: Number(r.quantity) || 0,
+    freeSchemeUnits: Number(r.free_scheme_units) || 0,
+    ptrRate: Number(r.ptr_rate) || 0,
+    gstPercentage: Number(r.gst_percentage) || 12,
+    gstAmount: Number(r.gst_amount) || 0,
+    lineTotal: Number(r.line_total) || 0,
+});
+
+const mapQuote = (r: any): Quote => ({
+    id: r.id,
+    quoteNo: r.quote_no,
+    customerId: r.customer_id,
+    createdByExec: r.created_by_exec ?? null,
+    status: (r.status as QuoteStatus) || 'Draft',
+    subtotalAmount: Number(r.subtotal_amount) || 0,
+    gstAmount: Number(r.gst_amount) || 0,
+    totalAmount: Number(r.total_amount) || 0,
+    notes: r.notes ?? null,
+    margErpRef: r.marg_erp_ref ?? null,
+    approvedBy: r.approved_by ?? null,
+    approvedAt: r.approved_at ?? null,
+    createdAt: r.created_at,
+    items: (r.quote_items || []).map(mapQuoteItem),
+});
+
+export const fetchQuotes = async (): Promise<Quote[]> => {
+    await ensureAuthenticatedSession();
+    const { data, error } = await supabase
+        .from('quotes')
+        .select('*, quote_items(*)')
+        .order('created_at', { ascending: false })
+        .limit(200);
+
+    if (error) {
+        console.warn('quotes table unavailable:', error.message);
+        return [];
+    }
+    return (data || []).map(mapQuote);
+};
+
+export const createQuote = async (input: {
+    customerId: string;
+    createdByExec?: string | null;
+    status?: QuoteStatus;
+    notes?: string | null;
+    items: QuoteItem[];
+}): Promise<Quote> => {
+    const subtotalAmount = input.items.reduce((s, i) => s + i.quantity * i.ptrRate, 0);
+    const gstAmount = input.items.reduce((s, i) => s + i.gstAmount, 0);
+    const totalAmount = Math.round((subtotalAmount + gstAmount) * 100) / 100;
+    const quoteNo = `QT-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    const { data: quoteRow, error: qErr } = await supabase
+        .from('quotes')
+        .insert([{
+            quote_no: quoteNo,
+            customer_id: input.customerId,
+            created_by_exec: input.createdByExec ?? null,
+            status: input.status || 'Draft',
+            subtotal_amount: Math.round(subtotalAmount * 100) / 100,
+            gst_amount: Math.round(gstAmount * 100) / 100,
+            total_amount: totalAmount,
+            notes: input.notes ?? null,
+        }])
+        .select()
+        .single();
+
+    if (qErr) throw qErr;
+
+    if (input.items.length > 0) {
+        const itemsPayload = input.items.map((i) => ({
+            quote_id: quoteRow.id,
+            product_id: i.productId ?? null,
+            brand_name: i.brandName,
+            packing: i.packing ?? null,
+            quantity: i.quantity,
+            free_scheme_units: i.freeSchemeUnits,
+            ptr_rate: i.ptrRate,
+            gst_percentage: i.gstPercentage,
+            gst_amount: i.gstAmount,
+            line_total: i.lineTotal,
+        }));
+
+        const { data: itemRows, error: iErr } = await supabase
+            .from('quote_items')
+            .insert(itemsPayload)
+            .select();
+
+        if (iErr) throw iErr;
+        return mapQuote({ ...quoteRow, quote_items: itemRows || [] });
+    }
+
+    return mapQuote({ ...quoteRow, quote_items: [] });
+};
+
+export const updateQuoteStatus = async (
+    quoteId: string,
+    status: QuoteStatus,
+    approvedBy?: string | null,
+): Promise<Quote> => {
+    const dbUpdates: any = {
+        status,
+        updated_at: new Date().toISOString(),
+    };
+    if (status === 'Approved') {
+        dbUpdates.approved_by = approvedBy ?? 'Admin';
+        dbUpdates.approved_at = new Date().toISOString();
+    }
+    const { data, error } = await supabase
+        .from('quotes')
+        .update(dbUpdates)
+        .eq('id', quoteId)
+        .select('*, quote_items(*)')
+        .single();
+
+    if (error) throw error;
+    return mapQuote(data);
+};
+
+
+// --- 4. PAYMENT COMMITMENTS & AI REMARK PARSER EDGE FUNCTION ---
+
+const mapPaymentCommitment = (r: any): PaymentCommitment => ({
+    id: r.id,
+    customerId: r.customer_id,
+    remarkId: r.remark_id ?? null,
+    promisedAmount: r.promised_amount !== null && r.promised_amount !== undefined ? Number(r.promised_amount) : null,
+    promisedDate: r.promised_date,
+    paymentMode: r.payment_mode ?? null,
+    status: r.status || 'Promised',
+    extractedBy: r.extracted_by || 'ai',
+    confidenceNote: r.confidence_note ?? null,
+    createdByExec: r.created_by_exec ?? null,
+    createdAt: r.created_at,
+});
+
+export const fetchPaymentCommitments = async (): Promise<PaymentCommitment[]> => {
+    await ensureAuthenticatedSession();
+    const { data, error } = await supabase
+        .from('payment_commitments')
+        .select('*')
+        .order('promised_date', { ascending: true });
+
+    if (error) {
+        console.warn('payment_commitments unavailable:', error.message);
+        return [];
+    }
+    return (data || []).map(mapPaymentCommitment);
+};
+
+export const createPaymentCommitment = async (input: {
+    customerId: string;
+    remarkId?: string | null;
+    promisedAmount?: number | null;
+    promisedDate: string;
+    paymentMode?: string | null;
+    extractedBy?: 'ai' | 'manual';
+    confidenceNote?: string | null;
+    createdByExec?: string | null;
+}): Promise<PaymentCommitment> => {
+    const { data, error } = await supabase
+        .from('payment_commitments')
+        .insert([{
+            customer_id: input.customerId,
+            remark_id: input.remarkId ?? null,
+            promised_amount: input.promisedAmount ?? null,
+            promised_date: input.promisedDate,
+            payment_mode: input.paymentMode ?? null,
+            status: 'Promised',
+            extracted_by: input.extractedBy || 'ai',
+            confidence_note: input.confidenceNote ?? null,
+            created_by_exec: input.createdByExec ?? null,
+        }])
+        .select()
+        .single();
+
+    if (error) throw error;
+    return mapPaymentCommitment(data);
+};
+
+export const invokeAiRemarkParser = async (payload: {
+    customerId: string;
+    customerName: string;
+    remarkId?: string | null;
+    remarkText: string;
+    execName?: string | null;
+}): Promise<{
+    extracted: any;
+    createdTask: any | null;
+    createdCommitment: any | null;
+} | null> => {
+    const { data, error } = await supabase.functions.invoke('ai-remark-parser', {
+        body: {
+            ...payload,
+            referenceDateIso: new Date().toISOString(),
+        },
+    });
+    if (error) throw error;
+    return data;
 };

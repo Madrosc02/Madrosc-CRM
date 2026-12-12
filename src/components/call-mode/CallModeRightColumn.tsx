@@ -78,7 +78,7 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
     textareaRef,
     onNoteSaved,
 }) => {
-    const { addRemark, addTask } = useApp();
+    const { addRemark, addTask, parseRemarkAndExtract } = useApp();
     const { addToast } = useToast();
 
     const [disposition, setDisposition] = useState<ActivityOutcome>('Connected');
@@ -147,7 +147,7 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                 execName: owner,
                 body: `${remarkText.trim()}${durationTag}`,
             });
-            await addRemark(customer.id, formatted);
+            const savedRemark = await addRemark(customer.id, formatted);
 
             if (scheduleFollowUp && followUpDate) {
                 await addTask({
@@ -158,11 +158,40 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                 });
             }
 
+            let aiSummary = '';
+            try {
+                const extracted = await parseRemarkAndExtract({
+                    customerId: customer.id,
+                    customerName: customer.firmName || customer.name,
+                    remarkId: savedRemark?.id ?? null,
+                    remarkText: remarkText.trim(),
+                    execName: owner,
+                    skipTaskIfAlreadyScheduled: Boolean(scheduleFollowUp && followUpDate),
+                });
+                const extras: string[] = [];
+                if (extracted.createdCommitment) {
+                    const amt = extracted.createdCommitment.promisedAmount
+                        ? `${formatINR(extracted.createdCommitment.promisedAmount)} `
+                        : '';
+                    extras.push(
+                        `Commitment ${amt}due ${formatDisplayDate(extracted.createdCommitment.promisedDate)}`,
+                    );
+                }
+                if (extracted.createdTask) {
+                    extras.push(`AI Task (${formatDisplayDate(extracted.createdTask.dueDate.slice(0, 10))})`);
+                }
+                if (extras.length > 0) {
+                    aiSummary = ` · Extracted: ${extras.join(' & ')}`;
+                }
+            } catch {
+                // Non-blocking AI extraction fallback
+            }
+
             setRemarkText('');
             addToast(
                 scheduleFollowUp
-                    ? `Call logged (${dispConfig.label}) & follow-up set for ${formatDisplayDate(followUpDate)}`
-                    : `Call logged (${dispConfig.label})`,
+                    ? `Call logged (${dispConfig.label}) & follow-up set for ${formatDisplayDate(followUpDate)}${aiSummary}`
+                    : `Call logged (${dispConfig.label})${aiSummary}`,
                 'success',
             );
             onNoteSaved?.();
@@ -222,9 +251,9 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
     }, [customerRemarks, customerInvoices, customerPayments]);
 
     return (
-        <aside className="flex flex-col gap-3.5">
+        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2 items-stretch">
             {/* 1. Pinned Add Remark & Disposition Logger */}
-            <section className="rounded-xl border border-slate-800/90 bg-[#0e1525] p-4 shadow-sm">
+            <section className="rounded-xl border border-slate-800/90 bg-[#0e1525] p-4 shadow-sm flex flex-col justify-between">
                 <form onSubmit={handleSave} className="flex flex-col gap-3">
                     <div className="flex items-center justify-between gap-2">
                         <h3 className="text-sm font-semibold text-white">Omnichannel Call Log</h3>
@@ -320,7 +349,7 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                         No calls, WhatsApp messages, orders, or payments recorded yet.
                     </p>
                 ) : (
-                    <ul className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
+                    <ul className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
                         {unifiedFeed.map((item) => (
                             <li
                                 key={item.id}
@@ -347,7 +376,7 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                     </ul>
                 )}
             </section>
-        </aside>
+        </div>
     );
 };
 

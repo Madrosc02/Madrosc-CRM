@@ -14,7 +14,7 @@ import {
     UserCheck,
 } from 'lucide-react';
 import { Customer } from '../../types';
-import { extractOwnerTag } from '../../lib/pacingAndRouting';
+import { extractPartnerMeta } from '../../lib/partnerMetadata';
 
 export type CallTimerState = 'ready' | 'live' | 'wrapup';
 
@@ -24,6 +24,8 @@ interface CallModeHeaderProps {
     currentCustomer: Customer | undefined;
     selectedTier: string;
     queueLabel: string;
+    availableOwners: string[];
+    onChangeOwner: (owner: string | null) => void;
     callDuration: number;
     callState: CallTimerState;
     onStartCall: () => void;
@@ -45,6 +47,8 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
     currentCustomer,
     selectedTier,
     queueLabel,
+    availableOwners,
+    onChangeOwner,
     callDuration,
     callState,
     onStartCall,
@@ -60,7 +64,11 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
     onOpenTasks,
 }) => {
     const tierSelectRef = useRef<HTMLSelectElement>(null);
-    const owner = extractOwnerTag(currentCustomer?.tags);
+    const meta = currentCustomer ? extractPartnerMeta(currentCustomer) : null;
+    const owner = meta?.owner ?? null;
+    const territoryLabel = currentCustomer?.state?.trim() && !/^unknown$/i.test(currentCustomer.state)
+        ? currentCustomer.state
+        : meta?.city || meta?.monopolyStatus || 'India';
 
     const formatDuration = (seconds: number) => {
         const m = Math.floor(seconds / 60).toString().padStart(2, '0');
@@ -89,20 +97,36 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
                     <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                             <h1 className="text-base font-bold tracking-tight text-white">Call Mode</h1>
-                            <span
-                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                            <div
+                                className={`relative inline-flex items-center rounded-full border text-[11px] font-semibold ${
                                     owner
                                         ? 'bg-blue-500/15 text-blue-300 border-blue-400/25'
                                         : 'bg-red-500/15 text-red-300 border-red-400/30'
                                 }`}
                             >
-                                <UserCheck className="h-3 w-3" />
-                                Owner: {owner ?? 'Unassigned'}
-                            </span>
+                                <UserCheck className="pointer-events-none ml-2.5 h-3 w-3 shrink-0" />
+                                <select
+                                    aria-label="Assign executive owner"
+                                    value={owner ?? ''}
+                                    disabled={!currentCustomer}
+                                    onChange={(e) => onChangeOwner(e.target.value ? e.target.value : null)}
+                                    className="appearance-none bg-transparent py-0.5 pl-1.5 pr-6 text-[11px] font-semibold text-inherit focus:outline-none cursor-pointer"
+                                >
+                                    <option value="" className="bg-slate-900 text-slate-200">
+                                        Unassigned
+                                    </option>
+                                    {availableOwners.map((exec) => (
+                                        <option key={exec} value={exec} className="bg-slate-900 text-slate-100">
+                                            Owner: {exec}
+                                        </option>
+                                    ))}
+                                </select>
+                                <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 opacity-75" />
+                            </div>
                         </div>
                         <p className="text-xs text-slate-400 truncate mt-0.5">
                             {queueLabel} • Client {totalCustomers > 0 ? currentIndex + 1 : 0} of {totalCustomers} •{' '}
-                            {currentCustomer?.state || 'Unknown'} Territory
+                            {territoryLabel} Territory
                         </p>
                     </div>
                 </div>

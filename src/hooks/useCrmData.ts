@@ -3,7 +3,13 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import * as api from '../services/api';
 import { createDemoDataset } from '../data/mockData';
-import { Customer, Task, CustomerFormData, CustomerTier, Sale, Remark, UserSettings, HistoricalSnapshot, Product, ProductFormData, Goal, Milestone } from '../types';
+import { DEFAULT_MESSAGE_TEMPLATES, extractRemarkIntentLocally } from '../lib/templateEngine';
+import { formatActivityRemark } from '../lib/activityTelemetry';
+import {
+  Customer, Task, CustomerFormData, CustomerTier, Sale, Remark, UserSettings, HistoricalSnapshot,
+  Product, ProductFormData, Goal, Milestone, CustomerHealthSummary, MessageTemplate, Quote,
+  QuoteItem, QuoteStatus, PaymentCommitment
+} from '../types';
 
 export interface Filters {
   tier: CustomerTier | '';
@@ -38,6 +44,10 @@ export const useCrmData = () => {
   const [historicalSnapshots, setHistoricalSnapshots] = useState<HistoricalSnapshot[]>([]);
   const [demoGoals, setDemoGoals] = useState<Goal[]>([]);
   const [demoMilestones, setDemoMilestones] = useState<Milestone[]>([]);
+  const [healthSummaries, setHealthSummaries] = useState<Record<string, CustomerHealthSummary>>({});
+  const [messageTemplates, setMessageTemplates] = useState<MessageTemplate[]>(DEFAULT_MESSAGE_TEMPLATES);
+  const [quotes, setQuotes] = useState<Quote[]>([]);
+  const [paymentCommitments, setPaymentCommitments] = useState<PaymentCommitment[]>([]);
   const [isDemoMode, setIsDemoMode] = useState<boolean>(() => {
     try {
       return typeof window !== 'undefined' && sessionStorage.getItem('madrosc_demo_mode') === 'true';
@@ -85,6 +95,10 @@ export const useCrmData = () => {
     setHistoricalSnapshots(demo.snapshots);
     setDemoGoals(demo.goals);
     setDemoMilestones(demo.milestones);
+    setHealthSummaries({});
+    setMessageTemplates(DEFAULT_MESSAGE_TEMPLATES);
+    setQuotes([]);
+    setPaymentCommitments([]);
     setCrmError(null);
     setLastSyncedAt(new Date().toISOString());
     setLoading(false);
@@ -223,6 +237,20 @@ export const useCrmData = () => {
           setInvoices(invoicesData);
           setAllPayments(paymentsData);
           setHistoricalSnapshots(snapshotsData);
+
+          // Fetch optional inside-sales cockpit backend resources (non-blocking if migration pending)
+          const [healthRes, tplRes, quotesRes, commitRes] = await Promise.allSettled([
+            api.fetchCustomerHealthSummaries(),
+            api.fetchMessageTemplates(),
+            api.fetchQuotes(),
+            api.fetchPaymentCommitments(),
+          ]);
+
+          if (requestIdRef.current !== requestId) return;
+          if (healthRes.status === 'fulfilled') setHealthSummaries(healthRes.value);
+          if (tplRes.status === 'fulfilled' && tplRes.value.length > 0) setMessageTemplates(tplRes.value);
+          if (quotesRes.status === 'fulfilled') setQuotes(quotesRes.value);
+          if (commitRes.status === 'fulfilled') setPaymentCommitments(commitRes.value);
         } catch (analyticsError: any) {
           console.error("⚠️ Analytics data load failed (non-critical):", analyticsError.message);
         }
@@ -572,6 +600,233 @@ export const useCrmData = () => {
       console.warn("Failed to refresh remarks:", err);
     }
   }, []);
+
+  const sendTemplateMessage = useCallback(async (params: {
+    customerId: string;
+    template?: MessageTemplate | null;
+    channel: 'WhatsApp' | 'Email';
+    recipient?: string | null;
+    renderedSubject?: string | null;
+    renderedBody: string;
+    outcomeTag?: string;
+    executedBy?: string | null;
+  }) => {
+    const outcome = (params.outcomeTag || 'Sent') as 'Connected' | 'NoAnswer' | 'QuoteSent' | 'Sent';
+    if (isDemoMode) {
+      await addRemark(
+        params.customerId,
+        formatActivityRemark({
+          channel: params.channel,
+          outcome,
+          execName: params.executedBy,
+          body: params.renderedBody,
+        }),
+      );
+      return { source: 'demo' as const };
+    }
+    try {
+      await api.dispatchTemplateMessage({
+        customerId: params.customerId,
+        templateId: params.template?.id ?? null,
+        templateSlug: params.template?.slug ?? null,
+        channel: params.channel,
+        recipient: params.recipient,
+        renderedSubject: params.renderedSubject,
+        renderedBody: params.renderedBody,
+        outcomeTag: outcome,
+        executedBy: params.executedBy,
+      });
+      await refreshCustomerRemarks(params.customerId);
+      return { source: 'supabase-trigger' as const };
+    } catch (err) {
+      // Fallback if message_dispatch_logs table isn't migrated yet
+      console.warn('dispatchTemplateMessage fallback to remarks:', err);
+      await addRemark(
+        params.customerId,
+        formatActivityRemark({
+          channel: params.channel,
+          outcome,
+          execName: params.executedBy,
+          body: params.renderedBody,
+        }),
+      );
+      return { source: 'remark-fallback' as const };
+    }
+  }, [isDemoMode, addRemark, refreshCustomerRemarks]);
+
+  const saveQuote = useCallback(async (input: {
+    customerId: string;
+    createdByExec?: string | null;
+    status?: QuoteStatus;
+    notes?: string | null;
+    items: QuoteItem[];
+  }): Promise<Quote> => {
+    const subtotalAmount = input.items.reduce((s, i) => s + i.quantity * i.ptrRate, 0);
+    const gstAmount = input.items.reduce((s, i) => s + i.gstAmount, 0);
+    const totalAmount = Math.round((subtotalAmount + gstAmount) * 100) / 100;
+
+    if (isDemoMode) {
+      const localQuote: Quote = {
+        id: `demo-qt-${Date.now()}`,
+        quoteNo: `QT-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`,
+        customerId: input.customerId,
+        createdByExec: input.createdByExec ?? null,
+        status: input.status || 'Draft',
+        subtotalAmount: Math.round(subtotalAmount * 100) / 100,
+        gstAmount: Math.round(gstAmount * 100) / 100,
+        totalAmount,
+        notes: input.notes ?? null,
+        createdAt: new Date().toISOString(),
+        items: input.items,
+      };
+      setQuotes(prev => [localQuote, ...prev]);
+      return localQuote;
+    }
+
+    const created = await api.createQuote(input);
+    setQuotes(prev => [created, ...prev]);
+    return created;
+  }, [isDemoMode]);
+
+  const updateQuoteStatus = useCallback(async (quoteId: string, status: QuoteStatus, approvedBy?: string | null) => {
+    if (isDemoMode) {
+      setQuotes(prev =>
+        prev.map(q =>
+          q.id === quoteId
+            ? {
+                ...q,
+                status,
+                approvedBy: status === 'Approved' ? (approvedBy ?? 'Admin') : q.approvedBy,
+                approvedAt: status === 'Approved' ? new Date().toISOString() : q.approvedAt,
+              }
+            : q,
+        ),
+      );
+      return;
+    }
+    const updated = await api.updateQuoteStatus(quoteId, status, approvedBy);
+    setQuotes(prev => prev.map(q => (q.id === quoteId ? updated : q)));
+  }, [isDemoMode]);
+
+  const parseRemarkAndExtract = useCallback(async (params: {
+    customerId: string;
+    customerName: string;
+    remarkId?: string | null;
+    remarkText: string;
+    execName?: string | null;
+    skipTaskIfAlreadyScheduled?: boolean;
+  }): Promise<{ createdTask: Task | null; createdCommitment: PaymentCommitment | null; source: 'edge' | 'fallback' }> => {
+    if (!isDemoMode) {
+      try {
+        const res = await api.invokeAiRemarkParser({
+          customerId: params.customerId,
+          customerName: params.customerName,
+          remarkId: params.remarkId,
+          remarkText: params.remarkText,
+          execName: params.execName,
+        });
+        let createdTask: Task | null = null;
+        let createdCommitment: PaymentCommitment | null = null;
+        if (res?.createdTask) {
+          createdTask = {
+            id: res.createdTask.id,
+            customerId: res.createdTask.customer_id,
+            customerName: res.createdTask.customer_name,
+            task: res.createdTask.task,
+            dueDate: res.createdTask.due_date,
+            completed: Boolean(res.createdTask.completed),
+          };
+          setTasks(prev => [...prev, createdTask!].sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()));
+        }
+        if (res?.createdCommitment) {
+          createdCommitment = {
+            id: res.createdCommitment.id,
+            customerId: res.createdCommitment.customer_id,
+            remarkId: res.createdCommitment.remark_id ?? null,
+            promisedAmount: res.createdCommitment.promised_amount !== null ? Number(res.createdCommitment.promised_amount) : null,
+            promisedDate: res.createdCommitment.promised_date,
+            paymentMode: res.createdCommitment.payment_mode ?? null,
+            status: res.createdCommitment.status || 'Promised',
+            extractedBy: res.createdCommitment.extracted_by || 'ai',
+            confidenceNote: res.createdCommitment.confidence_note ?? null,
+            createdByExec: res.createdCommitment.created_by_exec ?? null,
+            createdAt: res.createdCommitment.created_at,
+          };
+          setPaymentCommitments(prev => [createdCommitment!, ...prev]);
+        }
+        return { createdTask, createdCommitment, source: 'edge' };
+      } catch (edgeErr) {
+        console.warn('Edge Function ai-remark-parser unavailable, using fallback extraction:', edgeErr);
+      }
+    }
+
+    const extracted = extractRemarkIntentLocally(params.remarkText, params.customerName);
+    let createdTask: Task | null = null;
+    let createdCommitment: PaymentCommitment | null = null;
+
+    if (!params.skipTaskIfAlreadyScheduled && extracted.followUpTask.shouldCreate) {
+      if (isDemoMode) {
+        createdTask = {
+          id: `demo-t-${Date.now()}`,
+          customerId: params.customerId,
+          customerName: params.customerName,
+          task: extracted.followUpTask.title,
+          dueDate: extracted.followUpTask.dueDateIso,
+          completed: false,
+        };
+        setTasks(prev => [...prev, createdTask!].sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()));
+      } else {
+        try {
+          createdTask = await api.addTask({
+            customerId: params.customerId,
+            customerName: params.customerName,
+            task: extracted.followUpTask.title,
+            dueDate: extracted.followUpTask.dueDateIso,
+          });
+          setTasks(prev => [...prev, createdTask!].sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()));
+        } catch {
+          // Ignore task insert error in fallback
+        }
+      }
+    }
+
+    if (extracted.paymentCommitment.hasCommitment) {
+      if (isDemoMode) {
+        createdCommitment = {
+          id: `demo-pc-${Date.now()}`,
+          customerId: params.customerId,
+          remarkId: params.remarkId ?? null,
+          promisedAmount: extracted.paymentCommitment.promisedAmount,
+          promisedDate: extracted.paymentCommitment.promisedDate,
+          paymentMode: extracted.paymentCommitment.paymentMode,
+          status: 'Promised',
+          extractedBy: 'ai',
+          confidenceNote: extracted.paymentCommitment.confidenceNote,
+          createdByExec: params.execName ?? 'Demo Exec',
+          createdAt: new Date().toISOString(),
+        };
+        setPaymentCommitments(prev => [createdCommitment!, ...prev]);
+      } else {
+        try {
+          createdCommitment = await api.createPaymentCommitment({
+            customerId: params.customerId,
+            remarkId: params.remarkId,
+            promisedAmount: extracted.paymentCommitment.promisedAmount,
+            promisedDate: extracted.paymentCommitment.promisedDate,
+            paymentMode: extracted.paymentCommitment.paymentMode,
+            extractedBy: 'ai',
+            confidenceNote: extracted.paymentCommitment.confidenceNote,
+            createdByExec: params.execName,
+          });
+          setPaymentCommitments(prev => [createdCommitment!, ...prev]);
+        } catch {
+          // Ignore if payment_commitments table not migrated yet
+        }
+      }
+    }
+
+    return { createdTask, createdCommitment, source: 'fallback' };
+  }, [isDemoMode]);
 
   const addPayment = useCallback(async (customerId: string, amount: number, date: string): Promise<Customer> => {
     if (isDemoMode) {
@@ -943,6 +1198,10 @@ export const useCrmData = () => {
     sales,
     invoices,
     allPayments,
+    healthSummaries,
+    messageTemplates,
+    quotes,
+    paymentCommitments,
     userSettings,
     historicalSnapshots,
     filteredCustomers,
@@ -973,6 +1232,10 @@ export const useCrmData = () => {
     createSnapshot,
     updateCustomerTags,
     addPaymentRecord,
+    sendTemplateMessage,
+    saveQuote,
+    updateQuoteStatus,
+    parseRemarkAndExtract,
 
     // Data Fetchers for Detail View
     getSalesForCustomer,
@@ -990,12 +1253,14 @@ export const useCrmData = () => {
   }), [
     loading, isAnalyticsLoading, lastSyncedAt, crmError, isDemoMode, enterDemoMode, exitDemoMode,
     toggleDemoMode, resetDemoData, customers, products, tasks, remarks, sales,
-    invoices, allPayments, userSettings, historicalSnapshots, filteredCustomers, searchTerm,
+    invoices, allPayments, healthSummaries, messageTemplates, quotes, paymentCommitments,
+    userSettings, historicalSnapshots, filteredCustomers, searchTerm,
     filters, setFilter, retryLoadData, addProduct, updateProduct, deleteProduct,
     bulkAddProducts, addCustomer, updateCustomer, deleteCustomer, deleteAllCustomers,
     bulkAddCustomers, addSale, addRemark, addPayment, addBill, addTask, addInvoice,
     toggleTaskComplete, updateSettings, createSnapshot, updateCustomerTags,
-    addPaymentRecord, getSalesForCustomer, getRemarksForCustomer, getTasksForCustomer,
+    addPaymentRecord, sendTemplateMessage, saveQuote, updateQuoteStatus, parseRemarkAndExtract,
+    getSalesForCustomer, getRemarksForCustomer, getTasksForCustomer,
     getInvoicesForCustomer, getPaymentsForCustomer, getAllSales, getGoalsForCustomer,
     addGoal, deleteGoal, addMilestone, toggleMilestoneComplete, updateCustomerFlag
   ]);

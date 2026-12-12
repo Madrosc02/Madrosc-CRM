@@ -1,23 +1,30 @@
 import React, { useMemo, useState } from 'react';
 import {
+    CheckCircle2,
     ChevronDown,
     ChevronUp,
+    Download,
+    FileText,
     MessageCircle,
     Minus,
     Package,
     Plus,
+    Save,
+    Send,
     ShoppingBag,
     Sparkles,
     Trash2,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { useAIActions } from '../../hooks/useAIActions';
 import { formatActivityRemark } from '../../lib/activityTelemetry';
 import { extractOwnerTag } from '../../lib/pacingAndRouting';
+import { exportQuoteForMargErpCsv } from '../../lib/templateEngine';
 import { buildWhatsAppUrl } from '../../utils';
-import { formatINR } from '../crm-dashboard/format';
-import type { Customer, Invoice, Product } from '../../types';
+import { formatDisplayDate, formatINR } from '../crm-dashboard/format';
+import type { Customer, Invoice, Product, Quote, QuoteItem, QuoteStatus } from '../../types';
 
 interface CallModeCenterColumnProps {
     customer: Customer;
@@ -72,16 +79,32 @@ export const CallModeCenterColumn: React.FC<CallModeCenterColumnProps> = ({
     onUseScript,
     onOpenAICallPrep,
 }) => {
-    const { products, addSale, addRemark } = useApp();
+    const { products, addSale, addRemark, healthSummaries, quotes, saveQuote, updateQuoteStatus } = useApp();
+    const { user, userRole } = useAuth();
     const { addToast } = useToast();
     const aiActions = useAIActions(customer, customerInvoices);
-    const primaryAction = aiActions[0];
+    const dbHealth = healthSummaries[customer.id];
+    const primaryAction = dbHealth
+        ? {
+              priority: dbHealth.nextBestActionPriority,
+              title: dbHealth.nextBestActionTitle,
+              desc: dbHealth.nextBestActionDesc,
+              scriptSnippet: dbHealth.nextBestActionScript,
+              suggested: `Health ${dbHealth.healthScore}/100 · ${dbHealth.healthStatus}`,
+          }
+        : aiActions[0];
+
+    const customerQuotes = useMemo(
+        () => quotes.filter((q) => q.customerId === customer.id),
+        [quotes, customer.id],
+    );
 
     const [isPitchOpen, setIsPitchOpen] = useState(true);
     const [pitchTab, setPitchTab] = useState<PitchTab>('script');
     const [skuFilter, setSkuFilter] = useState<ProductBucket>('All');
     const [quoteLines, setQuoteLines] = useState<QuoteLine[]>([]);
     const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
+    const [isSavingQuote, setIsSavingQuote] = useState(false);
 
     // Reset draft quote when customer switches
     React.useEffect(() => {
@@ -169,6 +192,28 @@ export const CallModeCenterColumn: React.FC<CallModeCenterColumnProps> = ({
         );
     };
 
+    const computeFreeUnits = (qty: number, schemeLabel: string) =>
+        /10\+1/i.test(schemeLabel) ? Math.floor(qty / 10) : 0;
+
+    const buildQuoteItems = (): QuoteItem[] =>
+        quoteLines.map((line) => {
+            const ptr = Number(line.product.purchaseRate) || 0;
+            const gstPct = Number(line.product.gstPercentage ?? 12);
+            const sub = line.qty * ptr;
+            const gstAmount = Math.round(sub * (gstPct / 100) * 100) / 100;
+            return {
+                productId: line.product.id,
+                brandName: line.product.brandName,
+                packing: line.product.packing,
+                quantity: line.qty,
+                freeSchemeUnits: computeFreeUnits(line.qty, line.schemeLabel),
+                ptrRate: ptr,
+                gstPercentage: gstPct,
+                gstAmount,
+                lineTotal: Math.round((sub + gstAmount) * 100) / 100,
+            };
+        });
+
     const quoteSubtotal = quoteLines.reduce((s, l) => s + l.qty * (l.product.purchaseRate || 0), 0);
     const quoteGst = quoteLines.reduce(
         (s, l) => s + l.qty * (l.product.purchaseRate || 0) * ((l.product.gstPercentage ?? 12) / 100),
@@ -176,15 +221,50 @@ export const CallModeCenterColumn: React.FC<CallModeCenterColumnProps> = ({
     );
     const quoteTotal = Math.round(quoteSubtotal + quoteGst);
 
+    const handlePersistQuote = async (status: QuoteStatus, clearDraft = true): Promise<Quote | null> => {
+        if (quoteLines.length === 0 || isSavingQuote) return null;
+        setIsSavingQuote(true);
+        const owner = extractOwnerTag(customer.tags);
+        try {
+            const saved = await saveQuote({
+                customerId: customer.id,
+                createdByExec: owner,
+                status,
+                notes: `In-call ${status.toLowerCase()} punched in Call Mode`,
+                items: buildQuoteItems(),
+            });
+            if (clearDraft) setQuoteLines([]);
+            addToast(`${saved.quoteNo} saved (${status})`, 'success');
+            return saved;
+        } catch (err: any) {
+            addToast(err?.message || 'Failed to save quote', 'error');
+            return null;
+        } finally {
+            setIsSavingQuote(false);
+        }
+    };
+
+    const handleMargExport = async (quoteObj: Quote) => {
+        exportQuoteForMargErpCsv(quoteObj, customer);
+        if (quoteObj.status !== 'Exported' && quoteObj.status !== 'Cancelled') {
+            try {
+                await updateQuoteStatus(quoteObj.id, 'Exported');
+            } catch {
+                // Non-blocking export status update
+            }
+        }
+        addToast(`Exported ${quoteObj.quoteNo} for Marg ERP`, 'success');
+    };
+
     const handleSendQuoteWhatsApp = async () => {
         if (quoteLines.length === 0) return;
         const phone = customer.contact || customer.phone;
         const owner = extractOwnerTag(customer.tags);
         const linesText = quoteLines
-            .map(
-                (l) =>
-                    `• ${l.product.brandName} (${l.product.packing}): ${l.qty} units @ ₹${l.product.purchaseRate} [${l.schemeLabel}]`,
-            )
+            .map((l) => {
+                const free = computeFreeUnits(l.qty, l.schemeLabel);
+                return `• ${l.product.brandName} (${l.product.packing}): ${l.qty} units${free > 0 ? ` (+${free} free)` : ''} @ ₹${l.product.purchaseRate} [${l.schemeLabel}]`;
+            })
             .join('\n');
         const msg = `Hi ${customer.personName || customer.firmName},\nSharing your Madrosc Pharma quotation:\n${linesText}\n\nEst. Total (incl. GST): ${formatINR(quoteTotal)}\nPlease confirm dispatch.`;
         const url = buildWhatsAppUrl(phone, msg);
@@ -193,6 +273,13 @@ export const CallModeCenterColumn: React.FC<CallModeCenterColumnProps> = ({
             return;
         }
         try {
+            await saveQuote({
+                customerId: customer.id,
+                createdByExec: owner,
+                status: 'Sent',
+                notes: 'Dispatched on WhatsApp from Call Mode',
+                items: buildQuoteItems(),
+            });
             await addRemark(
                 customer.id,
                 formatActivityRemark({
@@ -206,7 +293,7 @@ export const CallModeCenterColumn: React.FC<CallModeCenterColumnProps> = ({
             // Non-blocking log
         }
         window.open(url, '_blank', 'noopener,noreferrer');
-        addToast('Quote logged & opened in WhatsApp', 'success');
+        addToast('Quote saved, logged & opened in WhatsApp', 'success');
     };
 
     const handleRecordOrder = async () => {
@@ -255,6 +342,11 @@ export const CallModeCenterColumn: React.FC<CallModeCenterColumnProps> = ({
                                     <span className="text-[10px] font-bold uppercase tracking-wider text-blue-300">
                                         AI Next Best Action
                                     </span>
+                                    {dbHealth && (
+                                        <span className="rounded bg-blue-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-blue-200">
+                                            Synced DB
+                                        </span>
+                                    )}
                                     <span
                                         className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
                                             primaryAction.priority.includes('HIGH') || primaryAction.priority.includes('URGENT')
@@ -501,62 +593,88 @@ export const CallModeCenterColumn: React.FC<CallModeCenterColumnProps> = ({
                             </span>
                         </div>
                         <div className="space-y-2 mb-3">
-                            {quoteLines.map((line) => (
-                                <div
-                                    key={line.product.id}
-                                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#0e1525] px-3 py-2 text-xs"
-                                >
-                                    <div className="min-w-0">
-                                        <span className="font-semibold text-white">{line.product.brandName}</span>
-                                        <span className="ml-2 text-[11px] text-slate-400">
-                                            ₹{line.product.purchaseRate}/unit · {line.schemeLabel}
-                                        </span>
-                                    </div>
-                                    <div className="flex items-center gap-2 shrink-0">
-                                        <div className="flex items-center rounded border border-slate-700 bg-slate-900">
-                                            <button
-                                                type="button"
-                                                onClick={() => updateQty(line.product.id, -5)}
-                                                className="px-1.5 py-1 text-slate-300 hover:text-white cursor-pointer"
-                                                aria-label="Decrease quantity"
-                                            >
-                                                <Minus className="h-3 w-3" />
-                                            </button>
-                                            <span className="px-2 font-mono font-semibold text-white tabular-nums">
-                                                {line.qty}
+                            {quoteLines.map((line) => {
+                                const freeUnits = computeFreeUnits(line.qty, line.schemeLabel);
+                                return (
+                                    <div
+                                        key={line.product.id}
+                                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#0e1525] px-3 py-2 text-xs"
+                                    >
+                                        <div className="min-w-0">
+                                            <span className="font-semibold text-white">{line.product.brandName}</span>
+                                            <span className="ml-2 text-[11px] text-slate-400">
+                                                ₹{line.product.purchaseRate}/unit · {line.schemeLabel}
+                                            </span>
+                                            {freeUnits > 0 && (
+                                                <span className="ml-2 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                                    +{freeUnits} free
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="flex items-center gap-2 shrink-0">
+                                            <div className="flex items-center rounded border border-slate-700 bg-slate-900">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => updateQty(line.product.id, -5)}
+                                                    className="px-1.5 py-1 text-slate-300 hover:text-white cursor-pointer"
+                                                    aria-label="Decrease quantity"
+                                                >
+                                                    <Minus className="h-3 w-3" />
+                                                </button>
+                                                <span className="px-2 font-mono font-semibold text-white tabular-nums">
+                                                    {line.qty}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => updateQty(line.product.id, 5)}
+                                                    className="px-1.5 py-1 text-slate-300 hover:text-white cursor-pointer"
+                                                    aria-label="Increase quantity"
+                                                >
+                                                    <Plus className="h-3 w-3" />
+                                                </button>
+                                            </div>
+                                            <span className="w-16 text-right font-semibold tabular-nums text-slate-200">
+                                                {formatINR(line.qty * line.product.purchaseRate)}
                                             </span>
                                             <button
                                                 type="button"
-                                                onClick={() => updateQty(line.product.id, 5)}
-                                                className="px-1.5 py-1 text-slate-300 hover:text-white cursor-pointer"
-                                                aria-label="Increase quantity"
+                                                onClick={() => updateQty(line.product.id, -line.qty)}
+                                                className="text-slate-500 hover:text-red-400 cursor-pointer"
+                                                aria-label="Remove line"
                                             >
-                                                <Plus className="h-3 w-3" />
+                                                <Trash2 className="h-3.5 w-3.5" />
                                             </button>
                                         </div>
-                                        <span className="w-16 text-right font-semibold tabular-nums text-slate-200">
-                                            {formatINR(line.qty * line.product.purchaseRate)}
-                                        </span>
-                                        <button
-                                            type="button"
-                                            onClick={() => updateQty(line.product.id, -line.qty)}
-                                            className="text-slate-500 hover:text-red-400 cursor-pointer"
-                                            aria-label="Remove line"
-                                        >
-                                            <Trash2 className="h-3.5 w-3.5" />
-                                        </button>
                                     </div>
-                                </div>
-                            ))}
+                                );
+                            })}
                         </div>
-                        <div className="flex flex-wrap justify-end gap-2">
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                            <button
+                                type="button"
+                                disabled={isSavingQuote}
+                                onClick={() => void handlePersistQuote('Draft')}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                            >
+                                <Save className="h-3.5 w-3.5" />
+                                Save Draft
+                            </button>
+                            <button
+                                type="button"
+                                disabled={isSavingQuote}
+                                onClick={() => void handlePersistQuote('Pending Approval')}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
+                            >
+                                <Send className="h-3.5 w-3.5" />
+                                Submit Approval
+                            </button>
                             <button
                                 type="button"
                                 onClick={handleSendQuoteWhatsApp}
                                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 cursor-pointer"
                             >
                                 <MessageCircle className="h-3.5 w-3.5" />
-                                Send Quote on WhatsApp
+                                WhatsApp Quote
                             </button>
                             <button
                                 type="button"
@@ -564,8 +682,79 @@ export const CallModeCenterColumn: React.FC<CallModeCenterColumnProps> = ({
                                 onClick={handleRecordOrder}
                                 className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50 cursor-pointer"
                             >
-                                {isSubmittingOrder ? 'Saving…' : 'Book Order & Log'}
+                                {isSubmittingOrder ? 'Saving…' : 'Book Order'}
                             </button>
+                        </div>
+                    </div>
+                )}
+
+                {/* Saved Quotes & Marg ERP Queue */}
+                {customerQuotes.length > 0 && (
+                    <div className="border-t border-slate-800 bg-[#0b1120] p-4">
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                                <FileText className="h-3.5 w-3.5 text-blue-400" />
+                                Saved Quotes &amp; Draft Orders ({customerQuotes.length})
+                            </span>
+                        </div>
+                        <div className="space-y-1.5">
+                            {customerQuotes.slice(0, 4).map((q) => (
+                                <div
+                                    key={q.id}
+                                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#0e1525] px-3 py-2 text-xs"
+                                >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                        <span className="font-mono font-bold text-white">{q.quoteNo}</span>
+                                        <span
+                                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                                q.status === 'Approved' || q.status === 'Exported'
+                                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                                    : q.status === 'Pending Approval'
+                                                      ? 'bg-amber-500/15 text-amber-300'
+                                                      : 'bg-slate-800 text-slate-300'
+                                            }`}
+                                        >
+                                            {q.status}
+                                        </span>
+                                        <span className="text-[11px] text-slate-400 truncate">
+                                            {q.items.length} SKUs · {formatDisplayDate(q.createdAt.slice(0, 10))}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                        <span className="font-bold tabular-nums text-slate-100">
+                                            {formatINR(q.totalAmount)}
+                                        </span>
+                                        {userRole === 'admin' &&
+                                            q.status !== 'Approved' &&
+                                            q.status !== 'Exported' && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        void updateQuoteStatus(
+                                                            q.id,
+                                                            'Approved',
+                                                            user?.email || 'Admin',
+                                                        ).then(() =>
+                                                            addToast(`${q.quoteNo} approved`, 'success'),
+                                                        )
+                                                    }
+                                                    className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+                                                >
+                                                    <CheckCircle2 className="h-3 w-3" />
+                                                    Approve
+                                                </button>
+                                            )}
+                                        <button
+                                            type="button"
+                                            onClick={() => void handleMargExport(q)}
+                                            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
+                                        >
+                                            <Download className="h-3 w-3" />
+                                            Marg CSV
+                                        </button>
+                                    </div>
+                                </div>
+                            ))}
                         </div>
                     </div>
                 )}

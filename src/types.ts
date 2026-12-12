@@ -216,3 +216,93 @@ export interface LoyaltyLedger {
   transactionDate?: string; // ISO string
 }
 
+export interface CustomerHealthSummary {
+  customerId: string;
+  firmName: string;
+  outstandingBalance: number;
+  bucket0_30: number;
+  bucket31_60: number;
+  bucket60Plus: number;
+  overdueAmount: number;
+  oldestOverdueInvoiceNo?: string | null;
+  oldestOverdueDays?: number | null;
+  avgPaymentDelayDays?: number | null;
+  orderCount90d: number;
+  daysSinceLastOrder: number;
+  daysSinceLastRemark: number;
+  hasCreditHold: boolean;
+  dlRenewalDue: boolean;
+  paymentScore: number;
+  orderScore: number;
+  engagementScore: number;
+  healthScore: number;
+  healthStatus: 'Healthy' | 'Watch' | 'At Risk';
+  nextBestActionPriority: string;
+  nextBestActionTitle: string;
+  nextBestActionDesc: string;
+  nextBestActionScript: string;
+}
+
+export type TemplateChannel = 'WhatsApp' | 'Email' | 'Both';
+export type TemplateCategory = 'Overdue Reminder' | 'Scheme Offer' | 'Rate Card' | 'DL Renewal' | 'General';
+
+export interface MessageTemplate {
+  id: string;
+  slug: string;
+  name: string;
+  channel: TemplateChannel;
+  category: TemplateCategory;
+  subjectTemplate?: string | null;
+  bodyTemplate: string;
+  outcomeTag: string;
+  isActive: boolean;
+}
+
+export type QuoteStatus = 'Draft' | 'Sent' | 'Pending Approval' | 'Approved' | 'Exported' | 'Cancelled';
+
+export interface QuoteItem {
+  id?: string;
+  quoteId?: string;
+  productId?: string | null;
+  brandName: string;
+  packing?: string | null;
+  quantity: number;
+  freeSchemeUnits: number;
+  ptrRate: number;
+  gstPercentage: number;
+  gstAmount: number;
+  lineTotal: number;
+}
+
+export interface Quote {
+  id: string;
+  quoteNo: string;
+  customerId: string;
+  createdByExec?: string | null;
+  status: QuoteStatus;
+  subtotalAmount: number;
+  gstAmount: number;
+  totalAmount: number;
+  notes?: string | null;
+  margErpRef?: string | null;
+  approvedBy?: string | null;
+  approvedAt?: string | null;
+  createdAt: string;
+  items: QuoteItem[];
+}
+
+export interface PaymentCommitment {
+  id: string;
+  customerId: string;
+  remarkId?: string | null;
+  promisedAmount?: number | null;
+  promisedDate: string;
+  paymentMode?: string | null;
+  status: 'Promised' | 'Received' | 'Missed' | 'Cancelled';
+  extractedBy: 'ai' | 'manual';
+  confidenceNote?: string | null;
+  createdByExec?: string | null;
+  createdAt: string;
+}
+
+

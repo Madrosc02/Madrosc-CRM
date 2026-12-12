@@ -20,7 +20,7 @@ export const CustomerNavigator: React.FC<CustomerNavigatorProps> = ({
 }) => {
     return (
         <footer className="sticky bottom-0 z-30 border-t border-slate-800/90 bg-[#0b1220]/95 px-4 py-3 text-white backdrop-blur md:px-6">
-            <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3">
+            <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-3">
                 <div className="hidden sm:flex items-center gap-2 text-xs text-slate-400">
                     <span className="rounded border border-slate-800 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-300">
                         ← / →
