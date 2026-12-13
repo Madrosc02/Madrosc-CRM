@@ -1,5 +1,6 @@
 import React from 'react';
 import { Sparkles } from 'lucide-react';
+import type { StateFilterOption } from '../../data/indianStatesAndDistricts';
 
 interface AnalyticsControlBarProps {
     dateRange: { start: string, end: string };
@@ -8,7 +9,10 @@ interface AnalyticsControlBarProps {
     setTierFilter: (tier: string) => void;
     stateFilter: string;
     setStateFilter: (state: string) => void;
-    availableStates: string[];
+    districtFilter: string;
+    setDistrictFilter: (district: string) => void;
+    availableStates: StateFilterOption[];
+    availableDistricts: string[];
     searchQuery: string;
     setSearchQuery: (q: string) => void;
     onExport: () => void;
@@ -23,7 +27,10 @@ const AnalyticsControlBar: React.FC<AnalyticsControlBarProps> = ({
     setTierFilter,
     stateFilter,
     setStateFilter,
+    districtFilter,
+    setDistrictFilter,
     availableStates,
+    availableDistricts,
     searchQuery,
     setSearchQuery,
     onExport,
@@ -85,12 +92,30 @@ const AnalyticsControlBar: React.FC<AnalyticsControlBarProps> = ({
                 <select
                     aria-label="Filter by region or state"
                     value={stateFilter}
-                    onChange={e => setStateFilter(e.target.value)}
-                    className="bg-slate-50 dark:bg-[#141e33] border border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-medium px-3 py-2 focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 outline-none max-w-[160px] cursor-pointer"
+                    onChange={e => {
+                        setStateFilter(e.target.value);
+                        setDistrictFilter('all');
+                    }}
+                    className="bg-slate-50 dark:bg-[#141e33] border border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-medium px-3 py-2 focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 outline-none max-w-[185px] cursor-pointer"
                 >
-                    <option value="all">All States</option>
+                    <option value="all">All States &amp; UTs (36)</option>
                     {availableStates.map(state => (
-                        <option key={state} value={state}>{state}</option>
+                        <option key={state.value} value={state.value}>{state.label}</option>
+                    ))}
+                </select>
+
+                <select
+                    aria-label="Filter by district"
+                    value={districtFilter}
+                    onChange={e => setDistrictFilter(e.target.value)}
+                    disabled={stateFilter === 'all' || availableDistricts.length === 0}
+                    className="bg-slate-50 dark:bg-[#141e33] border border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-medium px-3 py-2 focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 outline-none max-w-[165px] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                    <option value="all">
+                        {stateFilter === 'all' ? 'All Districts' : `All Districts (${availableDistricts.length})`}
+                    </option>
+                    {availableDistricts.map(dist => (
+                        <option key={dist} value={dist}>{dist}</option>
                     ))}
                 </select>
 

@@ -11,6 +11,13 @@ import {
     type IntelligenceDrilldownTarget,
 } from './AnalyticsDrilldownContext';
 import IntelligenceDrawer from './IntelligenceDrawer';
+import {
+    buildStateFilterOptions,
+    indianStatesAndDistricts,
+    resolveMasterStateName,
+    UNION_TERRITORIES,
+} from '../../data/indianStatesAndDistricts';
+import { formatLakhs } from '../../lib/currencyFormat';
 
 // Lazy load heavy chart components
 const CustomerPerformanceDetail = lazy(() => import('./CustomerPerformanceDetail'));
@@ -29,6 +36,7 @@ const PharmaRiskAndSkuTables = lazy(() => import('./PharmaRiskAndSkuTables'));
 const PerformanceSnapshot = lazy(() => import('./PerformanceSnapshot'));
 const RevenueChart = lazy(() => import('./RevenueChart'));
 const KPICards = lazy(() => import('../sales-revenue/KPICards'));
+const PerformanceChartsRow = lazy(() => import('../sales-revenue/PerformanceChartsRow'));
 const CommercialHealthStrip = lazy(() => import('../sales-revenue/CommercialHealthStrip'));
 const PortfolioExpiryPushPulse = lazy(() => import('../sales-revenue/PortfolioExpiryPushPulse'));
 const ZoneDistribution = lazy(() => import('../sales-revenue/ZoneDistribution'));
@@ -58,24 +66,43 @@ const AnalyticsPage: React.FC = () => {
 
     const [globalTier, setGlobalTier] = useState('all');
     const [globalState, setGlobalState] = useState('all');
+    const [districtFilter, setDistrictFilter] = useState('all');
     const [barSearch, setBarSearch] = useState('');
+    const [territoryInspectorState, setTerritoryInspectorState] = useState('Punjab');
 
     const setGlobalDateRange = (range: { start: string; end: string }) => {
         setAnalyticsFilters(prev => ({ ...prev, dateRange: range }));
     };
 
-    const availableStates = useMemo(() => {
-        if (!customers) return [];
-        const states = new Set<string>();
-        customers.forEach(c => c.state && states.add(c.state.trim()));
-        return Array.from(states).sort();
-    }, [customers]);
+    const availableStates = useMemo(
+        () => buildStateFilterOptions(customers),
+        [customers]
+    );
+
+    const availableDistricts = useMemo(() => {
+        if (globalState === 'all') return [];
+        return indianStatesAndDistricts[globalState] || [];
+    }, [globalState]);
+
+    const handleStateChange = (nextState: string) => {
+        setGlobalState(nextState);
+        setDistrictFilter('all');
+        if (nextState !== 'all') {
+            setTerritoryInspectorState(nextState);
+        }
+    };
 
     const filteredAnalyticsCustomers = useMemo(() => {
         const q = barSearch.trim().toLowerCase();
         return customers.filter(c => {
             if (globalTier !== 'all' && c.tier !== globalTier) return false;
-            if (globalState !== 'all' && (c.state || '').trim() !== globalState) return false;
+            if (globalState !== 'all') {
+                const canonical = resolveMasterStateName(c.state);
+                if (canonical !== globalState) return false;
+            }
+            if (districtFilter !== 'all') {
+                if ((c.district || '').trim().toLowerCase() !== districtFilter.trim().toLowerCase()) return false;
+            }
             if (q) {
                 const matches =
                     (c.firmName || c.name || '').toLowerCase().includes(q) ||
@@ -86,7 +113,7 @@ const AnalyticsPage: React.FC = () => {
             }
             return true;
         });
-    }, [customers, globalTier, globalState, barSearch]);
+    }, [customers, globalTier, globalState, districtFilter, barSearch]);
 
     const analyticsData = useAnalyticsData(filteredAnalyticsCustomers);
 
@@ -96,14 +123,37 @@ const AnalyticsPage: React.FC = () => {
     );
 
     const filteredInvoicesForBar = useMemo(() => {
-        if (globalTier === 'all' && globalState === 'all' && !barSearch.trim()) return invoices;
+        if (globalTier === 'all' && globalState === 'all' && districtFilter === 'all' && !barSearch.trim()) return invoices;
         return invoices.filter(inv => filteredCustomerIds.has(inv.customerId));
-    }, [invoices, filteredCustomerIds, globalTier, globalState, barSearch]);
+    }, [invoices, filteredCustomerIds, globalTier, globalState, districtFilter, barSearch]);
 
     const filteredSalesForBar = useMemo(() => {
-        if (globalTier === 'all' && globalState === 'all' && !barSearch.trim()) return analyticsData.filteredSales;
+        if (globalTier === 'all' && globalState === 'all' && districtFilter === 'all' && !barSearch.trim()) return analyticsData.filteredSales;
         return analyticsData.filteredSales.filter(s => filteredCustomerIds.has(s.customerId));
-    }, [analyticsData.filteredSales, filteredCustomerIds, globalTier, globalState, barSearch]);
+    }, [analyticsData.filteredSales, filteredCustomerIds, globalTier, globalState, districtFilter, barSearch]);
+
+    const inspectedStateSummary = useMemo(() => {
+        const masterDistricts = indianStatesAndDistricts[territoryInspectorState] || [];
+        const matchedPartners = customers.filter(
+            c => resolveMasterStateName(c.state) === territoryInspectorState
+        );
+        const occupiedSet = new Set(
+            matchedPartners.map(c => (c.district || '').trim().toLowerCase()).filter(Boolean)
+        );
+        const occupiedDistricts = masterDistricts.filter(d => occupiedSet.has(d.toLowerCase()));
+        const vacantDistricts = masterDistricts.filter(d => !occupiedSet.has(d.toLowerCase()));
+        const revenue = matchedPartners.reduce((s, c) => s + (c.salesThisMonth || 0), 0);
+        const isUT = UNION_TERRITORIES.has(territoryInspectorState);
+        return {
+            stateName: territoryInspectorState,
+            isUT,
+            masterDistricts,
+            occupiedDistricts,
+            vacantDistricts,
+            partners: matchedPartners,
+            revenue,
+        };
+    }, [customers, territoryInspectorState]);
 
     const handleExportAnalyticsCsv = () => {
         const headers = ['Firm Name', 'Person Name', 'Tier', 'State', 'District', 'Sales This Month', '6-Mo Avg Sales', 'Outstanding Balance', 'Days Since Last Order'];
@@ -163,8 +213,11 @@ const AnalyticsPage: React.FC = () => {
                     tierFilter={globalTier}
                     setTierFilter={setGlobalTier}
                     stateFilter={globalState}
-                    setStateFilter={setGlobalState}
+                    setStateFilter={handleStateChange}
+                    districtFilter={districtFilter}
+                    setDistrictFilter={setDistrictFilter}
                     availableStates={availableStates}
+                    availableDistricts={availableDistricts}
                     searchQuery={barSearch}
                     setSearchQuery={setBarSearch}
                     onExport={handleExportAnalyticsCsv}
@@ -224,6 +277,7 @@ const AnalyticsPage: React.FC = () => {
                                                 filteredCustomers={filteredAnalyticsCustomers}
                                             />
                                             <CommercialHealthStrip filteredCustomers={filteredAnalyticsCustomers} />
+                                            <PerformanceChartsRow filteredCustomers={filteredAnalyticsCustomers} />
                                             
                                             <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
                                                 <div className="h-full">
@@ -306,6 +360,94 @@ const AnalyticsPage: React.FC = () => {
                             {/* TERRITORY TAB */}
                             {activeTab === 'territory' && (
                                 <FadeIn className="space-y-6">
+                                    {/* Dedicated All-36 State / UT Quick Inspector */}
+                                    <div className="bg-white dark:bg-[#0e1525] rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs">
+                                        <div className="flex flex-wrap items-center justify-between gap-4">
+                                            <div className="flex items-center gap-3 flex-wrap">
+                                                <div className="flex items-center gap-2">
+                                                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 text-xs font-bold border border-indigo-200 dark:border-indigo-800">
+                                                        <i className="fas fa-map-marked-alt"></i>
+                                                    </span>
+                                                    <div>
+                                                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                                            Select State / UT (All 28 States + 8 UTs)
+                                                        </p>
+                                                        <p className="text-xs text-slate-400 dark:text-slate-500">
+                                                            Inspect district coverage, active partners &amp; white-space opportunities
+                                                        </p>
+                                                    </div>
+                                                </div>
+                                                <select
+                                                    aria-label="Inspect State or Union Territory"
+                                                    value={territoryInspectorState}
+                                                    onChange={(e) => setTerritoryInspectorState(e.target.value)}
+                                                    className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer min-w-[220px]"
+                                                >
+                                                    {availableStates.map(opt => (
+                                                        <option key={opt.value} value={opt.value}>
+                                                            {opt.label}{opt.isUnionTerritory ? ' [UT]' : ''}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </div>
+
+                                            <div className="flex flex-wrap items-center gap-4">
+                                                <div className="flex items-center gap-3 text-xs">
+                                                    <span className="px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold">
+                                                        {inspectedStateSummary.isUT ? 'Union Territory' : 'State'}
+                                                    </span>
+                                                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                                                        {inspectedStateSummary.occupiedDistricts.length} Occupied
+                                                    </span>
+                                                    <span className="text-slate-300 dark:text-slate-700">/</span>
+                                                    <span className="font-semibold text-amber-700 dark:text-amber-400">
+                                                        {inspectedStateSummary.vacantDistricts.length} Vacant
+                                                    </span>
+                                                    <span className="text-slate-400 dark:text-slate-500">
+                                                        ({inspectedStateSummary.masterDistricts.length} Districts)
+                                                    </span>
+                                                    <span className="px-2 py-1 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-bold tabular-nums">
+                                                        {formatLakhs(inspectedStateSummary.revenue)} MTD · {inspectedStateSummary.partners.length} Partners
+                                                    </span>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        setDrilldownTarget({
+                                                            kind: 'state',
+                                                            stateName: inspectedStateSummary.stateName,
+                                                            customers: inspectedStateSummary.partners,
+                                                        })
+                                                    }
+                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                                                >
+                                                    Inspect State Details <i className="fas fa-arrow-right text-[10px]"></i>
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        {inspectedStateSummary.vacantDistricts.length > 0 && (
+                                            <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-1.5">
+                                                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1">
+                                                    Open Monopoly Districts ({inspectedStateSummary.vacantDistricts.length}):
+                                                </span>
+                                                {inspectedStateSummary.vacantDistricts.slice(0, 14).map(dist => (
+                                                    <span
+                                                        key={dist}
+                                                        className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-amber-50/80 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/60"
+                                                    >
+                                                        {dist}
+                                                    </span>
+                                                ))}
+                                                {inspectedStateSummary.vacantDistricts.length > 14 && (
+                                                    <span className="text-[11px] font-semibold text-slate-400 dark:text-slate-500 px-1.5">
+                                                        +{inspectedStateSummary.vacantDistricts.length - 14} more in coverage matrix below
+                                                    </span>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+
                                     <TerritoryKPIRow customers={filteredAnalyticsCustomers} />
                                     <MonopolyDistrictCoverage customers={filteredAnalyticsCustomers} />
                                     <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">

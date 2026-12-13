@@ -24,6 +24,11 @@ import {
     upsertStructuredTag,
 } from '../lib/partnerMetadata';
 import { formatDisplayDate, formatINR } from './crm-dashboard/format';
+import {
+    buildStateFilterOptions,
+    indianStatesAndDistricts,
+    resolveMasterStateName,
+} from '../data/indianStatesAndDistricts';
 
 const QUEUE_LABELS: Record<string, string> = {
     All: 'Overdue & Reorder Queue',
@@ -61,6 +66,8 @@ const CallMode: React.FC = () => {
     const [currentIndex, setCurrentIndex] = useState(0);
     const [isAnimating, setIsAnimating] = useState(false);
     const [selectedTier, setSelectedTier] = useState<string>('All');
+    const [selectedState, setSelectedState] = useState<string>('All');
+    const [selectedDistrict, setSelectedDistrict] = useState<string>('All');
     const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
     const [templateChannel, setTemplateChannel] = useState<'WhatsApp' | 'Email' | null>(null);
     const [templateSlugOverride, setTemplateSlugOverride] = useState<string | undefined>(undefined);
@@ -69,6 +76,22 @@ const CallMode: React.FC = () => {
     const [isHeroCompact, setIsHeroCompact] = useState(false);
 
     const availableOwners = useMemo(() => getAvailableExecutives(customers), [customers]);
+    const stateOptions = useMemo(() => buildStateFilterOptions(customers), [customers]);
+    const districtOptions = useMemo(
+        () => (selectedState === 'All' ? [] : indianStatesAndDistricts[selectedState] || []),
+        [selectedState]
+    );
+
+    const handleStateFilterChange = (nextState: string) => {
+        setSelectedState(nextState);
+        setSelectedDistrict('All');
+        setCurrentIndex(0);
+    };
+
+    const handleDistrictFilterChange = (nextDistrict: string) => {
+        setSelectedDistrict(nextDistrict);
+        setCurrentIndex(0);
+    };
 
     const [callState, setCallState] = useState<CallTimerState>('ready');
     const [callDuration, setCallDuration] = useState(0);
@@ -82,17 +105,25 @@ const CallMode: React.FC = () => {
     const remarkTextareaRef = useRef<HTMLTextAreaElement>(null);
 
     const filteredCustomers = useMemo(() => {
-        if (selectedTier === 'All') return customers;
+        let base = customers;
+        if (selectedState !== 'All') {
+            base = base.filter((c) => resolveMasterStateName(c.state) === selectedState);
+        }
+        if (selectedDistrict !== 'All') {
+            const targetDist = selectedDistrict.trim().toLowerCase();
+            base = base.filter((c) => (c.district || '').trim().toLowerCase() === targetDist);
+        }
+        if (selectedTier === 'All') return base;
         if (selectedTier === 'High Risk') {
-            return customers.filter(
+            return base.filter(
                 (c) => (c.outstandingBalance || 0) > (c.avg6MoSales || 1) || (c.daysSinceLastOrder || 0) > 30,
             );
         }
         if (selectedTier === 'Upsell') {
-            return customers.filter((c) => (c.outstandingBalance || 0) <= 0 && (c.daysSinceLastOrder || 0) > 20);
+            return base.filter((c) => (c.outstandingBalance || 0) <= 0 && (c.daysSinceLastOrder || 0) > 20);
         }
-        return customers.filter((c) => c.tier === selectedTier);
-    }, [customers, selectedTier]);
+        return base.filter((c) => c.tier === selectedTier);
+    }, [customers, selectedTier, selectedState, selectedDistrict]);
 
     useEffect(() => {
         if (requestedCustomerId && filteredCustomers.length > 0) {
@@ -397,6 +428,12 @@ const CallMode: React.FC = () => {
                 onResetTimer={handleResetTimer}
                 handleExit={handleExit}
                 handleTierChange={handleTierChange}
+                selectedState={selectedState}
+                selectedDistrict={selectedDistrict}
+                stateOptions={stateOptions}
+                districtOptions={districtOptions}
+                onStateChange={handleStateFilterChange}
+                onDistrictChange={handleDistrictFilterChange}
                 handleCreateTask={handleCreateTask}
                 handleWhatsApp={handleWhatsApp}
                 handleEmail={handleEmail}

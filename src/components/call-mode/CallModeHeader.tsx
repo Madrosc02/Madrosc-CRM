@@ -34,6 +34,12 @@ interface CallModeHeaderProps {
     onResetTimer: () => void;
     handleExit: () => void;
     handleTierChange: (e: React.ChangeEvent<HTMLSelectElement>) => void;
+    selectedState?: string;
+    selectedDistrict?: string;
+    stateOptions?: { value: string; label: string }[];
+    districtOptions?: string[];
+    onStateChange?: (state: string) => void;
+    onDistrictChange?: (district: string) => void;
     handleCreateTask: () => void;
     handleWhatsApp: () => void;
     handleEmail: () => void;
@@ -58,6 +64,12 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
     onResetTimer,
     handleExit,
     handleTierChange,
+    selectedState = 'All',
+    selectedDistrict = 'All',
+    stateOptions = [],
+    districtOptions = [],
+    onStateChange,
+    onDistrictChange,
     handleCreateTask,
     handleWhatsApp,
     handleEmail,
@@ -235,6 +247,48 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
                         </select>
                         <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                     </div>
+
+                    {onStateChange && stateOptions.length > 0 && (
+                        <div className="relative">
+                            <select
+                                aria-label="Filter Call Mode by State or UT"
+                                value={selectedState}
+                                onChange={(e) => onStateChange(e.target.value)}
+                                className="h-8 max-w-[165px] appearance-none rounded-lg border border-border bg-muted/60 pl-2.5 pr-7 text-xs font-medium text-foreground hover:bg-muted focus:border-primary focus:outline-none cursor-pointer"
+                            >
+                                <option value="All" className="bg-popover text-popover-foreground">
+                                    All States (36)
+                                </option>
+                                {stateOptions.map((opt) => (
+                                    <option key={opt.value} value={opt.value} className="bg-popover text-popover-foreground">
+                                        {opt.label}
+                                    </option>
+                                ))}
+                            </select>
+                            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                        </div>
+                    )}
+
+                    {onDistrictChange && selectedState !== 'All' && (
+                        <div className="relative">
+                            <select
+                                aria-label="Filter Call Mode by District"
+                                value={selectedDistrict}
+                                onChange={(e) => onDistrictChange(e.target.value)}
+                                className="h-8 max-w-[155px] appearance-none rounded-lg border border-border bg-muted/60 pl-2.5 pr-7 text-xs font-medium text-foreground hover:bg-muted focus:border-primary focus:outline-none cursor-pointer"
+                            >
+                                <option value="All" className="bg-popover text-popover-foreground">
+                                    All Districts ({districtOptions.length})
+                                </option>
+                                {districtOptions.map((dist) => (
+                                    <option key={dist} value={dist} className="bg-popover text-popover-foreground">
+                                        {dist}
+                                    </option>
+                                ))}
+                            </select>
+                            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                        </div>
+                    )}
 
                     <button
                         type="button"

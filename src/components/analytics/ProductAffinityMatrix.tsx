@@ -33,7 +33,7 @@ const ProductAffinityMatrix: React.FC<ProductAffinityMatrixProps> = ({ filteredC
     const { customers, invoices, allPayments, products, userSettings } = useApp();
     const activeCustomers = filteredCustomers ?? customers;
     const [viewMode, setViewMode] = useState<'state' | 'partner'>('state');
-    const [showZeroTerritories, setShowZeroTerritories] = useState(false);
+    const [showAll36States, setShowAll36States] = useState(false);
 
     const { matrixRows, zeroCount, divisions, maxVal } = useMemo(() => {
         if (!activeCustomers || activeCustomers.length === 0) {
@@ -46,6 +46,7 @@ const ProductAffinityMatrix: React.FC<ProductAffinityMatrixProps> = ({ filteredC
             payments: allPayments,
             products,
             monthlyTarget: userSettings?.monthlyRevenueTarget,
+            includeAllIndianStates: showAll36States,
         });
 
         let maximum = 0;
@@ -57,7 +58,7 @@ const ProductAffinityMatrix: React.FC<ProductAffinityMatrixProps> = ({ filteredC
         });
 
         const zeroRows = result.states.filter((r) => r.revenue <= 0).length;
-        const visibleRows = showZeroTerritories
+        const visibleRows = showAll36States
             ? result.states
             : result.states.filter((r) => r.revenue > 0);
 
@@ -67,7 +68,7 @@ const ProductAffinityMatrix: React.FC<ProductAffinityMatrixProps> = ({ filteredC
             divisions: result.divisions,
             maxVal: maximum,
         };
-    }, [activeCustomers, invoices, allPayments, products, userSettings?.monthlyRevenueTarget, showZeroTerritories]);
+    }, [activeCustomers, invoices, allPayments, products, userSettings?.monthlyRevenueTarget, showAll36States]);
 
     const partnerCrossSell = useMemo(
         () =>
@@ -129,17 +130,17 @@ const ProductAffinityMatrix: React.FC<ProductAffinityMatrixProps> = ({ filteredC
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                    {viewMode === 'state' && zeroCount > 0 && (
+                    {viewMode === 'state' && (
                         <button
                             type="button"
-                            onClick={() => setShowZeroTerritories((prev) => !prev)}
+                            onClick={() => setShowAll36States((prev) => !prev)}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#141e33] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1b2845] transition-colors cursor-pointer"
                         >
-                            {showZeroTerritories ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                            {showAll36States ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                             <span>
-                                {showZeroTerritories
-                                    ? 'Hide ₹0 Territories'
-                                    : `Show Unpenetrated Territories (₹0 · ${zeroCount})`}
+                                {showAll36States
+                                    ? 'Active Billing States Only'
+                                    : `All 36 States & UTs (${zeroCount > 0 ? `+${zeroCount} ₹0` : 'Include ₹0'})`}
                             </span>
                         </button>
                     )}

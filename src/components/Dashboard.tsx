@@ -3,7 +3,7 @@ import { FlaskConical } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { indianStatesAndDistricts } from '../data/indianStatesAndDistricts';
+import { buildStateFilterOptions, indianStatesAndDistricts, resolveMasterStateName } from '../data/indianStatesAndDistricts';
 import type { Customer, Invoice, Payment, Sale } from '../types';
 import { AddClientDialog } from './crm-dashboard/add-client-dialog';
 import { AttentionCard } from './crm-dashboard/attention-card';
@@ -449,8 +449,8 @@ const Dashboard: React.FC = () => {
   const currentUserName = user?.email?.split('@')[0]?.toLowerCase() || '';
 
   const territoryOptions = useMemo(() => {
-    const states = Array.from(new Set(customers.map((c) => c.state).filter(Boolean))).sort();
-    return [{ value: 'all', label: 'All territories' }, ...states.map((s) => ({ value: s, label: s }))];
+    const opts = buildStateFilterOptions(customers);
+    return [{ value: 'all', label: 'All States & UTs (36)' }, ...opts.map((o) => ({ value: o.value, label: o.label }))];
   }, [customers]);
 
   const allIndianStates = useMemo(
@@ -492,7 +492,7 @@ const Dashboard: React.FC = () => {
   // Territory + division scope (used by Executive Leaderboard so all reps remain visible for 1-click slicing)
   const territoryDivisionCustomers = useMemo(() => {
     return customers.filter((c) => {
-      if (filters.territory !== 'all' && c.state !== filters.territory) return false;
+      if (filters.territory !== 'all' && resolveMasterStateName(c.state) !== filters.territory) return false;
       if (filters.division !== 'all' && c.monopolyStatus !== filters.division) return false;
       return true;
     });

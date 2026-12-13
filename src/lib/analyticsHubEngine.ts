@@ -8,7 +8,7 @@ import type {
   Sale,
   UserSettings,
 } from '@/types';
-import { indianStatesAndDistricts } from '../data/indianStatesAndDistricts';
+import { indianStates, indianStatesAndDistricts } from '../data/indianStatesAndDistricts';
 import { parseActivityRemark } from './activityTelemetry';
 import { computeReceivablesAgingBuckets } from './commercialOverviewMetrics';
 import { formatINR } from './currencyFormat';
@@ -593,9 +593,18 @@ export function computeStateDivisionMatrix(params: {
   payments: Payment[];
   products: Product[];
   monthlyTarget?: number;
+  includeAllIndianStates?: boolean;
   now?: Date;
 }): StateDivisionMatrixResult {
-  const { customers, invoices, payments, products, monthlyTarget, now = new Date() } = params;
+  const {
+    customers,
+    invoices,
+    payments,
+    products,
+    monthlyTarget,
+    includeAllIndianStates = false,
+    now = new Date(),
+  } = params;
 
   const productByBrand = new Map<string, Product>();
   for (const p of products) {
@@ -757,6 +766,31 @@ export function computeStateDivisionMatrix(params: {
       };
     })
     .sort((a, b) => b.revenue - a.revenue || b.customersCount - a.customersCount);
+
+  if (includeAllIndianStates) {
+    const existingLower = new Set(rows.map((r) => r.state.toLowerCase()));
+    for (const masterState of indianStates) {
+      if (!existingLower.has(masterState.toLowerCase())) {
+        rows.push({
+          state: masterState,
+          revenue: 0,
+          prevRevenue: 0,
+          target: 0,
+          achievementPct: 0,
+          growthPct: 0,
+          customersCount: 0,
+          activeCount: 0,
+          monopolyCount: 0,
+          overdueExposure: 0,
+          aov: 0,
+          districts: [],
+          divisions: {},
+          history: [0, 0, 0, 0, 0, 0],
+          customers: [],
+        });
+      }
+    }
+  }
 
   const totalRevenue = rows.reduce((s, r) => s + r.revenue, 0);
 
@@ -2275,4 +2309,211 @@ export function computePortfolioAndExpiryPulse(params: {
       .slice(0, 5),
     nearExpiryOrOverstockBatches: nearExpiryOrOverstockBatches.slice(0, 6),
   };
+}
+
+// --- PERFORMANCE SECTION CHARTS: REVENUE VS CASH COLLECTION & DIVISION MIX ---
+
+export interface RevenueCollectionTrajectoryPoint {
+  label: string;
+  billed: number;
+  collected: number;
+  target: number;
+}
+
+export function computeRevenueCollectionTrajectory(params: {
+  allCustomers: Customer[];
+  scopedCustomers: Customer[];
+  sales: Sale[];
+  invoices: Invoice[];
+  payments: Payment[];
+  userSettings: UserSettings | null;
+  dateRange?: { start: string; end: string };
+  mode?: 'monthly' | 'daily';
+  now?: Date;
+}): {
+  points: RevenueCollectionTrajectoryPoint[];
+  totalBilled: number;
+  totalCollected: number;
+  monthlyTarget: number;
+} {
+  const {
+    allCustomers,
+    scopedCustomers,
+    sales,
+    invoices,
+    payments,
+    userSettings,
+    dateRange,
+    mode = 'monthly',
+    now = new Date(),
+  } = params;
+
+  const unified = computeUnifiedPeriodMetrics({
+    allCustomers,
+    scopedCustomers,
+    sales,
+    invoices,
+    userSettings,
+    dateRange,
+    now,
+  });
+
+  const allowedIds = new Set(scopedCustomers.map((c) => c.id));
+  const reconciledOrders = buildReconciledOrders(sales, invoices, allowedIds);
+
+  if (mode === 'daily') {
+    const year = now.getFullYear();
+    const month = now.getMonth();
+    const currentDay = now.getDate();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+    const pacing = buildQuotaPacingSummary({
+      scopedCustomers,
+      sales,
+      invoices,
+      monthlyTarget: unified.monthlyTarget,
+      mtdBilledRevenue: unified.mtdBilledRevenue,
+      now,
+    });
+
+    const dailyCollected = new Map<number, number>();
+    for (const p of payments) {
+      if (!allowedIds.has(p.customerId)) continue;
+      const d = parseLocalDate(p.date);
+      if (Number.isNaN(d.getTime())) continue;
+      if (d.getFullYear() === year && d.getMonth() === month) {
+        const dayNum = d.getDate();
+        dailyCollected.set(dayNum, (dailyCollected.get(dayNum) ?? 0) + (Number(p.amount) || 0));
+      }
+    }
+
+    let cumCollected = 0;
+    const points: RevenueCollectionTrajectoryPoint[] = [];
+    for (let d = 1; d <= currentDay; d++) {
+      cumCollected += dailyCollected.get(d) ?? 0;
+      const pPoint = pacing.points.find((pt) => pt.dayNum === d);
+      points.push({
+        label: `Day ${d}`,
+        billed: pPoint?.actual ?? 0,
+        collected: Math.round(cumCollected),
+        target: pPoint?.target ?? Math.round(unified.monthlyTarget * getPcdBaselineCumulativeShare(d, daysInMonth)),
+      });
+    }
+
+    return {
+      points,
+      totalBilled: unified.mtdBilledRevenue,
+      totalCollected: Math.round(cumCollected),
+      monthlyTarget: unified.monthlyTarget,
+    };
+  }
+
+  // Monthly mode: last 6 calendar months
+  const points: RevenueCollectionTrajectoryPoint[] = [];
+  let totalBilled = 0;
+  let totalCollected = 0;
+
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const y = d.getFullYear();
+    const m = d.getMonth();
+    const isCurrentMonth = y === now.getFullYear() && m === now.getMonth();
+
+    let billed = reconciledOrders
+      .filter((o) => o.dateObj.getFullYear() === y && o.dateObj.getMonth() === m)
+      .reduce((s, o) => s + o.amount, 0);
+
+    if (isCurrentMonth && billed === 0 && unified.mtdBilledRevenue > 0) {
+      billed = unified.mtdBilledRevenue;
+    }
+
+    const collected = payments
+      .filter((p) => {
+        if (!allowedIds.has(p.customerId)) return false;
+        const pd = parseLocalDate(p.date);
+        return !Number.isNaN(pd.getTime()) && pd.getFullYear() === y && pd.getMonth() === m;
+      })
+      .reduce((s, p) => s + Math.max(0, Number(p.amount) || 0), 0);
+
+    totalBilled += billed;
+    totalCollected += collected;
+
+    points.push({
+      label: d.toLocaleString('en-US', { month: 'short' }),
+      billed: Math.round(billed),
+      collected: Math.round(collected),
+      target: unified.monthlyTarget,
+    });
+  }
+
+  return {
+    points,
+    totalBilled: Math.round(totalBilled),
+    totalCollected: Math.round(totalCollected),
+    monthlyTarget: unified.monthlyTarget,
+  };
+}
+
+export interface DivisionMixDonutSlice {
+  division: string;
+  amount: number;
+  sharePct: number;
+  color: string;
+}
+
+const DIVISION_DONUT_COLORS: Record<string, string> = {
+  'Cardio-Diabetic': '#2563eb',
+  Antibiotics: '#10b981',
+  Gastroenterology: '#f59e0b',
+  'Ortho-Neuro': '#6366f1',
+  Pediatrics: '#ec4899',
+  Dermatology: '#06b6d4',
+  'Critical Care': '#ef4444',
+  Gynecology: '#8b5cf6',
+  General: '#64748b',
+};
+
+export function computeTherapeuticDivisionTotals(params: {
+  customers: Customer[];
+  invoices: Invoice[];
+  payments: Payment[];
+  products: Product[];
+  monthlyTarget?: number;
+}): {
+  slices: DivisionMixDonutSlice[];
+  totalRevenue: number;
+} {
+  const matrix = computeStateDivisionMatrix(params);
+  const totals = new Map<string, number>();
+
+  for (const stateRow of matrix.states) {
+    for (const [div, amt] of Object.entries(stateRow.divisions)) {
+      if (amt > 0) {
+        totals.set(div, (totals.get(div) ?? 0) + amt);
+      }
+    }
+  }
+
+  const totalRevenue = matrix.totalRevenue;
+  const sorted = Array.from(totals.entries()).sort((a, b) => b[1] - a[1]);
+
+  let remPct = 1000; // tenths of percent for clean 100.0% sum
+  const slices: DivisionMixDonutSlice[] = sorted.map(([division, amount], idx) => {
+    const tenths =
+      totalRevenue > 0
+        ? idx === sorted.length - 1
+          ? Math.max(0, remPct)
+          : Math.round((amount / totalRevenue) * 1000)
+        : 0;
+    remPct -= tenths;
+
+    return {
+      division,
+      amount: Math.round(amount),
+      sharePct: tenths / 10,
+      color: DIVISION_DONUT_COLORS[division] || '#64748b',
+    };
+  });
+
+  return { slices, totalRevenue };
 }

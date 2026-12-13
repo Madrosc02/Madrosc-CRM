@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Customer } from '../../types';
 import { useApp } from '../../contexts/AppContext';
 import { computeStateDivisionMatrix } from '../../lib/analyticsHubEngine';
@@ -40,6 +40,7 @@ const TrendSparkline: React.FC<{ data: number[] }> = ({ data }) => {
 const TerritoryMatrix: React.FC<TerritoryMatrixProps> = ({ customers }) => {
     const drilldown = useAnalyticsDrilldown();
     const { invoices, allPayments, products, userSettings } = useApp();
+    const [showAll36, setShowAll36] = useState(false);
 
     const stateData = useMemo(() => {
         const result = computeStateDivisionMatrix({
@@ -48,37 +49,69 @@ const TerritoryMatrix: React.FC<TerritoryMatrixProps> = ({ customers }) => {
             payments: allPayments,
             products,
             monthlyTarget: userSettings?.monthlyRevenueTarget,
+            includeAllIndianStates: showAll36,
         });
         return result.states;
-    }, [customers, invoices, allPayments, products, userSettings?.monthlyRevenueTarget]);
+    }, [customers, invoices, allPayments, products, userSettings?.monthlyRevenueTarget, showAll36]);
 
     return (
-        <div className="card-base flex flex-col h-[500px]">
-            <div className="p-6 border-b border-gray-100 dark:border-gray-700 flex justify-between items-center">
-                <h3 className="text-lg font-bold text-[var(--text-primary-light)] dark:text-[var(--text-primary-dark)]">
-                    Territory Performance Matrix
-                </h3>
-                <button
-                    type="button"
-                    onClick={() => {
-                        const headers = ['Territory', 'Revenue MTD', 'Target %', 'Partners', 'Avg Partner Value'];
-                        const rows = stateData.map(r => [
-                            `"${r.state.replace(/"/g, '""')}"`,
-                            Math.round(r.revenue),
-                            r.achievementPct.toFixed(1),
-                            r.customersCount,
-                            Math.round(r.aov),
-                        ].join(','));
-                        const blob = new Blob([[headers.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
-                        const link = document.createElement('a');
-                        link.href = URL.createObjectURL(blob);
-                        link.download = `territory_matrix_${new Date().toISOString().split('T')[0]}.csv`;
-                        link.click();
-                    }}
-                    className="text-sm text-indigo-600 hover:text-indigo-800 font-medium"
-                >
-                    Export CSV <i className="fas fa-download ml-1"></i>
-                </button>
+        <div className="bg-white dark:bg-[#0e1525] rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col h-[500px]">
+            <div className="p-5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap justify-between items-center gap-3">
+                <div>
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                        Territory Performance Matrix
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {showAll36 ? 'All 36 Indian States & Union Territories' : 'Active billing & partner states'}
+                    </p>
+                </div>
+                <div className="flex items-center gap-2.5">
+                    <div className="flex bg-slate-100 dark:bg-[#141e33] p-1 rounded-lg border border-slate-200/70 dark:border-slate-700">
+                        <button
+                            type="button"
+                            onClick={() => setShowAll36(false)}
+                            className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer ${
+                                !showAll36
+                                    ? 'bg-white dark:bg-[#1b2845] text-blue-700 dark:text-blue-300 shadow-xs'
+                                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                            }`}
+                        >
+                            Active Billing States
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setShowAll36(true)}
+                            className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer ${
+                                showAll36
+                                    ? 'bg-white dark:bg-[#1b2845] text-blue-700 dark:text-blue-300 shadow-xs'
+                                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                            }`}
+                        >
+                            All 36 States &amp; UTs
+                        </button>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            const headers = ['Territory', 'Revenue MTD', 'Target %', 'Partners', 'Avg Partner Value'];
+                            const rows = stateData.map(r => [
+                                `"${r.state.replace(/"/g, '""')}"`,
+                                Math.round(r.revenue),
+                                r.achievementPct.toFixed(1),
+                                r.customersCount,
+                                Math.round(r.aov),
+                            ].join(','));
+                            const blob = new Blob([[headers.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+                            const link = document.createElement('a');
+                            link.href = URL.createObjectURL(blob);
+                            link.download = `territory_matrix_${new Date().toISOString().split('T')[0]}.csv`;
+                            link.click();
+                        }}
+                        className="text-xs text-blue-600 dark:text-blue-400 hover:underline font-semibold cursor-pointer"
+                    >
+                        Export CSV <i className="fas fa-download ml-1"></i>
+                    </button>
+                </div>
             </div>
             <div className="overflow-y-auto flex-grow relative">
                 <table className="w-full text-sm">

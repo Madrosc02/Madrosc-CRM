@@ -5,6 +5,11 @@ import { Customer } from '../types';
 import { LineChart, Line, ResponsiveContainer } from 'recharts';
 import BulkActionModal from './BulkActionModal';
 import { buildWhatsAppUrl } from '../utils';
+import {
+    buildStateFilterOptions,
+    indianStatesAndDistricts,
+    resolveMasterStateName,
+} from '../data/indianStatesAndDistricts';
 
 const CustomerRow: React.FC<{ 
     customer: Customer;
@@ -140,7 +145,20 @@ const CustomerTable: React.FC = () => {
     const { filteredCustomers: customers, loading, kpiFilter, setKpiFilter, openBulkActionModal, closeBulkActionModal } = useApp();
     const [sortConfig, setSortConfig] = useState<{ key: SortKey; direction: 'asc' | 'desc' } | null>(null);
     const [currentPage, setCurrentPage] = useState(1);
+    const [stateFilter, setStateFilter] = useState<string>('all');
+    const [districtFilter, setDistrictFilter] = useState<string>('all');
     const itemsPerPage = 25;
+
+    const availableStates = useMemo(() => buildStateFilterOptions(customers), [customers]);
+    const availableDistricts = useMemo(() => {
+        if (stateFilter === 'all') return [];
+        return indianStatesAndDistricts[stateFilter] || [];
+    }, [stateFilter]);
+
+    const handleStateFilterChange = (next: string) => {
+        setStateFilter(next);
+        setDistrictFilter('all');
+    };
     
     // Bulk Selection State
     const [selectedCustomerIds, setSelectedCustomerIds] = useState<Set<string>>(new Set());
@@ -153,9 +171,19 @@ const CustomerTable: React.FC = () => {
         setSortConfig({ key, direction });
     };
 
-    // Apply KPI filter
+    // Apply KPI + State/District geography filters
+    const geoFilteredCustomers = useMemo(() => {
+        if (stateFilter === 'all' && districtFilter === 'all') return customers;
+        return customers.filter(c => {
+            if (stateFilter !== 'all' && resolveMasterStateName(c.state) !== stateFilter) return false;
+            if (districtFilter !== 'all' && (c.district || '').trim().toLowerCase() !== districtFilter.trim().toLowerCase()) return false;
+            return true;
+        });
+    }, [customers, stateFilter, districtFilter]);
+
     const kpiFilteredCustomers = useMemo(() => {
-        if (!kpiFilter || kpiFilter === 'all') return customers;
+        const base = geoFilteredCustomers;
+        if (!kpiFilter || kpiFilter === 'all') return base;
 
         if (kpiFilter === 'ai-search') {
             const aiResults = sessionStorage.getItem('aiSearchResults');
@@ -163,34 +191,34 @@ const CustomerTable: React.FC = () => {
                 try {
                     const matchingIds = JSON.parse(aiResults) as string[];
                     if (Array.isArray(matchingIds)) {
-                        return customers.filter(c => matchingIds.includes(c.id));
+                        return base.filter(c => matchingIds.includes(c.id));
                     }
                 } catch {
-                    return customers;
+                    return base;
                 }
             }
-            return customers;
+            return base;
         }
 
         switch (kpiFilter) {
             case 'total':
-                return customers;
+                return base;
             case 'pending':
-                return customers.filter(c => c.salesThisMonth === 0);
+                return base.filter(c => c.salesThisMonth === 0);
             case 'sales':
-                return customers.filter(c => c.salesThisMonth > 0);
+                return base.filter(c => c.salesThisMonth > 0);
             case 'outstanding':
-                return customers.filter(c => c.outstandingBalance > 0);
+                return base.filter(c => c.outstandingBalance > 0);
             case 'high-risk':
-                return customers.filter(c => c.outstandingBalance > 0 && c.salesThisMonth === 0);
+                return base.filter(c => c.outstandingBalance > 0 && c.salesThisMonth === 0);
             case 'upsell':
-                return customers.filter(c => c.outstandingBalance === 0 && c.salesThisMonth === 0);
+                return base.filter(c => c.outstandingBalance === 0 && c.salesThisMonth === 0);
             case 'platinum':
-                return customers.filter(c => c.tier === 'Platinum');
+                return base.filter(c => c.tier === 'Platinum');
             default:
-                return customers;
+                return base;
         }
-    }, [customers, kpiFilter]);
+    }, [geoFilteredCustomers, kpiFilter]);
 
     const sortedCustomers = useMemo(() => {
         if (!sortConfig) return kpiFilteredCustomers;
@@ -232,7 +260,7 @@ const CustomerTable: React.FC = () => {
     React.useEffect(() => {
         setCurrentPage(1);
         setSelectedCustomerIds(new Set()); // Reset selections on filter change
-    }, [kpiFilter, sortConfig]);
+    }, [kpiFilter, sortConfig, stateFilter, districtFilter]);
 
     const paginatedCustomers = useMemo(() => {
         const start = (currentPage - 1) * itemsPerPage;
@@ -322,9 +350,36 @@ const CustomerTable: React.FC = () => {
                         </>
                     ) : (
                         <>
-                            {kpiFilter && kpiFilter !== 'all' && (
+                            <select
+                                aria-label="Filter Clients by State or Union Territory"
+                                value={stateFilter}
+                                onChange={(e) => handleStateFilterChange(e.target.value)}
+                                className="text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 px-2.5 py-2 rounded-lg font-medium cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            >
+                                <option value="all">All States &amp; UTs (36)</option>
+                                {availableStates.map(opt => (
+                                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                ))}
+                            </select>
+                            <select
+                                aria-label="Filter Clients by District"
+                                value={districtFilter}
+                                onChange={(e) => setDistrictFilter(e.target.value)}
+                                disabled={stateFilter === 'all'}
+                                className="text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 px-2.5 py-2 rounded-lg font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            >
+                                <option value="all">{stateFilter === 'all' ? 'All Districts' : `All Districts (${availableDistricts.length})`}</option>
+                                {availableDistricts.map(dist => (
+                                    <option key={dist} value={dist}>{dist}</option>
+                                ))}
+                            </select>
+                            {((kpiFilter && kpiFilter !== 'all') || stateFilter !== 'all') && (
                                 <button
-                                    onClick={() => setKpiFilter(null)}
+                                    onClick={() => {
+                                        setKpiFilter(null);
+                                        setStateFilter('all');
+                                        setDistrictFilter('all');
+                                    }}
                                     className="text-xs font-semibold text-primary hover:underline flex items-center gap-1 cursor-pointer"
                                 >
                                     <i className="fas fa-times"></i> Clear Filter
