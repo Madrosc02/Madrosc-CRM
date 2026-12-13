@@ -260,6 +260,14 @@ export interface DashboardFilterOptions {
   owners: FilterOption[]
 }
 
+export type DashboardSelectionType = 'executive' | 'partner' | 'territory'
+
+export interface DashboardSelection {
+  type: DashboardSelectionType
+  id: string
+  name: string
+}
+
 export interface NewClientInput {
   name: string
   contactName: string

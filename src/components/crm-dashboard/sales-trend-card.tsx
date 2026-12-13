@@ -1,9 +1,30 @@
-import { useState } from 'react'
-import { BarChart3, Calendar, Check, TrendingDown, TrendingUp } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowRight,
+  BarChart3,
+  Building2,
+  Calendar,
+  Check,
+  ChevronDown,
+  MapPin,
+  Search,
+  TrendingDown,
+  TrendingUp,
+  UserCheck,
+  Users,
+  X,
+} from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { formatDisplayDate, formatLakh, formatLakhAxis, fromLakh, toLakh } from './format'
 import { Panel, StatusPill } from './panel'
-import type { FilterOption, SalesTrendSeries, TrendRange } from './types'
+import type {
+  DashboardSelection,
+  ExecutivePerformance,
+  FranchisePartner,
+  SalesTrendSeries,
+  TerritoryPerformance,
+  TrendRange,
+} from './types'
 
 const RANGE_TABS: { value: TrendRange; label: string }[] = [
   { value: '7d', label: '7 Days' },
@@ -79,14 +100,23 @@ function buildMonotoneSplinePath(coords: { x: number; y: number }[], maxY: numbe
   return { linePath, areaPath }
 }
 
+const SELECTION_TYPE_LABEL: Record<DashboardSelection['type'], string> = {
+  executive: 'Executive',
+  partner: 'Partner',
+  territory: 'Territory',
+}
+
 interface SalesTrendCardProps {
   range: TrendRange
   series: SalesTrendSeries
   customStartDate?: string
   customEndDate?: string
-  partnerOptions?: FilterOption[]
-  selectedComparePartnerId?: string
-  onSelectComparePartner?: (partnerId: string) => void
+  activeSelection: DashboardSelection | null
+  executives: ExecutivePerformance[]
+  partners: FranchisePartner[]
+  territories: TerritoryPerformance[]
+  onSelectEntity: (selection: DashboardSelection | null) => void
+  onViewFullRecord: () => void
   onCustomDateChange?: (start: string, end: string) => void
   onRangeChange: (range: TrendRange) => void
 }
@@ -96,9 +126,12 @@ export function SalesTrendCard({
   series,
   customStartDate,
   customEndDate,
-  partnerOptions,
-  selectedComparePartnerId = 'all',
-  onSelectComparePartner,
+  activeSelection,
+  executives,
+  partners,
+  territories,
+  onSelectEntity,
+  onViewFullRecord,
   onCustomDateChange,
   onRangeChange,
 }: SalesTrendCardProps) {
@@ -125,6 +158,9 @@ export function SalesTrendCard({
       ? Math.min(98, Math.max(2, (series.monthlyTarget / axisMax) * 100))
       : null
 
+  const canInspectRecord =
+    activeSelection !== null && (activeSelection.type === 'executive' || activeSelection.type === 'partner')
+
   const svgW = 1000
   const svgH = 240
 
@@ -148,27 +184,6 @@ export function SalesTrendCard({
 
   const salesSpline = buildMonotoneSplinePath(
     salesLineCoords.map((c) => ({ x: c.svgX, y: c.svgY })),
-    svgH,
-  )
-
-  const partnerLineCoords =
-    comparePoints && comparePoints.length > 0 && axisMax > 0
-      ? comparePoints.map((pt, idx) => {
-          const x = ((idx + 0.5) / comparePoints.length) * 100
-          const yPct = 100 - Math.min(100, Math.max(0, (pt.value / axisMax) * 100))
-          return {
-            x,
-            y: yPct,
-            svgX: (x / 100) * svgW,
-            svgY: (yPct / 100) * svgH,
-            val: pt.value,
-            label: pt.label,
-          }
-        })
-      : []
-
-  const partnerSpline = buildMonotoneSplinePath(
-    partnerLineCoords.map((c) => ({ x: c.svgX, y: c.svgY })),
     svgH,
   )
 
@@ -262,21 +277,13 @@ export function SalesTrendCard({
             Collections line
           </button>
 
-          {partnerOptions && onSelectComparePartner && (
-            <select
-              aria-label="Compare partner trajectory"
-              value={selectedComparePartnerId}
-              onChange={(e) => onSelectComparePartner(e.target.value)}
-              className="h-8 min-w-[235px] max-w-full sm:max-w-[300px] whitespace-nowrap rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground focus:border-primary focus:outline-none cursor-pointer"
-            >
-              <option value="all">Portfolio aggregate (no overlay)</option>
-              {partnerOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  Overlay: {opt.label}
-                </option>
-              ))}
-            </select>
-          )}
+          <SearchableScopeCombobox
+            activeSelection={activeSelection}
+            executives={executives}
+            partners={partners}
+            territories={territories}
+            onSelect={onSelectEntity}
+          />
 
           <div
             role="tablist"
@@ -307,64 +314,73 @@ export function SalesTrendCard({
       }
     >
       <div className="flex flex-col gap-4">
-        {/* Same-day MTD vs Previous Month Same-Day Apple-to-Apple Comparison */}
+        {/* Same-day MTD vs Previous Month Same-Day Summary + Persistent Scope Indicator Pill */}
         {comp && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-muted/40 px-3.5 py-2.5 text-xs">
-            <div className="flex flex-wrap items-center gap-4">
-              <div>
-                <span className="text-muted-foreground">{comp.currentLabel}: </span>
-                <span className="font-bold text-foreground tabular-nums">{formatLakh(comp.currentValue)}</span>
-              </div>
-              <span className="text-muted-foreground">vs.</span>
-              <div>
-                <span className="text-muted-foreground">{comp.previousLabel}: </span>
-                <span className="font-bold text-foreground tabular-nums">
-                  {comp.hasPreviousLedger ? formatLakh(comp.previousValue) : 'No prior daily ledger'}
+            <div className="flex flex-wrap items-center gap-3">
+              {activeSelection === null ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                  <Building2 className="size-3 text-primary" aria-hidden="true" />
+                  Scope: <strong className="text-foreground">Madrosc Pharma (Overall Company)</strong>
                 </span>
-              </div>
-            </div>
-            {comp.hasPreviousLedger && (
-              <StatusPill tone={comp.deltaAmount >= 0 ? 'info' : 'warning'}>
-                <span className="inline-flex items-center gap-1 tabular-nums">
-                  {comp.deltaAmount >= 0 ? (
-                    <TrendingUp className="size-3" aria-hidden="true" />
-                  ) : (
-                    <TrendingDown className="size-3" aria-hidden="true" />
-                  )}
-                  {comp.deltaAmount >= 0 ? '+' : '-'}
-                  {formatLakh(Math.abs(comp.deltaAmount))}
-                  {comp.deltaPct !== null ? ` (${comp.deltaPct >= 0 ? '+' : ''}${comp.deltaPct}%)` : ''} same-day pace
-                </span>
-              </StatusPill>
-            )}
-          </div>
-        )}
-
-        {/* Partner Comparison Summary Strip */}
-        {series.comparisonSeries && (() => {
-          const pts = series.comparisonSeries.points
-          const partnerTotal = pts.reduce((s, p) => s + p.value, 0)
-          const portfolioTotal = series.points.reduce((s, p) => s + p.value, 0)
-          const sharePct = portfolioTotal > 0 ? Math.round((partnerTotal / portfolioTotal) * 1000) / 10 : 0
-          const prevBucket = pts.length >= 2 ? pts[pts.length - 2].value : 0
-          const currBucket = pts.length >= 1 ? pts[pts.length - 1].value : 0
-          const bucketDelta = prevBucket > 0 ? Math.round(((currBucket - prevBucket) / prevBucket) * 100) : null
-          return (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning/35 bg-warning-soft/40 px-3.5 py-2 text-xs">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="font-semibold text-foreground">{series.comparisonSeries.partnerName}</span>
-                <span className="text-muted-foreground tabular-nums">
-                  Window billed: <strong className="text-foreground">{formatLakh(partnerTotal)}</strong> ({sharePct}% of scope)
-                </span>
-              </div>
-              {bucketDelta !== null && (
-                <span className={cn('font-semibold tabular-nums', bucketDelta < 0 ? 'text-destructive' : 'text-primary')}>
-                  Latest vs prior bucket: {bucketDelta >= 0 ? `+${bucketDelta}%` : `${bucketDelta}%`}
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-600/12 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 ring-1 ring-blue-600/25 dark:bg-blue-500/20 dark:text-blue-300 dark:ring-blue-400/30">
+                  Filtered by {SELECTION_TYPE_LABEL[activeSelection.type]}: {activeSelection.name}
+                  <button
+                    type="button"
+                    onClick={() => onSelectEntity(null)}
+                    className="ml-1 inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.2 text-[10px] font-semibold text-blue-800 hover:bg-blue-600/15 dark:text-blue-200 dark:hover:bg-blue-400/20 cursor-pointer"
+                  >
+                    <X className="size-2.5" aria-hidden="true" />
+                    Reset to Company
+                  </button>
                 </span>
               )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div>
+                  <span className="text-muted-foreground">{comp.currentLabel}: </span>
+                  <span className="font-bold text-foreground tabular-nums">{formatLakh(comp.currentValue)}</span>
+                </div>
+                <span className="text-muted-foreground">vs.</span>
+                <div>
+                  <span className="text-muted-foreground">{comp.previousLabel}: </span>
+                  <span className="font-bold text-foreground tabular-nums">
+                    {comp.hasPreviousLedger ? formatLakh(comp.previousValue) : 'No prior daily ledger'}
+                  </span>
+                </div>
+              </div>
             </div>
-          )
-        })()}
+
+            <div className="flex flex-wrap items-center gap-2">
+              {comp.hasPreviousLedger && (
+                <StatusPill tone={comp.deltaAmount >= 0 ? 'info' : 'warning'}>
+                  <span className="inline-flex items-center gap-1 tabular-nums">
+                    {comp.deltaAmount >= 0 ? (
+                      <TrendingUp className="size-3" aria-hidden="true" />
+                    ) : (
+                      <TrendingDown className="size-3" aria-hidden="true" />
+                    )}
+                    {comp.deltaAmount >= 0 ? '+' : '-'}
+                    {formatLakh(Math.abs(comp.deltaAmount))}
+                    {comp.deltaPct !== null ? ` (${comp.deltaPct >= 0 ? '+' : ''}${comp.deltaPct}%)` : ''} same-day pace
+                  </span>
+                </StatusPill>
+              )}
+
+              {canInspectRecord && (
+                <button
+                  type="button"
+                  onClick={onViewFullRecord}
+                  className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground shadow-xs hover:bg-primary/90 cursor-pointer"
+                >
+                  View Full Record
+                  <ArrowRight className="size-3" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           {range === 'custom' && onCustomDateChange ? (
@@ -403,7 +419,7 @@ export function SalesTrendCard({
                     : 'size-2.5 rounded-sm bg-gradient-to-t from-primary/65 to-primary',
                 )}
               />
-              {series.comparisonSeries ? 'Portfolio' : 'Billed sales'}
+              {activeSelection ? `${activeSelection.name} sales` : 'Billed sales'}
             </li>
             {hasPartial && chartType === 'bar' && (
               <li className="flex items-center gap-1.5">
@@ -421,12 +437,6 @@ export function SalesTrendCard({
               <li className="flex items-center gap-1.5 font-medium text-slate-600 dark:text-slate-300">
                 <span aria-hidden="true" className="w-3.5 border-t-2 border-dashed border-slate-500 dark:border-slate-400" />
                 Target ({formatLakh(series.monthlyTarget)})
-              </li>
-            )}
-            {series.comparisonSeries && (
-              <li className="flex items-center gap-1.5 font-medium text-foreground">
-                <span aria-hidden="true" className="size-2.5 rounded-sm bg-warning" />
-                {series.comparisonSeries.partnerName}
               </li>
             )}
           </ul>
@@ -464,21 +474,26 @@ export function SalesTrendCard({
 
               {chartType === 'bar' ? (
                 <div className="relative z-20 flex h-full items-end justify-around gap-1 px-1">
-                  {series.points.map((point, idx) => {
-                    const partnerPoint = comparePoints?.[idx]
+                  {series.points.map((point) => {
                     const collectionsVal = point.collections ?? 0
                     const tooltipParts = [
                       `${point.label} Sales: ${formatLakh(point.value)}${point.isPartial ? ' (partial MTD)' : ''}`,
                       ...(showCollections ? [`Collections: ${formatLakh(collectionsVal)}`] : []),
                       ...(showTargetLine && series.monthlyTarget ? [`Target: ${formatLakh(series.monthlyTarget)}`] : []),
+                      ...(canInspectRecord ? ['Click to view full record'] : []),
                     ]
 
                     return (
                       <div key={point.label} className="flex h-full w-full max-w-14 items-end justify-center gap-1">
-                        <div
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (canInspectRecord) onViewFullRecord()
+                          }}
                           title={tooltipParts.join(' · ')}
                           className={cn(
                             'w-full rounded-t-md transition-[height,filter] duration-500 hover:brightness-110',
+                            canInspectRecord ? 'cursor-pointer' : 'cursor-default',
                             point.isPartial
                               ? 'border border-primary/40 bg-gradient-to-t from-chart-2/55 to-chart-2'
                               : 'bg-gradient-to-t from-primary/65 via-primary/90 to-primary',
@@ -487,15 +502,6 @@ export function SalesTrendCard({
                             height: `${axisMax > 0 ? Math.max(point.value > 0 ? 3 : 0, (point.value / axisMax) * 100) : 0}%`,
                           }}
                         />
-                        {partnerPoint && (
-                          <div
-                            title={`${point.label} (${series.comparisonSeries?.partnerName}): ${formatLakh(partnerPoint.value)}`}
-                            className="w-full rounded-t-md bg-gradient-to-t from-warning/70 to-warning transition-[height] duration-500"
-                            style={{
-                              height: `${axisMax > 0 ? Math.max(partnerPoint.value > 0 ? 3 : 0, (partnerPoint.value / axisMax) * 100) : 0}%`,
-                            }}
-                          />
-                        )}
                       </div>
                     )
                   })}
@@ -527,30 +533,25 @@ export function SalesTrendCard({
                         vectorEffect="non-scaling-stroke"
                       />
                     )}
-                    {partnerSpline.linePath && (
-                      <path
-                        d={partnerSpline.linePath}
-                        fill="none"
-                        stroke="var(--warning)"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                    )}
                   </svg>
                   {salesLineCoords.map((pt) => {
                     const tooltipParts = [
                       `${pt.label} Sales: ${formatLakh(pt.val)}${pt.isPartial ? ' (partial MTD)' : ''}`,
                       ...(showCollections ? [`Collections: ${formatLakh(pt.collectionsVal)}`] : []),
                       ...(showTargetLine && series.monthlyTarget ? [`Target: ${formatLakh(series.monthlyTarget)}`] : []),
+                      ...(canInspectRecord ? ['Click to view full record'] : []),
                     ]
                     return (
-                      <div
+                      <button
                         key={pt.label}
+                        type="button"
+                        onClick={() => {
+                          if (canInspectRecord) onViewFullRecord()
+                        }}
                         title={tooltipParts.join(' · ')}
                         className={cn(
                           'absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-card shadow-xs transition-transform hover:scale-125',
+                          canInspectRecord ? 'cursor-pointer' : 'cursor-default',
                           pt.isPartial ? 'bg-primary ring-2 ring-primary/25' : 'bg-primary',
                         )}
                         style={{
@@ -560,17 +561,6 @@ export function SalesTrendCard({
                       />
                     )
                   })}
-                  {partnerLineCoords.map((pt) => (
-                    <div
-                      key={`cmp-${pt.label}`}
-                      title={`${pt.label} (${series.comparisonSeries?.partnerName}): ${formatLakh(pt.val)}`}
-                      className="absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-card bg-warning shadow-xs"
-                      style={{
-                        left: `${pt.x}%`,
-                        top: `${pt.y}%`,
-                      }}
-                    />
-                  ))}
                 </div>
               )}
 
@@ -637,6 +627,274 @@ export function SalesTrendCard({
         )}
       </div>
     </Panel>
+  )
+}
+
+function SearchableScopeCombobox({
+  activeSelection,
+  executives,
+  partners,
+  territories,
+  onSelect,
+}: {
+  activeSelection: DashboardSelection | null
+  executives: ExecutivePerformance[]
+  partners: FranchisePartner[]
+  territories: TerritoryPerformance[]
+  onSelect: (selection: DashboardSelection | null) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const containerRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 10)
+    const handleClickOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false)
+      }
+    }
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    document.addEventListener('keydown', handleKey)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('mousedown', handleClickOutside)
+      document.removeEventListener('keydown', handleKey)
+    }
+  }, [open])
+
+  const q = query.trim().toLowerCase()
+
+  const filteredExecs = useMemo(
+    () =>
+      executives.filter(
+        (e) =>
+          !q ||
+          e.owner.toLowerCase().includes(q) ||
+          e.role.toLowerCase().includes(q),
+      ),
+    [executives, q],
+  )
+
+  const filteredPartners = useMemo(
+    () =>
+      partners
+        .slice()
+        .sort((a, b) => b.billedThisMonth - a.billedThisMonth || b.avg6MoSales - a.avg6MoSales)
+        .filter(
+          (p) =>
+            !q ||
+            p.name.toLowerCase().includes(q) ||
+            p.territory.toLowerCase().includes(q) ||
+            (p.owner || '').toLowerCase().includes(q),
+        ),
+    [partners, q],
+  )
+
+  const filteredTerritories = useMemo(
+    () =>
+      territories
+        .slice()
+        .sort((a, b) => b.billed - a.billed)
+        .filter((t) => !q || t.state.toLowerCase().includes(q)),
+    [territories, q],
+  )
+
+  const triggerLabel = activeSelection
+    ? `${SELECTION_TYPE_LABEL[activeSelection.type]}: ${activeSelection.name}`
+    : 'Madrosc Pharma (Overall Company)'
+
+  const pick = (sel: DashboardSelection | null) => {
+    onSelect(sel)
+    setOpen(false)
+    setQuery('')
+  }
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+        className={cn(
+          'inline-flex h-8 min-w-[260px] max-w-full sm:max-w-[320px] items-center justify-between gap-2 rounded-md border px-2.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer',
+          activeSelection
+            ? 'border-blue-600/50 bg-blue-50/70 text-blue-800 dark:border-blue-400/50 dark:bg-blue-950/40 dark:text-blue-200'
+            : 'border-border bg-card text-foreground hover:bg-muted/50',
+        )}
+      >
+        <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+          <Building2 className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+          <span className="truncate">{triggerLabel}</span>
+        </span>
+        <ChevronDown className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} aria-hidden="true" />
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-label="Filter Sales Trend by Company, Executive, Partner, or Territory"
+          className="absolute right-0 z-50 mt-1.5 w-[330px] max-w-[92vw] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"
+        >
+          <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+            <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <input
+              ref={inputRef}
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search executive, partner, or state..."
+              className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                className="text-muted-foreground hover:text-foreground cursor-pointer"
+                aria-label="Clear search"
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="max-h-72 overflow-y-auto p-1.5 custom-scrollbar">
+            {/* Group 1: Overall Company */}
+            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Company
+            </div>
+            <button
+              type="button"
+              onClick={() => pick(null)}
+              className={cn(
+                'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer',
+                activeSelection === null
+                  ? 'bg-primary/10 font-semibold text-primary'
+                  : 'text-foreground hover:bg-muted',
+              )}
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <Building2 className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                Madrosc Pharma (Overall Company)
+              </span>
+              {activeSelection === null && <Check className="size-3.5 shrink-0 text-primary" />}
+            </button>
+
+            {/* Group 2: Sales Executives */}
+            {filteredExecs.length > 0 && (
+              <>
+                <div className="mt-2 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Sales Executives
+                </div>
+                {filteredExecs.map((exec) => {
+                  const id = exec.isUnassigned ? 'unassigned' : exec.owner
+                  const isSelected = activeSelection?.type === 'executive' && activeSelection.id === id
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => pick({ type: 'executive', id, name: exec.owner })}
+                      className={cn(
+                        'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer',
+                        isSelected
+                          ? 'bg-primary/10 font-semibold text-primary'
+                          : 'text-foreground hover:bg-muted',
+                      )}
+                    >
+                      <span className="inline-flex min-w-0 items-center gap-2 truncate">
+                        <UserCheck className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        <span className="truncate">{exec.owner}</span>
+                      </span>
+                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-foreground tabular-nums">
+                        {formatLakh(exec.billedMtd)} MTD
+                      </span>
+                    </button>
+                  )
+                })}
+              </>
+            )}
+
+            {/* Group 3: Franchise Partners */}
+            {filteredPartners.length > 0 && (
+              <>
+                <div className="mt-2 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Franchise Partners
+                </div>
+                {filteredPartners.map((partner) => {
+                  const isSelected = activeSelection?.type === 'partner' && activeSelection.id === partner.id
+                  return (
+                    <button
+                      key={partner.id}
+                      type="button"
+                      onClick={() => pick({ type: 'partner', id: partner.id, name: partner.name })}
+                      className={cn(
+                        'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer',
+                        isSelected
+                          ? 'bg-primary/10 font-semibold text-primary'
+                          : 'text-foreground hover:bg-muted',
+                      )}
+                    >
+                      <span className="inline-flex min-w-0 items-center gap-2 truncate">
+                        <Users className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        <span className="truncate">{partner.name}</span>
+                      </span>
+                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        {partner.territory}
+                      </span>
+                    </button>
+                  )
+                })}
+              </>
+            )}
+
+            {/* Group 4: Territories */}
+            {filteredTerritories.length > 0 && (
+              <>
+                <div className="mt-2 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Territories
+                </div>
+                {filteredTerritories.map((terr) => {
+                  const isSelected = activeSelection?.type === 'territory' && activeSelection.id === terr.state
+                  return (
+                    <button
+                      key={terr.state}
+                      type="button"
+                      onClick={() => pick({ type: 'territory', id: terr.state, name: terr.state })}
+                      className={cn(
+                        'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer',
+                        isSelected
+                          ? 'bg-primary/10 font-semibold text-primary'
+                          : 'text-foreground hover:bg-muted',
+                      )}
+                    >
+                      <span className="inline-flex min-w-0 items-center gap-2 truncate">
+                        <MapPin className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        <span className="truncate">{terr.state}</span>
+                      </span>
+                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-foreground tabular-nums">
+                        {formatLakh(terr.billed)}
+                      </span>
+                    </button>
+                  )
+                })}
+              </>
+            )}
+
+            {filteredExecs.length === 0 && filteredPartners.length === 0 && filteredTerritories.length === 0 && (
+              <p className="px-3 py-4 text-center text-xs text-muted-foreground">
+                No executives, partners, or territories match &ldquo;{query}&rdquo;.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   )
 }
 

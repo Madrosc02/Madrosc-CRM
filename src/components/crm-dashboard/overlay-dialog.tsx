@@ -7,7 +7,7 @@ interface OverlayDialogProps {
   title: string
   description?: string
   variant: 'drawer' | 'modal'
-  size?: 'default' | 'wide'
+  size?: 'default' | '2xl' | 'wide'
   onClose: () => void
   children: ReactNode
   footer?: ReactNode
@@ -52,7 +52,7 @@ export function OverlayDialog({
         variant === 'drawer'
           ? cn(
               'ml-auto mr-0 h-dvh max-h-dvh w-full border-l border-border',
-              size === 'wide' ? 'max-w-4xl' : 'max-w-md',
+              size === 'wide' ? 'max-w-4xl' : size === '2xl' ? 'max-w-2xl' : 'max-w-md',
             )
           : cn(
               'm-auto w-[calc(100%-2rem)] rounded-xl border border-border',

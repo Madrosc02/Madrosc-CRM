@@ -9,6 +9,7 @@ import { AddClientDialog } from './crm-dashboard/add-client-dialog';
 import { AttentionCard } from './crm-dashboard/attention-card';
 import { DashboardSkeleton } from './crm-dashboard/dashboard-skeleton';
 import { DivisionRevenueCard } from './crm-dashboard/division-revenue-card';
+import { EntityRecordDrawer, type FullRecordTarget } from './crm-dashboard/entity-record-drawer';
 import { downloadPartnersCsv } from './crm-dashboard/export-csv';
 import { formatINR, formatLakh } from './crm-dashboard/format';
 import { FranchiseTable, type WorklistCounts } from './crm-dashboard/franchise-table';
@@ -21,7 +22,7 @@ import { PartnerDrawer, type DrawerSection } from './crm-dashboard/partner-drawe
 import { ReceivablesAgingCard } from './crm-dashboard/receivables-aging-card';
 import { SalesTargetCard } from './crm-dashboard/sales-target-card';
 import { SalesTrendCard } from './crm-dashboard/sales-trend-card';
-import { TerritoryCard } from './crm-dashboard/territory-card';
+import { type MatrixViewMode, TerritoryCard } from './crm-dashboard/territory-card';
 import {
   computeBilledSalesSparkline,
   computeDivisionRevenueMix,
@@ -50,6 +51,7 @@ import {
 import type {
   AttentionItem,
   DashboardFilters,
+  DashboardSelection,
   ExecutivePerformance,
   FranchisePartner,
   KpiMetric,
@@ -415,7 +417,9 @@ const Dashboard: React.FC = () => {
   // Default worklist tab to 'needs-action' so urgent work surfaces first
   const [worklistTab, setWorklistTab] = useState<WorklistTab>('needs-action');
   const [trendRange, setTrendRange] = useState<TrendRange>('1y');
-  const [comparePartnerId, setComparePartnerId] = useState<string>('all');
+  const [activeSelection, setActiveSelection] = useState<DashboardSelection | null>(null);
+  const [matrixViewMode, setMatrixViewMode] = useState<MatrixViewMode>('territory');
+  const [fullRecordTarget, setFullRecordTarget] = useState<FullRecordTarget>(null);
   const [execQuotas, setExecQuotas] = useState<Record<string, number>>(() => getExecutiveQuotas());
   const [execRoles, setExecRoles] = useState<Record<string, ExecutiveRole>>(() => getExecutiveRoles());
   const [isRoutingUnassigned, setIsRoutingUnassigned] = useState(false);
@@ -1391,37 +1395,113 @@ const Dashboard: React.FC = () => {
     });
   }, [allPartners, scopedMonthlyTarget]);
 
-  const comparePartner = useMemo(() => {
-    if (comparePartnerId === 'all') return null;
-    const found = scopedCustomers.find((c) => c.id === comparePartnerId);
-    if (!found) return null;
-    return { id: found.id, name: found.firmName || found.name, mtd: Number(found.salesThisMonth) || 0 };
-  }, [comparePartnerId, scopedCustomers]);
-
-  const comparePartnerOptions = useMemo(
-    () =>
-      scopedCustomers
-        .slice()
-        .sort((a, b) => (b.avg6MoSales || 0) - (a.avg6MoSales || 0))
-        .map((c) => ({ value: c.id, label: c.firmName || c.name })),
-    [scopedCustomers],
-  );
-
-  const activeTrendSeries = useMemo(
-    () =>
-      buildTrendSeries(
+  const buildSelectionTrendSeries = (
+    selection: DashboardSelection | null,
+    rangeOverride: TrendRange,
+  ): SalesTrendSeries => {
+    if (!selection) {
+      return buildTrendSeries(
         scopedSales,
         scopedPayments,
         currentMtdBilled,
         scopedMonthlyTarget,
         cutoffEnd,
-        trendRange,
+        rangeOverride,
         customStartDate,
         customEndDate,
-        comparePartner,
-      ),
-    [scopedSales, scopedPayments, currentMtdBilled, scopedMonthlyTarget, dayOfMonth, trendRange, customStartDate, customEndDate, comparePartner],
+        null,
+      );
+    }
+
+    let entityCustomers: Customer[] = [];
+    let entityTarget = 0;
+
+    if (selection.type === 'executive') {
+      entityCustomers = territoryDivisionCustomers.filter((c) => {
+        const owner = extractOwnerTag(c.tags);
+        return selection.id === 'unassigned' ? !owner : owner === selection.id;
+      });
+      const execObj = executives.find((e) => (e.isUnassigned ? 'unassigned' : e.owner) === selection.id);
+      entityTarget = execObj?.quota ?? 0;
+    } else if (selection.type === 'partner') {
+      entityCustomers = scopedCustomers.filter((c) => c.id === selection.id);
+      const partnerObj = allPartners.find((p) => p.id === selection.id);
+      entityTarget = partnerObj
+        ? partnerObj.rolling3mAvg > 0
+          ? partnerObj.rolling3mAvg
+          : partnerObj.avg6MoSales
+        : 0;
+    } else {
+      entityCustomers = scopedCustomers.filter((c) => c.state === selection.id);
+      const terrObj = territories.find((t) => t.state === selection.id);
+      entityTarget = terrObj?.allocatedTarget ?? 0;
+    }
+
+    const entityIds = new Set(entityCustomers.map((c) => c.id));
+    const entitySales = sales.filter((s) => {
+      if (!entityIds.has(s.customerId)) return false;
+      const sd = parseLocalDate(s.date);
+      return !Number.isNaN(sd.getTime()) && sd <= cutoffEnd;
+    });
+    const entityPayments = allPayments.filter((p) => {
+      if (!entityIds.has(p.customerId)) return false;
+      const pd = parseLocalDate(p.date);
+      return !Number.isNaN(pd.getTime()) && pd <= cutoffEnd;
+    });
+    const entityMtd = entityCustomers.reduce((sum, c) => sum + (Number(c.salesThisMonth) || 0), 0);
+
+    return buildTrendSeries(
+      entitySales,
+      entityPayments,
+      entityMtd,
+      entityTarget,
+      cutoffEnd,
+      rangeOverride,
+      customStartDate,
+      customEndDate,
+      null,
+    );
+  };
+
+  const activeTrendSeries = useMemo(
+    () => buildSelectionTrendSeries(activeSelection, trendRange),
+    [
+      activeSelection,
+      trendRange,
+      scopedSales,
+      scopedPayments,
+      currentMtdBilled,
+      scopedMonthlyTarget,
+      dayOfMonth,
+      customStartDate,
+      customEndDate,
+      territoryDivisionCustomers,
+      scopedCustomers,
+      sales,
+      allPayments,
+      executives,
+      allPartners,
+      territories,
+    ],
   );
+
+  const handleSelectEntityFromTrend = (selection: DashboardSelection | null) => {
+    setActiveSelection(selection);
+    if (selection?.type === 'executive') setMatrixViewMode('executive');
+    else if (selection?.type === 'partner') setMatrixViewMode('partner');
+    else if (selection?.type === 'territory') setMatrixViewMode('territory');
+  };
+
+  const handleOpenFullRecord = (selection: DashboardSelection | null) => {
+    if (!selection) return;
+    if (selection.type === 'partner') {
+      setFullRecordTarget({ type: 'partner', id: selection.id });
+    } else if (selection.type === 'executive') {
+      setFullRecordTarget({ type: 'executive', owner: selection.id });
+    } else if (selection.type === 'territory') {
+      setSelectedTerritoryState(selection.id);
+    }
+  };
 
   const selectedPartner = allPartners.find((p) => p.id === selectedPartnerId) ?? null;
   const selectedPartnerInvoices = useMemo(
@@ -1880,9 +1960,12 @@ const Dashboard: React.FC = () => {
             series={activeTrendSeries}
             customStartDate={customStartDate}
             customEndDate={customEndDate}
-            partnerOptions={comparePartnerOptions}
-            selectedComparePartnerId={comparePartner?.id ?? 'all'}
-            onSelectComparePartner={setComparePartnerId}
+            activeSelection={activeSelection}
+            executives={executives}
+            partners={allPartners}
+            territories={territories}
+            onSelectEntity={handleSelectEntityFromTrend}
+            onViewFullRecord={() => handleOpenFullRecord(activeSelection)}
             onCustomDateChange={(start, end) => {
               setCustomStartDate(start);
               setCustomEndDate(end);
@@ -1896,14 +1979,20 @@ const Dashboard: React.FC = () => {
             executivePartners={territoryDivisionPartners}
             executives={executives}
             selectedOwner={filters.owner}
+            viewMode={matrixViewMode}
+            activeSelection={activeSelection}
+            getEntityTrendSeries={(sel) => buildSelectionTrendSeries(sel, '1y')}
             dayOfMonth={dayOfMonth}
             unassignedCount={unassignedCount}
             unassignedOverdue={unassignedOverdue}
             isRouting={isRoutingUnassigned}
             isSyncingTiers={isSyncingTiers}
             allocationNote={`Planning estimate only: ${formatLakh(scopedMonthlyTarget)} monthly target split proportionally across territories by 6-month baseline sales share. Territories with ₹0 baseline show "No target" and rank below targeted territories.`}
+            onViewModeChange={setMatrixViewMode}
+            onSelectEntity={setActiveSelection}
+            onViewFullRecord={handleOpenFullRecord}
             onSelectTerritory={(stateName) => setSelectedTerritoryState(stateName)}
-            onSelectPartner={(partnerId) => openPartnerSidePanel(partnerId, 'overview')}
+            onSelectPartner={(partnerId) => setFullRecordTarget({ type: 'partner', id: partnerId })}
             onOpenCompare={(ids) => setCompareDrawerPartnerIds(ids)}
             onSyncSuggestedTiers={handleSyncSuggestedTiers}
             onSelectOwner={(owner) => {
@@ -1916,6 +2005,25 @@ const Dashboard: React.FC = () => {
           />
         </>
       )}
+
+      <EntityRecordDrawer
+        target={fullRecordTarget}
+        customers={customers}
+        partners={allPartners}
+        executives={executives}
+        sales={sales}
+        invoices={invoices}
+        payments={allPayments}
+        products={products}
+        remarks={remarks}
+        cutoffEnd={cutoffEnd}
+        onClose={() => setFullRecordTarget(null)}
+        onSelectPartnerRecord={(partnerId) => setFullRecordTarget({ type: 'partner', id: partnerId })}
+        onOpenLegacyFullProfile={(partnerId) => {
+          setFullRecordTarget(null);
+          handleOpenFullProfile(partnerId, 'overview');
+        }}
+      />
 
       {/* Contextual Side Panel — keeps manager on dashboard & preserves row/filters */}
       <PartnerDrawer

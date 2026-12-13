@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import {
   AlertTriangle,
   Check,
@@ -14,9 +14,10 @@ import {
 import { cn } from '@/lib/utils'
 import type { ExecutiveRole } from '@/lib/workspace'
 import { formatINR, formatLakh } from './format'
+import { InlineEntityAccordion } from './inline-entity-accordion'
 import { OverlayDialog } from './overlay-dialog'
 import { Panel, StatusPill } from './panel'
-import type { ExecutivePerformance, FranchisePartner } from './types'
+import type { DashboardSelection, ExecutivePerformance, FranchisePartner, SalesTrendSeries } from './types'
 
 const ROLE_OPTIONS: ExecutiveRole[] = [
   'Senior Exec',
@@ -29,8 +30,12 @@ export interface ExecutiveMatrixProps {
   executives: ExecutivePerformance[]
   partners: FranchisePartner[]
   selectedOwner: string
+  activeSelection?: DashboardSelection | null
+  getEntityTrendSeries?: (selection: DashboardSelection) => SalesTrendSeries
   dayOfMonth: number
   onSelectOwner: (owner: string) => void
+  onSelectEntity?: (selection: DashboardSelection | null) => void
+  onViewFullRecord?: (selection: DashboardSelection) => void
   onUpdateQuota: (owner: string, quota: number | null) => void
   onUpdateRole: (owner: string, role: ExecutiveRole) => void
   onSelectPartner: (partnerId: string) => void
@@ -83,8 +88,12 @@ export function ExecutiveMatrixView({
   executives,
   partners,
   selectedOwner,
+  activeSelection = null,
+  getEntityTrendSeries,
   dayOfMonth,
   onSelectOwner,
+  onSelectEntity,
+  onViewFullRecord,
   onUpdateQuota,
   onUpdateRole,
   onSelectPartner,
@@ -152,17 +161,32 @@ export function ExecutiveMatrixView({
             <tbody className="divide-y divide-border">
               {executives.map((exec, index) => {
                 const filterKey = exec.isUnassigned ? 'unassigned' : exec.owner
-                const isSelected = selectedOwner === filterKey
+                const isSelected =
+                  (activeSelection?.type === 'executive' && activeSelection.id === filterKey) ||
+                  (!activeSelection && selectedOwner === filterKey)
+                const isExpanded = activeSelection?.type === 'executive' && activeSelection.id === filterKey
                 const pct = exec.attainmentPct ?? 0
                 const barWidth = Math.min(100, Math.max(0, pct))
                 const isEditing = editingOwner === exec.owner && !exec.isUnassigned
                 const hist = sixMonthByExec.get(exec.owner)
                 const maxHist = hist ? Math.max(1, ...hist.sums) : 1
+                const selectionObj: DashboardSelection = {
+                  type: 'executive',
+                  id: filterKey,
+                  name: exec.owner,
+                }
+                const inlineSeries = isExpanded && getEntityTrendSeries ? getEntityTrendSeries(selectionObj) : null
 
                 return (
+                  <Fragment key={exec.owner}>
                   <tr
-                    key={exec.owner}
-                    onClick={() => onSelectOwner(isSelected ? 'all' : filterKey)}
+                    onClick={() => {
+                      if (onSelectEntity) {
+                        onSelectEntity(isExpanded ? null : selectionObj)
+                      } else {
+                        onSelectOwner(isSelected ? 'all' : filterKey)
+                      }
+                    }}
                     className={cn(
                       'cursor-pointer transition-colors hover:bg-muted/50',
                       exec.isUnassigned && 'bg-destructive-soft/35 hover:bg-destructive-soft/50',
@@ -401,8 +425,23 @@ export function ExecutiveMatrixView({
                         </div>
                       </td>
                     </tr>
-                  )
-                })}
+                    {isExpanded && inlineSeries && (
+                      <tr className="bg-muted/20">
+                        <td colSpan={6} className="px-4 py-3 md:px-5">
+                          <InlineEntityAccordion
+                            entityTitle={exec.owner}
+                            entitySubtitle={`${exec.role} · ${exec.activeAccountCount}/${exec.accountCount} active · Quota ${formatLakh(exec.quota)}`}
+                            series={inlineSeries}
+                            actionLabel="View Full Record"
+                            onViewFullRecord={onViewFullRecord ? () => onViewFullRecord(selectionObj) : undefined}
+                            onClose={() => onSelectEntity?.(null)}
+                          />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                )
+              })}
               </tbody>
             </table>
           </div>

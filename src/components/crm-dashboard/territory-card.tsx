@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import {
   ArrowDownRight,
   ArrowUpRight,
   BarChart3,
+  ChevronDown,
   ChevronRight,
   GitCompareArrows,
   Info,
@@ -16,10 +17,17 @@ import type { PartnerCohort } from '@/lib/partnerTrajectory'
 import type { ExecutiveRole } from '@/lib/workspace'
 import { ExecutiveMatrixView } from './executive-card'
 import { formatLakh } from './format'
+import { InlineEntityAccordion } from './inline-entity-accordion'
 import { Panel, StatusPill } from './panel'
-import type { ExecutivePerformance, FranchisePartner, TerritoryPerformance } from './types'
+import type {
+  DashboardSelection,
+  ExecutivePerformance,
+  FranchisePartner,
+  SalesTrendSeries,
+  TerritoryPerformance,
+} from './types'
 
-type MatrixViewMode = 'territory' | 'partner' | 'executive'
+export type MatrixViewMode = 'territory' | 'partner' | 'executive'
 type MatrixDisplayMode = 'table' | 'chart'
 type SortKey = 'gap' | 'billed' | 'overdue'
 type CohortFilter = 'all' | PartnerCohort
@@ -37,12 +45,18 @@ interface TerritoryCardProps {
   executivePartners?: FranchisePartner[]
   executives?: ExecutivePerformance[]
   selectedOwner?: string
+  viewMode?: MatrixViewMode
+  activeSelection?: DashboardSelection | null
+  getEntityTrendSeries?: (selection: DashboardSelection) => SalesTrendSeries
   dayOfMonth?: number
   unassignedCount?: number
   unassignedOverdue?: number
   isRouting?: boolean
   allocationNote?: string
   isSyncingTiers?: boolean
+  onViewModeChange?: (mode: MatrixViewMode) => void
+  onSelectEntity?: (selection: DashboardSelection | null) => void
+  onViewFullRecord?: (selection: DashboardSelection) => void
   onSelectTerritory?: (stateName: string) => void
   onSelectPartner?: (partnerId: string) => void
   onOpenCompare?: (partnerIds: string[]) => void
@@ -59,12 +73,18 @@ export function TerritoryCard({
   executivePartners,
   executives = [],
   selectedOwner = 'all',
+  viewMode: controlledViewMode,
+  activeSelection = null,
+  getEntityTrendSeries,
   dayOfMonth = 1,
   unassignedCount = 0,
   unassignedOverdue = 0,
   isRouting = false,
   allocationNote,
   isSyncingTiers = false,
+  onViewModeChange,
+  onSelectEntity,
+  onViewFullRecord,
   onSelectTerritory,
   onSelectPartner,
   onOpenCompare,
@@ -74,7 +94,12 @@ export function TerritoryCard({
   onUpdateQuota,
   onUpdateRole,
 }: TerritoryCardProps) {
-  const [viewMode, setViewMode] = useState<MatrixViewMode>('territory')
+  const [internalViewMode, setInternalViewMode] = useState<MatrixViewMode>('territory')
+  const viewMode = controlledViewMode ?? internalViewMode
+  const setViewMode = (next: MatrixViewMode) => {
+    setInternalViewMode(next)
+    onViewModeChange?.(next)
+  }
   const [displayMode, setDisplayMode] = useState<MatrixDisplayMode>('table')
   const [sortBy, setSortBy] = useState<SortKey>('gap')
   const [showMethod, setShowMethod] = useState(false)
@@ -309,16 +334,33 @@ export function TerritoryCard({
             <MatrixComparisonBarChart
               targetLabel="Allocated target"
               emptyLabel="No territory data for this period."
-              items={sortedTerritories.map((t) => ({
-                id: t.state,
-                label: t.state,
-                sublabel: `${t.accountCount} acct${t.accountCount === 1 ? '' : 's'}`,
-                billed: t.billed,
-                target: t.allocatedTarget,
-                targetPct: t.targetPct,
-                overdue: t.overdueReceivables,
-                onClick: onSelectTerritory ? () => onSelectTerritory(t.state) : undefined,
-              }))}
+              activeSelection={activeSelection}
+              getEntityTrendSeries={getEntityTrendSeries}
+              onCloseAccordion={() => onSelectEntity?.(null)}
+              items={sortedTerritories.map((t) => {
+                const selectionObj: DashboardSelection = { type: 'territory', id: t.state, name: t.state }
+                const isExpanded = activeSelection?.type === 'territory' && activeSelection.id === t.state
+                return {
+                  id: t.state,
+                  label: t.state,
+                  sublabel: `${t.accountCount} acct${t.accountCount === 1 ? '' : 's'}`,
+                  billed: t.billed,
+                  target: t.allocatedTarget,
+                  targetPct: t.targetPct,
+                  overdue: t.overdueReceivables,
+                  selection: selectionObj,
+                  isExpanded,
+                  accordionActionLabel: 'Inspect Partners',
+                  onViewFullRecord: onSelectTerritory ? () => onSelectTerritory(t.state) : undefined,
+                  onClick: () => {
+                    if (onSelectEntity) {
+                      onSelectEntity(isExpanded ? null : selectionObj)
+                    } else {
+                      onSelectTerritory?.(t.state)
+                    }
+                  },
+                }
+              })}
             />
           ) : (
             <div className="overflow-x-auto">
@@ -337,19 +379,32 @@ export function TerritoryCard({
                 <tbody className="divide-y divide-border">
                   {sortedTerritories.map((t) => {
                     const isBehind = t.gap !== null && t.gap < 0
+                    const selectionObj: DashboardSelection = { type: 'territory', id: t.state, name: t.state }
+                    const isExpanded = activeSelection?.type === 'territory' && activeSelection.id === t.state
+                    const inlineSeries = isExpanded && getEntityTrendSeries ? getEntityTrendSeries(selectionObj) : null
                     return (
+                      <Fragment key={t.state}>
                       <tr
-                        key={t.state}
-                        onClick={() => onSelectTerritory?.(t.state)}
+                        onClick={() => {
+                          if (onSelectEntity) {
+                            onSelectEntity(isExpanded ? null : selectionObj)
+                          } else {
+                            onSelectTerritory?.(t.state)
+                          }
+                        }}
                         className={cn(
-                          'transition-colors hover:bg-muted/50',
-                          onSelectTerritory ? 'cursor-pointer' : '',
+                          'transition-colors hover:bg-muted/50 cursor-pointer',
+                          isExpanded && 'bg-primary/8 ring-1 ring-inset ring-primary/30',
                         )}
                       >
                         <td className="px-5 py-3 font-semibold text-foreground">
                           <span className="inline-flex items-center gap-1.5">
                             {t.state}
-                            {onSelectTerritory && <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />}
+                            {isExpanded ? (
+                              <ChevronDown className="size-3.5 text-primary" aria-hidden="true" />
+                            ) : (
+                              <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                            )}
                           </span>
                         </td>
                         <td className="px-3 py-3 text-right font-semibold tabular-nums text-foreground">
@@ -417,6 +472,21 @@ export function TerritoryCard({
                         </td>
                         <td className="px-5 py-3 text-right tabular-nums text-muted-foreground">{t.accountCount}</td>
                       </tr>
+                      {isExpanded && inlineSeries && (
+                        <tr className="bg-muted/20">
+                          <td colSpan={7} className="px-4 py-3 md:px-5">
+                            <InlineEntityAccordion
+                              entityTitle={t.state}
+                              entitySubtitle={`${t.accountCount} account${t.accountCount === 1 ? '' : 's'} · Allocated target ${t.allocatedTarget !== null ? formatLakh(t.allocatedTarget) : 'No target'}`}
+                              series={inlineSeries}
+                              actionLabel="Inspect Partners"
+                              onViewFullRecord={onSelectTerritory ? () => onSelectTerritory(t.state) : undefined}
+                              onClose={() => onSelectEntity?.(null)}
+                            />
+                          </td>
+                        </tr>
+                      )}
+                      </Fragment>
                     )
                   })}
                 </tbody>
@@ -484,9 +554,14 @@ export function TerritoryCard({
             <MatrixComparisonBarChart
               targetLabel="3M baseline"
               emptyLabel="No franchise partners match this cohort filter."
+              activeSelection={activeSelection}
+              getEntityTrendSeries={getEntityTrendSeries}
+              onCloseAccordion={() => onSelectEntity?.(null)}
               items={filteredPartners.map((p) => {
                 const baseline = p.rolling3mAvg > 0 ? p.rolling3mAvg : p.avg6MoSales
                 const pct = baseline > 0 ? (p.billedThisMonth / baseline) * 100 : null
+                const selectionObj: DashboardSelection = { type: 'partner', id: p.id, name: p.name }
+                const isExpanded = activeSelection?.type === 'partner' && activeSelection.id === p.id
                 return {
                   id: p.id,
                   label: p.name,
@@ -495,7 +570,21 @@ export function TerritoryCard({
                   target: baseline > 0 ? baseline : null,
                   targetPct: pct,
                   overdue: p.overdueAmount,
-                  onClick: onSelectPartner ? () => onSelectPartner(p.id) : undefined,
+                  selection: selectionObj,
+                  isExpanded,
+                  accordionActionLabel: 'View Full Record',
+                  onViewFullRecord: onViewFullRecord
+                    ? () => onViewFullRecord(selectionObj)
+                    : onSelectPartner
+                      ? () => onSelectPartner(p.id)
+                      : undefined,
+                  onClick: () => {
+                    if (onSelectEntity) {
+                      onSelectEntity(isExpanded ? null : selectionObj)
+                    } else {
+                      onSelectPartner?.(p.id)
+                    }
+                  },
                 }
               })}
             />
@@ -520,15 +609,24 @@ export function TerritoryCard({
                     const isChecked = selectedCompareIds.includes(p.id)
                     const checkDisabled = !isChecked && selectedCompareIds.length >= 4
                     const maxBar = Math.max(1, ...p.monthlyTrajectory.map((m) => m.amount))
+                    const selectionObj: DashboardSelection = { type: 'partner', id: p.id, name: p.name }
+                    const isExpanded = activeSelection?.type === 'partner' && activeSelection.id === p.id
+                    const inlineSeries = isExpanded && getEntityTrendSeries ? getEntityTrendSeries(selectionObj) : null
 
                     return (
+                      <Fragment key={p.id}>
                       <tr
-                        key={p.id}
-                        onClick={() => onSelectPartner?.(p.id)}
+                        onClick={() => {
+                          if (onSelectEntity) {
+                            onSelectEntity(isExpanded ? null : selectionObj)
+                          } else {
+                            onSelectPartner?.(p.id)
+                          }
+                        }}
                         className={cn(
-                          'transition-colors hover:bg-muted/50',
-                          onSelectPartner && 'cursor-pointer',
+                          'transition-colors hover:bg-muted/50 cursor-pointer',
                           isChecked && 'bg-primary/5',
+                          isExpanded && 'bg-primary/8 ring-1 ring-inset ring-primary/30',
                         )}
                       >
                         <td className="pl-5 pr-2 py-3" onClick={(e) => e.stopPropagation()}>
@@ -633,6 +731,27 @@ export function TerritoryCard({
                           )}
                         </td>
                       </tr>
+                      {isExpanded && inlineSeries && (
+                        <tr className="bg-muted/20">
+                          <td colSpan={7} className="px-4 py-3 md:px-5">
+                            <InlineEntityAccordion
+                              entityTitle={p.name}
+                              entitySubtitle={`${p.territory} · ${p.tier ?? 'Bronze'} · Owner: ${p.owner ?? 'Unassigned'}`}
+                              series={inlineSeries}
+                              actionLabel="View Full Record"
+                              onViewFullRecord={
+                                onViewFullRecord
+                                  ? () => onViewFullRecord(selectionObj)
+                                  : onSelectPartner
+                                    ? () => onSelectPartner(p.id)
+                                    : undefined
+                              }
+                              onClose={() => onSelectEntity?.(null)}
+                            />
+                          </td>
+                        </tr>
+                      )}
+                      </Fragment>
                     )
                   })}
                 </tbody>
@@ -648,8 +767,13 @@ export function TerritoryCard({
           <MatrixComparisonBarChart
             targetLabel="Monthly quota"
             emptyLabel="No executive data matches the current filters."
+            activeSelection={activeSelection}
+            getEntityTrendSeries={getEntityTrendSeries}
+            onCloseAccordion={() => onSelectEntity?.(null)}
             items={executives.map((exec) => {
               const filterKey = exec.isUnassigned ? 'unassigned' : exec.owner
+              const selectionObj: DashboardSelection = { type: 'executive', id: filterKey, name: exec.owner }
+              const isExpanded = activeSelection?.type === 'executive' && activeSelection.id === filterKey
               return {
                 id: exec.owner,
                 label: exec.owner,
@@ -659,9 +783,17 @@ export function TerritoryCard({
                 targetPct: exec.attainmentPct,
                 overdue: exec.overdueReceivables,
                 isWarningHighlight: exec.isUnassigned,
-                onClick: onSelectOwner
-                  ? () => onSelectOwner(selectedOwner === filterKey ? 'all' : filterKey)
-                  : undefined,
+                selection: selectionObj,
+                isExpanded,
+                accordionActionLabel: 'View Full Record',
+                onViewFullRecord: onViewFullRecord ? () => onViewFullRecord(selectionObj) : undefined,
+                onClick: () => {
+                  if (onSelectEntity) {
+                    onSelectEntity(isExpanded ? null : selectionObj)
+                  } else {
+                    onSelectOwner?.(selectedOwner === filterKey ? 'all' : filterKey)
+                  }
+                },
               }
             })}
           />
@@ -670,8 +802,12 @@ export function TerritoryCard({
             executives={executives}
             partners={executivePartners ?? partners}
             selectedOwner={selectedOwner}
+            activeSelection={activeSelection}
+            getEntityTrendSeries={getEntityTrendSeries}
             dayOfMonth={dayOfMonth}
             onSelectOwner={(owner) => onSelectOwner?.(owner)}
+            onSelectEntity={onSelectEntity}
+            onViewFullRecord={onViewFullRecord}
             onUpdateQuota={(owner, quota) => onUpdateQuota?.(owner, quota)}
             onUpdateRole={(owner, role) => onUpdateRole?.(owner, role)}
             onSelectPartner={(partnerId) => onSelectPartner?.(partnerId)}
@@ -690,6 +826,10 @@ interface ComparisonBarItem {
   targetPct: number | null
   overdue: number
   isWarningHighlight?: boolean
+  selection?: DashboardSelection
+  isExpanded?: boolean
+  accordionActionLabel?: string
+  onViewFullRecord?: () => void
   onClick?: () => void
 }
 
@@ -697,10 +837,15 @@ function MatrixComparisonBarChart({
   items,
   targetLabel,
   emptyLabel,
+  getEntityTrendSeries,
+  onCloseAccordion,
 }: {
   items: ComparisonBarItem[]
   targetLabel: string
   emptyLabel: string
+  activeSelection?: DashboardSelection | null
+  getEntityTrendSeries?: (selection: DashboardSelection) => SalesTrendSeries
+  onCloseAccordion?: () => void
 }) {
   if (items.length === 0) {
     return <p className="px-5 py-8 text-center text-sm text-muted-foreground">{emptyLabel}</p>
@@ -721,7 +866,7 @@ function MatrixComparisonBarChart({
             {targetLabel}
           </span>
         </div>
-        <span className="text-[11px]">Click any bar to inspect details</span>
+        <span className="text-[11px]">Click any bar to expand 12M inline chart</span>
       </div>
 
       <div className="flex flex-col gap-2">
@@ -729,10 +874,14 @@ function MatrixComparisonBarChart({
           const billedPct = (item.billed / maxScale) * 100
           const targetWidthPct = item.target !== null && item.target > 0 ? (item.target / maxScale) * 100 : 0
           const pct = item.targetPct
+          const inlineSeries =
+            item.isExpanded && item.selection && getEntityTrendSeries
+              ? getEntityTrendSeries(item.selection)
+              : null
 
           return (
+            <div key={item.id} className="flex flex-col gap-2">
             <button
-              key={item.id}
               type="button"
               onClick={item.onClick}
               disabled={!item.onClick}
@@ -740,6 +889,7 @@ function MatrixComparisonBarChart({
                 'group grid grid-cols-1 items-center gap-2 rounded-lg border border-transparent px-2.5 py-2 text-left transition-colors sm:grid-cols-[170px_minmax(0,1fr)_auto] sm:gap-4',
                 item.onClick && 'hover:border-border hover:bg-muted/40 cursor-pointer',
                 item.isWarningHighlight && 'bg-destructive-soft/30',
+                item.isExpanded && 'border-primary/30 bg-primary/8',
               )}
             >
               <div className="flex min-w-0 flex-col">
@@ -797,6 +947,19 @@ function MatrixComparisonBarChart({
                 )}
               </div>
             </button>
+            {item.isExpanded && inlineSeries && (
+              <div className="px-1">
+                <InlineEntityAccordion
+                  entityTitle={item.label}
+                  entitySubtitle={item.sublabel}
+                  series={inlineSeries}
+                  actionLabel={item.accordionActionLabel}
+                  onViewFullRecord={item.onViewFullRecord}
+                  onClose={() => onCloseAccordion?.()}
+                />
+              </div>
+            )}
+            </div>
           )
         })}
       </div>

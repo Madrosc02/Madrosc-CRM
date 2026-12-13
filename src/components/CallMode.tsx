@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowDownRight, Check, Copy, MessageCircle, Phone } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
@@ -53,6 +53,8 @@ const CallMode: React.FC = () => {
     } = useApp();
     const { addToast } = useToast();
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
+    const requestedCustomerId = searchParams.get('customerId');
 
     const [currentIndex, setCurrentIndex] = useState(0);
     const [isAnimating, setIsAnimating] = useState(false);
@@ -88,6 +90,15 @@ const CallMode: React.FC = () => {
         }
         return customers.filter((c) => c.tier === selectedTier);
     }, [customers, selectedTier]);
+
+    useEffect(() => {
+        if (requestedCustomerId && filteredCustomers.length > 0) {
+            const idx = filteredCustomers.findIndex((c) => c.id === requestedCustomerId);
+            if (idx >= 0) {
+                setCurrentIndex(idx);
+            }
+        }
+    }, [requestedCustomerId, filteredCustomers]);
 
     useEffect(() => {
         if (filteredCustomers.length > 0 && currentIndex >= filteredCustomers.length) {
