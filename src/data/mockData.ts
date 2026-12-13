@@ -551,6 +551,28 @@ export const createDemoDataset = () => {
       paymentMode: 'Bank Transfer',
       referenceNo: 'SBIN6612094',
     },
+    // Historical settled collections (~90-95% of prior-month billed sales across the 12-month window)
+    { id: 'demo-pay-m1a', customerId: 'demo-c1', amount: 525000, date: prevMonthDayIso(1, 25), paymentMode: 'NEFT', referenceNo: 'HDFC8812011' },
+    { id: 'demo-pay-m1b', customerId: 'demo-c2', amount: 440000, date: prevMonthDayIso(1, 26), paymentMode: 'RTGS', referenceNo: 'ICIC7710022' },
+    { id: 'demo-pay-m1c', customerId: 'demo-c6', amount: 330000, date: prevMonthDayIso(1, 24), paymentMode: 'NEFT', referenceNo: 'SBIN6609112' },
+    { id: 'demo-pay-m1d', customerId: 'demo-c9', amount: 265000, date: prevMonthDayIso(1, 27), paymentMode: 'UPI', referenceNo: 'UPI33019281' },
+    { id: 'demo-pay-m1e', customerId: 'demo-c3', amount: 195000, date: prevMonthDayIso(1, 18), paymentMode: 'UPI', referenceNo: 'UPI33018412' },
+    { id: 'demo-pay-m1f', customerId: 'demo-c4', amount: 155000, date: prevMonthDayIso(1, 20), paymentMode: 'NEFT', referenceNo: 'HDFC8811044' },
+    { id: 'demo-pay-m2a', customerId: 'demo-c1', amount: 560000, date: prevMonthDayIso(2, 22), paymentMode: 'NEFT', referenceNo: 'HDFC8701922' },
+    { id: 'demo-pay-m2b', customerId: 'demo-c2', amount: 415000, date: prevMonthDayIso(2, 24), paymentMode: 'RTGS', referenceNo: 'ICIC7610933' },
+    { id: 'demo-pay-m2c', customerId: 'demo-c3', amount: 305000, date: prevMonthDayIso(2, 26), paymentMode: 'UPI', referenceNo: 'UPI32018812' },
+    { id: 'demo-pay-m2d', customerId: 'demo-c8', amount: 165000, date: prevMonthDayIso(2, 27), paymentMode: 'NEFT', referenceNo: 'SBIN6512099' },
+    { id: 'demo-pay-m3a', customerId: 'demo-c1', amount: 495000, date: prevMonthDayIso(3, 19), paymentMode: 'NEFT', referenceNo: 'HDFC8601122' },
+    { id: 'demo-pay-m3b', customerId: 'demo-c4', amount: 275000, date: prevMonthDayIso(3, 25), paymentMode: 'RTGS', referenceNo: 'ICIC7502133' },
+    { id: 'demo-pay-m3c', customerId: 'demo-c6', amount: 315000, date: prevMonthDayIso(3, 27), paymentMode: 'Bank Transfer', referenceNo: 'SBIN6403144' },
+    { id: 'demo-pay-m4a', customerId: 'demo-c1', amount: 515000, date: prevMonthDayIso(4, 21), paymentMode: 'NEFT', referenceNo: 'HDFC8501201' },
+    { id: 'demo-pay-m4b', customerId: 'demo-c2', amount: 405000, date: prevMonthDayIso(4, 24), paymentMode: 'RTGS', referenceNo: 'ICIC7401302' },
+    { id: 'demo-pay-m4c', customerId: 'demo-c7', amount: 195000, date: prevMonthDayIso(4, 28), paymentMode: 'UPI', referenceNo: 'UPI30019403' },
+    { id: 'demo-pay-m5a', customerId: 'demo-c1', amount: 465000, date: prevMonthDayIso(5, 22), paymentMode: 'NEFT', referenceNo: 'HDFC8401988' },
+    { id: 'demo-pay-m5b', customerId: 'demo-c3', amount: 275000, date: prevMonthDayIso(5, 26), paymentMode: 'UPI', referenceNo: 'UPI29018765' },
+    { id: 'demo-pay-m7a', customerId: 'demo-c9', amount: 245000, date: prevMonthDayIso(7, 24), paymentMode: 'NEFT', referenceNo: 'SBIN6201945' },
+    { id: 'demo-pay-m8a', customerId: 'demo-c2', amount: 385000, date: prevMonthDayIso(8, 22), paymentMode: 'RTGS', referenceNo: 'ICIC7102934' },
+    { id: 'demo-pay-m10a', customerId: 'demo-c1', amount: 445000, date: prevMonthDayIso(10, 21), paymentMode: 'NEFT', referenceNo: 'HDFC8101823' },
   ];
 
   const remarks: Remark[] = [

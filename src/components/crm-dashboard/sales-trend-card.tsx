@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Calendar, Check, TrendingDown, TrendingUp } from 'lucide-react'
+import { BarChart3, Calendar, Check, TrendingDown, TrendingUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { formatDisplayDate, formatLakh, formatLakhAxis, fromLakh, toLakh } from './format'
 import { Panel, StatusPill } from './panel'
@@ -21,6 +21,62 @@ function niceAxisMax(maxValue: number): number {
   if (maxLakh <= 0) return fromLakh(5)
   const step = maxLakh <= 5 ? 1 : maxLakh <= 25 ? 5 : 10
   return fromLakh(Math.max(step, Math.ceil(maxLakh / step) * step))
+}
+
+function buildMonotoneSplinePath(coords: { x: number; y: number }[], maxY: number): {
+  linePath: string
+  areaPath: string
+} {
+  if (coords.length === 0) return { linePath: '', areaPath: '' }
+  if (coords.length === 1) {
+    const p = coords[0]
+    return {
+      linePath: `M ${p.x.toFixed(2)} ${p.y.toFixed(2)}`,
+      areaPath: `M ${p.x.toFixed(2)} ${maxY} L ${p.x.toFixed(2)} ${p.y.toFixed(2)} L ${p.x.toFixed(2)} ${maxY} Z`,
+    }
+  }
+
+  const n = coords.length
+  const dxs: number[] = []
+  const dys: number[] = []
+  const slopes: number[] = []
+
+  for (let i = 0; i < n - 1; i++) {
+    const dx = coords[i + 1].x - coords[i].x
+    const dy = coords[i + 1].y - coords[i].y
+    dxs.push(dx)
+    dys.push(dy)
+    slopes.push(dx !== 0 ? dy / dx : 0)
+  }
+
+  const tangents: number[] = [slopes[0]]
+  for (let i = 1; i < n - 1; i++) {
+    if (slopes[i - 1] * slopes[i] <= 0) {
+      tangents.push(0)
+    } else {
+      const w1 = 2 * dxs[i] + dxs[i - 1]
+      const w2 = dxs[i] + 2 * dxs[i - 1]
+      tangents.push((w1 + w2) / (w1 / slopes[i - 1] + w2 / slopes[i]))
+    }
+  }
+  tangents.push(slopes[n - 2])
+
+  let linePath = `M ${coords[0].x.toFixed(2)} ${coords[0].y.toFixed(2)}`
+  for (let i = 0; i < n - 1; i++) {
+    const dx = dxs[i] / 3
+    const p0 = coords[i]
+    const p1 = coords[i + 1]
+    const cp1x = p0.x + dx
+    const cp1y = Math.max(0, Math.min(maxY, p0.y + tangents[i] * dx))
+    const cp2x = p1.x - dx
+    const cp2y = Math.max(0, Math.min(maxY, p1.y - tangents[i + 1] * dx))
+    linePath += ` C ${cp1x.toFixed(2)} ${cp1y.toFixed(2)}, ${cp2x.toFixed(2)} ${cp2y.toFixed(2)}, ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`
+  }
+
+  const first = coords[0]
+  const last = coords[n - 1]
+  const areaPath = `${linePath} L ${last.x.toFixed(2)} ${maxY} L ${first.x.toFixed(2)} ${maxY} Z`
+  return { linePath, areaPath }
 }
 
 interface SalesTrendCardProps {
@@ -46,6 +102,7 @@ export function SalesTrendCard({
   onCustomDateChange,
   onRangeChange,
 }: SalesTrendCardProps) {
+  const [chartType, setChartType] = useState<'bar' | 'line'>('bar')
   const [showCollections, setShowCollections] = useState(false)
 
   const comparePoints = series.comparisonSeries?.points
@@ -68,15 +125,74 @@ export function SalesTrendCard({
       ? Math.min(98, Math.max(2, (series.monthlyTarget / axisMax) * 100))
       : null
 
+  const svgW = 1000
+  const svgH = 240
+
+  const salesLineCoords =
+    series.points.length > 0 && axisMax > 0
+      ? series.points.map((pt, idx) => {
+          const x = ((idx + 0.5) / series.points.length) * 100
+          const yPct = 100 - Math.min(100, Math.max(0, (pt.value / axisMax) * 100))
+          return {
+            x,
+            y: yPct,
+            svgX: (x / 100) * svgW,
+            svgY: (yPct / 100) * svgH,
+            val: pt.value,
+            label: pt.label,
+            isPartial: pt.isPartial,
+            collectionsVal: pt.collections ?? 0,
+          }
+        })
+      : []
+
+  const salesSpline = buildMonotoneSplinePath(
+    salesLineCoords.map((c) => ({ x: c.svgX, y: c.svgY })),
+    svgH,
+  )
+
+  const partnerLineCoords =
+    comparePoints && comparePoints.length > 0 && axisMax > 0
+      ? comparePoints.map((pt, idx) => {
+          const x = ((idx + 0.5) / comparePoints.length) * 100
+          const yPct = 100 - Math.min(100, Math.max(0, (pt.value / axisMax) * 100))
+          return {
+            x,
+            y: yPct,
+            svgX: (x / 100) * svgW,
+            svgY: (yPct / 100) * svgH,
+            val: pt.value,
+            label: pt.label,
+          }
+        })
+      : []
+
+  const partnerSpline = buildMonotoneSplinePath(
+    partnerLineCoords.map((c) => ({ x: c.svgX, y: c.svgY })),
+    svgH,
+  )
+
   const collectionsLineCoords =
     showCollections && series.points.length > 0 && axisMax > 0
       ? series.points.map((pt, idx) => {
           const x = ((idx + 0.5) / series.points.length) * 100
           const val = pt.collections ?? 0
-          const y = 100 - Math.min(100, Math.max(0, (val / axisMax) * 100))
-          return { x, y, val, label: pt.label }
+          const yPct = 100 - Math.min(100, Math.max(0, (val / axisMax) * 100))
+          return {
+            x,
+            y: yPct,
+            svgX: (x / 100) * svgW,
+            svgY: (yPct / 100) * svgH,
+            val,
+            label: pt.label,
+          }
         })
       : []
+
+  const collectionsSpline = buildMonotoneSplinePath(
+    collectionsLineCoords.map((c) => ({ x: c.svgX, y: c.svgY })),
+    svgH,
+  )
 
   return (
     <Panel
@@ -85,13 +201,48 @@ export function SalesTrendCard({
       subtitle={series.subtitle}
       action={
         <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="Chart type"
+            className="flex items-center gap-0.5 rounded-md border border-border bg-muted/60 p-0.5 text-xs"
+          >
+            <button
+              type="button"
+              aria-pressed={chartType === 'bar'}
+              onClick={() => setChartType('bar')}
+              className={cn(
+                'inline-flex items-center gap-1 rounded px-2 py-1 font-medium transition-colors cursor-pointer',
+                chartType === 'bar'
+                  ? 'bg-card text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <BarChart3 className="size-3" aria-hidden="true" />
+              Bar
+            </button>
+            <button
+              type="button"
+              aria-pressed={chartType === 'line'}
+              onClick={() => setChartType('line')}
+              className={cn(
+                'inline-flex items-center gap-1 rounded px-2 py-1 font-medium transition-colors cursor-pointer',
+                chartType === 'line'
+                  ? 'bg-card text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <TrendingUp className="size-3" aria-hidden="true" />
+              Line
+            </button>
+          </div>
+
           <button
             type="button"
             role="switch"
             aria-checked={showCollections}
             onClick={() => setShowCollections((prev) => !prev)}
             className={cn(
-              'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors cursor-pointer',
+              'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
               showCollections
                 ? 'border-emerald-600/50 bg-emerald-500/12 text-emerald-700 dark:border-emerald-400/50 dark:text-emerald-300'
                 : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -116,7 +267,7 @@ export function SalesTrendCard({
               aria-label="Compare partner trajectory"
               value={selectedComparePartnerId}
               onChange={(e) => onSelectComparePartner(e.target.value)}
-              className="h-8 min-w-[240px] max-w-full sm:max-w-[300px] rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground focus:border-primary focus:outline-none cursor-pointer"
+              className="h-8 min-w-[235px] max-w-full sm:max-w-[300px] whitespace-nowrap rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground focus:border-primary focus:outline-none cursor-pointer"
             >
               <option value="all">Portfolio aggregate (no overlay)</option>
               {partnerOptions.map((opt) => (
@@ -244,10 +395,17 @@ export function SalesTrendCard({
 
           <ul className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground" aria-label="Legend">
             <li className="flex items-center gap-1.5">
-              <span aria-hidden="true" className="size-2.5 rounded-sm bg-gradient-to-t from-primary/65 to-primary" />
+              <span
+                aria-hidden="true"
+                className={cn(
+                  chartType === 'line'
+                    ? 'inline-block h-0.5 w-4 rounded-full bg-primary'
+                    : 'size-2.5 rounded-sm bg-gradient-to-t from-primary/65 to-primary',
+                )}
+              />
               {series.comparisonSeries ? 'Portfolio' : 'Billed sales'}
             </li>
-            {hasPartial && (
+            {hasPartial && chartType === 'bar' && (
               <li className="flex items-center gap-1.5">
                 <span aria-hidden="true" className="size-2.5 rounded-sm border border-primary/40 bg-gradient-to-t from-chart-2/60 to-chart-2" />
                 Current MTD (partial)
@@ -304,68 +462,142 @@ export function SalesTrendCard({
                 </div>
               )}
 
-              <div className="relative z-20 flex h-full items-end justify-around gap-1 px-1">
-                {series.points.map((point, idx) => {
-                  const partnerPoint = comparePoints?.[idx]
-                  const collectionsVal = point.collections ?? 0
-                  const tooltipParts = [
-                    `${point.label} Sales: ${formatLakh(point.value)}${point.isPartial ? ' (partial MTD)' : ''}`,
-                    ...(showCollections ? [`Collections: ${formatLakh(collectionsVal)}`] : []),
-                    ...(showTargetLine && series.monthlyTarget ? [`Target: ${formatLakh(series.monthlyTarget)}`] : []),
-                  ]
+              {chartType === 'bar' ? (
+                <div className="relative z-20 flex h-full items-end justify-around gap-1 px-1">
+                  {series.points.map((point, idx) => {
+                    const partnerPoint = comparePoints?.[idx]
+                    const collectionsVal = point.collections ?? 0
+                    const tooltipParts = [
+                      `${point.label} Sales: ${formatLakh(point.value)}${point.isPartial ? ' (partial MTD)' : ''}`,
+                      ...(showCollections ? [`Collections: ${formatLakh(collectionsVal)}`] : []),
+                      ...(showTargetLine && series.monthlyTarget ? [`Target: ${formatLakh(series.monthlyTarget)}`] : []),
+                    ]
 
-                  return (
-                    <div key={point.label} className="flex h-full w-full max-w-14 items-end justify-center gap-1">
-                      <div
-                        title={tooltipParts.join(' · ')}
-                        className={cn(
-                          'w-full rounded-t-md transition-[height,filter] duration-500 hover:brightness-110',
-                          point.isPartial
-                            ? 'border border-primary/40 bg-gradient-to-t from-chart-2/55 to-chart-2'
-                            : 'bg-gradient-to-t from-primary/65 via-primary/90 to-primary',
-                        )}
-                        style={{
-                          height: `${axisMax > 0 ? Math.max(point.value > 0 ? 3 : 0, (point.value / axisMax) * 100) : 0}%`,
-                        }}
-                      />
-                      {partnerPoint && (
+                    return (
+                      <div key={point.label} className="flex h-full w-full max-w-14 items-end justify-center gap-1">
                         <div
-                          title={`${point.label} (${series.comparisonSeries?.partnerName}): ${formatLakh(partnerPoint.value)}`}
-                          className="w-full rounded-t-md bg-gradient-to-t from-warning/70 to-warning transition-[height] duration-500"
+                          title={tooltipParts.join(' · ')}
+                          className={cn(
+                            'w-full rounded-t-md transition-[height,filter] duration-500 hover:brightness-110',
+                            point.isPartial
+                              ? 'border border-primary/40 bg-gradient-to-t from-chart-2/55 to-chart-2'
+                              : 'bg-gradient-to-t from-primary/65 via-primary/90 to-primary',
+                          )}
                           style={{
-                            height: `${axisMax > 0 ? Math.max(partnerPoint.value > 0 ? 3 : 0, (partnerPoint.value / axisMax) * 100) : 0}%`,
+                            height: `${axisMax > 0 ? Math.max(point.value > 0 ? 3 : 0, (point.value / axisMax) * 100) : 0}%`,
                           }}
                         />
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
+                        {partnerPoint && (
+                          <div
+                            title={`${point.label} (${series.comparisonSeries?.partnerName}): ${formatLakh(partnerPoint.value)}`}
+                            className="w-full rounded-t-md bg-gradient-to-t from-warning/70 to-warning transition-[height] duration-500"
+                            style={{
+                              height: `${axisMax > 0 ? Math.max(partnerPoint.value > 0 ? 3 : 0, (partnerPoint.value / axisMax) * 100) : 0}%`,
+                            }}
+                          />
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                <div className="relative z-20 h-full px-1">
+                  <svg
+                    viewBox={`0 0 ${svgW} ${svgH}`}
+                    preserveAspectRatio="none"
+                    className="size-full overflow-visible"
+                  >
+                    <defs>
+                      <linearGradient id="sales-trend-area-grad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.26" />
+                        <stop offset="100%" stopColor="var(--primary)" stopOpacity="0.02" />
+                      </linearGradient>
+                    </defs>
+                    {salesSpline.areaPath && (
+                      <path d={salesSpline.areaPath} fill="url(#sales-trend-area-grad)" />
+                    )}
+                    {salesSpline.linePath && (
+                      <path
+                        d={salesSpline.linePath}
+                        fill="none"
+                        stroke="var(--primary)"
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    )}
+                    {partnerSpline.linePath && (
+                      <path
+                        d={partnerSpline.linePath}
+                        fill="none"
+                        stroke="var(--warning)"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    )}
+                  </svg>
+                  {salesLineCoords.map((pt) => {
+                    const tooltipParts = [
+                      `${pt.label} Sales: ${formatLakh(pt.val)}${pt.isPartial ? ' (partial MTD)' : ''}`,
+                      ...(showCollections ? [`Collections: ${formatLakh(pt.collectionsVal)}`] : []),
+                      ...(showTargetLine && series.monthlyTarget ? [`Target: ${formatLakh(series.monthlyTarget)}`] : []),
+                    ]
+                    return (
+                      <div
+                        key={pt.label}
+                        title={tooltipParts.join(' · ')}
+                        className={cn(
+                          'absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-card shadow-xs transition-transform hover:scale-125',
+                          pt.isPartial ? 'bg-primary ring-2 ring-primary/25' : 'bg-primary',
+                        )}
+                        style={{
+                          left: `${pt.x}%`,
+                          top: `${pt.y}%`,
+                        }}
+                      />
+                    )
+                  })}
+                  {partnerLineCoords.map((pt) => (
+                    <div
+                      key={`cmp-${pt.label}`}
+                      title={`${pt.label} (${series.comparisonSeries?.partnerName}): ${formatLakh(pt.val)}`}
+                      className="absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-card bg-warning shadow-xs"
+                      style={{
+                        left: `${pt.x}%`,
+                        top: `${pt.y}%`,
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
 
               {showCollections && collectionsLineCoords.length > 0 && (
                 <div className="pointer-events-none absolute inset-0 z-30 px-1">
                   <svg
-                    viewBox="0 0 100 100"
+                    viewBox={`0 0 ${svgW} ${svgH}`}
                     preserveAspectRatio="none"
                     className="size-full overflow-visible"
                   >
-                    {collectionsLineCoords.length >= 2 && (
-                      <polyline
+                    {collectionsSpline.linePath && (
+                      <path
+                        d={collectionsSpline.linePath}
                         fill="none"
                         stroke="#059669"
                         strokeWidth="2.25"
                         strokeLinecap="round"
                         strokeLinejoin="round"
                         vectorEffect="non-scaling-stroke"
-                        points={collectionsLineCoords.map((c) => `${c.x.toFixed(2)},${c.y.toFixed(2)}`).join(' ')}
                       />
                     )}
                   </svg>
                   {collectionsLineCoords.map((pt) => (
                     <div
-                      key={pt.label}
+                      key={`col-${pt.label}`}
                       title={`${pt.label} Collections: ${formatLakh(pt.val)}`}
-                      className="pointer-events-auto absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-card bg-emerald-600 shadow-xs dark:bg-emerald-400"
+                      className="pointer-events-auto absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-card bg-emerald-600 shadow-xs transition-transform hover:scale-125 dark:bg-emerald-400"
                       style={{
                         left: `${pt.x}%`,
                         top: `${pt.y}%`,

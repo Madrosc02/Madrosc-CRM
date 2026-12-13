@@ -12,6 +12,20 @@ const STATUS_META: Record<PartnerStatus, { label: string; tone: StatusTone }> = 
   upsell: { label: 'Upsell ready', tone: 'info' },
 }
 
+const TIER_PILL_CLASSES: Record<string, string> = {
+  Platinum: 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:ring-indigo-800/50',
+  Gold: 'bg-amber-50 text-amber-700 ring-1 ring-amber-200/70 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-800/50',
+  Silver: 'bg-slate-100 text-slate-700 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700',
+  Bronze: 'bg-orange-50 text-orange-700 ring-1 ring-orange-200/70 dark:bg-orange-950/40 dark:text-orange-300 dark:ring-orange-800/40',
+  Dead: 'bg-rose-50 text-rose-700 ring-1 ring-rose-200/70 dark:bg-rose-950/40 dark:text-rose-300 dark:ring-rose-800/40',
+}
+
+function getRowAccentClass(partner: FranchisePartner, isFollowUpBreached: boolean): string {
+  if (partner.status === 'overdue' || isFollowUpBreached) return 'border-l-[3px] border-l-rose-500'
+  if (partner.status === 'reactivation') return 'border-l-[3px] border-l-amber-400'
+  return 'border-l-[3px] border-l-emerald-500'
+}
+
 export interface WorklistCounts {
   'needs-action': number
   'my-work': number
@@ -159,7 +173,10 @@ export function FranchiseTable({
                   <tr
                     key={partner.id}
                     onClick={() => onRowClick(partner)}
-                    className="cursor-pointer transition-colors hover:bg-muted/50"
+                    className={cn(
+                      'cursor-pointer transition-colors hover:bg-muted/50',
+                      getRowAccentClass(partner, isFollowUpBreached),
+                    )}
                   >
                     <td className="px-5 py-3">
                       <button
@@ -171,7 +188,7 @@ export function FranchiseTable({
                         className="flex flex-col text-left focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
                       >
                         <span className="font-semibold text-foreground">{partner.name}</span>
-                        <span className="text-xs text-muted-foreground">{partnerMeta(partner)}</span>
+                        <PartnerMetaLine partner={partner} />
                       </button>
                     </td>
                     <td className="px-3 py-3 text-foreground/80">
@@ -183,13 +200,14 @@ export function FranchiseTable({
                     <td className="px-3 py-3">
                       <TrajectorySparkline partner={partner} />
                     </td>
-                    <td
-                      className={cn(
-                        'px-3 py-3 text-right font-semibold tabular-nums',
-                        partner.overdueAmount > 0 ? 'text-destructive' : 'text-muted-foreground',
+                    <td className="px-3 py-3 text-right tabular-nums">
+                      {partner.overdueAmount > 0 ? (
+                        <span className="inline-flex items-center rounded-md bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-200/70 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-800/50">
+                          {formatINR(partner.overdueAmount)}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
                       )}
-                    >
-                      {partner.overdueAmount > 0 ? formatINR(partner.overdueAmount) : '—'}
                     </td>
                     <td className="px-3 py-3 text-xs text-foreground/80 tabular-nums">
                       {partner.oldestOverdueInvoiceNo ? (
@@ -254,7 +272,13 @@ export function FranchiseTable({
               const followUpOverdueDays = getOverdueFollowUpDays(partner.nextDueDate)
               const isFollowUpBreached = followUpOverdueDays > 0
               return (
-              <li key={partner.id} className="flex flex-col gap-3 px-4 py-4">
+              <li
+                key={partner.id}
+                className={cn(
+                  'flex flex-col gap-3 px-4 py-4',
+                  getRowAccentClass(partner, isFollowUpBreached),
+                )}
+              >
                 <button
                   type="button"
                   onClick={() => onRowClick(partner)}
@@ -262,15 +286,21 @@ export function FranchiseTable({
                 >
                   <span className="flex min-w-0 flex-col">
                     <span className="font-semibold text-foreground">{partner.name}</span>
-                    <span className="text-xs text-muted-foreground">{partnerMeta(partner)}</span>
+                    <PartnerMetaLine partner={partner} />
                   </span>
                   <StatusPill tone={STATUS_META[partner.status].tone}>{STATUS_META[partner.status].label}</StatusPill>
                 </button>
                 <dl className="grid grid-cols-3 gap-2 text-xs">
                   <div className="flex flex-col gap-0.5">
                     <dt className="text-muted-foreground">Overdue now</dt>
-                    <dd className={cn('font-semibold tabular-nums', partner.overdueAmount > 0 ? 'text-destructive' : 'text-foreground')}>
-                      {partner.overdueAmount > 0 ? formatINR(partner.overdueAmount) : '—'}
+                    <dd className="tabular-nums">
+                      {partner.overdueAmount > 0 ? (
+                        <span className="inline-flex items-center rounded bg-rose-50 px-1.5 py-0.5 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-200/70 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-800/50">
+                          {formatINR(partner.overdueAmount)}
+                        </span>
+                      ) : (
+                        <span className="font-semibold text-foreground">—</span>
+                      )}
                     </dd>
                   </div>
                   <div className="flex flex-col gap-0.5">
@@ -381,8 +411,23 @@ function TrajectorySparkline({ partner }: { partner: FranchisePartner }) {
   )
 }
 
-function partnerMeta(partner: FranchisePartner) {
-  return partner.tier ? `${partner.contactName || 'Primary'} · ${partner.tier}` : partner.contactName
+function PartnerMetaLine({ partner }: { partner: FranchisePartner }) {
+  const contact = partner.contactName || 'Primary'
+  return (
+    <span className="mt-0.5 inline-flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+      <span>{contact}</span>
+      {partner.tier && (
+        <span
+          className={cn(
+            'inline-flex items-center rounded px-1.5 py-0.2 text-[10px] font-semibold leading-4',
+            TIER_PILL_CLASSES[partner.tier] ?? 'bg-muted text-muted-foreground',
+          )}
+        >
+          {partner.tier}
+        </span>
+      )}
+    </span>
+  )
 }
 
 function ActionLink({

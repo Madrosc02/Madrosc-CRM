@@ -2,11 +2,13 @@ import { useMemo, useState } from 'react'
 import {
   ArrowDownRight,
   ArrowUpRight,
+  BarChart3,
   ChevronRight,
   GitCompareArrows,
   Info,
   RefreshCw,
   Sparkles,
+  Table2,
   UserCheck,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -18,6 +20,7 @@ import { Panel, StatusPill } from './panel'
 import type { ExecutivePerformance, FranchisePartner, TerritoryPerformance } from './types'
 
 type MatrixViewMode = 'territory' | 'partner' | 'executive'
+type MatrixDisplayMode = 'table' | 'chart'
 type SortKey = 'gap' | 'billed' | 'overdue'
 type CohortFilter = 'all' | PartnerCohort
 
@@ -72,6 +75,7 @@ export function TerritoryCard({
   onUpdateRole,
 }: TerritoryCardProps) {
   const [viewMode, setViewMode] = useState<MatrixViewMode>('territory')
+  const [displayMode, setDisplayMode] = useState<MatrixDisplayMode>('table')
   const [sortBy, setSortBy] = useState<SortKey>('gap')
   const [showMethod, setShowMethod] = useState(false)
   const [cohortFilter, setCohortFilter] = useState<CohortFilter>('all')
@@ -142,6 +146,41 @@ export function TerritoryCard({
       bodyClassName="px-0 pb-0 md:px-0 md:pb-0"
       action={
         <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="Display mode"
+            className="flex items-center gap-0.5 rounded-md border border-border bg-muted/60 p-0.5 text-xs"
+          >
+            <button
+              type="button"
+              aria-pressed={displayMode === 'table'}
+              onClick={() => setDisplayMode('table')}
+              className={cn(
+                'inline-flex items-center gap-1 rounded px-2 py-1 font-medium transition-colors cursor-pointer',
+                displayMode === 'table'
+                  ? 'bg-card text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <Table2 className="size-3.5" aria-hidden="true" />
+              Table
+            </button>
+            <button
+              type="button"
+              aria-pressed={displayMode === 'chart'}
+              onClick={() => setDisplayMode('chart')}
+              className={cn(
+                'inline-flex items-center gap-1 rounded px-2 py-1 font-medium transition-colors cursor-pointer',
+                displayMode === 'chart'
+                  ? 'bg-card text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <BarChart3 className="size-3.5" aria-hidden="true" />
+              Bar Chart
+            </button>
+          </div>
+
           <div
             role="tablist"
             aria-label="Matrix view mode"
@@ -266,6 +305,21 @@ export function TerritoryCard({
 
           {sortedTerritories.length === 0 ? (
             <p className="px-5 py-8 text-center text-sm text-muted-foreground">No territory data for this period.</p>
+          ) : displayMode === 'chart' ? (
+            <MatrixComparisonBarChart
+              targetLabel="Allocated target"
+              emptyLabel="No territory data for this period."
+              items={sortedTerritories.map((t) => ({
+                id: t.state,
+                label: t.state,
+                sublabel: `${t.accountCount} acct${t.accountCount === 1 ? '' : 's'}`,
+                billed: t.billed,
+                target: t.allocatedTarget,
+                targetPct: t.targetPct,
+                overdue: t.overdueReceivables,
+                onClick: onSelectTerritory ? () => onSelectTerritory(t.state) : undefined,
+              }))}
+            />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[700px] text-left text-sm">
@@ -426,6 +480,25 @@ export function TerritoryCard({
             <p className="px-5 py-8 text-center text-sm text-muted-foreground">
               No franchise partners match this cohort filter.
             </p>
+          ) : displayMode === 'chart' ? (
+            <MatrixComparisonBarChart
+              targetLabel="3M baseline"
+              emptyLabel="No franchise partners match this cohort filter."
+              items={filteredPartners.map((p) => {
+                const baseline = p.rolling3mAvg > 0 ? p.rolling3mAvg : p.avg6MoSales
+                const pct = baseline > 0 ? (p.billedThisMonth / baseline) * 100 : null
+                return {
+                  id: p.id,
+                  label: p.name,
+                  sublabel: `${p.territory} · ${p.owner ?? 'Unassigned'}`,
+                  billed: p.billedThisMonth,
+                  target: baseline > 0 ? baseline : null,
+                  targetPct: pct,
+                  overdue: p.overdueAmount,
+                  onClick: onSelectPartner ? () => onSelectPartner(p.id) : undefined,
+                }
+              })}
+            />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[920px] text-left text-sm">
@@ -570,18 +643,163 @@ export function TerritoryCard({
       )}
 
       {/* VIEW 3: IN-DEPTH EXECUTIVE PERFORMANCE & QUOTA MATRIX */}
-      {viewMode === 'executive' && (
-        <ExecutiveMatrixView
-          executives={executives}
-          partners={executivePartners ?? partners}
-          selectedOwner={selectedOwner}
-          dayOfMonth={dayOfMonth}
-          onSelectOwner={(owner) => onSelectOwner?.(owner)}
-          onUpdateQuota={(owner, quota) => onUpdateQuota?.(owner, quota)}
-          onUpdateRole={(owner, role) => onUpdateRole?.(owner, role)}
-          onSelectPartner={(partnerId) => onSelectPartner?.(partnerId)}
-        />
-      )}
+      {viewMode === 'executive' &&
+        (displayMode === 'chart' ? (
+          <MatrixComparisonBarChart
+            targetLabel="Monthly quota"
+            emptyLabel="No executive data matches the current filters."
+            items={executives.map((exec) => {
+              const filterKey = exec.isUnassigned ? 'unassigned' : exec.owner
+              return {
+                id: exec.owner,
+                label: exec.owner,
+                sublabel: `${exec.activeAccountCount}/${exec.accountCount} active`,
+                billed: exec.billedMtd,
+                target: exec.quota > 0 ? exec.quota : null,
+                targetPct: exec.attainmentPct,
+                overdue: exec.overdueReceivables,
+                isWarningHighlight: exec.isUnassigned,
+                onClick: onSelectOwner
+                  ? () => onSelectOwner(selectedOwner === filterKey ? 'all' : filterKey)
+                  : undefined,
+              }
+            })}
+          />
+        ) : (
+          <ExecutiveMatrixView
+            executives={executives}
+            partners={executivePartners ?? partners}
+            selectedOwner={selectedOwner}
+            dayOfMonth={dayOfMonth}
+            onSelectOwner={(owner) => onSelectOwner?.(owner)}
+            onUpdateQuota={(owner, quota) => onUpdateQuota?.(owner, quota)}
+            onUpdateRole={(owner, role) => onUpdateRole?.(owner, role)}
+            onSelectPartner={(partnerId) => onSelectPartner?.(partnerId)}
+          />
+        ))}
     </Panel>
+  )
+}
+
+interface ComparisonBarItem {
+  id: string
+  label: string
+  sublabel: string
+  billed: number
+  target: number | null
+  targetPct: number | null
+  overdue: number
+  isWarningHighlight?: boolean
+  onClick?: () => void
+}
+
+function MatrixComparisonBarChart({
+  items,
+  targetLabel,
+  emptyLabel,
+}: {
+  items: ComparisonBarItem[]
+  targetLabel: string
+  emptyLabel: string
+}) {
+  if (items.length === 0) {
+    return <p className="px-5 py-8 text-center text-sm text-muted-foreground">{emptyLabel}</p>
+  }
+
+  const maxScale = Math.max(1, ...items.map((i) => Math.max(i.billed, i.target ?? 0)))
+
+  return (
+    <div className="flex flex-col gap-3 border-t border-border px-4 py-4 md:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-4">
+          <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+            <span className="size-2.5 rounded-sm bg-blue-600 dark:bg-blue-500" aria-hidden="true" />
+            Billed sales
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="size-2.5 rounded-sm bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
+            {targetLabel}
+          </span>
+        </div>
+        <span className="text-[11px]">Click any bar to inspect details</span>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        {items.map((item) => {
+          const billedPct = (item.billed / maxScale) * 100
+          const targetWidthPct = item.target !== null && item.target > 0 ? (item.target / maxScale) * 100 : 0
+          const pct = item.targetPct
+
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={item.onClick}
+              disabled={!item.onClick}
+              className={cn(
+                'group grid grid-cols-1 items-center gap-2 rounded-lg border border-transparent px-2.5 py-2 text-left transition-colors sm:grid-cols-[170px_minmax(0,1fr)_auto] sm:gap-4',
+                item.onClick && 'hover:border-border hover:bg-muted/40 cursor-pointer',
+                item.isWarningHighlight && 'bg-destructive-soft/30',
+              )}
+            >
+              <div className="flex min-w-0 flex-col">
+                <span className="truncate text-sm font-semibold text-foreground group-hover:text-primary transition-colors">
+                  {item.label}
+                </span>
+                <span className="truncate text-[11px] text-muted-foreground">{item.sublabel}</span>
+              </div>
+
+              <div className="relative flex h-6 w-full items-center rounded-md bg-muted/35 px-0.5">
+                {targetWidthPct > 0 && (
+                  <div
+                    aria-hidden="true"
+                    title={`${targetLabel}: ${formatLakh(item.target ?? 0)}`}
+                    className="absolute inset-y-0.5 left-0 rounded bg-slate-200/85 dark:bg-slate-700/65 transition-[width] duration-500"
+                    style={{ width: `${Math.max(2, targetWidthPct)}%` }}
+                  />
+                )}
+                <div
+                  aria-hidden="true"
+                  title={`Billed: ${formatLakh(item.billed)}`}
+                  className="relative z-10 h-3 rounded bg-blue-600 shadow-xs transition-[width] duration-500 dark:bg-blue-500"
+                  style={{ width: `${item.billed > 0 ? Math.max(1.5, billedPct) : 0}%` }}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 tabular-nums">
+                <span className="text-xs font-semibold text-foreground">
+                  {formatLakh(item.billed)}
+                  <span className="font-normal text-muted-foreground">
+                    {' '}
+                    / {item.target !== null ? formatLakh(item.target) : 'No target'}
+                  </span>
+                </span>
+                {pct !== null ? (
+                  <span
+                    className={cn(
+                      'inline-flex min-w-[44px] justify-center rounded px-1.5 py-0.5 text-[11px] font-semibold',
+                      pct >= 80
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : pct >= 60
+                          ? 'bg-blue-500/12 text-blue-700 dark:text-blue-300'
+                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+                    )}
+                  >
+                    {Math.round(pct)}%
+                  </span>
+                ) : (
+                  <span className="min-w-[44px] text-center text-[11px] text-muted-foreground">—</span>
+                )}
+                {item.overdue > 0 && (
+                  <span className="inline-flex items-center rounded bg-rose-50 px-1.5 py-0.5 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-200/70 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-800/50">
+                    {formatLakh(item.overdue)} overdue
+                  </span>
+                )}
+              </div>
+            </button>
+          )
+        })}
+      </div>
+    </div>
   )
 }
