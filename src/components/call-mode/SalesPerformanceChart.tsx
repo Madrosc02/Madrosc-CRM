@@ -564,9 +564,9 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                 </div>
             </div>
 
-            {/* 4 Summary KPIs */}
+            {/* 4 Summary KPIs (Borderless Soft Surface Fills) */}
             <div className="mb-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <div className="rounded-lg border border-border bg-muted/35 px-3 py-2">
+                <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/60 px-3 py-2">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground block">
                         Period Sales {showCollections ? '· Collected' : ''}
                     </span>
@@ -581,7 +581,7 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                         )}
                     </div>
                 </div>
-                <div className="rounded-lg border border-border bg-muted/35 px-3 py-2">
+                <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/60 px-3 py-2">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground block">
                         Monthly Avg
                     </span>
@@ -589,7 +589,7 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                         {formatLakh(kpis.monthlyAvg)}
                     </span>
                 </div>
-                <div className="rounded-lg border border-border bg-muted/35 px-3 py-2">
+                <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/60 px-3 py-2">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground block">
                         Peak ({kpis.peakMonthLabel})
                     </span>
@@ -597,7 +597,7 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                         {kpis.peakMonthValue > 0 ? formatLakh(kpis.peakMonthValue) : '—'}
                     </span>
                 </div>
-                <div className="rounded-lg border border-border bg-muted/35 px-3 py-2">
+                <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/60 px-3 py-2">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground block truncate">
                         {kpis.growthLabel}
                     </span>
@@ -680,8 +680,8 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                                 {chartData.map((entry) => (
                                     <Cell
                                         key={entry.key}
-                                        fill={entry.isZeroGap ? '#ef4444' : '#3b82f6'}
-                                        fillOpacity={entry.isZeroGap ? 0.32 : 0.92}
+                                        fill={entry.isZeroGap ? '#f59e0b' : '#3b82f6'}
+                                        fillOpacity={entry.isZeroGap ? 0.35 : 0.92}
                                     />
                                 ))}
                             </Bar>
@@ -701,8 +701,8 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                                             cx={cx}
                                             cy={cy}
                                             r={payload?.isZeroGap ? 4.5 : 3.5}
-                                            fill={payload?.isZeroGap ? '#ef4444' : '#3b82f6'}
-                                            stroke={payload?.isZeroGap ? '#fca5a5' : 'none'}
+                                            fill={payload?.isZeroGap ? '#f59e0b' : '#3b82f6'}
+                                            stroke={payload?.isZeroGap ? '#fcd34d' : 'none'}
                                             strokeWidth={payload?.isZeroGap ? 1.5 : 0}
                                         />
                                     );
@@ -748,9 +748,9 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
 
             {/* Persistent Zero-Order Gap Indicators */}
             {zeroGaps.length > 0 && (
-                <div className="mt-3 space-y-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-[11px]">
+                <div className="mt-3 space-y-2 rounded-lg bg-slate-50/80 dark:bg-slate-800/50 px-3 py-2 text-[11px]">
                     <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-red-600 dark:text-red-300 shrink-0">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300 shrink-0">
                             <AlertTriangle className="h-3.5 w-3.5" />
                             Zero-Order Gaps ({zeroGaps.length}):
                         </span>
@@ -768,8 +768,8 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                                         }
                                         className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
                                             loggedReason
-                                                ? 'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-200'
-                                                : 'border-red-500/35 bg-red-500/10 text-red-700 dark:text-red-200 hover:bg-red-500/20'
+                                                ? 'border-emerald-200/80 bg-emerald-50/70 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200'
+                                                : 'bg-amber-50/60 text-amber-800 border-amber-200/80 hover:bg-amber-100/70 dark:bg-amber-500/10 dark:text-amber-200 dark:border-amber-500/30 dark:hover:bg-amber-500/20'
                                         }`}
                                     >
                                         {loggedReason ? (

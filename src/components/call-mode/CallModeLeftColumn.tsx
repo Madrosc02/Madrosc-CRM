@@ -14,22 +14,20 @@ import {
     FileUp,
     Lock,
     Mail,
-    MapPin,
     MessageCircle,
     Pencil,
-    Phone,
     Plus,
     ShieldAlert,
     ShieldCheck,
     Target,
     Trash2,
-    Unlock,
     Users,
     X,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { useToast } from '../../contexts/ToastContext';
 import { indianStates, indianStatesAndDistricts } from '../../data/indianStatesAndDistricts';
+import { parseActivityRemark } from '../../lib/activityTelemetry';
 import { computePartnerLedger, type UnpaidBillDetail } from '../../lib/partnerLedger';
 import {
     type AgreementStatus,
@@ -72,17 +70,6 @@ interface CallModeLeftColumnProps {
 }
 
 type EditSection = 'none' | 'dossier' | 'territory' | 'commercial';
-
-const TIER_BADGE_CLASSES: Record<string, string> = {
-    Platinum:
-        'bg-cyan-500/15 text-cyan-800 border-cyan-500/35 dark:text-cyan-300 dark:border-cyan-400/30',
-    Gold: 'bg-amber-500/15 text-amber-800 border-amber-500/35 dark:text-amber-300 dark:border-amber-400/30',
-    Silver:
-        'bg-slate-500/15 text-slate-700 border-slate-400/40 dark:text-slate-200 dark:border-slate-400/30',
-    Bronze:
-        'bg-orange-500/15 text-orange-800 border-orange-500/35 dark:text-orange-300 dark:border-orange-400/30',
-    Dead: 'bg-red-500/15 text-red-800 border-red-500/35 dark:text-red-300 dark:border-red-400/30',
-};
 
 function licenseExpiryState(dateStr: string): 'valid' | 'expiring' | 'expired' | 'missing' {
     if (!dateStr) return 'missing';
@@ -178,7 +165,6 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
 
     // Commercial & Wallet Share / Cheque Discipline form state
     const [editDistrictPotential, setEditDistrictPotential] = useState('1200000');
-    const [editFieldMrs, setEditFieldMrs] = useState('2');
     const [editPromoSpendYtd, setEditPromoSpendYtd] = useState('0');
     const [editPayMode, setEditPayMode] = useState<PreferredPayMode>('NEFT');
     const [editChequeReturns, setEditChequeReturns] = useState('0');
@@ -200,7 +186,6 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
         setEditCoveredDivs(partnerMeta.coveredDivisions);
         setEditMonoExpiry(partnerMeta.monopolyExpiryDate);
         setEditDistrictPotential(String(partnerMeta.districtPotential));
-        setEditFieldMrs(String(partnerMeta.fieldMrsCount));
         setEditPromoSpendYtd(String(partnerMeta.promoSpendYtd));
         setEditPayMode(
             partnerMeta.preferredPayMode ||
@@ -311,14 +296,12 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
         setIsSaving(true);
         try {
             let nextTags = upsertStructuredTag(customer.tags, 'Potential:', editDistrictPotential);
-            nextTags = upsertStructuredTag(nextTags, 'FieldMRs:', editFieldMrs);
             nextTags = upsertStructuredTag(nextTags, 'PromoYTD:', editPromoSpendYtd);
             nextTags = upsertStructuredTag(nextTags, 'PayMode:', editPayMode);
             nextTags = upsertStructuredTag(nextTags, 'ChqRet:', editChequeReturns);
 
             await updateCustomer(customer.id, {
                 monthlyPotential: Math.max(0, Number(editDistrictPotential) || 0),
-                mrCount: Math.max(0, Math.round(Number(editFieldMrs) || 0)),
                 promoSpendYtd: Math.max(0, Number(editPromoSpendYtd) || 0),
                 preferredPaymentMode: editPayMode,
                 chequeReturnCount: Math.max(0, Math.round(Number(editChequeReturns) || 0)),
@@ -508,14 +491,31 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
           )
         : null;
 
-    const cleanCity = partnerMeta.city;
     const cleanDistrict = normalizeTerritoryPart(customer.district);
     const cleanState = normalizeTerritoryPart(customer.state);
-    const locationParts = Array.from(
-        new Set([cleanCity, cleanDistrict, cleanState].filter(Boolean)),
-    );
-    const locationLine =
-        `${locationParts.join(', ') || 'Location unset'}${partnerMeta.pincode ? ` · ${partnerMeta.pincode}` : ''}`;
+
+    const touchpoints30d = useMemo(() => {
+        const cutoffMs = Date.now() - 30 * 24 * 60 * 60 * 1000;
+        let calls = 0;
+        let whatsapp = 0;
+        let emails = 0;
+        for (const r of customerRemarks) {
+            const ms = new Date(r.timestamp).getTime();
+            if (Number.isNaN(ms) || ms < cutoffMs) continue;
+            const { channel } = parseActivityRemark(r);
+            if (channel === 'Call') calls++;
+            else if (channel === 'WhatsApp') whatsapp++;
+            else if (channel === 'Email') emails++;
+        }
+        return { total: calls + whatsapp + emails, calls, whatsapp, emails };
+    }, [customerRemarks]);
+
+    const displayGoalTitle = activeGoal
+        ? activeGoal.title.replace(
+              /^Annual Platinum Volume Milestone$/i,
+              'Monthly Platinum Volume Milestone (Dec)',
+          )
+        : '';
 
     const stateDistrictOptions = useMemo(
         () => (editState ? indianStatesAndDistricts[editState] || [] : []),
@@ -533,234 +533,10 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
 
     return (
         <aside className="flex flex-col gap-3.5 text-foreground">
-            {/* 1. Identity, Multi-Contact Buying Committee & 4-Point Statutory Gate */}
+            {/* 1. Multi-Contact Buying Committee, 4-Point Statutory Gate & Monthly Milestone */}
             <section className="rounded-xl border border-border bg-card p-4 shadow-sm space-y-3.5">
-                <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
-                            <span
-                                className={`inline-flex items-center rounded border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                                    TIER_BADGE_CLASSES[customer.tier] || TIER_BADGE_CLASSES.Bronze
-                                }`}
-                            >
-                                {customer.tier || 'Bronze'}
-                            </span>
-                            <span
-                                className={`inline-flex items-center rounded border px-2 py-0.5 text-[10px] font-semibold ${
-                                    trajectory.cohort === 'At-Risk'
-                                        ? 'bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/35'
-                                        : trajectory.cohort === 'Slipping'
-                                          ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/35'
-                                          : 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30'
-                                }`}
-                            >
-                                {trajectory.cohort}
-                            </span>
-                            <span
-                                className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold ${
-                                    partnerMeta.monopolyStatus === 'Monopoly'
-                                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35'
-                                        : 'bg-muted text-muted-foreground border-border'
-                                }`}
-                            >
-                                {partnerMeta.monopolyStatus === 'Monopoly' ? (
-                                    <Lock className="h-2.5 w-2.5" />
-                                ) : (
-                                    <Unlock className="h-2.5 w-2.5" />
-                                )}
-                                {partnerMeta.monopolyStatus}
-                            </span>
-                        </div>
-
-                        <h2 className="text-lg font-bold tracking-tight text-foreground leading-snug">
-                            {customer.firmName || customer.name}
-                        </h2>
-                        <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                            <MapPin className="h-3.5 w-3.5 shrink-0 text-primary" />
-                            <span className="truncate">{locationLine}</span>
-                        </p>
-                    </div>
-
-                    <button
-                        type="button"
-                        onClick={() =>
-                            setEditSection((prev) => (prev === 'dossier' ? 'none' : 'dossier'))
-                        }
-                        title="Edit Location, GSTIN, Form 20B/21B & Agreement"
-                        className={`shrink-0 inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                            editSection === 'dossier'
-                                ? 'border-primary bg-primary/15 text-primary'
-                                : 'border-border bg-muted/60 text-foreground hover:bg-muted'
-                        }`}
-                    >
-                        {editSection === 'dossier' ? <X className="h-3 w-3" /> : <Pencil className="h-3 w-3" />}
-                        {editSection === 'dossier' ? 'Close' : 'Edit'}
-                    </button>
-                </div>
-
-                {/* Inline Editor: Location & 4-Point Statutory Gate */}
-                {editSection === 'dossier' && (
-                    <form
-                        onSubmit={handleSaveIdentityAndGate}
-                        className="space-y-2.5 rounded-lg border border-primary/30 bg-muted/40 p-3 text-xs"
-                    >
-                        <div className="grid grid-cols-3 gap-2">
-                            <div className="col-span-2">
-                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                                    City / Town
-                                </label>
-                                <input
-                                    type="text"
-                                    value={editCity}
-                                    onChange={(e) => setEditCity(e.target.value)}
-                                    className="w-full rounded border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
-                                />
-                            </div>
-                            <div>
-                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                                    Pincode
-                                </label>
-                                <input
-                                    type="text"
-                                    maxLength={6}
-                                    value={editPincode}
-                                    onChange={(e) => setEditPincode(e.target.value.replace(/\D/g, ''))}
-                                    className="w-full rounded border border-border bg-background px-2 py-1.5 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
-                                />
-                            </div>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2">
-                            <div>
-                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                                    State
-                                </label>
-                                <select
-                                    value={editState}
-                                    onChange={(e) => {
-                                        const st = e.target.value;
-                                        setEditState(st);
-                                        const list = indianStatesAndDistricts[st] || [];
-                                        if (list.length > 0 && !list.includes(editDistrict)) {
-                                            setEditDistrict(list[0]);
-                                        }
-                                    }}
-                                    className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
-                                >
-                                    <option value="">Select state</option>
-                                    {indianStates.map((st) => (
-                                        <option key={st} value={st}>
-                                            {st}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-                            <div>
-                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                                    District
-                                </label>
-                                {stateDistrictOptions.length > 0 ? (
-                                    <select
-                                        value={
-                                            stateDistrictOptions.includes(editDistrict) ? editDistrict : ''
-                                        }
-                                        onChange={(e) => setEditDistrict(e.target.value)}
-                                        className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
-                                    >
-                                        <option value="">Select district</option>
-                                        {stateDistrictOptions.map((d) => (
-                                            <option key={d} value={d}>
-                                                {d}
-                                            </option>
-                                        ))}
-                                    </select>
-                                ) : (
-                                    <input
-                                        type="text"
-                                        value={editDistrict}
-                                        onChange={(e) => setEditDistrict(e.target.value)}
-                                        className="w-full rounded border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
-                                    />
-                                )}
-                            </div>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2">
-                            <div>
-                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                                    15-Digit GSTIN
-                                </label>
-                                <input
-                                    type="text"
-                                    maxLength={15}
-                                    value={editGstin}
-                                    onChange={(e) => setEditGstin(e.target.value.toUpperCase())}
-                                    placeholder="27AABCM1234K1Z5"
-                                    className="w-full rounded border border-border bg-background px-2 py-1.5 font-mono text-xs uppercase text-foreground focus:border-primary focus:outline-none"
-                                />
-                            </div>
-                            <div>
-                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                                    Agreement Status
-                                </label>
-                                <select
-                                    value={editAgreement}
-                                    onChange={(e) => setEditAgreement(e.target.value as AgreementStatus)}
-                                    className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
-                                >
-                                    <option value="Signed">Signed</option>
-                                    <option value="Pending Renewal">Pending Renewal</option>
-                                    <option value="Unsigned">Unsigned</option>
-                                </select>
-                            </div>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2">
-                            <div>
-                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                                    Form 20B Expiry
-                                </label>
-                                <input
-                                    type="date"
-                                    value={editDl20b}
-                                    onChange={(e) => setEditDl20b(e.target.value)}
-                                    className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
-                                />
-                            </div>
-                            <div>
-                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                                    Form 21B Expiry
-                                </label>
-                                <input
-                                    type="date"
-                                    value={editDl21b}
-                                    onChange={(e) => setEditDl21b(e.target.value)}
-                                    className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
-                                />
-                            </div>
-                        </div>
-
-                        <div className="flex justify-end gap-2 pt-1">
-                            <button
-                                type="button"
-                                onClick={() => setEditSection('none')}
-                                className="rounded border border-border bg-card px-2.5 py-1 text-[11px] text-foreground hover:bg-muted cursor-pointer"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                type="submit"
-                                disabled={isSaving}
-                                className="rounded bg-primary px-3 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-95 disabled:opacity-50 cursor-pointer"
-                            >
-                                {isSaving ? 'Saving…' : 'Save Dossier'}
-                            </button>
-                        </div>
-                    </form>
-                )}
-
                 {/* Buying Committee */}
-                <div className="rounded-lg border border-border bg-muted/40 p-3 space-y-2">
+                <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/50 p-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                             <Users className="h-3 w-3 text-primary" />
@@ -911,37 +687,217 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
 
                 {/* 4-Point Statutory & Dispatch Gate */}
                 <div className="space-y-2">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                             <ShieldCheck className="h-3 w-3 text-emerald-500" />
                             4-Point Statutory &amp; Dispatch Gate
                         </span>
-                        {health.hasCreditHold && (
-                            <span className="inline-flex items-center gap-1 rounded bg-red-500/15 px-1.5 py-0.5 text-[10px] font-bold text-red-700 dark:text-red-300">
-                                <ShieldAlert className="h-3 w-3" />
-                                Credit Hold
-                            </span>
-                        )}
+                        <div className="flex items-center gap-1.5">
+                            {health.hasCreditHold && (
+                                <span className="inline-flex items-center gap-1 rounded bg-red-500/15 px-1.5 py-0.5 text-[10px] font-bold text-red-700 dark:text-red-300">
+                                    <ShieldAlert className="h-3 w-3" />
+                                    Credit Hold
+                                </span>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    setEditSection((prev) => (prev === 'dossier' ? 'none' : 'dossier'))
+                                }
+                                title="Edit Location, GSTIN, Form 20B/21B & Agreement"
+                                className={`shrink-0 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+                                    editSection === 'dossier'
+                                        ? 'border-primary bg-primary/15 text-primary'
+                                        : 'border-border bg-muted/60 text-foreground hover:bg-muted'
+                                }`}
+                            >
+                                {editSection === 'dossier' ? (
+                                    <X className="h-2.5 w-2.5" />
+                                ) : (
+                                    <Pencil className="h-2.5 w-2.5" />
+                                )}
+                                {editSection === 'dossier' ? 'Close' : 'Edit'}
+                            </button>
+                        </div>
                     </div>
+
+                    {/* Inline Editor: Location & 4-Point Statutory Gate */}
+                    {editSection === 'dossier' && (
+                        <form
+                            onSubmit={handleSaveIdentityAndGate}
+                            className="space-y-2.5 rounded-lg border border-primary/30 bg-muted/40 p-3 text-xs"
+                        >
+                            <div className="grid grid-cols-3 gap-2">
+                                <div className="col-span-2">
+                                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                        City / Town
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={editCity}
+                                        onChange={(e) => setEditCity(e.target.value)}
+                                        className="w-full rounded border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                        Pincode
+                                    </label>
+                                    <input
+                                        type="text"
+                                        maxLength={6}
+                                        value={editPincode}
+                                        onChange={(e) => setEditPincode(e.target.value.replace(/\D/g, ''))}
+                                        className="w-full rounded border border-border bg-background px-2 py-1.5 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                        State
+                                    </label>
+                                    <select
+                                        value={editState}
+                                        onChange={(e) => {
+                                            const st = e.target.value;
+                                            setEditState(st);
+                                            const list = indianStatesAndDistricts[st] || [];
+                                            if (list.length > 0 && !list.includes(editDistrict)) {
+                                                setEditDistrict(list[0]);
+                                            }
+                                        }}
+                                        className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
+                                    >
+                                        <option value="">Select state</option>
+                                        {indianStates.map((st) => (
+                                            <option key={st} value={st}>
+                                                {st}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                        District
+                                    </label>
+                                    {stateDistrictOptions.length > 0 ? (
+                                        <select
+                                            value={
+                                                stateDistrictOptions.includes(editDistrict) ? editDistrict : ''
+                                            }
+                                            onChange={(e) => setEditDistrict(e.target.value)}
+                                            className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
+                                        >
+                                            <option value="">Select district</option>
+                                            {stateDistrictOptions.map((d) => (
+                                                <option key={d} value={d}>
+                                                    {d}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    ) : (
+                                        <input
+                                            type="text"
+                                            value={editDistrict}
+                                            onChange={(e) => setEditDistrict(e.target.value)}
+                                            className="w-full rounded border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
+                                        />
+                                    )}
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                        15-Digit GSTIN
+                                    </label>
+                                    <input
+                                        type="text"
+                                        maxLength={15}
+                                        value={editGstin}
+                                        onChange={(e) => setEditGstin(e.target.value.toUpperCase())}
+                                        placeholder="27AABCM1234K1Z5"
+                                        className="w-full rounded border border-border bg-background px-2 py-1.5 font-mono text-xs uppercase text-foreground focus:border-primary focus:outline-none"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                        Agreement Status
+                                    </label>
+                                    <select
+                                        value={editAgreement}
+                                        onChange={(e) => setEditAgreement(e.target.value as AgreementStatus)}
+                                        className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
+                                    >
+                                        <option value="Signed">Signed</option>
+                                        <option value="Pending Renewal">Pending Renewal</option>
+                                        <option value="Unsigned">Unsigned</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                        Form 20B Expiry
+                                    </label>
+                                    <input
+                                        type="date"
+                                        value={editDl20b}
+                                        onChange={(e) => setEditDl20b(e.target.value)}
+                                        className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                        Form 21B Expiry
+                                    </label>
+                                    <input
+                                        type="date"
+                                        value={editDl21b}
+                                        onChange={(e) => setEditDl21b(e.target.value)}
+                                        className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="flex justify-end gap-2 pt-1">
+                                <button
+                                    type="button"
+                                    onClick={() => setEditSection('none')}
+                                    className="rounded border border-border bg-card px-2.5 py-1 text-[11px] text-foreground hover:bg-muted cursor-pointer"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isSaving}
+                                    className="rounded bg-primary px-3 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                                >
+                                    {isSaving ? 'Saving…' : 'Save Dossier'}
+                                </button>
+                            </div>
+                        </form>
+                    )}
 
                     <div className="grid grid-cols-2 gap-1.5 text-[11px]">
                         <div
                             className={`rounded-lg border p-2 ${
                                 gstValid
-                                    ? 'border-emerald-500/30 bg-emerald-500/10'
-                                    : partnerMeta.gstin
-                                      ? 'border-amber-500/35 bg-amber-500/10'
-                                      : 'border-border bg-muted/40'
+                                    ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200'
+                                    : 'border-amber-200 bg-amber-50/70 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200'
                             }`}
                         >
-                            <span className="text-[9px] font-bold uppercase tracking-wider text-muted-foreground block">
+                            <span className="text-[9px] font-bold uppercase tracking-wider opacity-75 block">
                                 15-Digit GSTIN
                             </span>
                             {partnerMeta.gstin ? (
                                 <button
                                     type="button"
                                     onClick={() => handleCopy(partnerMeta.gstin, 'GSTIN')}
-                                    className="mt-0.5 font-mono font-semibold text-foreground truncate block w-full text-left cursor-pointer hover:text-primary"
+                                    className="mt-0.5 font-mono font-semibold text-inherit truncate block w-full text-left cursor-pointer hover:underline"
                                 >
                                     {partnerMeta.gstin}
                                 </button>
@@ -949,7 +905,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                 <button
                                     type="button"
                                     onClick={() => setEditSection('dossier')}
-                                    className="mt-0.5 font-medium text-primary hover:underline cursor-pointer"
+                                    className="mt-0.5 font-semibold text-amber-800 dark:text-amber-200 hover:underline cursor-pointer"
                                 >
                                     + Add GSTIN
                                 </button>
@@ -959,10 +915,10 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                         <div
                             className={`rounded-lg border p-2 ${
                                 partnerMeta.agreementStatus === 'Signed'
-                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                                    ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200'
                                     : partnerMeta.agreementStatus === 'Pending Renewal'
-                                      ? 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-200'
-                                      : 'border-red-500/35 bg-red-500/10 text-red-800 dark:text-red-200'
+                                      ? 'border-amber-200 bg-amber-50/70 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200'
+                                      : 'border-rose-200 bg-rose-50/70 text-rose-900 dark:border-rose-500/35 dark:bg-rose-500/10 dark:text-rose-200'
                             }`}
                         >
                             <span className="text-[9px] font-bold uppercase tracking-wider opacity-75 block">
@@ -978,13 +934,13 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                     </div>
                 </div>
 
-                {/* Annual Milestone Bar */}
+                {/* Monthly Volume Milestone Bar */}
                 {activeGoal && goalPct !== null && (
-                    <div className="rounded-lg border border-border bg-muted/40 p-2.5">
+                    <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/60 p-2.5">
                         <div className="flex items-center justify-between gap-2 text-xs">
                             <span className="inline-flex items-center gap-1.5 font-semibold text-foreground truncate">
                                 <Target className="h-3.5 w-3.5 shrink-0 text-primary" />
-                                <span className="truncate">{activeGoal.title}</span>
+                                <span className="truncate">{displayGoalTitle}</span>
                             </span>
                             <span className="font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
                                 {goalPct}%
@@ -1190,8 +1146,8 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
             </section>
 
             {/* 3. Commercial Metrics, Division Mix, Credit & Expandable Unpaid Bills, Wallet Share & Cheque Discipline */}
-            <section className="rounded-xl border border-border bg-card p-4 shadow-sm space-y-3.5">
-                <div className="flex items-center justify-between gap-2">
+            <section className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
+                <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-teal-50/40 dark:bg-teal-950/25 px-4 py-2.5">
                     <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                         Commercial &amp; Credit Dossier
                     </span>
@@ -1214,17 +1170,18 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                     prev === 'commercial' ? 'none' : 'commercial',
                                 )
                             }
-                            className="rounded border border-border bg-muted/60 p-1 text-muted-foreground hover:text-foreground cursor-pointer"
-                            title="Edit Wallet Potential, MRs, Promo Spend, Payment Mode & Cheque Returns"
+                            className="rounded border border-border bg-card/80 p-1 text-muted-foreground hover:text-foreground cursor-pointer"
+                            title="Edit Wallet Potential, Promo Spend, Payment Mode & Cheque Returns"
                         >
                             <Pencil className="h-3 w-3" />
                         </button>
                     </div>
                 </div>
 
-                {/* Single-Source Ledger Grid */}
+                <div className="p-4 space-y-3.5">
+                {/* Single-Source Ledger Grid (Borderless Soft Fills) */}
                 <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div className="rounded-lg border border-border bg-muted/35 p-2.5">
+                    <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/60 p-2.5">
                         <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">
                             YTD Sales
                         </span>
@@ -1233,7 +1190,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                         </span>
                     </div>
 
-                    <div className="rounded-lg border border-border bg-muted/35 p-2.5">
+                    <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/60 p-2.5">
                         <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">
                             Avg Order Value (AOV)
                         </span>
@@ -1242,7 +1199,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                         </span>
                     </div>
 
-                    <div className="col-span-2 flex items-center justify-between rounded-lg border border-border bg-muted/35 px-2.5 py-2">
+                    <div className="col-span-2 flex items-center justify-between rounded-lg bg-slate-50/80 dark:bg-slate-800/60 px-2.5 py-2">
                         <div>
                             <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">
                                 Last Order {ledger.lastOrderInvoiceNo ? `(${ledger.lastOrderInvoiceNo})` : ''}
@@ -1256,7 +1213,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                         </span>
                     </div>
 
-                    <div className="rounded-lg border border-border bg-muted/35 p-2.5">
+                    <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/60 p-2.5">
                         <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">
                             Avg Reorder Cycle
                         </span>
@@ -1265,7 +1222,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                         </span>
                     </div>
 
-                    <div className="rounded-lg border border-border bg-muted/35 p-2.5">
+                    <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/60 p-2.5">
                         <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">
                             Avg Payment Days
                         </span>
@@ -1357,7 +1314,11 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                         <button
                             type="button"
                             onClick={() => ledger.unpaidBills.length > 0 && setShowUnpaidBills((p) => !p)}
-                            className="rounded-lg border border-border bg-muted/35 p-2 text-center hover:border-primary/40 cursor-pointer"
+                            className={`rounded-lg border p-2 text-center transition-colors cursor-pointer ${
+                                ledger.aging0_30 > 0
+                                    ? 'border-sky-200/80 bg-sky-50/70 hover:border-sky-300 dark:border-sky-500/25 dark:bg-sky-500/10 dark:hover:border-sky-400/40'
+                                    : 'border-emerald-200/80 bg-emerald-50/60 hover:border-emerald-300 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:hover:border-emerald-400/40'
+                            }`}
                         >
                             <span className="text-[10px] text-muted-foreground block">0–30d</span>
                             <span className="text-xs font-semibold text-foreground mt-0.5 block">
@@ -1367,13 +1328,13 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                         <button
                             type="button"
                             onClick={() => ledger.unpaidBills.length > 0 && setShowUnpaidBills((p) => !p)}
-                            className="rounded-lg border border-border bg-muted/35 p-2 text-center hover:border-amber-500/40 cursor-pointer"
+                            className="rounded-lg border border-amber-200/80 bg-amber-50/60 p-2 text-center hover:border-amber-300 dark:border-amber-500/25 dark:bg-amber-500/10 dark:hover:border-amber-400/40 transition-colors cursor-pointer"
                         >
                             <span className="text-[10px] text-muted-foreground block">31–60d</span>
                             <span
                                 className={`text-xs font-semibold mt-0.5 block ${
                                     ledger.aging31_60 > 0
-                                        ? 'text-amber-700 dark:text-amber-400'
+                                        ? 'text-amber-700 dark:text-amber-300'
                                         : 'text-muted-foreground'
                                 }`}
                             >
@@ -1383,13 +1344,13 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                         <button
                             type="button"
                             onClick={() => ledger.unpaidBills.length > 0 && setShowUnpaidBills((p) => !p)}
-                            className="rounded-lg border border-border bg-muted/35 p-2 text-center hover:border-red-500/40 cursor-pointer"
+                            className="rounded-lg border border-rose-200/80 bg-rose-50/60 p-2 text-center hover:border-rose-300 dark:border-rose-500/25 dark:bg-rose-500/10 dark:hover:border-rose-400/40 transition-colors cursor-pointer"
                         >
                             <span className="text-[10px] text-muted-foreground block">60d+</span>
                             <span
                                 className={`text-xs font-semibold mt-0.5 block ${
                                     ledger.aging60Plus > 0
-                                        ? 'text-red-600 dark:text-red-400'
+                                        ? 'text-rose-700 dark:text-rose-300'
                                         : 'text-muted-foreground'
                                 }`}
                             >
@@ -1438,32 +1399,18 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                         onSubmit={handleSaveCommercialInputs}
                         className="space-y-2.5 rounded-lg border border-primary/30 bg-muted/40 p-3 text-xs"
                     >
-                        <div className="grid grid-cols-2 gap-2">
-                            <div>
-                                <label className="mb-1 block text-[10px] uppercase text-muted-foreground">
-                                    District Potential (₹)
-                                </label>
-                                <input
-                                    type="number"
-                                    min="0"
-                                    step="50000"
-                                    value={editDistrictPotential}
-                                    onChange={(e) => setEditDistrictPotential(e.target.value)}
-                                    className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
-                                />
-                            </div>
-                            <div>
-                                <label className="mb-1 block text-[10px] uppercase text-muted-foreground">
-                                    Field MRs Count
-                                </label>
-                                <input
-                                    type="number"
-                                    min="0"
-                                    value={editFieldMrs}
-                                    onChange={(e) => setEditFieldMrs(e.target.value)}
-                                    className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
-                                />
-                            </div>
+                        <div>
+                            <label className="mb-1 block text-[10px] uppercase text-muted-foreground">
+                                District Potential (₹)
+                            </label>
+                            <input
+                                type="number"
+                                min="0"
+                                step="50000"
+                                value={editDistrictPotential}
+                                onChange={(e) => setEditDistrictPotential(e.target.value)}
+                                className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
+                            />
                         </div>
                         <div className="grid grid-cols-3 gap-2">
                             <div>
@@ -1526,13 +1473,15 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                 )}
 
                 {/* Partner Wallet Share & Promotional ROI (includes Auto Free-Goods YTD) */}
-                <div className="border-t border-border pt-3">
-                    <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-2">
-                        <Briefcase className="h-3 w-3 text-primary" />
-                        Partner Wallet Share &amp; Promo ROI
-                    </span>
+                <div>
+                    <div className="-mx-4 mb-2.5 border-y border-border/70 bg-indigo-50/40 dark:bg-indigo-950/25 px-4 py-2">
+                        <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-indigo-950/80 dark:text-indigo-200">
+                            <Briefcase className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+                            Partner Wallet Share &amp; Promo ROI
+                        </span>
+                    </div>
                     <div className="grid grid-cols-2 gap-2 text-xs">
-                        <div className="rounded-lg border border-border bg-muted/35 p-2">
+                        <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/60 p-2.5">
                             <span className="text-[10px] text-muted-foreground block">
                                 Dist. Potential / Mo
                             </span>
@@ -1540,7 +1489,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                 {formatLakh(partnerMeta.districtPotential)}
                             </span>
                         </div>
-                        <div className="rounded-lg border border-border bg-muted/35 p-2">
+                        <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/60 p-2.5">
                             <span className="text-[10px] text-muted-foreground block">
                                 Madrosc Wallet Share
                             </span>
@@ -1548,19 +1497,24 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                 {walletSharePct}%
                             </span>
                         </div>
-                        <div className="rounded-lg border border-border bg-muted/35 p-2">
+                        <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/60 p-2.5">
                             <span className="text-[10px] text-muted-foreground block">
-                                Field MRs Deployed
+                                30D Inside Sales Touchpoints
                             </span>
-                            <span className="font-bold tabular-nums text-foreground">
-                                {partnerMeta.fieldMrsCount} MRs
+                            <span className="font-bold tabular-nums text-foreground block">
+                                {touchpoints30d.total}{' '}
+                                {touchpoints30d.total === 1 ? 'Touchpoint' : 'Touchpoints'}
+                            </span>
+                            <span className="mt-0.5 block text-[9px] text-muted-foreground tabular-nums">
+                                {touchpoints30d.calls} call{touchpoints30d.calls === 1 ? '' : 's'} ·{' '}
+                                {touchpoints30d.whatsapp} WA · {touchpoints30d.emails} email
                             </span>
                         </div>
                         <div
-                            className={`rounded-lg border p-2 ${
+                            className={`rounded-lg p-2.5 ${
                                 promoOverThreshold
-                                    ? 'border-red-500/35 bg-red-500/10'
-                                    : 'border-border bg-muted/35'
+                                    ? 'bg-rose-50/75 dark:bg-rose-500/10'
+                                    : 'bg-slate-50/80 dark:bg-slate-800/60'
                             }`}
                         >
                             <span className="text-[10px] text-muted-foreground block">
@@ -1573,7 +1527,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                 <span
                                     className={`text-[10px] font-bold tabular-nums ${
                                         promoOverThreshold
-                                            ? 'text-red-600 dark:text-red-300'
+                                            ? 'text-rose-600 dark:text-rose-300'
                                             : 'text-emerald-600 dark:text-emerald-300'
                                     }`}
                                 >
@@ -1586,7 +1540,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                 </span>
                             )}
                             {promoOverThreshold && (
-                                <span className="mt-0.5 block text-[9px] font-semibold text-red-600 dark:text-red-300">
+                                <span className="mt-0.5 block text-[9px] font-semibold text-rose-600 dark:text-rose-300">
                                     ⚠ Exceeds 2.0% ROI cap
                                 </span>
                             )}
@@ -1595,28 +1549,30 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                 </div>
 
                 {/* Payment Promise & Cheque Discipline */}
-                <div className="border-t border-border pt-3 space-y-2">
-                    <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                        <Banknote className="h-3 w-3 text-emerald-500" />
-                        Payment Promise &amp; Cheque Discipline
-                    </span>
+                <div className="space-y-2">
+                    <div className="-mx-4 border-y border-border/70 bg-slate-100/70 dark:bg-slate-800/50 px-4 py-2">
+                        <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                            <Banknote className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                            Payment Promise &amp; Cheque Discipline
+                        </span>
+                    </div>
                     <div className="grid grid-cols-2 gap-2 text-xs">
-                        <div className="rounded-lg border border-border bg-muted/35 px-2.5 py-2">
+                        <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/60 px-2.5 py-2">
                             <span className="text-[10px] text-muted-foreground block">Preferred Mode</span>
                             <span className="font-bold text-foreground">{preferredPayModeDisplay}</span>
                         </div>
                         <div
-                            className={`rounded-lg border px-2.5 py-2 ${
+                            className={`rounded-lg px-2.5 py-2 ${
                                 partnerMeta.chequeReturnCount > 0
-                                    ? 'border-red-500/40 bg-red-500/15'
-                                    : 'border-border bg-muted/35'
+                                    ? 'bg-rose-50/75 dark:bg-rose-500/10'
+                                    : 'bg-slate-50/80 dark:bg-slate-800/60'
                             }`}
                         >
                             <span className="text-[10px] text-muted-foreground block">Cheque Returns</span>
                             <span
                                 className={`font-bold tabular-nums ${
                                     partnerMeta.chequeReturnCount > 0
-                                        ? 'text-red-600 dark:text-red-300'
+                                        ? 'text-rose-600 dark:text-rose-300'
                                         : 'text-emerald-600 dark:text-emerald-300'
                                 }`}
                             >
@@ -1630,7 +1586,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                             {activeCommitments.slice(0, 2).map((pc) => (
                                 <div
                                     key={pc.id}
-                                    className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px]"
+                                    className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50/70 dark:bg-emerald-500/10 px-2.5 py-1.5 text-[11px]"
                                 >
                                     <span className="inline-flex items-center gap-1 font-semibold text-emerald-800 dark:text-emerald-200 tabular-nums">
                                         <CalendarCheck2 className="h-3.5 w-3.5" />
@@ -1644,7 +1600,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                             ))}
                         </div>
                     ) : ledger.latestRemarkPaymentPromise ? (
-                        <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px]">
+                        <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50/70 dark:bg-emerald-500/10 px-2.5 py-1.5 text-[11px]">
                             <span className="inline-flex items-center gap-1 font-semibold text-emerald-800 dark:text-emerald-200 tabular-nums">
                                 <CalendarCheck2 className="h-3.5 w-3.5" />
                                 {ledger.latestRemarkPaymentPromise.amount
@@ -1690,6 +1646,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                         Scan Invoice
                     </button>
                 </div>
+                </div>
             </section>
         </aside>
     );
@@ -1706,12 +1663,10 @@ function GateDateBox({
 }) {
     const classes =
         state === 'expired'
-            ? 'border-red-500/40 bg-red-500/10 text-red-800 dark:text-red-200'
-            : state === 'expiring'
-              ? 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-200'
-              : state === 'valid'
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
-                : 'border-border bg-muted/40 text-muted-foreground';
+            ? 'border-rose-200 bg-rose-50/70 text-rose-900 dark:border-rose-500/35 dark:bg-rose-500/10 dark:text-rose-200'
+            : state === 'expiring' || state === 'missing'
+              ? 'border-amber-200 bg-amber-50/70 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200'
+              : 'border-emerald-200 bg-emerald-50/70 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200';
 
     return (
         <div className={`rounded-lg border p-2 ${classes}`}>

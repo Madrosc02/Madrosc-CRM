@@ -5,6 +5,7 @@ import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
 import { AI_ASSISTANT_TOGGLE_EVENT } from './ai/AIChatAssistant';
 import { CallModeHeader, type CallTimerState } from './call-mode/CallModeHeader';
+import { CallModeHeroBanner } from './call-mode/CallModeHeroBanner';
 import { CallModeLeftColumn } from './call-mode/CallModeLeftColumn';
 import { LocalAreaPulseCard } from './call-mode/LocalAreaPulseCard';
 import { SalesPerformanceChart } from './call-mode/SalesPerformanceChart';
@@ -16,6 +17,7 @@ import { TemplateDispatchModal } from './call-mode/TemplateDispatchModal';
 import { formatActivityRemark } from '../lib/activityTelemetry';
 import { extractOwnerTag } from '../lib/pacingAndRouting';
 import { computePartnerLedger, type UnpaidBillDetail } from '../lib/partnerLedger';
+import { computePartnerTrajectory } from '../lib/partnerTrajectory';
 import {
     extractPartnerMeta,
     getAvailableExecutives,
@@ -45,6 +47,7 @@ const CallMode: React.FC = () => {
         allPayments,
         tasks,
         quotes,
+        healthSummaries,
         addRemark,
         updateCustomer,
         openAddTaskModal,
@@ -171,6 +174,22 @@ const CallMode: React.FC = () => {
                 : null,
         [currentCustomer, customerSales, customerInvoices, customerPayments, products, customerRemarks, quotes],
     );
+
+    const partnerTrajectory = useMemo(
+        () =>
+            currentCustomer
+                ? computePartnerTrajectory(currentCustomer, customerSales, new Date())
+                : null,
+        [currentCustomer, customerSales],
+    );
+
+    const hasCreditHold = currentCustomer
+        ? Boolean(
+              healthSummaries[currentCustomer.id]?.hasCreditHold ||
+                  currentCustomer.flag === 'Red' ||
+                  (currentCustomer.tags || []).some((t) => t.toLowerCase().includes('credit hold')),
+          )
+        : false;
 
     const jumpToCallLog = useCallback((prefillText?: string) => {
         if (prefillText) {
@@ -386,10 +405,31 @@ const CallMode: React.FC = () => {
                 }
             />
 
-            {/* 2-Column Independent Scroll Cockpit: 32% Left Client Dossier + 68% Wide Analytical Stage */}
-            <main className="flex-1 overflow-y-auto lg:overflow-hidden px-4 py-3.5 md:px-5">
+            {/* Full-Width Top Client Hero Banner + 2-Column Independent Scroll Cockpit */}
+            <main className="flex-1 flex flex-col gap-3 overflow-y-auto lg:overflow-hidden px-4 py-3 md:px-5">
+                {currentCustomer && partnerMeta && partnerLedger && partnerTrajectory && (
+                    <div
+                        className={`transition-all duration-200 shrink-0 ${
+                            isAnimating ? 'opacity-0 translate-x-3' : 'opacity-100 translate-x-0'
+                        }`}
+                    >
+                        <CallModeHeroBanner
+                            currentIndex={currentIndex}
+                            totalCustomers={filteredCustomers.length}
+                            customer={currentCustomer}
+                            partnerMeta={partnerMeta}
+                            partnerLedger={partnerLedger}
+                            cohort={partnerTrajectory.cohort}
+                            hasCreditHold={hasCreditHold}
+                            onEmail={handleEmail}
+                            onWhatsApp={handleWhatsApp}
+                            onCallNow={handleCallNow}
+                        />
+                    </div>
+                )}
+
                 <div
-                    className={`mx-auto grid max-w-[1680px] h-full grid-cols-1 gap-4 lg:grid-cols-[minmax(320px,32%)_minmax(0,1fr)] items-start transition-all duration-200 ${
+                    className={`mx-auto grid w-full max-w-[1680px] lg:flex-1 lg:min-h-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(320px,32%)_minmax(0,1fr)] items-start transition-all duration-200 ${
                         isAnimating ? 'opacity-0 translate-x-3' : 'opacity-100 translate-x-0'
                     }`}
                 >

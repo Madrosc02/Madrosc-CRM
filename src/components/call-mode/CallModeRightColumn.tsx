@@ -316,24 +316,25 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
     return (
         <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2 items-stretch text-foreground">
             {/* 1. Omnichannel Call Log + 1-Click Speed Dispositions */}
-            <section className="rounded-xl border border-border bg-card p-4 shadow-sm flex flex-col justify-between">
-                <form onSubmit={handleSave} className="flex flex-col gap-3">
-                    <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-sm font-bold text-foreground">Omnichannel Call Log</h3>
-                        <button
-                            type="button"
-                            onClick={handleVoiceRecord}
-                            title={isRecording ? 'Stop dictation' : 'Voice dictation'}
-                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                                isRecording
-                                    ? 'border-red-500/50 bg-red-500/15 text-red-700 dark:text-red-300 animate-pulse'
-                                    : 'border-border bg-muted/60 text-foreground hover:bg-muted'
-                            }`}
-                        >
-                            {isRecording ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
-                            {isRecording ? 'Listening…' : 'Voice'}
-                        </button>
-                    </div>
+            <section className="rounded-xl border border-border bg-card shadow-sm flex flex-col overflow-hidden">
+                <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-blue-50/50 dark:bg-blue-950/30 px-4 py-2.5">
+                    <h3 className="text-sm font-bold text-foreground">Omnichannel Call Log</h3>
+                    <button
+                        type="button"
+                        onClick={handleVoiceRecord}
+                        title={isRecording ? 'Stop dictation' : 'Voice dictation'}
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                            isRecording
+                                ? 'border-red-500/50 bg-red-500/15 text-red-700 dark:text-red-300 animate-pulse'
+                                : 'border-border bg-card/80 text-foreground hover:bg-muted'
+                        }`}
+                    >
+                        {isRecording ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
+                        {isRecording ? 'Listening…' : 'Voice'}
+                    </button>
+                </div>
+
+                <form onSubmit={handleSave} className="flex flex-1 flex-col justify-between gap-3 p-4">
 
                     {/* 1-Click Speed Dispositions */}
                     <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/35 px-2.5 py-2 text-[10px]">
@@ -440,14 +441,15 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
             </section>
 
             {/* 2. Unified Omnichannel Interaction History Feed */}
-            <section className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-sm">
-                <div className="flex items-center justify-between border-b border-border pb-2.5 mb-3">
+            <section className="flex flex-col rounded-xl border border-border bg-card shadow-sm overflow-hidden">
+                <div className="flex items-center justify-between border-b border-border bg-slate-50/60 dark:bg-slate-800/30 px-4 py-2.5">
                     <h3 className="text-sm font-bold text-foreground">Interaction History</h3>
                     <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
                         {unifiedFeed.length} events
                     </span>
                 </div>
 
+                <div className="p-4 flex-1">
                 {unifiedFeed.length === 0 ? (
                     <p className="py-6 text-center text-xs text-muted-foreground">
                         No calls, WhatsApp messages, orders, or payments recorded yet.
@@ -479,6 +481,7 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                         ))}
                     </ul>
                 )}
+                </div>
             </section>
         </div>
     );

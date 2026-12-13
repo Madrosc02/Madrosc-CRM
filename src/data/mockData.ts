@@ -721,7 +721,7 @@ export const createDemoDataset = () => {
     {
       id: 'demo-g1',
       customerId: 'demo-c1',
-      title: 'Annual Platinum Volume Milestone',
+      title: 'Monthly Platinum Volume Milestone (Dec)',
       targetAmount: 800000,
       currentAmount: 645000,
       deadline: daysFromNowIso(20),
