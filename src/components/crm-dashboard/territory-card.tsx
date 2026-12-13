@@ -306,18 +306,37 @@ export function TerritoryCard({
                         </td>
                         <td className="px-3 py-3 text-right tabular-nums">
                           {t.targetPct !== null ? (
-                            <span
-                              className={cn(
-                                'inline-flex rounded px-2 py-0.5 text-xs font-semibold',
-                                t.targetPct >= 100
-                                  ? 'bg-info-soft text-primary'
-                                  : t.targetPct >= 60
-                                    ? 'bg-warning-soft text-warning'
-                                    : 'bg-destructive-soft text-destructive',
-                              )}
+                            <div
+                              className="relative ml-auto inline-flex w-28 items-center justify-end overflow-hidden rounded-md border border-border/60 bg-muted/40 px-2.5 py-1"
+                              title={`${Math.round(t.targetPct)}% of allocated target`}
                             >
-                              {Math.round(t.targetPct)}%
-                            </span>
+                              <div
+                                aria-hidden="true"
+                                className={cn(
+                                  'absolute inset-y-0 left-0 transition-[width] duration-500',
+                                  t.targetPct >= 80
+                                    ? 'bg-emerald-500/18 dark:bg-emerald-400/22'
+                                    : t.targetPct >= 60
+                                      ? 'bg-primary/15 dark:bg-primary/22'
+                                      : 'bg-amber-500/16 dark:bg-amber-400/20',
+                                )}
+                                style={{
+                                  width: `${Math.min(100, Math.max(t.targetPct > 0 ? 4 : 0, t.targetPct))}%`,
+                                }}
+                              />
+                              <span
+                                className={cn(
+                                  'relative z-10 text-xs font-semibold',
+                                  t.targetPct >= 80
+                                    ? 'text-emerald-700 dark:text-emerald-300 font-bold'
+                                    : t.targetPct >= 60
+                                      ? 'text-primary'
+                                      : 'text-amber-700 dark:text-amber-300',
+                                )}
+                              >
+                                {Math.round(t.targetPct)}%
+                              </span>
+                            </div>
                           ) : (
                             <span className="text-xs text-muted-foreground">—</span>
                           )}

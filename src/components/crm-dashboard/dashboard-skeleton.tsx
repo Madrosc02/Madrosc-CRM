@@ -38,6 +38,16 @@ export function DashboardSkeleton() {
           ))}
         </CardShell>
       </div>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <CardShell>
+          <Bone className="h-5 w-48" />
+          <Bone className="h-40 w-full" />
+        </CardShell>
+        <CardShell>
+          <Bone className="h-5 w-40" />
+          <Bone className="h-40 w-full" />
+        </CardShell>
+      </div>
       <CardShell>
         <Bone className="h-5 w-44" />
         {Array.from({ length: 4 }, (_, i) => (

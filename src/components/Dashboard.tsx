@@ -4,10 +4,11 @@ import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { indianStatesAndDistricts } from '../data/indianStatesAndDistricts';
-import type { Customer, Invoice, Sale } from '../types';
+import type { Customer, Invoice, Payment, Sale } from '../types';
 import { AddClientDialog } from './crm-dashboard/add-client-dialog';
 import { AttentionCard } from './crm-dashboard/attention-card';
 import { DashboardSkeleton } from './crm-dashboard/dashboard-skeleton';
+import { DivisionRevenueCard } from './crm-dashboard/division-revenue-card';
 import { downloadPartnersCsv } from './crm-dashboard/export-csv';
 import { formatINR, formatLakh } from './crm-dashboard/format';
 import { FranchiseTable, type WorklistCounts } from './crm-dashboard/franchise-table';
@@ -17,9 +18,16 @@ import { PageHeader } from './crm-dashboard/page-header';
 import { StatusPill } from './crm-dashboard/panel';
 import { PartnerComparisonDrawer } from './crm-dashboard/partner-comparison-drawer';
 import { PartnerDrawer, type DrawerSection } from './crm-dashboard/partner-drawer';
+import { ReceivablesAgingCard } from './crm-dashboard/receivables-aging-card';
 import { SalesTargetCard } from './crm-dashboard/sales-target-card';
 import { SalesTrendCard } from './crm-dashboard/sales-trend-card';
 import { TerritoryCard } from './crm-dashboard/territory-card';
+import {
+  computeBilledSalesSparkline,
+  computeDivisionRevenueMix,
+  computePartnerActivityDots,
+  computeReceivablesAgingBuckets,
+} from '../lib/commercialOverviewMetrics';
 import {
   computeSeasonalPacingTarget,
   extractOwnerTag,
@@ -177,7 +185,9 @@ function buildMtdComparison(
 
 function buildTrendSeries(
   sales: Sale[],
+  payments: Payment[],
   authoritativeCurrentMtd: number,
+  monthlyTarget: number,
   cutoffEnd: Date,
   range: TrendRange,
   customStart: string,
@@ -224,14 +234,17 @@ function buildTrendSeries(
   if (diffDays <= 14) mode = 'daily';
   else if (diffDays <= 45) mode = 'weekly';
 
-  const buckets = new Map<string, { label: string; value: number; compareValue: number; isPartial: boolean }>();
+  const buckets = new Map<
+    string,
+    { label: string; value: number; collections: number; compareValue: number; isPartial: boolean }
+  >();
 
   if (mode === 'daily') {
     for (let i = 0; i < diffDays; i++) {
       const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
       const key = toLocalIsoDate(d);
       const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      buckets.set(key, { label, value: 0, compareValue: 0, isPartial: i === diffDays - 1 });
+      buckets.set(key, { label, value: 0, collections: 0, compareValue: 0, isPartial: i === diffDays - 1 });
     }
     sales.forEach((s) => {
       const sd = parseLocalDate(s.date);
@@ -243,11 +256,19 @@ function buildTrendSeries(
         if (comparePartner && s.customerId === comparePartner.id) bucket.compareValue += amt;
       }
     });
+    payments.forEach((p) => {
+      const pd = parseLocalDate(p.date);
+      if (Number.isNaN(pd.getTime()) || pd < start || pd > end) return;
+      const bucket = buckets.get(toLocalIsoDate(pd));
+      if (bucket) {
+        bucket.collections += Number(p.amount) || 0;
+      }
+    });
   } else if (mode === 'weekly') {
     const weeks = Math.max(1, Math.ceil(diffDays / 7));
     for (let w = 0; w < weeks; w++) {
       const bucketKey = `W${w + 1}`;
-      buckets.set(bucketKey, { label: `Week ${w + 1}`, value: 0, compareValue: 0, isPartial: w === weeks - 1 });
+      buckets.set(bucketKey, { label: `Week ${w + 1}`, value: 0, collections: 0, compareValue: 0, isPartial: w === weeks - 1 });
     }
     sales.forEach((s) => {
       const sd = parseLocalDate(s.date);
@@ -261,6 +282,16 @@ function buildTrendSeries(
         if (comparePartner && s.customerId === comparePartner.id) bucket.compareValue += amt;
       }
     });
+    payments.forEach((p) => {
+      const pd = parseLocalDate(p.date);
+      if (Number.isNaN(pd.getTime()) || pd < start || pd > end) return;
+      const dayIdx = Math.floor((pd.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+      const weekIdx = Math.min(weeks - 1, Math.max(0, Math.floor(dayIdx / 7)));
+      const bucket = buckets.get(`W${weekIdx + 1}`);
+      if (bucket) {
+        bucket.collections += Number(p.amount) || 0;
+      }
+    });
   } else {
     const cursor = new Date(start.getFullYear(), start.getMonth(), 1);
     const endMonthKey = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}`;
@@ -270,7 +301,7 @@ function buildTrendSeries(
     ) {
       const key = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}`;
       const label = cursor.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
-      buckets.set(key, { label, value: 0, compareValue: 0, isPartial: key === endMonthKey });
+      buckets.set(key, { label, value: 0, collections: 0, compareValue: 0, isPartial: key === endMonthKey });
       cursor.setMonth(cursor.getMonth() + 1);
     }
     sales.forEach((s) => {
@@ -284,6 +315,15 @@ function buildTrendSeries(
         if (comparePartner && s.customerId === comparePartner.id) bucket.compareValue += amt;
       }
     });
+    payments.forEach((p) => {
+      const pd = parseLocalDate(p.date);
+      if (Number.isNaN(pd.getTime()) || pd < start || pd > end) return;
+      const key = `${pd.getFullYear()}-${String(pd.getMonth() + 1).padStart(2, '0')}`;
+      const bucket = buckets.get(key);
+      if (bucket) {
+        bucket.collections += Number(p.amount) || 0;
+      }
+    });
     const curBucket = buckets.get(endMonthKey);
     if (curBucket && authoritativeCurrentMtd > 0 && curBucket.value === 0) {
       curBucket.value = authoritativeCurrentMtd;
@@ -294,7 +334,12 @@ function buildTrendSeries(
   }
 
   const bucketList = Array.from(buckets.values());
-  const points: SalesTrendPoint[] = bucketList.map(({ label, value, isPartial }) => ({ label, value, isPartial }));
+  const points: SalesTrendPoint[] = bucketList.map(({ label, value, collections, isPartial }) => ({
+    label,
+    value,
+    collections,
+    isPartial,
+  }));
   const totalInRange = points.reduce((sum, p) => sum + p.value, 0);
   const subtitleMap: Record<TrendRange, string> = {
     '7d': 'Daily sales over the past 7 days',
@@ -311,6 +356,8 @@ function buildTrendSeries(
       : subtitleMap[range],
     startDate: toLocalIsoDate(start),
     endDate: toLocalIsoDate(end),
+    isMonthly: mode === 'monthly',
+    monthlyTarget: mode === 'monthly' && monthlyTarget > 0 ? monthlyTarget : undefined,
     points,
     comparisonSeries: comparePartner
       ? {
@@ -367,7 +414,7 @@ const Dashboard: React.FC = () => {
   });
   // Default worklist tab to 'needs-action' so urgent work surfaces first
   const [worklistTab, setWorklistTab] = useState<WorklistTab>('needs-action');
-  const [trendRange, setTrendRange] = useState<TrendRange>('6m');
+  const [trendRange, setTrendRange] = useState<TrendRange>('1y');
   const [comparePartnerId, setComparePartnerId] = useState<string>('all');
   const [execQuotas, setExecQuotas] = useState<Record<string, number>>(() => getExecutiveQuotas());
   const [execRoles, setExecRoles] = useState<Record<string, ExecutiveRole>>(() => getExecutiveRoles());
@@ -466,6 +513,16 @@ const Dashboard: React.FC = () => {
         return !Number.isNaN(sd.getTime()) && sd <= cutoffEnd;
       }),
     [sales, scopedCustomerIds, dayOfMonth],
+  );
+
+  const scopedPayments = useMemo(
+    () =>
+      allPayments.filter((p) => {
+        if (!scopedCustomerIds.has(p.customerId)) return false;
+        const pd = parseLocalDate(p.date);
+        return !Number.isNaN(pd.getTime()) && pd <= cutoffEnd;
+      }),
+    [allPayments, scopedCustomerIds, dayOfMonth],
   );
 
   const periodLedgerStats = useMemo(() => {
@@ -720,6 +777,46 @@ const Dashboard: React.FC = () => {
     [allPartners],
   );
 
+  const receivablesAging = useMemo(
+    () =>
+      computeReceivablesAgingBuckets({
+        scopedCustomers,
+        invoices,
+        payments: scopedPayments,
+        cutoffEnd,
+      }),
+    [scopedCustomers, invoices, scopedPayments, dayOfMonth],
+  );
+
+  const divisionRevenueMix = useMemo(
+    () =>
+      computeDivisionRevenueMix({
+        scopedCustomers,
+        periodMatchingSales: periodLedgerStats.matchingSales,
+        invoices,
+        products,
+        period: filters.period,
+        totalRevenue: authoritativeSales,
+      }),
+    [scopedCustomers, periodLedgerStats.matchingSales, invoices, products, filters.period, authoritativeSales],
+  );
+
+  const billedSparkline = useMemo(
+    () =>
+      computeBilledSalesSparkline({
+        scopedSales,
+        authoritativeCurrentMtd: currentMtdBilled,
+        cutoffEnd,
+        period: filters.period,
+      }),
+    [scopedSales, currentMtdBilled, dayOfMonth, filters.period],
+  );
+
+  const partnerActivityDots = useMemo(
+    () => computePartnerActivityDots(scopedCustomers),
+    [scopedCustomers],
+  );
+
   const kpis: KpiMetric[] = useMemo(() => {
     const receivablesCount = allPartners.filter((p) => p.outstanding > 0).length;
     const overdueCount = allPartners.filter((p) => p.overdueAmount > 0).length;
@@ -742,6 +839,7 @@ const Dashboard: React.FC = () => {
         periodScope: `${periodBadgeLabel} · ${scopeLabel}`,
         caption: ledgerNote,
         icon: 'sales',
+        sparkline: billedSparkline,
       },
       {
         id: 'target-attainment',
@@ -760,6 +858,7 @@ const Dashboard: React.FC = () => {
         periodScope: `Through ${shortMonthName} ${dayOfMonth} · ${scopeLabel}`,
         caption: `${formatLakh(totalOverdueAmount)} overdue now (${overdueCount}/${receivablesCount} accts)`,
         icon: 'receivables',
+        agingSegments: receivablesAging.kpiSegments,
       },
       {
         id: 'active-partners',
@@ -770,6 +869,7 @@ const Dashboard: React.FC = () => {
         periodScope: `${shortMonthName} 1–${dayOfMonth} · ${scopeLabel}`,
         caption: `${scopedCustomers.length - activeCount} partners with ₹0 billed MTD`,
         icon: 'partners',
+        partnerDots: partnerActivityDots,
       },
     ];
   }, [
@@ -787,6 +887,9 @@ const Dashboard: React.FC = () => {
     dayOfMonth,
     totalOutstandingAmount,
     totalOverdueAmount,
+    billedSparkline,
+    receivablesAging.kpiSegments,
+    partnerActivityDots,
   ]);
 
   const matchesSearch = (p: FranchisePartner, q: string) => {
@@ -1308,14 +1411,16 @@ const Dashboard: React.FC = () => {
     () =>
       buildTrendSeries(
         scopedSales,
+        scopedPayments,
         currentMtdBilled,
+        scopedMonthlyTarget,
         cutoffEnd,
         trendRange,
         customStartDate,
         customEndDate,
         comparePartner,
       ),
-    [scopedSales, currentMtdBilled, dayOfMonth, trendRange, customStartDate, customEndDate, comparePartner],
+    [scopedSales, scopedPayments, currentMtdBilled, scopedMonthlyTarget, dayOfMonth, trendRange, customStartDate, customEndDate, comparePartner],
   );
 
   const selectedPartner = allPartners.find((p) => p.id === selectedPartnerId) ?? null;
@@ -1733,6 +1838,21 @@ const Dashboard: React.FC = () => {
                 onItemAction={handleAttentionAction}
               />
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <DivisionRevenueCard
+              slices={divisionRevenueMix}
+              totalRevenue={authoritativeSales}
+              periodLabel={periodBadgeLabel}
+              scopeLabel={scopeLabel}
+            />
+            <ReceivablesAgingCard
+              buckets={receivablesAging.buckets}
+              totalOutstanding={receivablesAging.totalOutstanding}
+              overdue31Plus={receivablesAging.overdue31Plus}
+              scopeLabel={scopeLabel}
+            />
           </div>
 
           <FranchiseTable

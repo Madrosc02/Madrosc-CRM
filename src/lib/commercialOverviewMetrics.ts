@@ -1,0 +1,438 @@
+import type { Customer, Invoice, Payment, Product, Sale } from '@/types'
+import type {
+  DivisionRevenueSlice,
+  KpiAgingSegment,
+  KpiPartnerDot,
+  ReceivablesAgingBucket,
+} from '@/components/crm-dashboard/types'
+
+const DAY_MS = 1000 * 60 * 60 * 24
+
+function parseLocalDate(dateStr: string): Date {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr)
+  if (match) {
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+  }
+  return new Date(dateStr)
+}
+
+function toLocalIsoDate(d: Date): string {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function normalizeTherapeuticDivision(raw?: string | null): string | null {
+  if (!raw) return null
+  const lower = raw.trim().toLowerCase()
+  if (!lower) return null
+  if (lower.includes('cardio') || lower.includes('diab')) return 'Cardio-Diabetic'
+  if (lower.includes('antibio') || lower.includes('infect')) return 'Antibiotics'
+  if (lower.includes('gastro')) return 'Gastroenterology'
+  if (lower.includes('ortho') || lower.includes('neuro')) return 'Ortho-Neuro'
+  if (lower.includes('pedi')) return 'Pediatrics'
+  if (lower.includes('derm')) return 'Dermatology'
+  if (lower.includes('critical') || lower.includes('icu')) return 'Critical Care'
+  if (lower.includes('gyna') || lower.includes('gyne')) return 'Gynecology'
+  if (lower.includes('nutra') || lower.includes('vitamin') || lower.includes('general')) return 'General'
+  return null
+}
+
+function extractTherapeuticDivisionsFromCustomer(customer: Customer): string[] {
+  const found = new Set<string>()
+  for (const div of customer.coveredDivisions || []) {
+    const norm = normalizeTherapeuticDivision(div)
+    if (norm && norm !== 'General') found.add(norm)
+  }
+  for (const tag of customer.tags || []) {
+    if (
+      /^(owner|city|pin|gstin|dlexp|dl20b|dl21b|agreement|monoexp|lockedpins|divs|potential|fieldmrs|promoytd|paymode|chqret|creditlimit|contact|gapreason):/i.test(
+        tag,
+      )
+    ) {
+      continue
+    }
+    const norm = normalizeTherapeuticDivision(tag)
+    if (norm && norm !== 'General') found.add(norm)
+  }
+  return Array.from(found)
+}
+
+/**
+ * Computes revenue grouped by product therapeutic division,
+ * capped at top 4 therapeutic divisions + "Other", reconciled strictly to totalRevenue.
+ */
+export function computeDivisionRevenueMix(params: {
+  scopedCustomers: Customer[]
+  periodMatchingSales: Sale[]
+  invoices: Invoice[]
+  products: Product[]
+  period: string
+  totalRevenue: number
+}): DivisionRevenueSlice[] {
+  const { scopedCustomers, periodMatchingSales, invoices, products, period, totalRevenue } = params
+  if (totalRevenue <= 0 || scopedCustomers.length === 0) return []
+
+  const productByBrand = new Map<string, Product>()
+  products.forEach((p) => {
+    if (p.brandName) productByBrand.set(p.brandName.trim().toLowerCase(), p)
+  })
+
+  const invoicesByCustomer = new Map<string, Invoice[]>()
+  invoices.forEach((inv) => {
+    const list = invoicesByCustomer.get(inv.customerId) || []
+    list.push(inv)
+    invoicesByCustomer.set(inv.customerId, list)
+  })
+
+  const ledgerByCustomer = new Map<string, number>()
+  periodMatchingSales.forEach((s) => {
+    ledgerByCustomer.set(s.customerId, (ledgerByCustomer.get(s.customerId) ?? 0) + (Number(s.amount) || 0))
+  })
+
+  const useCustomerMtd =
+    period === 'this-month' && scopedCustomers.some((c) => (Number(c.salesThisMonth) || 0) > 0)
+
+  const divisionTotals = new Map<string, number>()
+
+  for (const cust of scopedCustomers) {
+    const custRev = useCustomerMtd
+      ? Number(cust.salesThisMonth) || 0
+      : ledgerByCustomer.get(cust.id) ?? 0
+    if (custRev <= 0) continue
+
+    const custInvoices = invoicesByCustomer.get(cust.id) || []
+    const itemMix = new Map<string, number>()
+    let itemSum = 0
+
+    for (const inv of custInvoices) {
+      for (const item of inv.items || []) {
+        const prod = productByBrand.get((item.productName || '').trim().toLowerCase())
+        const div = normalizeTherapeuticDivision(prod?.segment) ?? 'General'
+        const amt = Number(item.amount) || (Number(item.quantity) || 0) * (Number(item.rate) || 0)
+        if (amt > 0) {
+          itemMix.set(div, (itemMix.get(div) ?? 0) + amt)
+          itemSum += amt
+        }
+      }
+    }
+
+    if (itemSum > 0) {
+      itemMix.forEach((amt, div) => {
+        const share = (amt / itemSum) * custRev
+        divisionTotals.set(div, (divisionTotals.get(div) ?? 0) + share)
+      })
+    } else {
+      const taggedDivs = extractTherapeuticDivisionsFromCustomer(cust)
+      if (taggedDivs.length > 0) {
+        const perDiv = custRev / taggedDivs.length
+        taggedDivs.forEach((div) => {
+          divisionTotals.set(div, (divisionTotals.get(div) ?? 0) + perDiv)
+        })
+      } else {
+        divisionTotals.set('General', (divisionTotals.get('General') ?? 0) + custRev)
+      }
+    }
+  }
+
+  const rawEntries = Array.from(divisionTotals.entries()).filter(([, amt]) => amt > 0)
+  if (rawEntries.length === 0) return []
+
+  const rawSum = rawEntries.reduce((sum, [, amt]) => sum + amt, 0)
+  const scale = rawSum > 0 ? totalRevenue / rawSum : 1
+
+  const named = rawEntries
+    .filter(([div]) => div !== 'General')
+    .map(([div, amt]) => ({ division: div, amount: amt * scale }))
+    .sort((a, b) => b.amount - a.amount)
+
+  const generalAmt = (divisionTotals.get('General') ?? 0) * scale
+
+  const topFour = named.slice(0, 4)
+  const otherAmt = named.slice(4).reduce((sum, item) => sum + item.amount, 0) + generalAmt
+
+  const slices: { division: string; amount: number; colorKey: DivisionRevenueSlice['colorKey'] }[] = []
+  const topColors: DivisionRevenueSlice['colorKey'][] = ['indigo', 'teal', 'slate', 'violet']
+
+  topFour.forEach((item, idx) => {
+    slices.push({
+      division: item.division,
+      amount: item.amount,
+      colorKey: topColors[idx],
+    })
+  })
+
+  if (otherAmt > 0.01) {
+    slices.push({
+      division: 'Other',
+      amount: otherAmt,
+      colorKey: 'other',
+    })
+  }
+
+  // Reconcile rounded amounts strictly to Math.round(totalRevenue)
+  const targetTotal = Math.round(totalRevenue)
+  const rounded = slices.map((s) => ({
+    ...s,
+    amount: Math.round(s.amount),
+  }))
+  const roundedSum = rounded.reduce((sum, s) => sum + s.amount, 0)
+  if (rounded.length > 0 && targetTotal !== roundedSum) {
+    rounded[0].amount = Math.max(0, rounded[0].amount + (targetTotal - roundedSum))
+  }
+
+  return rounded.map((s) => ({
+    division: s.division,
+    amount: s.amount,
+    sharePct: targetTotal > 0 ? Math.round((s.amount / targetTotal) * 100) : 0,
+    colorKey: s.colorKey,
+  }))
+}
+
+export function computeReceivablesAgingBuckets(params: {
+  scopedCustomers: Customer[]
+  invoices: Invoice[]
+  payments: Payment[]
+  cutoffEnd: Date
+}): {
+  buckets: ReceivablesAgingBucket[]
+  kpiSegments: KpiAgingSegment[]
+  totalOutstanding: number
+  overdue31Plus: number
+} {
+  const { scopedCustomers, invoices, payments, cutoffEnd } = params
+  const nowMs = cutoffEnd.getTime()
+
+  const invByCustomer = new Map<string, Invoice[]>()
+  invoices.forEach((inv) => {
+    const list = invByCustomer.get(inv.customerId) || []
+    list.push(inv)
+    invByCustomer.set(inv.customerId, list)
+  })
+
+  const payByCustomer = new Map<string, Payment[]>()
+  payments.forEach((pay) => {
+    const list = payByCustomer.get(pay.customerId) || []
+    list.push(pay)
+    payByCustomer.set(pay.customerId, list)
+  })
+
+  const bucketAmounts: Record<ReceivablesAgingBucket['key'], number> = {
+    '0-30d': 0,
+    '31-60d': 0,
+    '61-90d': 0,
+    '90d+': 0,
+  }
+  const bucketAccounts: Record<ReceivablesAgingBucket['key'], Set<string>> = {
+    '0-30d': new Set(),
+    '31-60d': new Set(),
+    '61-90d': new Set(),
+    '90d+': new Set(),
+  }
+
+  const pickBucket = (ageDays: number): ReceivablesAgingBucket['key'] => {
+    if (ageDays > 90) return '90d+'
+    if (ageDays > 60) return '61-90d'
+    if (ageDays > 30) return '31-60d'
+    return '0-30d'
+  }
+
+  let totalOutstanding = 0
+
+  for (const cust of scopedCustomers) {
+    const outstanding = Math.max(0, Number(cust.outstandingBalance) || 0)
+    if (outstanding <= 0) continue
+    totalOutstanding += outstanding
+
+    const custInvoices = (invByCustomer.get(cust.id) || [])
+      .map((inv) => ({
+        ms: parseLocalDate(inv.date).getTime(),
+        rem: Number(inv.totalAmount) || 0,
+      }))
+      .filter((i) => !Number.isNaN(i.ms) && i.rem > 0)
+      .sort((a, b) => a.ms - b.ms)
+
+    const custPayments = (payByCustomer.get(cust.id) || [])
+      .map((p) => ({
+        ms: parseLocalDate(p.date).getTime(),
+        amt: Number(p.amount) || 0,
+      }))
+      .filter((p) => !Number.isNaN(p.ms) && p.amt > 0)
+      .sort((a, b) => a.ms - b.ms)
+
+    let payIdx = 0
+    let payRem = custPayments[0]?.amt ?? 0
+    for (const inv of custInvoices) {
+      while (inv.rem > 0 && payIdx < custPayments.length) {
+        const applied = Math.min(inv.rem, payRem)
+        inv.rem -= applied
+        payRem -= applied
+        if (payRem <= 0.01) {
+          payIdx += 1
+          payRem = custPayments[payIdx]?.amt ?? 0
+        }
+      }
+    }
+
+    const unpaidSlices = custInvoices.filter((i) => i.rem > 0)
+    let toAllocate = outstanding
+
+    const sourceSlices =
+      unpaidSlices.length > 0 ? unpaidSlices : custInvoices.map((i) => ({ ms: i.ms, rem: i.rem }))
+
+    for (const slice of sourceSlices) {
+      if (toAllocate <= 0) break
+      const alloc = Math.min(toAllocate, slice.rem)
+      if (alloc <= 0) continue
+      const ageDays = Math.max(0, Math.floor((nowMs - slice.ms) / DAY_MS))
+      const key = pickBucket(ageDays)
+      bucketAmounts[key] += alloc
+      bucketAccounts[key].add(cust.id)
+      toAllocate -= alloc
+    }
+
+    if (toAllocate > 0) {
+      const fallbackDays = Math.max(0, Number(cust.daysSinceLastOrder) || 0)
+      const key = pickBucket(cust.flag === 'Red' && fallbackDays <= 30 ? 45 : fallbackDays)
+      bucketAmounts[key] += toAllocate
+      bucketAccounts[key].add(cust.id)
+    }
+  }
+
+  const meta: {
+    key: ReceivablesAgingBucket['key']
+    label: string
+    sublabel: string
+    tone: KpiAgingSegment['tone']
+  }[] = [
+    { key: '0-30d', label: '0–30d', sublabel: 'Current', tone: 'current' },
+    { key: '31-60d', label: '31–60d', sublabel: 'Due soon', tone: '31-60' },
+    { key: '61-90d', label: '61–90d', sublabel: 'Overdue', tone: '61-90' },
+    { key: '90d+', label: '90d+', sublabel: 'Critical', tone: '90+' },
+  ]
+
+  const buckets: ReceivablesAgingBucket[] = meta.map((m) => {
+    const amount = Math.round(bucketAmounts[m.key])
+    return {
+      key: m.key,
+      label: m.label,
+      sublabel: m.sublabel,
+      amount,
+      sharePct: totalOutstanding > 0 ? Math.round((amount / totalOutstanding) * 100) : 0,
+      accountCount: bucketAccounts[m.key].size,
+    }
+  })
+
+  const kpiSegments: KpiAgingSegment[] = meta.map((m, idx) => ({
+    label: m.label,
+    amount: buckets[idx].amount,
+    tone: m.tone,
+  }))
+
+  const overdue31Plus = buckets[1].amount + buckets[2].amount + buckets[3].amount
+
+  return {
+    buckets,
+    kpiSegments,
+    totalOutstanding: Math.round(totalOutstanding),
+    overdue31Plus,
+  }
+}
+
+/**
+ * Aggregates daily MTD billing points (Day 1 through today, e.g., 13-day sparkline)
+ * or trailing 13 days for non-MTD filters.
+ */
+export function computeBilledSalesSparkline(params: {
+  scopedSales: Sale[]
+  authoritativeCurrentMtd: number
+  cutoffEnd: Date
+  period: string
+}): { label: string; value: number }[] {
+  const { scopedSales, authoritativeCurrentMtd, cutoffEnd, period } = params
+
+  const daysToPlot = period === 'this-month' ? Math.max(2, cutoffEnd.getDate()) : 13
+  const points: { key: string; label: string; value: number }[] = []
+  const byDay = new Map<string, number>()
+
+  if (period === 'this-month') {
+    const year = cutoffEnd.getFullYear()
+    const month = cutoffEnd.getMonth()
+    const dayCount = cutoffEnd.getDate()
+    if (dayCount === 1) {
+      const prev = new Date(year, month, 0)
+      points.push({
+        key: toLocalIsoDate(prev),
+        label: prev.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+        value: 0,
+      })
+    }
+    for (let d = 1; d <= dayCount; d++) {
+      const dt = new Date(year, month, d)
+      const key = toLocalIsoDate(dt)
+      const label = dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+      points.push({ key, label, value: 0 })
+      byDay.set(key, 0)
+    }
+  } else {
+    for (let offset = daysToPlot - 1; offset >= 0; offset--) {
+      const dt = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), cutoffEnd.getDate() - offset)
+      const key = toLocalIsoDate(dt)
+      const label = dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+      points.push({ key, label, value: 0 })
+      byDay.set(key, 0)
+    }
+  }
+
+  for (const s of scopedSales) {
+    const sd = parseLocalDate(s.date)
+    if (Number.isNaN(sd.getTime()) || sd > cutoffEnd) continue
+    const key = toLocalIsoDate(sd)
+    if (byDay.has(key)) {
+      byDay.set(key, (byDay.get(key) ?? 0) + (Number(s.amount) || 0))
+    }
+  }
+
+  const ledgerSum = Array.from(byDay.values()).reduce((sum, v) => sum + v, 0)
+  if (period === 'this-month' && authoritativeCurrentMtd > 0 && ledgerSum === 0 && points.length > 0) {
+    const lastKey = points[points.length - 1].key
+    byDay.set(lastKey, authoritativeCurrentMtd)
+  }
+
+  return points.map((p) => ({
+    label: p.label,
+    value: byDay.get(p.key) ?? p.value,
+  }))
+}
+
+/**
+ * Builds a 12-dot partner activity indicator representing scoped partner MTD activity.
+ */
+export function computePartnerActivityDots(scopedCustomers: Customer[]): KpiPartnerDot[] {
+  const total = scopedCustomers.length
+  if (total === 0) return []
+
+  const sorted = [...scopedCustomers].sort(
+    (a, b) =>
+      (Number(b.salesThisMonth) || 0) - (Number(a.salesThisMonth) || 0) ||
+      (Number(b.avg6MoSales) || 0) - (Number(a.avg6MoSales) || 0),
+  )
+
+  if (total <= 12) {
+    return sorted.map((c) => ({
+      label: `${c.firmName || c.name}: ${(Number(c.salesThisMonth) || 0) > 0 ? 'Billed MTD' : '₹0 MTD'}`,
+      active: (Number(c.salesThisMonth) || 0) > 0,
+    }))
+  }
+
+  const activeCount = sorted.filter((c) => (Number(c.salesThisMonth) || 0) > 0).length
+  const activeSlots = Math.round((activeCount / total) * 12)
+  return Array.from({ length: 12 }, (_, idx) => {
+    const isActive = idx < activeSlots
+    return {
+      label: isActive ? `${activeCount} of ${total} partners active MTD` : `${total - activeCount} of ${total} partners ₹0 MTD`,
+      active: isActive,
+    }
+  })
+}

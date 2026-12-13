@@ -1,12 +1,20 @@
 import { ArrowUpRight, ChartLine, CircleDot, type LucideIcon, Users, Wallet } from 'lucide-react'
+import { cn } from '@/lib/utils'
 import { formatLakh } from './format'
-import type { KpiIcon, KpiMetric } from './types'
+import type { KpiAgingSegment, KpiIcon, KpiMetric, KpiPartnerDot } from './types'
 
 const KPI_ICONS: Record<KpiIcon, LucideIcon> = {
   sales: ChartLine,
   target: CircleDot,
   receivables: Wallet,
   partners: Users,
+}
+
+const AGING_SEGMENT_CLASSES: Record<KpiAgingSegment['tone'], string> = {
+  current: 'bg-teal-600 dark:bg-teal-500',
+  '31-60': 'bg-amber-500 dark:bg-amber-400',
+  '61-90': 'bg-red-500 dark:bg-red-400',
+  '90+': 'bg-red-700 dark:bg-red-600',
 }
 
 function formatKpiValue(metric: KpiMetric): string {
@@ -20,6 +28,171 @@ function formatKpiValue(metric: KpiMetric): string {
   }
 }
 
+function BilledSalesSparkline({ points }: { points: { label: string; value: number }[] }) {
+  if (points.length < 2) return null
+
+  const width = 180
+  const height = 28
+  const padX = 3
+  const padTop = 3
+  const padBottom = 2
+
+  const values = points.map((p) => p.value)
+  const maxVal = Math.max(...values, 1)
+  const minVal = Math.min(...values, 0)
+  const range = Math.max(maxVal - minVal, 1)
+
+  const coords = points.map((pt, idx) => {
+    const x = padX + (idx / (points.length - 1)) * (width - padX * 2)
+    const y = padTop + (1 - (pt.value - minVal) / range) * (height - padTop - padBottom)
+    return { x, y, ...pt }
+  })
+
+  const linePath = coords
+    .map((c, idx) => `${idx === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
+    .join(' ')
+  const last = coords[coords.length - 1]
+  const first = coords[0]
+  const areaPath = `${linePath} L ${last.x.toFixed(1)} ${height} L ${first.x.toFixed(1)} ${height} Z`
+
+  return (
+    <div
+      className="w-full pt-1.5"
+      title={points.map((p) => `${p.label}: ${formatLakh(p.value)}`).join(' · ')}
+      aria-hidden="true"
+    >
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        preserveAspectRatio="none"
+        className="h-7 w-full overflow-visible"
+      >
+        <defs>
+          <linearGradient id="billed-sales-sparkline-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="var(--primary)" stopOpacity="0.01" />
+          </linearGradient>
+        </defs>
+        <path d={areaPath} fill="url(#billed-sales-sparkline-grad)" />
+        <path
+          d={linePath}
+          fill="none"
+          stroke="var(--primary)"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <circle cx={last.x} cy={last.y} r="2.4" fill="var(--primary)" />
+      </svg>
+    </div>
+  )
+}
+
+function TargetProgressRing({ percent }: { percent: number }) {
+  const clamped = Math.max(0, Math.min(100, percent))
+  const size = 38
+  const strokeWidth = 4
+  const radius = (size - strokeWidth) / 2
+  const circumference = 2 * Math.PI * radius
+  const dashOffset = circumference * (1 - clamped / 100)
+  const isAchieved = percent >= 100
+
+  return (
+    <svg
+      viewBox={`0 0 ${size} ${size}`}
+      className="size-[38px] shrink-0 -rotate-90"
+      aria-hidden="true"
+    >
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        r={radius}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={strokeWidth}
+        className="text-muted"
+      />
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        r={radius}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeDasharray={circumference}
+        strokeDashoffset={dashOffset}
+        className={cn(
+          'transition-[stroke-dashoffset] duration-700',
+          isAchieved ? 'text-emerald-600 dark:text-emerald-400' : 'text-primary',
+        )}
+      />
+    </svg>
+  )
+}
+
+function SafeVsOverdueBar({ segments }: { segments: KpiAgingSegment[] }) {
+  const total = segments.reduce((sum, s) => sum + s.amount, 0)
+  const safeAmt = segments.find((s) => s.tone === 'current')?.amount ?? 0
+  const overdueAmt = total - safeAmt
+
+  return (
+    <div className="mt-2.5 flex flex-col gap-1">
+      <div
+        className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted gap-px"
+        role="img"
+        aria-label={`Safe vs overdue receivables: ${formatLakh(safeAmt)} current, ${formatLakh(overdueAmt)} overdue`}
+      >
+        {total <= 0 ? (
+          <div className="h-full w-full bg-emerald-600/35 dark:bg-emerald-500/35" />
+        ) : (
+          segments.map((seg) => {
+            if (seg.amount <= 0) return null
+            const pct = (seg.amount / total) * 100
+            return (
+              <div
+                key={seg.label}
+                title={`${seg.label}: ${formatLakh(seg.amount)} (${Math.round(pct)}%)`}
+                className={cn(
+                  'h-full transition-[width] duration-500 first:rounded-l-full last:rounded-r-full',
+                  AGING_SEGMENT_CLASSES[seg.tone],
+                )}
+                style={{ width: `${Math.max(pct, 3)}%` }}
+              />
+            )
+          })
+        )}
+      </div>
+      <div className="flex items-center justify-between text-[10px] text-muted-foreground tabular-nums">
+        <span>Safe {total > 0 ? `${Math.round((safeAmt / total) * 100)}%` : '100%'}</span>
+        <span>Overdue {total > 0 ? `${Math.round((overdueAmt / total) * 100)}%` : '0%'}</span>
+      </div>
+    </div>
+  )
+}
+
+function PartnerActivityDots({ dots }: { dots: KpiPartnerDot[] }) {
+  if (dots.length === 0) return null
+  return (
+    <div
+      className="mt-3 flex flex-wrap items-center gap-1.5"
+      aria-label="Partner MTD activity indicator"
+    >
+      {dots.map((dot, idx) => (
+        <span
+          key={`${idx}-${dot.label}`}
+          title={dot.label}
+          className={cn(
+            'size-2.5 rounded-full transition-colors',
+            dot.active
+              ? 'bg-emerald-600 dark:bg-emerald-400 shadow-[0_0_0_2px_rgba(5,150,105,0.12)]'
+              : 'bg-slate-300 dark:bg-slate-700',
+          )}
+        />
+      ))}
+    </div>
+  )
+}
+
 export function KpiCard({
   metric,
   onClick,
@@ -28,11 +201,12 @@ export function KpiCard({
   onClick?: (metric: KpiMetric) => void
 }) {
   const Icon = KPI_ICONS[metric.icon]
+
   return (
     <button
       type="button"
       onClick={() => onClick?.(metric)}
-      className="group flex flex-col gap-3 rounded-lg border border-border bg-card p-4 text-left shadow-xs transition-all hover:border-primary/40 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
+      className="group flex flex-col justify-between gap-2.5 rounded-lg border border-border bg-card p-4 text-left shadow-xs transition-all hover:border-primary/40 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
     >
       <div className="flex w-full items-start justify-between gap-2">
         <div className="flex flex-col gap-0.5">
@@ -43,14 +217,47 @@ export function KpiCard({
           <Icon className="size-4" aria-hidden="true" />
         </span>
       </div>
-      <div className="flex w-full items-end justify-between gap-2">
-        <div className="flex flex-col gap-1">
+
+      <div className="flex w-full flex-col">
+        {metric.id === 'target-attainment' ? (
+          <div className="flex items-center justify-between gap-3 py-0.5">
+            <div className="flex items-center gap-3">
+              <p className="text-2xl font-bold tracking-tight text-foreground tabular-nums md:text-[26px]">
+                {formatKpiValue(metric)}
+              </p>
+              <TargetProgressRing percent={metric.value} />
+            </div>
+            <span
+              className={cn(
+                'rounded px-1.5 py-0.5 text-[11px] font-semibold tabular-nums',
+                metric.value >= 100
+                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-info-soft text-primary',
+              )}
+            >
+              {metric.value >= 100 ? 'On goal' : `${Math.max(0, Math.round(100 - metric.value))}% left`}
+            </span>
+          </div>
+        ) : (
           <p className="text-2xl font-bold tracking-tight text-foreground tabular-nums md:text-[26px]">
             {formatKpiValue(metric)}
           </p>
-          <p className="text-xs text-muted-foreground">{metric.caption}</p>
-        </div>
-        <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-muted-foreground group-hover:text-primary transition-colors">
+        )}
+
+        {metric.id === 'billed-sales' && metric.sparkline && (
+          <BilledSalesSparkline points={metric.sparkline} />
+        )}
+        {metric.id === 'total-receivables' && metric.agingSegments && (
+          <SafeVsOverdueBar segments={metric.agingSegments} />
+        )}
+        {metric.id === 'active-partners' && metric.partnerDots && (
+          <PartnerActivityDots dots={metric.partnerDots} />
+        )}
+      </div>
+
+      <div className="flex w-full items-end justify-between gap-2 pt-0.5">
+        <p className="text-xs text-muted-foreground">{metric.caption}</p>
+        <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-muted-foreground group-hover:text-primary transition-colors">
           Inspect
           <ArrowUpRight className="size-3" aria-hidden="true" />
         </span>

@@ -39,6 +39,17 @@ export interface CurrentUser {
 export type KpiIcon = 'sales' | 'target' | 'receivables' | 'partners'
 export type KpiFormat = 'inr-lakh' | 'percent' | 'fraction'
 
+export interface KpiAgingSegment {
+  label: string
+  amount: number
+  tone: 'current' | '31-60' | '61-90' | '90+'
+}
+
+export interface KpiPartnerDot {
+  label: string
+  active: boolean
+}
+
 export interface KpiMetric {
   id: 'billed-sales' | 'target-attainment' | 'total-receivables' | 'active-partners'
   label: string
@@ -50,6 +61,25 @@ export interface KpiMetric {
   periodScope: string
   caption: string
   icon: KpiIcon
+  sparkline?: { label: string; value: number }[]
+  agingSegments?: KpiAgingSegment[]
+  partnerDots?: KpiPartnerDot[]
+}
+
+export interface DivisionRevenueSlice {
+  division: string
+  amount: number
+  sharePct: number
+  colorKey: 'indigo' | 'teal' | 'slate' | 'violet' | 'other'
+}
+
+export interface ReceivablesAgingBucket {
+  key: '0-30d' | '31-60d' | '61-90d' | '90d+'
+  label: string
+  sublabel: string
+  amount: number
+  sharePct: number
+  accountCount: number
 }
 
 export interface SalesTarget {
@@ -144,6 +174,7 @@ export type TrendRange = '7d' | '1m' | '3m' | '6m' | '1y' | 'custom'
 export interface SalesTrendPoint {
   label: string
   value: number
+  collections?: number
   isPartial?: boolean
 }
 
@@ -161,6 +192,8 @@ export interface SalesTrendSeries {
   subtitle: string
   startDate: string
   endDate: string
+  isMonthly?: boolean
+  monthlyTarget?: number
   points: SalesTrendPoint[]
   comparisonSeries?: {
     partnerName: string
