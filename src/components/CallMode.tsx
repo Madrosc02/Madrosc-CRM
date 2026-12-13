@@ -1,6 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowDownRight, Check, Copy, MessageCircle, Phone } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
 import { AI_ASSISTANT_TOGGLE_EVENT } from './ai/AIChatAssistant';
@@ -24,7 +23,7 @@ import {
     normalizeTerritoryPart,
     upsertStructuredTag,
 } from '../lib/partnerMetadata';
-import { formatDisplayDate, formatINR, formatLakh } from './crm-dashboard/format';
+import { formatDisplayDate, formatINR } from './crm-dashboard/format';
 
 const QUEUE_LABELS: Record<string, string> = {
     All: 'Overdue & Reorder Queue',
@@ -67,8 +66,7 @@ const CallMode: React.FC = () => {
     const [templateSlugOverride, setTemplateSlugOverride] = useState<string | undefined>(undefined);
     const [templateBodyOverride, setTemplateBodyOverride] = useState<string | undefined>(undefined);
     const [remarkText, setRemarkText] = useState('');
-    const [showStickyMiniBar, setShowStickyMiniBar] = useState(false);
-    const [miniPhoneCopied, setMiniPhoneCopied] = useState(false);
+    const [isHeroCompact, setIsHeroCompact] = useState(false);
 
     const availableOwners = useMemo(() => getAvailableExecutives(customers), [customers]);
 
@@ -76,8 +74,10 @@ const CallMode: React.FC = () => {
     const [callDuration, setCallDuration] = useState(0);
     const [autoAdvance, setAutoAdvance] = useState(false);
 
+    const mainScrollRef = useRef<HTMLElement>(null);
     const leftScrollRef = useRef<HTMLDivElement>(null);
     const rightScrollRef = useRef<HTMLDivElement>(null);
+    const scrollPositionsRef = useRef({ left: 0, right: 0, main: 0 });
     const executionRowRef = useRef<HTMLDivElement>(null);
     const remarkTextareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -119,10 +119,26 @@ const CallMode: React.FC = () => {
     useEffect(() => {
         setCallState('ready');
         setCallDuration(0);
-        setShowStickyMiniBar(false);
+        scrollPositionsRef.current = { left: 0, right: 0, main: 0 };
+        setIsHeroCompact(false);
+        mainScrollRef.current?.scrollTo({ top: 0 });
         leftScrollRef.current?.scrollTo({ top: 0 });
         rightScrollRef.current?.scrollTo({ top: 0 });
     }, [currentCustomer?.id]);
+
+    const handlePaneScroll = useCallback((pane: 'left' | 'right' | 'main', top: number) => {
+        scrollPositionsRef.current[pane] = top;
+        const maxTop = Math.max(
+            scrollPositionsRef.current.left,
+            scrollPositionsRef.current.right,
+            scrollPositionsRef.current.main,
+        );
+        setIsHeroCompact((prev) => {
+            if (!prev && maxTop > 72) return true;
+            if (prev && maxTop <= 20) return false;
+            return prev;
+        });
+    }, []);
 
     useEffect(() => {
         if (callState !== 'live') return;
@@ -202,19 +218,6 @@ const CallMode: React.FC = () => {
             remarkTextareaRef.current?.focus();
         }, 280);
     }, []);
-
-    const handleCopyMiniPhone = async () => {
-        const phone = currentCustomer?.contact || currentCustomer?.phone;
-        if (!phone) return;
-        try {
-            await navigator.clipboard.writeText(phone);
-            setMiniPhoneCopied(true);
-            addToast('Phone copied', 'success');
-            setTimeout(() => setMiniPhoneCopied(false), 1600);
-        } catch {
-            addToast('Copy failed', 'error');
-        }
-    };
 
     const handleNext = useCallback(() => {
         if (isAnimating || currentIndex >= filteredCustomers.length - 1) return;
@@ -406,7 +409,11 @@ const CallMode: React.FC = () => {
             />
 
             {/* Full-Width Top Client Hero Banner + 2-Column Independent Scroll Cockpit */}
-            <main className="flex-1 flex flex-col gap-3 overflow-y-auto lg:overflow-hidden px-4 py-3 md:px-5">
+            <main
+                ref={mainScrollRef}
+                onScroll={(e) => handlePaneScroll('main', e.currentTarget.scrollTop)}
+                className="flex-1 flex flex-col gap-3 overflow-y-auto lg:overflow-hidden px-4 py-3 md:px-5"
+            >
                 {currentCustomer && partnerMeta && partnerLedger && partnerTrajectory && (
                     <div
                         className={`transition-all duration-200 shrink-0 ${
@@ -421,6 +428,7 @@ const CallMode: React.FC = () => {
                             partnerLedger={partnerLedger}
                             cohort={partnerTrajectory.cohort}
                             hasCreditHold={hasCreditHold}
+                            isCompact={isHeroCompact}
                             onEmail={handleEmail}
                             onWhatsApp={handleWhatsApp}
                             onCallNow={handleCallNow}
@@ -436,7 +444,8 @@ const CallMode: React.FC = () => {
                     {/* Left Column (32%): Independent Desktop Scroll Dossier */}
                     <div
                         ref={leftScrollRef}
-                        className="min-w-0 lg:h-full lg:overflow-y-auto lg:pr-1.5 pb-4"
+                        onScroll={(e) => handlePaneScroll('left', e.currentTarget.scrollTop)}
+                        className="min-w-0 lg:h-full lg:overflow-y-auto lg:overflow-x-hidden lg:pr-1.5 pb-4"
                     >
                         <CallModeLeftColumn
                             customer={currentCustomer}
@@ -454,78 +463,12 @@ const CallMode: React.FC = () => {
                         />
                     </div>
 
-                    {/* Right-Center Wide Stage (68%): Independent Desktop Scroll + Flush Docked Scroll Bar */}
+                    {/* Right-Center Wide Stage (68%): Independent Desktop Scroll */}
                     <div
                         ref={rightScrollRef}
-                        onScroll={(e) => setShowStickyMiniBar(e.currentTarget.scrollTop > 160)}
+                        onScroll={(e) => handlePaneScroll('right', e.currentTarget.scrollTop)}
                         className="flex min-w-0 flex-col gap-3.5 lg:h-full lg:overflow-y-auto lg:pr-1.5 pb-4"
                     >
-                        {/* Flush Sticky Mini-Header Docked Directly Inside Stage Top on Scroll */}
-                        {showStickyMiniBar && currentCustomer && (
-                            <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-card/95 px-3.5 py-2 text-xs shadow-md backdrop-blur">
-                                <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-                                    <span className="font-bold text-foreground truncate max-w-[240px]">
-                                        {currentCustomer.firmName || currentCustomer.name}
-                                    </span>
-                                    <span className="rounded bg-secondary px-2 py-0.5 text-[10px] font-bold uppercase text-secondary-foreground">
-                                        {currentCustomer.tier || 'Bronze'}
-                                    </span>
-                                    {(currentCustomer.contact || currentCustomer.phone) && (
-                                        <button
-                                            type="button"
-                                            onClick={handleCopyMiniPhone}
-                                            className="inline-flex items-center gap-1 rounded border border-border bg-muted/60 px-2 py-0.5 font-mono text-[11px] text-foreground hover:border-primary cursor-pointer"
-                                        >
-                                            {miniPhoneCopied ? (
-                                                <Check className="h-3 w-3 text-emerald-500" />
-                                            ) : (
-                                                <Copy className="h-3 w-3 text-muted-foreground" />
-                                            )}
-                                            {currentCustomer.contact || currentCustomer.phone}
-                                        </button>
-                                    )}
-                                    {partnerLedger && (
-                                        <span
-                                            className={`font-semibold tabular-nums ${
-                                                partnerLedger.availableCredit > 0
-                                                    ? 'text-emerald-600 dark:text-emerald-300'
-                                                    : 'text-red-600 dark:text-red-300'
-                                            }`}
-                                        >
-                                            Avail Credit: {formatLakh(partnerLedger.availableCredit)}
-                                        </span>
-                                    )}
-                                </div>
-
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                    <button
-                                        type="button"
-                                        onClick={handleWhatsApp}
-                                        className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 cursor-pointer"
-                                    >
-                                        <MessageCircle className="h-3 w-3" />
-                                        WhatsApp
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={handleCallNow}
-                                        className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-500 cursor-pointer"
-                                    >
-                                        <Phone className="h-3 w-3" />
-                                        Call Now
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => jumpToCallLog()}
-                                        className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-muted cursor-pointer"
-                                    >
-                                        <ArrowDownRight className="h-3 w-3 text-primary" />
-                                        Call Log
-                                    </button>
-                                </div>
-                            </div>
-                        )}
-
                         <SalesPerformanceChart
                             customer={currentCustomer}
                             customerSales={customerSales}

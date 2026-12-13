@@ -140,6 +140,10 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
     const [editSection, setEditSection] = useState<EditSection>('none');
     const [isSaving, setIsSaving] = useState(false);
     const [showUnpaidBills, setShowUnpaidBills] = useState(false);
+    const [divisionTooltip, setDivisionTooltip] = useState<{
+        group: 'locked' | 'vacant';
+        text: string;
+    } | null>(null);
 
     // Buying Committee add state
     const [showAddContact, setShowAddContact] = useState(false);
@@ -173,6 +177,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
         setEditSection('none');
         setShowAddContact(false);
         setShowUnpaidBills(false);
+        setDivisionTooltip(null);
         setEditCity(partnerMeta.city);
         setEditPincode(partnerMeta.pincode);
         setEditState(normalizeTerritoryPart(customer.state));
@@ -961,7 +966,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
             </section>
 
             {/* 2. Territory & Division Lock Matrix (Reconciled against Invoice Division Mix!) */}
-            <section className="rounded-xl border border-border bg-card p-4 shadow-sm space-y-2.5">
+            <section className="rounded-xl border border-border bg-card p-4 shadow-sm space-y-2.5 overflow-hidden">
                 <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                         <Lock className="h-3.5 w-3.5 text-emerald-500" />
@@ -1088,7 +1093,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                             </div>
                         </div>
 
-                        <div>
+                        <div className="relative">
                             <span className="text-[10px] uppercase tracking-wider text-muted-foreground block mb-1">
                                 Contracted ({divisionState.contractedMonopoly.length}) &amp; Active (
                                 {divisionState.activeUnlocked.length})
@@ -1097,20 +1102,49 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                 {divisionState.contractedMonopoly.map((d) => (
                                     <span
                                         key={`con-${d}`}
-                                        className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+                                        tabIndex={0}
+                                        onMouseEnter={() =>
+                                            setDivisionTooltip({
+                                                group: 'locked',
+                                                text: `${d}: Contracted Monopoly lock — protected territory`,
+                                            })
+                                        }
+                                        onMouseLeave={() => setDivisionTooltip(null)}
+                                        onFocus={() =>
+                                            setDivisionTooltip({
+                                                group: 'locked',
+                                                text: `${d}: Contracted Monopoly lock — protected territory`,
+                                            })
+                                        }
+                                        onBlur={() => setDivisionTooltip(null)}
+                                        className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 max-w-full cursor-default"
                                     >
-                                        <Lock className="h-2.5 w-2.5" />
-                                        {d}
+                                        <Lock className="h-2.5 w-2.5 shrink-0" />
+                                        <span className="truncate">{d}</span>
                                     </span>
                                 ))}
                                 {divisionState.activeUnlocked.map((d) => (
                                     <span
                                         key={`act-${d}`}
-                                        title="Active in invoices (not Monopoly locked)"
-                                        className="inline-flex items-center gap-1 rounded border border-blue-500/35 bg-blue-500/10 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300"
+                                        tabIndex={0}
+                                        onMouseEnter={() =>
+                                            setDivisionTooltip({
+                                                group: 'locked',
+                                                text: `${d}: Active in invoices (not Monopoly locked)`,
+                                            })
+                                        }
+                                        onMouseLeave={() => setDivisionTooltip(null)}
+                                        onFocus={() =>
+                                            setDivisionTooltip({
+                                                group: 'locked',
+                                                text: `${d}: Active in invoices (not Monopoly locked)`,
+                                            })
+                                        }
+                                        onBlur={() => setDivisionTooltip(null)}
+                                        className="inline-flex items-center gap-1 rounded border border-blue-500/35 bg-blue-500/10 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300 max-w-full cursor-default"
                                     >
-                                        <Check className="h-2.5 w-2.5" />
-                                        {d}
+                                        <Check className="h-2.5 w-2.5 shrink-0" />
+                                        <span className="truncate">{d}</span>
                                     </span>
                                 ))}
                                 {divisionState.contractedMonopoly.length === 0 &&
@@ -1120,10 +1154,18 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                         </span>
                                     )}
                             </div>
+                            {divisionTooltip?.group === 'locked' && (
+                                <div
+                                    role="tooltip"
+                                    className="pointer-events-none mt-1.5 w-full rounded-lg border border-border bg-popover px-2.5 py-1.5 text-[11px] leading-snug text-popover-foreground shadow-sm whitespace-normal break-words"
+                                >
+                                    {divisionTooltip.text}
+                                </div>
+                            )}
                         </div>
 
                         {divisionState.untappedVacant.length > 0 && (
-                            <div>
+                            <div className="relative">
                                 <span className="text-[10px] uppercase tracking-wider text-muted-foreground block mb-1">
                                     Untapped Vacant Divisions (Cross-Sell Pitch)
                                 </span>
@@ -1133,12 +1175,34 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                             key={d}
                                             type="button"
                                             onClick={() => onQuickPitchDivision?.(d)}
-                                            className="rounded border border-dashed border-amber-500/45 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-500/20 cursor-pointer"
+                                            onMouseEnter={() =>
+                                                setDivisionTooltip({
+                                                    group: 'vacant',
+                                                    text: `${d}: Untapped division — click to pitch in Call Log`,
+                                                })
+                                            }
+                                            onMouseLeave={() => setDivisionTooltip(null)}
+                                            onFocus={() =>
+                                                setDivisionTooltip({
+                                                    group: 'vacant',
+                                                    text: `${d}: Untapped division — click to pitch in Call Log`,
+                                                })
+                                            }
+                                            onBlur={() => setDivisionTooltip(null)}
+                                            className="rounded border border-dashed border-amber-500/45 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-500/20 max-w-full truncate cursor-pointer"
                                         >
                                             + {d}
                                         </button>
                                     ))}
                                 </div>
+                                {divisionTooltip?.group === 'vacant' && (
+                                    <div
+                                        role="tooltip"
+                                        className="pointer-events-none mt-1.5 w-full rounded-lg border border-amber-200/80 bg-amber-50/90 px-2.5 py-1.5 text-[11px] leading-snug text-amber-900 shadow-sm whitespace-normal break-words dark:border-amber-500/30 dark:bg-amber-950/60 dark:text-amber-200"
+                                    >
+                                        {divisionTooltip.text}
+                                    </div>
+                                )}
                             </div>
                         )}
                     </div>
