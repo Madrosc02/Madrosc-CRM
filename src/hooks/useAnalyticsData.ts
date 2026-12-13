@@ -259,7 +259,7 @@ export const useAnalyticsData = (filteredCustomers?: Customer[]) => {
         }))
       },
       {
-        category: 'High Risk & Overdue Churn',
+        category: 'Potential Churn Risk',
         iconType: 'AlertCircle',
         count: churnRisk.length,
         badgeColor: 'bg-rose-100 text-rose-700',

@@ -74,41 +74,46 @@ export default function SalesRepLeaderboard({ filteredCustomers }: SalesRepLeade
   };
 
   return (
-    <div className="bg-card rounded-lg border border-border p-6 h-full flex flex-col">
-      <div className="flex items-center justify-between mb-6">
+    <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 h-full flex flex-col shadow-xs">
+      <div className="flex items-start justify-between gap-3 mb-4">
         <div>
-          <h3 className="text-lg font-bold text-foreground">Inside Sales Executive Leaderboard</h3>
-          <p className="text-sm text-muted-foreground">
-            Live MTD billing, allocated quota pacing, 30D touchpoints &amp; active partner conversion
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">Sales Rep Leaderboard</h3>
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200/80 dark:bg-blue-950/40 dark:text-blue-300">
+              Chandigarh Inside-Sales Desk
+            </span>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Assigned franchise partners, MTD billing, quota pacing &amp; 30D call/WhatsApp cadence
           </p>
         </div>
         <button
           type="button"
           onClick={handleExport}
-          className="flex items-center gap-2 text-primary text-sm font-medium hover:text-primary/80 transition-colors cursor-pointer"
+          className="flex items-center gap-1.5 text-blue-600 dark:text-blue-400 text-xs font-semibold hover:text-blue-700 transition-colors cursor-pointer shrink-0"
         >
-          <Download className="w-4 h-4" />
+          <Download className="w-3.5 h-3.5" />
           Export
         </button>
       </div>
 
-      <div className="overflow-x-auto flex-1">
-        <table className="w-full text-sm">
+      <div className="flex-1 min-w-0">
+        <table className="w-full table-fixed text-xs">
           <thead>
-            <tr className="border-b border-border">
-              <th className="text-left py-3 px-3 text-muted-foreground font-semibold">Rank</th>
-              <th className="text-left py-3 px-3 text-muted-foreground font-semibold">Executive</th>
-              <th className="text-left py-3 px-3 text-muted-foreground font-semibold">Territory Desk</th>
-              <th className="text-right py-3 px-3 text-muted-foreground font-semibold">MTD Revenue</th>
-              <th className="text-left py-3 px-3 text-muted-foreground font-semibold">vs Quota</th>
-              <th className="text-right py-3 px-3 text-muted-foreground font-semibold">30D Calls/WA</th>
-              <th className="text-left py-3 px-3 text-muted-foreground font-semibold">Active %</th>
+            <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
+              <th className="text-left py-2 px-1.5 font-semibold w-8">#</th>
+              <th className="text-left py-2 px-1.5 font-semibold w-[30%]">Executive</th>
+              <th className="text-left py-2 px-1.5 font-semibold w-[22%] hidden sm:table-cell">Desk / States</th>
+              <th className="text-right py-2 px-1.5 font-semibold w-[16%]">MTD Rev</th>
+              <th className="text-right py-2 px-1.5 font-semibold w-[13%]">Quota</th>
+              <th className="text-right py-2 px-1.5 font-semibold w-[9%]">30D</th>
+              <th className="text-right py-2 px-1.5 font-semibold w-[10%]">Active</th>
             </tr>
           </thead>
           <tbody>
             {repData.length === 0 ? (
               <tr>
-                <td colSpan={7} className="py-8 text-center text-muted-foreground">
+                <td colSpan={7} className="py-8 text-center text-slate-400 text-xs">
                   No inside-sales executive assignments found for current filters.
                 </td>
               </tr>
@@ -116,64 +121,56 @@ export default function SalesRepLeaderboard({ filteredCustomers }: SalesRepLeade
               repData.map((rep) => (
                 <tr
                   key={rep.name}
-                  className="border-b border-border hover:bg-muted/50 transition-colors"
+                  className="border-b border-slate-100 dark:border-slate-800/70 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
                 >
-                  <td className="py-3.5 px-3">
-                    <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 font-semibold text-xs tabular-nums">
+                  <td className="py-2.5 px-1.5">
+                    <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70 dark:bg-amber-900/30 dark:text-amber-300 font-semibold text-[11px] tabular-nums">
                       {rep.rank}
                     </span>
                   </td>
-                  <td className="py-3.5 px-3">
-                    <div className="flex items-center gap-2.5">
-                      <span className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-primary/15 text-primary font-semibold text-xs shrink-0">
+                  <td className="py-2.5 px-1.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-blue-50 text-blue-700 border border-blue-200/70 dark:bg-blue-950/50 dark:text-blue-300 font-semibold text-[11px] shrink-0">
                         {rep.initials}
                       </span>
                       <div className="min-w-0">
-                        <span className="font-medium text-foreground block truncate">{rep.name}</span>
-                        <span className="text-[11px] text-muted-foreground">
-                          {rep.activeAccounts}/{rep.totalAccounts} partners
+                        <span className="font-semibold text-slate-900 dark:text-slate-100 block truncate">{rep.name}</span>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 block truncate">
+                          {rep.role} · {rep.activeAccounts}/{rep.totalAccounts}
                         </span>
                       </div>
                     </div>
                   </td>
-                  <td className="py-3.5 px-3 text-foreground text-xs">{rep.territoryDesk}</td>
-                  <td className="py-3.5 px-3 text-right font-semibold text-foreground tabular-nums font-mono">
+                  <td className="py-2.5 px-1.5 text-slate-600 dark:text-slate-300 truncate hidden sm:table-cell" title={rep.territoryDesk}>
+                    {rep.territoryDesk}
+                  </td>
+                  <td className="py-2.5 px-1.5 text-right font-semibold text-slate-900 dark:text-slate-100 tabular-nums font-mono">
                     {formatINR(rep.revenue)}
                   </td>
-                  <td className="py-3.5 px-3">
+                  <td className="py-2.5 px-1.5 text-right">
                     {rep.vsTargetPct !== null ? (
                       <span
-                        className={`inline-flex items-center gap-1 font-medium tabular-nums ${
-                          rep.vsTargetPct >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
+                        className={`inline-flex items-center justify-end gap-0.5 font-semibold tabular-nums ${
+                          rep.vsTargetPct >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
                         }`}
                       >
                         {rep.vsTargetPct >= 0 ? (
-                          <ArrowUpRight className="w-4 h-4" />
+                          <ArrowUpRight className="w-3 h-3 shrink-0" />
                         ) : (
-                          <ArrowDownRight className="w-4 h-4" />
+                          <ArrowDownRight className="w-3 h-3 shrink-0" />
                         )}
                         {rep.vsTargetPct >= 0 ? '+' : ''}
                         {rep.vsTargetPct}%
                       </span>
                     ) : (
-                      <span className="text-xs text-muted-foreground">—</span>
+                      <span className="text-slate-400">—</span>
                     )}
                   </td>
-                  <td className="py-3.5 px-3 text-right text-foreground tabular-nums">
+                  <td className="py-2.5 px-1.5 text-right text-slate-700 dark:text-slate-300 font-medium tabular-nums">
                     {rep.touchpoints30d}
                   </td>
-                  <td className="py-3.5 px-3">
-                    <div className="flex items-center gap-2">
-                      <div className="w-14 bg-muted rounded-full h-2">
-                        <div
-                          className="bg-primary h-2 rounded-full transition-all"
-                          style={{ width: `${Math.min(100, rep.conversionPct)}%` }}
-                        />
-                      </div>
-                      <span className="text-foreground font-medium w-10 text-xs tabular-nums">
-                        {rep.conversionPct}%
-                      </span>
-                    </div>
+                  <td className="py-2.5 px-1.5 text-right text-slate-700 dark:text-slate-300 font-semibold tabular-nums">
+                    {rep.conversionPct}%
                   </td>
                 </tr>
               ))

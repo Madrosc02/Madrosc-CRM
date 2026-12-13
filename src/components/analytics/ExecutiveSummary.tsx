@@ -88,14 +88,16 @@ const ExecutiveSummary: React.FC<ExecutiveSummaryProps> = ({ data }) => {
       </div>
 
       {/* Bottom Section: Columns */}
-      <div className="grid grid-cols-3 gap-3.5 mt-auto">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 mt-auto">
         {/* Column 1: Wins */}
-        <div className="bg-blue-50/40 dark:bg-blue-950/25 border border-blue-100 dark:border-blue-900/40 rounded-xl p-3.5 relative flex flex-col">
-          <h4 className="text-[12px] font-bold text-blue-700 dark:text-blue-300 mb-3.5 flex flex-col items-center justify-center text-center gap-1.5 h-10">
-            <CheckCircle2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-            <span className="leading-tight">This Week's<br/>Wins</span>
+        <div className="bg-blue-50/45 dark:bg-blue-950/25 border border-blue-200/70 dark:border-blue-900/40 rounded-xl p-4 flex flex-col">
+          <h4 className="text-[12px] font-bold text-blue-700 dark:text-blue-300 mb-3 flex items-center gap-2">
+            <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-blue-100/80 dark:bg-blue-900/40 shrink-0">
+              <CheckCircle2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+            </span>
+            <span className="leading-tight">This Week&apos;s Wins</span>
           </h4>
-          <ul className="text-[11.5px] text-slate-600 dark:text-slate-300 space-y-3 list-none pl-3 relative flex-1">
+          <ul className="text-[12px] text-slate-600 dark:text-slate-300 space-y-2.5 list-none pl-3.5 flex-1">
              {wins.length > 0 ? wins.map((win, idx) => (
                 <li key={idx} className="relative before:content-[''] before:w-1.5 before:h-1.5 before:bg-blue-400 before:rounded-full before:absolute before:-left-3 before:top-1.5">
                    {win}
@@ -107,14 +109,16 @@ const ExecutiveSummary: React.FC<ExecutiveSummaryProps> = ({ data }) => {
         </div>
 
         {/* Column 2: Concerns */}
-        <div className="bg-orange-50/40 dark:bg-orange-950/25 border border-orange-100 dark:border-orange-900/40 rounded-xl p-3.5 relative flex flex-col">
-          <h4 className="text-[12px] font-bold text-orange-700 dark:text-orange-300 mb-3.5 flex flex-col items-center justify-center text-center gap-1.5 h-10">
-            <TriangleAlert className="w-4 h-4 text-orange-500 dark:text-orange-400" />
+        <div className="bg-amber-50/45 dark:bg-amber-950/25 border border-amber-200/70 dark:border-amber-900/40 rounded-xl p-4 flex flex-col">
+          <h4 className="text-[12px] font-bold text-amber-800 dark:text-amber-300 mb-3 flex items-center gap-2">
+            <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-amber-100/80 dark:bg-amber-900/40 shrink-0">
+              <TriangleAlert className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+            </span>
             <span className="leading-tight">Concerns</span>
           </h4>
-          <ul className="text-[11.5px] text-slate-600 dark:text-slate-300 space-y-3 list-none pl-3 relative flex-1">
+          <ul className="text-[12px] text-slate-600 dark:text-slate-300 space-y-2.5 list-none pl-3.5 flex-1">
              {concerns.length > 0 ? concerns.map((concern, idx) => (
-               <li key={idx} className="relative before:content-[''] before:w-1.5 before:h-1.5 before:bg-orange-400 before:rounded-full before:absolute before:-left-3 before:top-1.5">
+               <li key={idx} className="relative before:content-[''] before:w-1.5 before:h-1.5 before:bg-amber-400 before:rounded-full before:absolute before:-left-3 before:top-1.5">
                  {concern}
                </li>
              )) : (
@@ -124,17 +128,19 @@ const ExecutiveSummary: React.FC<ExecutiveSummaryProps> = ({ data }) => {
         </div>
 
         {/* Column 3: Actions */}
-        <div className="bg-indigo-50/40 dark:bg-indigo-950/25 border border-indigo-100 dark:border-indigo-900/40 rounded-xl p-3.5 relative flex flex-col">
-          <h4 className="text-[12px] font-bold text-indigo-700 dark:text-indigo-300 mb-3.5 flex flex-col items-center justify-center text-center gap-1.5 h-10">
-            <Lightbulb className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />
-            <span className="leading-tight">Recommended<br/>Actions</span>
+        <div className="bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/60 rounded-xl p-4 flex flex-col">
+          <h4 className="text-[12px] font-bold text-slate-800 dark:text-slate-200 mb-3 flex items-center gap-2">
+            <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-indigo-100/80 dark:bg-indigo-900/40 shrink-0">
+              <Lightbulb className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+            </span>
+            <span className="leading-tight">Recommended Actions</span>
           </h4>
-          <ul className="text-[11.5px] text-slate-600 dark:text-slate-300 space-y-3 list-none pl-3 relative flex-1">
+          <ul className="text-[12px] text-slate-600 dark:text-slate-300 space-y-2.5 list-none pl-3.5 flex-1">
              {actions.length > 0 ? actions.map((action, idx) => (
                 <li key={idx} className="relative before:content-[''] before:w-1.5 before:h-1.5 before:bg-indigo-400 before:rounded-full before:absolute before:-left-3 before:top-1.5">
-                  <button 
+                  <button
                     onClick={() => handleActionClick(action)}
-                    className="text-left hover:text-indigo-600 dark:hover:text-indigo-300 hover:underline transition-colors focus:outline-none cursor-pointer"
+                    className="text-left hover:text-blue-600 dark:hover:text-blue-300 hover:underline transition-colors focus:outline-none cursor-pointer"
                   >
                     {action.label}
                   </button>

@@ -8,6 +8,7 @@ import type {
   Sale,
   UserSettings,
 } from '@/types';
+import { indianStatesAndDistricts } from '../data/indianStatesAndDistricts';
 import { parseActivityRemark } from './activityTelemetry';
 import { computeReceivablesAgingBuckets } from './commercialOverviewMetrics';
 import { formatINR } from './currencyFormat';
@@ -19,9 +20,10 @@ import {
 import {
   extractGapReasons,
   extractPartnerMeta,
+  getAvailableExecutives,
   normalizeTerritoryPart,
 } from './partnerMetadata';
-import { getExecutiveQuotas } from './workspace';
+import { type ExecutiveRole, getExecutiveQuotas, getExecutiveRoles } from './workspace';
 
 const DAY_MS = 1000 * 60 * 60 * 24;
 
@@ -769,6 +771,7 @@ export interface ExecutiveLeaderboardRow {
   rank: number;
   initials: string;
   name: string;
+  role: ExecutiveRole | 'Desk Queue';
   territoryDesk: string;
   revenue: number;
   quota: number;
@@ -789,6 +792,8 @@ export function computeExecutiveLeaderboard(params: {
 }): ExecutiveLeaderboardRow[] {
   const { customers, sales, invoices, remarks, monthlyTarget, now = new Date() } = params;
   const quotas = getExecutiveQuotas();
+  const roles = getExecutiveRoles();
+  const chandigarhExecs = getAvailableExecutives(customers);
   const cutoff30dMs = now.getTime() - 30 * DAY_MS;
 
   const custById = new Map<string, Customer>();
@@ -806,6 +811,21 @@ export function computeExecutiveLeaderboard(params: {
       touchpoints30d: number;
     }
   >();
+
+  // Pre-seed Chandigarh inside-sales executives when customers exist so all assigned reps appear
+  if (customers.length > 0) {
+    for (const execName of chandigarhExecs) {
+      execMap.set(execName, {
+        name: execName,
+        states: new Set(),
+        revenue: 0,
+        baseline: 0,
+        activeAccounts: 0,
+        totalAccounts: 0,
+        touchpoints30d: 0,
+      });
+    }
+  }
 
   let totalPortfolioBaseline = 0;
 
@@ -863,7 +883,12 @@ export function computeExecutiveLeaderboard(params: {
   }
 
   const rows = Array.from(execMap.values())
-    .sort((a, b) => b.revenue - a.revenue || b.totalAccounts - a.totalAccounts)
+    .filter((row) => row.totalAccounts > 0 || row.touchpoints30d > 0)
+    .sort((a, b) => {
+      if (a.name === 'Unassigned' && b.name !== 'Unassigned') return 1;
+      if (b.name === 'Unassigned' && a.name !== 'Unassigned') return -1;
+      return b.revenue - a.revenue || b.totalAccounts - a.totalAccounts;
+    })
     .map((row, idx) => {
       const initials = row.name
         .split(/\s+/)
@@ -889,12 +914,13 @@ export function computeExecutiveLeaderboard(params: {
         statesList.length > 0
           ? statesList.slice(0, 2).join(', ') +
             (statesList.length > 2 ? ` +${statesList.length - 2}` : '')
-          : 'Pan-India Desk';
+          : 'Chandigarh Desk';
 
       return {
         rank: idx + 1,
         initials,
         name: row.name,
+        role: row.name === 'Unassigned' ? ('Desk Queue' as const) : (roles[row.name] || 'Inside Sales Exec'),
         territoryDesk,
         revenue: Math.round(row.revenue),
         quota: allocatedQuota,
@@ -1149,4 +1175,634 @@ export function getHealthBadgeStatus(score: number): HealthBadgeInfo {
       'bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-emerald-950/40 dark:border-emerald-800/50 dark:text-emerald-300',
     textColorClass: 'text-emerald-600 dark:text-emerald-400',
   };
+}
+
+// --- WORKFLOW 1: ANALYTICS -> CALL MODE CONTEXT BRIDGE ---
+
+export interface PartnerCallContext {
+  customerId: string;
+  customerName: string;
+  daysSinceLastOrder: number;
+  overdueBalance: number;
+  outstandingBalance: number;
+  topDivisions: string[];
+  bannerText: string;
+  callModeUrl: string;
+}
+
+export function buildPartnerCallContext(params: {
+  customer: Customer;
+  invoices: Invoice[];
+  payments: Payment[];
+  products: Product[];
+  source?: string;
+}): PartnerCallContext {
+  const { customer, invoices, payments, products, source = 'Analytics Hub' } = params;
+  const custInvoices = invoices.filter((i) => i.customerId === customer.id);
+  const custPayments = payments.filter((p) => p.customerId === customer.id);
+
+  const aging = computeReceivablesAgingBuckets({
+    scopedCustomers: [customer],
+    invoices: custInvoices,
+    payments: custPayments,
+    cutoffEnd: new Date(),
+  });
+
+  const productByBrand = new Map<string, Product>();
+  for (const p of products) {
+    if (p.brandName) productByBrand.set(p.brandName.trim().toLowerCase(), p);
+  }
+
+  const divTotals = new Map<string, number>();
+  for (const inv of custInvoices) {
+    for (const item of inv.items || []) {
+      const prod = productByBrand.get((item.productName || '').trim().toLowerCase());
+      const div = normalizeTherapeuticDivision(prod?.segment);
+      if (!div || div === 'General') continue;
+      const amt = Number(item.amount) || (Number(item.quantity) || 0) * (Number(item.rate) || 0);
+      if (amt > 0) {
+        divTotals.set(div, (divTotals.get(div) ?? 0) + amt);
+      }
+    }
+  }
+
+  let topDivisions = Array.from(divTotals.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([div]) => div);
+
+  if (topDivisions.length === 0) {
+    topDivisions = extractCustomerDivisions(customer).slice(0, 3);
+  }
+  if (topDivisions.length === 0) {
+    topDivisions = ['General PCD'];
+  }
+
+  const daysSinceLastOrder = Math.max(0, Number(customer.daysSinceLastOrder) || 0);
+  const overdueBalance = Math.max(0, aging.overdue31Plus);
+  const outstandingBalance = Math.max(0, Number(customer.outstandingBalance) || 0);
+  const overdueDisplay = overdueBalance > 0 ? overdueBalance : outstandingBalance;
+  const overdueLabel = overdueBalance > 0 ? 'Overdue (31d+)' : 'Open Bal';
+
+  const bannerText = `${daysSinceLastOrder}d since last order · ${overdueLabel}: ${formatINR(overdueDisplay)} · Top Divisions: ${topDivisions.join(', ')}`;
+
+  const query = new URLSearchParams({
+    customerId: customer.id,
+    source,
+    days: String(daysSinceLastOrder),
+    overdue: String(Math.round(overdueDisplay)),
+    divisions: topDivisions.join(', '),
+  });
+
+  return {
+    customerId: customer.id,
+    customerName: customer.firmName || customer.name,
+    daysSinceLastOrder,
+    overdueBalance,
+    outstandingBalance,
+    topDivisions,
+    bannerText,
+    callModeUrl: `/call-mode?${query.toString()}`,
+  };
+}
+
+// --- WORKFLOW 2: PARTNER-LEVEL THERAPEUTIC CROSS-SELL MATRIX ---
+
+export const KEY_CROSS_SELL_DIVISIONS = [
+  'Antibiotics',
+  'Gynecology',
+  'Derma',
+  'Diabetic',
+  'PPI',
+  'Ortho/Cardiac',
+] as const;
+
+export type CrossSellDivision = (typeof KEY_CROSS_SELL_DIVISIONS)[number];
+
+export function mapToCrossSellDivision(raw?: string | null): CrossSellDivision | null {
+  if (!raw) return null;
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return null;
+  if (lower.includes('antibio') || lower.includes('infect')) return 'Antibiotics';
+  if (lower.includes('gyna') || lower.includes('gyne')) return 'Gynecology';
+  if (lower.includes('derm')) return 'Derma';
+  if (lower.includes('diab')) return 'Diabetic';
+  if (lower.includes('gastro') || lower.includes('ppi')) return 'PPI';
+  if (lower.includes('ortho') || lower.includes('neuro') || lower.includes('cardio')) {
+    return 'Ortho/Cardiac';
+  }
+  return null;
+}
+
+export interface PartnerCrossSellRow {
+  customerId: string;
+  customerName: string;
+  state: string;
+  district: string;
+  tier: Customer['tier'];
+  monthlyBilling: number;
+  isHighBillingPartner: boolean; // > ₹1.5L monthly billing
+  divisions: Record<CrossSellDivision, number>;
+  gapCount: number;
+  customer: Customer;
+}
+
+export function computePartnerDivisionCrossSell(params: {
+  customers: Customer[];
+  invoices: Invoice[];
+  products: Product[];
+}): {
+  divisions: readonly CrossSellDivision[];
+  rows: PartnerCrossSellRow[];
+  totalAmberOpportunities: number;
+} {
+  const { customers, invoices, products } = params;
+
+  const productByBrand = new Map<string, Product>();
+  for (const p of products) {
+    if (p.brandName) productByBrand.set(p.brandName.trim().toLowerCase(), p);
+  }
+
+  const invByCustomer = new Map<string, Invoice[]>();
+  for (const inv of invoices) {
+    const arr = invByCustomer.get(inv.customerId) || [];
+    arr.push(inv);
+    invByCustomer.set(inv.customerId, arr);
+  }
+
+  const rows: PartnerCrossSellRow[] = customers
+    .filter((c) => c.tier !== 'Dead' && ((Number(c.salesThisMonth) || 0) > 0 || (Number(c.avg6MoSales) || 0) > 0))
+    .map((cust) => {
+      const divisions: Record<CrossSellDivision, number> = {
+        Antibiotics: 0,
+        Gynecology: 0,
+        Derma: 0,
+        Diabetic: 0,
+        PPI: 0,
+        'Ortho/Cardiac': 0,
+      };
+
+      const custInvoices = invByCustomer.get(cust.id) || [];
+      for (const inv of custInvoices) {
+        for (const item of inv.items || []) {
+          const prod = productByBrand.get((item.productName || '').trim().toLowerCase());
+          const mapped =
+            mapToCrossSellDivision(prod?.segment) ||
+            mapToCrossSellDivision(prod?.composition) ||
+            mapToCrossSellDivision(item.productName);
+          const amt = Number(item.amount) || (Number(item.quantity) || 0) * (Number(item.rate) || 0);
+          if (mapped && amt > 0) {
+            divisions[mapped] += Math.round(amt);
+          }
+        }
+      }
+
+      // If no invoice line items exist yet, infer from customer's explicit division tags vs MTD billing
+      const invoiceTotal = Object.values(divisions).reduce((s, v) => s + v, 0);
+      const monthlyBilling = Math.round(Math.max(Number(cust.salesThisMonth) || 0, 0));
+      if (invoiceTotal === 0 && monthlyBilling > 0) {
+        const tagged = new Set<CrossSellDivision>();
+        for (const raw of [...(cust.coveredDivisions || []), ...(cust.tags || [])]) {
+          const mapped = mapToCrossSellDivision(raw);
+          if (mapped) tagged.add(mapped);
+        }
+        if (tagged.size > 0) {
+          const perDiv = Math.round(monthlyBilling / tagged.size);
+          tagged.forEach((div) => {
+            divisions[div] = perDiv;
+          });
+        }
+      }
+
+      const effectiveMonthly = Math.max(monthlyBilling, Number(cust.avg6MoSales) || 0);
+      const isHighBillingPartner = monthlyBilling > 150000 || (monthlyBilling === 0 && effectiveMonthly > 150000);
+      const gapCount = isHighBillingPartner
+        ? KEY_CROSS_SELL_DIVISIONS.filter((d) => divisions[d] === 0).length
+        : 0;
+
+      return {
+        customerId: cust.id,
+        customerName: cust.firmName || cust.name,
+        state: normalizeTerritoryPart(cust.state) || 'Unassigned',
+        district: normalizeTerritoryPart(cust.district) || '—',
+        tier: cust.tier,
+        monthlyBilling: effectiveMonthly,
+        isHighBillingPartner,
+        divisions,
+        gapCount,
+        customer: cust,
+      };
+    })
+    .sort((a, b) => b.monthlyBilling - a.monthlyBilling || b.gapCount - a.gapCount);
+
+  const totalAmberOpportunities = rows.reduce((s, r) => s + r.gapCount, 0);
+
+  return {
+    divisions: KEY_CROSS_SELL_DIVISIONS,
+    rows,
+    totalAmberOpportunities,
+  };
+}
+
+// --- WORKFLOW 3: MONOPOLY DISTRICT WHITE-SPACE ENGINE ---
+
+export const PRIORITY_TARGET_STATES = [
+  'Punjab',
+  'Haryana',
+  'Uttar Pradesh',
+  'Rajasthan',
+  'Himachal Pradesh',
+] as const;
+
+export interface StateDistrictCoverageRow {
+  state: string;
+  totalDistricts: number;
+  occupiedCount: number;
+  vacantCount: number;
+  coveragePct: number;
+  occupiedDistricts: string[];
+  vacantDistricts: string[];
+  monopolyPartnersCount: number;
+}
+
+export interface MonopolyDistrictCoverageSummary {
+  rows: StateDistrictCoverageRow[];
+  totalAddressableDistricts: number;
+  totalOccupiedDistricts: number;
+  totalVacantDistricts: number;
+  overallCoveragePct: number;
+}
+
+function normalizeDistrictToken(raw?: string | null): string {
+  return (raw || '')
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+export function computeMonopolyDistrictCoverage(params: {
+  customers: Customer[];
+  targetStates?: readonly string[];
+}): MonopolyDistrictCoverageSummary {
+  const { customers, targetStates = PRIORITY_TARGET_STATES } = params;
+
+  const occupiedByState = new Map<string, Set<string>>();
+  const partnerCountByState = new Map<string, number>();
+
+  const registerTerritory = (stateRaw?: string | null, districtRaw?: string | null, isMonopoly?: boolean) => {
+    if (!isMonopoly) return;
+    const stateNorm = normalizeTerritoryPart(stateRaw);
+    const distToken = normalizeDistrictToken(districtRaw);
+    if (!stateNorm || !distToken) return;
+    const matchedState =
+      Object.keys(indianStatesAndDistricts).find((s) => s.toLowerCase() === stateNorm.toLowerCase()) ||
+      stateNorm;
+    if (!occupiedByState.has(matchedState)) occupiedByState.set(matchedState, new Set());
+    occupiedByState.get(matchedState)!.add(distToken);
+  };
+
+  for (const c of customers) {
+    const isMonopoly = c.monopolyStatus === 'Monopoly';
+    if (isMonopoly) {
+      const st = normalizeTerritoryPart(c.state);
+      const matched =
+        Object.keys(indianStatesAndDistricts).find((s) => s.toLowerCase() === st.toLowerCase()) || st;
+      if (matched) {
+        partnerCountByState.set(matched, (partnerCountByState.get(matched) ?? 0) + 1);
+      }
+      registerTerritory(c.state, c.district, true);
+    }
+    for (const terr of c.territories || []) {
+      registerTerritory(terr.state, terr.district, terr.monopolyStatus === 'Monopoly');
+    }
+  }
+
+  const rows: StateDistrictCoverageRow[] = targetStates
+    .filter((st) => Boolean(indianStatesAndDistricts[st]))
+    .map((state) => {
+      const allDistricts = indianStatesAndDistricts[state] || [];
+      const occupiedTokens = occupiedByState.get(state) || new Set<string>();
+
+      const occupiedDistricts: string[] = [];
+      const vacantDistricts: string[] = [];
+
+      for (const dist of allDistricts) {
+        const distToken = normalizeDistrictToken(dist);
+        const isOccupied = Array.from(occupiedTokens).some(
+          (tok) => tok === distToken || distToken.includes(tok) || tok.includes(distToken),
+        );
+        if (isOccupied) occupiedDistricts.push(dist);
+        else vacantDistricts.push(dist);
+      }
+
+      const totalDistricts = allDistricts.length;
+      const occupiedCount = occupiedDistricts.length;
+      const vacantCount = vacantDistricts.length;
+      const coveragePct = totalDistricts > 0 ? Math.round((occupiedCount / totalDistricts) * 1000) / 10 : 0;
+
+      return {
+        state,
+        totalDistricts,
+        occupiedCount,
+        vacantCount,
+        coveragePct,
+        occupiedDistricts,
+        vacantDistricts,
+        monopolyPartnersCount: partnerCountByState.get(state) ?? 0,
+      };
+    });
+
+  const totalAddressableDistricts = rows.reduce((s, r) => s + r.totalDistricts, 0);
+  const totalOccupiedDistricts = rows.reduce((s, r) => s + r.occupiedCount, 0);
+  const totalVacantDistricts = rows.reduce((s, r) => s + r.vacantCount, 0);
+  const overallCoveragePct =
+    totalAddressableDistricts > 0
+      ? Math.round((totalOccupiedDistricts / totalAddressableDistricts) * 1000) / 10
+      : 0;
+
+  return {
+    rows,
+    totalAddressableDistricts,
+    totalOccupiedDistricts,
+    totalVacantDistricts,
+    overallCoveragePct,
+  };
+}
+
+// --- WORKFLOW 4: GRANULAR PHARMA RECEIVABLES AGING & SKU MOVEMENT ---
+
+export interface PartnerGranularAgingRow {
+  customerId: string;
+  customerName: string;
+  state: string;
+  district: string;
+  bucket0_15: number;
+  bucket16_30: number;
+  bucket31_60: number;
+  bucket60Plus: number;
+  totalOutstanding: number;
+  collectionEfficiencyPct: number | null;
+  customer: Customer;
+}
+
+export function computeGranularPartnerAging(params: {
+  customers: Customer[];
+  invoices: Invoice[];
+  payments: Payment[];
+  now?: Date;
+}): PartnerGranularAgingRow[] {
+  const { customers, invoices, payments, now = new Date() } = params;
+  const nowMs = now.getTime();
+
+  const invByCustomer = new Map<string, Invoice[]>();
+  for (const inv of invoices) {
+    const arr = invByCustomer.get(inv.customerId) || [];
+    arr.push(inv);
+    invByCustomer.set(inv.customerId, arr);
+  }
+
+  const payByCustomer = new Map<string, Payment[]>();
+  for (const pay of payments) {
+    const arr = payByCustomer.get(pay.customerId) || [];
+    arr.push(pay);
+    payByCustomer.set(pay.customerId, arr);
+  }
+
+  const rows: PartnerGranularAgingRow[] = [];
+
+  for (const c of customers) {
+    const custInvoices = [...(invByCustomer.get(c.id) || [])]
+      .filter((i) => Number(i.totalAmount) > 0 && !Number.isNaN(parseLocalDate(i.date).getTime()))
+      .sort((a, b) => parseLocalDate(a.date).getTime() - parseLocalDate(b.date).getTime());
+
+    const custPayments = [...(payByCustomer.get(c.id) || [])]
+      .filter((p) => Number(p.amount) > 0 && !Number.isNaN(parseLocalDate(p.date).getTime()))
+      .sort((a, b) => parseLocalDate(a.date).getTime() - parseLocalDate(b.date).getTime());
+
+    const totalInvoiced = custInvoices.reduce((s, i) => s + (Number(i.totalAmount) || 0), 0);
+    const totalPaid = custPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+
+    let bucket0_15 = 0;
+    let bucket16_30 = 0;
+    let bucket31_60 = 0;
+    let bucket60Plus = 0;
+
+    // FIFO settlement against oldest invoices
+    let paidRemaining = totalPaid;
+    const unpaidSlices: { ageDays: number; amount: number }[] = [];
+
+    for (const inv of custInvoices) {
+      const invAmt = Number(inv.totalAmount) || 0;
+      const applied = Math.min(invAmt, paidRemaining);
+      paidRemaining = Math.max(0, paidRemaining - applied);
+      const rem = invAmt - applied;
+      if (rem > 0.5) {
+        const invDate = parseLocalDate(inv.date);
+        const ageDays = Math.max(0, Math.floor((nowMs - invDate.getTime()) / DAY_MS));
+        unpaidSlices.push({ ageDays, amount: rem });
+      }
+    }
+
+    const authoritativeOutstanding = Math.max(0, Math.round(Number(c.outstandingBalance) || 0));
+    const sliceSum = unpaidSlices.reduce((s, u) => s + u.amount, 0);
+
+    if (authoritativeOutstanding > 0) {
+      if (sliceSum > 0) {
+        let remainingTarget = authoritativeOutstanding;
+        const sortedOldest = [...unpaidSlices].sort((a, b) => b.ageDays - a.ageDays);
+        for (const s of sortedOldest) {
+          if (remainingTarget <= 0) break;
+          const alloc = Math.min(remainingTarget, Math.round(s.amount));
+          remainingTarget -= alloc;
+          if (s.ageDays > 60) bucket60Plus += alloc;
+          else if (s.ageDays > 30) bucket31_60 += alloc;
+          else if (s.ageDays > 15) bucket16_30 += alloc;
+          else bucket0_15 += alloc;
+        }
+        if (remainingTarget > 0) {
+          const fallbackDays = Math.max(0, Number(c.daysSinceLastOrder) || 0);
+          if (fallbackDays > 60) bucket60Plus += remainingTarget;
+          else if (fallbackDays > 30) bucket31_60 += remainingTarget;
+          else if (fallbackDays > 15) bucket16_30 += remainingTarget;
+          else bucket0_15 += remainingTarget;
+        }
+      } else {
+        const fallbackDays = Math.max(0, Number(c.daysSinceLastOrder) || 0);
+        if (fallbackDays > 60) bucket60Plus = authoritativeOutstanding;
+        else if (fallbackDays > 30) bucket31_60 = authoritativeOutstanding;
+        else if (fallbackDays > 15) bucket16_30 = authoritativeOutstanding;
+        else bucket0_15 = authoritativeOutstanding;
+      }
+    }
+
+    const totalOutstanding = bucket0_15 + bucket16_30 + bucket31_60 + bucket60Plus;
+    if (totalOutstanding <= 0 && totalInvoiced <= 0) continue;
+
+    const totalBilledPool = totalInvoiced > 0 ? totalInvoiced : totalPaid + totalOutstanding;
+    const collectionEfficiencyPct =
+      totalBilledPool > 0
+        ? Math.min(100, Math.round((totalPaid / totalBilledPool) * 1000) / 10)
+        : totalOutstanding === 0
+          ? 100
+          : null;
+
+    rows.push({
+      customerId: c.id,
+      customerName: c.firmName || c.name,
+      state: normalizeTerritoryPart(c.state) || 'Unassigned',
+      district: normalizeTerritoryPart(c.district) || '—',
+      bucket0_15,
+      bucket16_30,
+      bucket31_60,
+      bucket60Plus,
+      totalOutstanding,
+      collectionEfficiencyPct,
+      customer: c,
+    });
+  }
+
+  return rows.sort(
+    (a, b) =>
+      b.bucket60Plus - a.bucket60Plus ||
+      b.bucket31_60 - a.bucket31_60 ||
+      b.totalOutstanding - a.totalOutstanding,
+  );
+}
+
+export interface PushPrioritySkuRow {
+  id: string;
+  brandName: string;
+  composition: string;
+  segment: string;
+  packing: string;
+  unitsLast30d: number;
+  unitsPrior30d: number;
+  dropPct: number;
+  revenueLast30d: number;
+  reasonTag: 'Volume Drop >20%' | 'Near Expiry (<6M)' | 'Slow Moving SKU';
+  batchExpiryLabel?: string;
+}
+
+export function computeDecliningAndPushSkus(params: {
+  products: Product[];
+  invoices: Invoice[];
+  now?: Date;
+}): PushPrioritySkuRow[] {
+  const { products, invoices, now = new Date() } = params;
+  const nowMs = now.getTime();
+  const d30Ms = nowMs - 30 * DAY_MS;
+  const d60Ms = nowMs - 60 * DAY_MS;
+  const expiryCutoffMs = nowMs + 180 * DAY_MS;
+
+  const normalizeName = (s: string) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const prodLookup = products.map((p) => ({ product: p, norm: normalizeName(p.brandName) }));
+
+  const findProduct = (name: string): Product | undefined => {
+    const n = normalizeName(name);
+    if (!n) return undefined;
+    return (
+      prodLookup.find((x) => x.norm === n)?.product ||
+      prodLookup.find((x) => x.norm && (n.includes(x.norm) || x.norm.includes(n)))?.product
+    );
+  };
+
+  const stats = new Map<
+    string,
+    {
+      product?: Product;
+      brandName: string;
+      units30: number;
+      unitsPrior: number;
+      rev30: number;
+      totalUnits: number;
+    }
+  >();
+
+  for (const p of products) {
+    stats.set(p.id, {
+      product: p,
+      brandName: p.brandName,
+      units30: 0,
+      unitsPrior: 0,
+      rev30: 0,
+      totalUnits: 0,
+    });
+  }
+
+  for (const inv of invoices) {
+    const invDate = parseLocalDate(inv.date);
+    const ms = invDate.getTime();
+    if (Number.isNaN(ms)) continue;
+
+    for (const item of inv.items || []) {
+      const matched = findProduct(item.productName);
+      const key = matched ? matched.id : `raw-${normalizeName(item.productName)}`;
+      if (!stats.has(key)) {
+        stats.set(key, {
+          brandName: item.productName,
+          units30: 0,
+          unitsPrior: 0,
+          rev30: 0,
+          totalUnits: 0,
+        });
+      }
+      const entry = stats.get(key)!;
+      const qty = Number(item.quantity) || 0;
+      const amt = Number(item.amount) || qty * (Number(item.rate) || 0);
+      entry.totalUnits += qty;
+      if (ms >= d30Ms && ms <= nowMs) {
+        entry.units30 += qty;
+        entry.rev30 += amt;
+      } else if (ms >= d60Ms && ms < d30Ms) {
+        entry.unitsPrior += qty;
+      }
+    }
+  }
+
+  const results: PushPrioritySkuRow[] = [];
+
+  stats.forEach((entry, key) => {
+    const prod = entry.product;
+    // Check optional Marg ERP batch/expiry metadata if attached to product fields
+    const rawExpiry =
+      (prod as any)?.batchExpiry ||
+      (prod as any)?.expiryDate ||
+      (prod as any)?.batch_expiry ||
+      null;
+    let isNearExpiry = false;
+    let batchExpiryLabel: string | undefined;
+    if (rawExpiry) {
+      const expMs = parseLocalDate(String(rawExpiry)).getTime();
+      if (!Number.isNaN(expMs) && expMs <= expiryCutoffMs) {
+        isNearExpiry = true;
+        batchExpiryLabel = String(rawExpiry).slice(0, 10);
+      }
+    }
+
+    let dropPct = 0;
+    if (entry.unitsPrior > 0) {
+      dropPct = ((entry.units30 - entry.unitsPrior) / entry.unitsPrior) * 100;
+    }
+
+    const isDecliningOver20 = entry.unitsPrior > 0 && dropPct < -20;
+
+    if (isNearExpiry || isDecliningOver20) {
+      results.push({
+        id: key,
+        brandName: entry.brandName,
+        composition: prod?.composition || 'Formulation SKU',
+        segment: prod?.segment || 'General',
+        packing: prod?.packing || 'Standard Pack',
+        unitsLast30d: entry.units30,
+        unitsPrior30d: entry.unitsPrior,
+        dropPct: Math.round(dropPct),
+        revenueLast30d: Math.round(entry.rev30),
+        reasonTag: isNearExpiry ? 'Near Expiry (<6M)' : 'Volume Drop >20%',
+        batchExpiryLabel,
+      });
+    }
+  });
+
+  return results.sort((a, b) => a.dropPct - b.dropPct || b.unitsPrior30d - a.unitsPrior30d);
 }

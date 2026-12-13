@@ -2,32 +2,24 @@ import React, { useMemo, useState, lazy, Suspense } from 'react';
 import KPIRow from './KPIRow';
 import { useApp } from '../../contexts/AppContext';
 import DashboardSkeleton from '../skeletons/DashboardSkeleton';
-import AnalyticsFilters from './AnalyticsFilters';
 import FadeIn from '../ui/FadeIn';
 import AnalyticsTabs from './AnalyticsTabs';
 import { useAnalyticsData } from '../../hooks/useAnalyticsData';
 import AnalyticsControlBar from './AnalyticsControlBar';
-import Skeleton from '../ui/Skeleton';
 
 // Lazy load heavy chart components
-const SalesByStateChart = lazy(() => import('./SalesByStateChart'));
-const TierDistributionChart = lazy(() => import('./TierDistributionChart'));
-const OverallSalesTrendChart = lazy(() => import('./OverallSalesTrendChart'));
-const TopClients = lazy(() => import('./TopClients'));
 const CustomerPerformanceDetail = lazy(() => import('./CustomerPerformanceDetail'));
 const ActionableInsights = lazy(() => import('./ActionableInsights'));
-const OverallPerformanceTable = lazy(() => import('./OverallPerformanceTable'));
-const SalesForecast = lazy(() => import('./SalesForecast'));
 const ExecutiveSummary = lazy(() => import('./ExecutiveSummary'));
 const CustomerSegmentation = lazy(() => import('./CustomerSegmentation'));
 const ChurnRiskDashboard = lazy(() => import('./ChurnRiskDashboard'));
 const SmartAlerts = lazy(() => import('./SmartAlerts'));
-const RevenueOpportunityAnalyzer = lazy(() => import('./RevenueOpportunityAnalyzer'));
 const TerritoryHeatmap = lazy(() => import('./TerritoryHeatmap'));
 const StateLeaderboard = lazy(() => import('./StateLeaderboard'));
 const TerritoryMatrix = lazy(() => import('./TerritoryMatrix'));
 const TerritoryKPIRow = lazy(() => import('./TerritoryKPIRow'));
-const CohortAnalysis = lazy(() => import('./CohortAnalysis'));
+const MonopolyDistrictCoverage = lazy(() => import('./MonopolyDistrictCoverage'));
+const PharmaRiskAndSkuTables = lazy(() => import('./PharmaRiskAndSkuTables'));
 const PerformanceSnapshot = lazy(() => import('./PerformanceSnapshot'));
 const RevenueChart = lazy(() => import('./RevenueChart'));
 const KPICards = lazy(() => import('../sales-revenue/KPICards'));
@@ -44,6 +36,7 @@ const ProductAffinityMatrix = lazy(() => import('./ProductAffinityMatrix'));
 const QuotaPacingChart = lazy(() => import('./QuotaPacingChart'));
 const PipelineFunnel = lazy(() => import('./PipelineFunnel'));
 const WinLossAnalysis = lazy(() => import('./WinLossAnalysis'));
+const TierDistributionChart = lazy(() => import('./TierDistributionChart'));
 
 const ChartFallback = () => <div className="h-64 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex items-center justify-center"><div className="animate-pulse flex flex-col items-center"><div className="w-8 h-8 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mb-4"></div><div className="h-4 bg-slate-200 dark:bg-slate-700 rounded w-24"></div></div></div>;
 
@@ -135,22 +128,33 @@ const AnalyticsPage: React.FC = () => {
     return (
         <div className="flex flex-col lg:flex-row gap-6 relative items-start w-full">
             {/* Main Content Area (Left) */}
-            <div className="flex-1 w-full space-y-6 overflow-hidden min-w-0 transition-all duration-300">
+            <div className="flex-1 w-full space-y-5 overflow-x-clip min-w-0 transition-all duration-300">
                 {/* Header Row */}
-                <div className="flex items-center justify-between mb-4">
-                    <div className="flex items-center gap-4">
-                        <h1 className="text-2xl font-bold text-slate-900 tracking-tight whitespace-nowrap">Analytics Hub</h1>
-                        <button 
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+                    <div className="flex items-center gap-3">
+                        <div>
+                            <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight whitespace-nowrap">Analytics Hub</h1>
+                            <p className="text-xs text-slate-500 dark:text-slate-400">Madrosc Pharma · Reconciled inside-sales &amp; franchise performance</p>
+                        </div>
+                        <button
+                            type="button"
                             onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-                            className="w-8 h-8 flex items-center justify-center rounded-xl bg-white border border-slate-200 text-slate-500 hover:text-indigo-600 hover:bg-slate-50 transition-colors shadow-sm"
-                            title={isSidebarOpen ? "Hide Insights" : "Show Insights"}
+                            className="w-8 h-8 flex items-center justify-center rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-blue-600 hover:bg-slate-50 transition-colors shadow-xs cursor-pointer"
+                            title={isSidebarOpen ? 'Hide Insights' : 'Show Insights'}
                         >
                             <i className={`fas fa-${isSidebarOpen ? 'angle-double-right' : 'lightbulb'} text-xs`}></i>
                         </button>
                     </div>
-                    <div className="flex-shrink-0">
-                        <AnalyticsFilters />
-                    </div>
+                    {selectedCustomerData && (
+                        <button
+                            type="button"
+                            onClick={() => setAnalyticsFilters(prev => ({ ...prev, selectedCustomer: 'all' }))}
+                            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs font-semibold hover:bg-blue-100 cursor-pointer"
+                        >
+                            <span>Viewing: {selectedCustomerData.firmName || selectedCustomerData.name}</span>
+                            <i className="fas fa-times"></i>
+                        </button>
+                    )}
                 </div>
 
                 <AnalyticsControlBar
@@ -186,7 +190,7 @@ const AnalyticsPage: React.FC = () => {
                                     <KPIRow filteredCustomers={filteredAnalyticsCustomers} />
                                     <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
                                         <div>
-                                            <RevenueChart data={analyticsData.revenueOverview} />
+                                            <RevenueChart data={analyticsData.revenueOverview} filteredCustomers={filteredAnalyticsCustomers} />
                                         </div>
                                         <div>
                                             <ExecutiveSummary data={analyticsData.healthScore} />
@@ -278,12 +282,10 @@ const AnalyticsPage: React.FC = () => {
                                     {customersSubTab === 'risk' && (
                                         <div className="space-y-6">
                                             <CreditRiskExposure customers={filteredAnalyticsCustomers} />
-                                            <div className="card-base p-6">
+                                            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs">
                                                 <ChurnRiskDashboard sales={filteredSalesForBar} filteredCustomers={filteredAnalyticsCustomers} />
                                             </div>
-                                            <div className="card-base p-6">
-                                                <CohortAnalysis sales={analyticsData.allSales} />
-                                            </div>
+                                            <PharmaRiskAndSkuTables customers={filteredAnalyticsCustomers} />
                                         </div>
                                     )}
 
@@ -305,6 +307,7 @@ const AnalyticsPage: React.FC = () => {
                             {activeTab === 'territory' && (
                                 <FadeIn className="space-y-6">
                                     <TerritoryKPIRow customers={filteredAnalyticsCustomers} />
+                                    <MonopolyDistrictCoverage customers={filteredAnalyticsCustomers} />
                                     <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
                                         <div className="h-full">
                                             <TerritoryHeatmap filteredCustomers={filteredAnalyticsCustomers} />

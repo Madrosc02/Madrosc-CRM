@@ -26,44 +26,48 @@ const AnalyticsControlBar: React.FC<AnalyticsControlBarProps> = ({
     onExport
 }) => {
     return (
-        <div className="sticky top-0 z-40 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 p-4 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 mb-6 shadow-sm flex flex-col md:flex-row gap-4 items-center justify-between">
-            
+        <div className="sticky top-0 z-40 bg-white dark:bg-slate-900 border-y border-slate-200 dark:border-slate-800 py-3.5 px-4 sm:px-5 rounded-xl mb-6 shadow-sm flex flex-col xl:flex-row gap-3 items-stretch xl:items-center justify-between">
             {/* Filter Search */}
-            <div className="relative w-full md:max-w-md">
+            <div className="relative w-full xl:max-w-sm">
                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <i className="fas fa-search text-indigo-500"></i>
+                    <i className="fas fa-search text-slate-400 text-xs"></i>
                 </div>
                 <input
                     type="text"
-                    className="block w-full pl-10 pr-3 py-2 border border-slate-200 dark:border-slate-700 rounded-xl leading-5 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm transition-all"
-                    placeholder="Filter analytics by client, state, or district..."
+                    aria-label="Filter analytics by client, state, or district"
+                    className="block w-full pl-9 pr-3 py-2 border border-slate-200 dark:border-slate-700 rounded-lg leading-5 bg-slate-50/70 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 text-xs font-medium transition-all"
+                    placeholder="Search client, state, or district..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                 />
             </div>
 
-            {/* Global Filters */}
-            <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-                <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-1">
-                    <input 
-                        type="date" 
+            {/* Unified Global Filters */}
+            <div className="flex flex-wrap items-center gap-2.5 w-full xl:w-auto xl:justify-end">
+                <div className="flex items-center gap-1.5 bg-slate-50/70 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5">
+                    <i className="far fa-calendar text-slate-400 text-xs"></i>
+                    <input
+                        type="date"
+                        aria-label="Start date"
                         value={dateRange.start}
-                        onChange={e => setDateRange({...dateRange, start: e.target.value})}
-                        className="bg-transparent text-sm border-none focus:ring-0 text-slate-700 dark:text-slate-300 py-1"
+                        onChange={e => setDateRange({ ...dateRange, start: e.target.value })}
+                        className="bg-transparent text-xs font-medium border-none focus:outline-none text-slate-700 dark:text-slate-200 py-0.5 cursor-pointer"
                     />
-                    <span className="text-slate-400">-</span>
-                    <input 
-                        type="date" 
+                    <span className="text-slate-400 text-xs">–</span>
+                    <input
+                        type="date"
+                        aria-label="End date"
                         value={dateRange.end}
-                        onChange={e => setDateRange({...dateRange, end: e.target.value})}
-                        className="bg-transparent text-sm border-none focus:ring-0 text-slate-700 dark:text-slate-300 py-1"
+                        onChange={e => setDateRange({ ...dateRange, end: e.target.value })}
+                        className="bg-transparent text-xs font-medium border-none focus:outline-none text-slate-700 dark:text-slate-200 py-0.5 cursor-pointer"
                     />
                 </div>
 
-                <select 
+                <select
+                    aria-label="Filter by client tier"
                     value={tierFilter}
                     onChange={e => setTierFilter(e.target.value)}
-                    className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg text-sm px-3 py-2 focus:ring-2 focus:ring-indigo-500 outline-none"
+                    className="bg-slate-50/70 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-medium px-3 py-2 focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 outline-none cursor-pointer"
                 >
                     <option value="all">All Tiers</option>
                     <option value="Platinum">Platinum</option>
@@ -73,12 +77,13 @@ const AnalyticsControlBar: React.FC<AnalyticsControlBarProps> = ({
                     <option value="Dead">Dead</option>
                 </select>
 
-                <select 
+                <select
+                    aria-label="Filter by region or state"
                     value={stateFilter}
                     onChange={e => setStateFilter(e.target.value)}
-                    className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg text-sm px-3 py-2 focus:ring-2 focus:ring-indigo-500 outline-none max-w-[150px]"
+                    className="bg-slate-50/70 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-medium px-3 py-2 focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 outline-none max-w-[160px] cursor-pointer"
                 >
-                    <option value="all">All Regions</option>
+                    <option value="all">All States</option>
                     {availableStates.map(state => (
                         <option key={state} value={state}>{state}</option>
                     ))}
@@ -87,10 +92,11 @@ const AnalyticsControlBar: React.FC<AnalyticsControlBarProps> = ({
                 <button
                     type="button"
                     onClick={onExport}
-                    className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg p-2 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+                    className="inline-flex items-center gap-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg px-3 py-2 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
                     title="Export Filtered Analytics CSV"
                 >
-                    <i className="fas fa-file-export"></i>
+                    <i className="fas fa-download text-[11px] text-slate-500"></i>
+                    <span>Export CSV</span>
                 </button>
             </div>
         </div>
