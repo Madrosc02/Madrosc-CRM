@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { useApp } from '../../contexts/AppContext';
+import { formatLakhs } from '../../lib/currencyFormat';
 
 const ActivityFeed: React.FC = () => {
     const { customers } = useApp();
@@ -31,7 +32,7 @@ const ActivityFeed: React.FC = () => {
             feed.push({
                 id: 2 + idx,
                 tag: 'High-Value Order',
-                text: `${c.firmName} recorded ₹${(c.salesThisMonth / 100000).toFixed(1)}L in monthly volume.`,
+                text: `${c.firmName} recorded ${formatLakhs(c.salesThisMonth)} in monthly volume.`,
                 icon: 'fa-check-circle',
                 color: 'text-emerald-600 dark:text-emerald-400',
                 bg: 'bg-emerald-50/70 dark:bg-emerald-950/35 border-emerald-200/60 dark:border-emerald-800/40',
@@ -45,7 +46,7 @@ const ActivityFeed: React.FC = () => {
             feed.push({
                 id: 10,
                 tag: 'Receivable Alert',
-                text: `${outstanding[0].firmName} has ₹${(outstanding[0].outstandingBalance / 100000).toFixed(1)}L outstanding balance.`,
+                text: `${outstanding[0].firmName} has ${formatLakhs(outstanding[0].outstandingBalance)} outstanding balance.`,
                 icon: 'fa-file-invoice-dollar',
                 color: 'text-red-600 dark:text-red-400',
                 bg: 'bg-red-50/70 dark:bg-red-950/35 border-red-200/60 dark:border-red-800/40',

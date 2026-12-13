@@ -1,19 +1,14 @@
 // components/analytics/KPIRow.tsx
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Phone } from 'lucide-react';
 import StatCard from './StatCard';
 import { useApp } from '../../contexts/AppContext';
 import Skeleton from '../ui/Skeleton';
-import { Sale, Customer } from '../../types';
+import { Customer } from '../../types';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-
-
-const parseLocalDate = (dateStr: string): Date => {
-    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
-    if (match) {
-        return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-    }
-    return new Date(dateStr);
-};
+import { computeUnifiedPeriodMetrics } from '../../lib/analyticsHubEngine';
+import { formatINR, formatLakhs } from '../../lib/currencyFormat';
 
 const toLocalDateStr = (date: Date): string => {
     const y = date.getFullYear();
@@ -32,58 +27,52 @@ const StatCardSkeleton: React.FC = () => (
     </div>
 );
 
-const KPIRow: React.FC = () => {
-    const { customers, loading, isAnalyticsLoading, sales: allSales, analyticsFilters, setKpiFilter, historicalSnapshots } = useApp();
+const KPIRow: React.FC<{ filteredCustomers?: Customer[] }> = ({ filteredCustomers }) => {
+    const {
+        customers: allCustomers,
+        loading,
+        isAnalyticsLoading,
+        sales: allSales,
+        invoices,
+        userSettings,
+        analyticsFilters,
+        setKpiFilter,
+        historicalSnapshots,
+    } = useApp();
+    const navigate = useNavigate();
     const [detailsModal, setDetailsModal] = useState<'total' | 'pending' | 'sales' | 'outstanding' | null>(null);
+    const customers = filteredCustomers ?? allCustomers;
 
-    const dateFilteredSales = useMemo(() => {
-        const { start, end } = analyticsFilters.dateRange;
-        if (!start || !end) return allSales;
+    const unified = useMemo(
+        () =>
+            computeUnifiedPeriodMetrics({
+                allCustomers,
+                scopedCustomers: customers,
+                sales: allSales,
+                invoices,
+                userSettings,
+                dateRange: analyticsFilters.dateRange,
+            }),
+        [allCustomers, customers, allSales, invoices, userSettings, analyticsFilters.dateRange],
+    );
 
-        const startDate = parseLocalDate(start);
-        startDate.setHours(0, 0, 0, 0);
-        const endDate = parseLocalDate(end);
-        endDate.setHours(23, 59, 59, 999);
-        if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) return allSales;
+    const scopedCustomerIds = useMemo(
+        () => new Set(customers.map(c => c.id)),
+        [customers],
+    );
 
-        return allSales.filter(sale => {
-            const saleDate = parseLocalDate(sale.date);
-            return !Number.isNaN(saleDate.getTime()) && saleDate >= startDate && saleDate <= endDate;
-        });
-    }, [allSales, analyticsFilters.dateRange]);
-
-    // Helper function to get sales for a specific period
-    const getSalesForPeriod = (startDate: Date, endDate: Date) => {
-        return allSales.filter(sale => {
-            const saleDate = parseLocalDate(sale.date);
-            return !Number.isNaN(saleDate.getTime()) && saleDate >= startDate && saleDate <= endDate;
-        }).reduce((sum, sale) => sum + (Number(sale.amount) || 0), 0);
-    };
-
-    // Calculate historical comparisons
+    // Calculate historical comparisons using unified scoped metrics
     const trends = useMemo(() => {
-        const now = new Date();
-
-        // 1. Calculate this month's sales
-        const thisMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-        const thisMonthSales = getSalesForPeriod(thisMonthStart, now);
-
-        // 2. Calculate last month's sales
-        const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-        const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59);
-        const lastMonthSales = getSalesForPeriod(lastMonthStart, lastMonthEnd);
-
-        // Calculate sales growth percentages
-        const momGrowth = lastMonthSales > 0 ? ((thisMonthSales - lastMonthSales) / lastMonthSales) * 100 : 0;
+        const momGrowth = unified.momGrowthPct;
 
         // Try to get snapshot from ~30 days ago for MoM calculations for other KPIs
-        let thirtyDaysAgo = new Date();
+        const thirtyDaysAgo = new Date();
         thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-        
+
         // Find the closest snapshot to 30 days ago (within 5 days margin)
         let closestSnapshot: any = null;
         let minDiff = Infinity;
-        
+
         historicalSnapshots.forEach(snap => {
             const snapDate = new Date(snap.date);
             const diffDays = Math.abs((snapDate.getTime() - thirtyDaysAgo.getTime()) / (1000 * 3600 * 24));
@@ -102,19 +91,17 @@ const KPIRow: React.FC = () => {
         let pendingChange = 0;
         let outstandingChange = 0;
 
-        if (closestSnapshot) {
-            // Calculate true MoM from the snapshot
-            const prevActive = closestSnapshot.activeCustomers || 1; // Prevent division by 0
+        if (closestSnapshot && !filteredCustomers) {
+            const prevActive = closestSnapshot.activeCustomers || 1;
             customerGrowth = ((activeCustomersThisMonth - closestSnapshot.activeCustomers) / prevActive) * 100;
 
             const prevPending = closestSnapshot.pendingOrders || 1;
             pendingChange = ((pendingCustomers - closestSnapshot.pendingOrders) / prevPending) * 100;
 
-            const prevOutstandingCount = closestSnapshot.totalCustomers - closestSnapshot.activeCustomers; // rough approx
-            outstandingChange = outstandingCustomers > prevOutstandingCount ? 5 : -5; // Simplify percent change 
+            const prevOutstandingCount = closestSnapshot.totalCustomers - closestSnapshot.activeCustomers;
+            outstandingChange = outstandingCustomers > prevOutstandingCount ? 5 : -5;
         } else {
-            // Fallback deterministic logic if no snapshot exists yet
-            customerGrowth = customers.length > 0 ? (activeCustomersThisMonth / customers.length) * 5 : 0; 
+            customerGrowth = customers.length > 0 ? (activeCustomersThisMonth / customers.length) * 5 : 0;
             pendingChange = customers.length > 0 ? -Math.round((pendingCustomers / customers.length) * 3) : 0;
             outstandingChange = customers.length > 0 ? -Math.round((outstandingCustomers / customers.length) * 2) : 0;
         }
@@ -137,23 +124,18 @@ const KPIRow: React.FC = () => {
                 trend: outstandingChange > 0 ? 'up' as const : 'down' as const
             }
         };
-    }, [allSales, customers, historicalSnapshots]);
+    }, [unified.momGrowthPct, customers, filteredCustomers, historicalSnapshots]);
 
     const kpis = useMemo(() => {
-        // Calculate pending orders (customers with NO sales this month)
         const pendingOrderCustomers = customers.filter(c => c.salesThisMonth === 0);
 
-        const totalSales = dateFilteredSales.reduce((sum, sale) => sum + sale.amount, 0);
-        const totalOutstanding = customers.reduce((acc, c) => acc + c.outstandingBalance, 0);
-
         return {
-            totalCustomers: customers.length,
+            totalCustomers: unified.totalAccountCount,
             pendingOrders: pendingOrderCustomers.length,
-            totalSales,
-            totalOutstanding
+            totalSales: unified.periodRevenue,
+            totalOutstanding: unified.totalOutstanding,
         };
-
-    }, [customers, dateFilteredSales]);
+    }, [customers, unified]);
 
     // Generate visually appealing sparkline data based on real data where possible
     const generateSparkline = (metricType: 'sales' | 'customers' | 'pending' | 'outstanding', points: number = 10) => {
@@ -165,7 +147,7 @@ const KPIRow: React.FC = () => {
 
             if (metricType === 'sales') {
                 const daySales = allSales
-                    .filter(s => s.date.startsWith(dateStr))
+                    .filter(s => scopedCustomerIds.has(s.customerId) && s.date.startsWith(dateStr))
                     .reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
 
                 const previousTotal: number = data.length > 0 ? data[data.length - 1].value : kpis.totalSales * 0.8;
@@ -252,11 +234,9 @@ const KPIRow: React.FC = () => {
                 />
                 <StatCard
                     icon="fa-chart-line"
-                    label="Sales This Month"
-                    value={kpis.totalSales / 1000}
-                    prefix="₹"
-                    suffix="k"
-                    decimals={1}
+                    label="Sales in Period"
+                    value={kpis.totalSales}
+                    formattedValueOverride={formatLakhs(kpis.totalSales)}
                     gradient="bg-gradient-to-br from-violet-500 to-purple-600"
                     trend={trends.sales.trend}
                     trendValue={`${trends.sales.mom >= 0 ? '+' : ''}${trends.sales.mom.toFixed(1)}% MoM`}
@@ -267,10 +247,8 @@ const KPIRow: React.FC = () => {
                 <StatCard
                     icon="fa-file-invoice-dollar"
                     label="Outstanding"
-                    value={kpis.totalOutstanding / 1000}
-                    prefix="₹"
-                    suffix="k"
-                    decimals={1}
+                    value={kpis.totalOutstanding}
+                    formattedValueOverride={formatLakhs(kpis.totalOutstanding)}
                     gradient="bg-gradient-to-br from-rose-500 to-pink-600"
                     trend={trends.outstanding.trend}
                     trendValue={`${trends.outstanding.change >= 0 ? '+' : ''}${trends.outstanding.change.toFixed(1)}%`}
@@ -289,23 +267,36 @@ const KPIRow: React.FC = () => {
                         {modalData.list.length > 0 ? (
                             <ul className="divide-y divide-slate-100">
                                 {modalData.list.map(c => (
-                                    <li key={c.id} className="py-3 flex items-center justify-between">
+                                    <li key={c.id} className="py-3 flex items-center justify-between gap-3">
                                         <div>
-                                            <p className="font-semibold text-slate-800 text-sm">{c.name}</p>
+                                            <p className="font-semibold text-slate-800 dark:text-slate-100 text-sm">{c.firmName || c.name}</p>
                                             <p className="text-xs text-slate-500">{c.district}, {c.state}</p>
                                         </div>
-                                        <div className="text-right">
-                                            {detailsModal === 'outstanding' && (
-                                                <span className="font-semibold text-red-600 text-sm">₹{c.outstandingBalance.toLocaleString('en-IN')}</span>
-                                            )}
-                                            {detailsModal === 'sales' && (
-                                                <span className="font-semibold text-emerald-600 text-sm">₹{c.salesThisMonth.toLocaleString('en-IN')}</span>
-                                            )}
-                                            {detailsModal === 'pending' && (
-                                                <span className="font-medium text-slate-500 text-xs text-right block max-w-[120px]">
-                                                    Last order {c.daysSinceLastOrder} days ago
-                                                </span>
-                                            )}
+                                        <div className="flex items-center gap-3">
+                                            <div className="text-right">
+                                                {detailsModal === 'outstanding' && (
+                                                    <span className="font-semibold text-red-600 text-sm tabular-nums">{formatINR(c.outstandingBalance || 0)}</span>
+                                                )}
+                                                {detailsModal === 'sales' && (
+                                                    <span className="font-semibold text-emerald-600 text-sm tabular-nums">{formatINR(c.salesThisMonth || 0)}</span>
+                                                )}
+                                                {detailsModal === 'pending' && (
+                                                    <span className="font-medium text-slate-500 text-xs text-right block max-w-[140px]">
+                                                        Last order {c.daysSinceLastOrder} days ago
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setDetailsModal(null);
+                                                    navigate(`/call-mode?customerId=${encodeURIComponent(c.id)}`);
+                                                }}
+                                                className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300 cursor-pointer"
+                                            >
+                                                <Phone className="h-3 w-3" />
+                                                Call Mode
+                                            </button>
                                         </div>
                                     </li>
                                 ))}

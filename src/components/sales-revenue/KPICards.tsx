@@ -1,113 +1,90 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { TrendingUp, Target, Activity, Package, Users } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { computeUnifiedPeriodMetrics } from '../../lib/analyticsHubEngine';
+import { formatINR, formatLakhs } from '../../lib/currencyFormat';
+import type { Customer } from '../../types';
 
 export interface KPICardsProps {
   dateRange: { from: string; to: string };
+  filteredCustomers?: Customer[];
 }
 
-const parseLocalDate = (dateStr: string): Date => {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
-  if (match) return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  return new Date(dateStr);
-};
-
-export default function KPICards({ dateRange }: KPICardsProps) {
-  const { sales, customers, invoices, userSettings } = useApp();
+export default function KPICards({ dateRange, filteredCustomers }: KPICardsProps) {
+  const { sales, customers: allCustomers, invoices, userSettings } = useApp();
+  const scopedCustomers = filteredCustomers ?? allCustomers;
 
   const kpiData = useMemo(() => {
-    const start = parseLocalDate(dateRange.from);
-    start.setHours(0, 0, 0, 0);
-    const end = parseLocalDate(dateRange.to);
-    end.setHours(23, 59, 59, 999);
-    const hasValidRange = !Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime());
-
-    const periodSales = sales.filter(s => {
-      const d = parseLocalDate(s.date);
-      if (Number.isNaN(d.getTime())) return false;
-      return !hasValidRange || (d >= start && d <= end);
+    const unified = computeUnifiedPeriodMetrics({
+      allCustomers,
+      scopedCustomers,
+      sales,
+      invoices,
+      userSettings,
+      dateRange: { start: dateRange.from, end: dateRange.to },
     });
 
-    const periodRevenue = periodSales.reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
-    const target = userSettings?.monthlyRevenueTarget || 3000000;
-    const targetPct = target > 0 ? (periodRevenue / target) * 100 : 0;
-
-    // Compare current calendar month vs previous month for MoM
-    const now = new Date();
-    const curMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-    const prevMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const prevMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
-
-    const curMonthRev = sales
-      .filter(s => parseLocalDate(s.date) >= curMonthStart)
-      .reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
-    const prevMonthRev = sales
-      .filter(s => {
-        const d = parseLocalDate(s.date);
-        return d >= prevMonthStart && d <= prevMonthEnd;
-      })
-      .reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
-    const momGrowth = prevMonthRev > 0 ? ((curMonthRev - prevMonthRev) / prevMonthRev) * 100 : 0;
-
-    const aov = periodSales.length > 0 ? periodRevenue / periodSales.length : 0;
-    const totalOutstanding = customers.reduce((sum, c) => sum + (c.outstandingBalance || 0), 0);
-    const activeAccounts = customers.filter(c => (c.salesThisMonth || 0) > 0).length;
+    const targetPct = unified.targetAchievementPct;
+    const momGrowth = unified.momGrowthPct;
 
     return [
       {
         label: 'REVENUE IN PERIOD',
-        value: `₹${(periodRevenue / 100000).toFixed(2)}L`,
-        subtext: `${periodSales.length} transactions`,
+        value: formatLakhs(unified.periodRevenue),
+        subtext: `${unified.orderCount} transaction${unified.orderCount === 1 ? '' : 's'}`,
         trend: `${momGrowth >= 0 ? '+' : ''}${momGrowth.toFixed(1)}%`,
         trendDirection: momGrowth >= 0 ? 'up' : 'down',
         icon: TrendingUp,
         iconBg: '#5B5FFF',
-        comparison: 'MoM trend'
+        comparison: 'MoM trend',
       },
       {
         label: 'TARGET ACHIEVEMENT',
         value: `${targetPct.toFixed(1)}%`,
-        subtext: `₹${(periodRevenue / 100000).toFixed(2)}L of ₹${(target / 100000).toFixed(1)}L`,
-        trend: targetPct >= 100 ? 'On Target' : `${(100 - targetPct).toFixed(1)}% remaining`,
+        subtext: `${formatLakhs(unified.mtdBilledRevenue)} of ${formatLakhs(unified.monthlyTarget)}`,
+        trend:
+          targetPct >= 100
+            ? 'On Target'
+            : `${Math.max(0, 100 - targetPct).toFixed(1)}% remaining`,
         trendDirection: targetPct >= 80 ? 'up' : 'down',
         icon: Target,
         iconBg: '#8B5FFF',
-        comparison: ''
+        comparison: '',
       },
       {
         label: 'MOM GROWTH',
         value: `${momGrowth >= 0 ? '+' : ''}${momGrowth.toFixed(1)}%`,
-        subtext: `vs prev ₹${(prevMonthRev / 100000).toFixed(2)}L`,
+        subtext: `vs prev ${formatLakhs(unified.prevMonthRevenue)}`,
         trend: momGrowth >= 0 ? 'Trending Up' : 'Trending Down',
         trendDirection: momGrowth >= 0 ? 'up' : 'down',
         icon: Activity,
         iconBg: '#10B981',
-        comparison: 'vs last month'
+        comparison: 'vs last month',
       },
       {
         label: 'AVG. ORDER VALUE',
-        value: `₹${Math.round(aov).toLocaleString('en-IN')}`,
-        subtext: `${invoices.length} invoices total`,
-        trend: `${periodSales.length} orders`,
+        value: formatINR(unified.avgOrderValue),
+        subtext: `${unified.orderCount} invoice${unified.orderCount === 1 ? '' : 's'} in range`,
+        trend: `${unified.orderCount} order${unified.orderCount === 1 ? '' : 's'}`,
         trendDirection: 'up',
         icon: Package,
         iconBg: '#F59E0B',
-        comparison: 'in range'
+        comparison: 'in range',
       },
       {
         label: 'OUTSTANDING RECEIVABLES',
-        value: `₹${(totalOutstanding / 100000).toFixed(2)}L`,
-        subtext: `${activeAccounts} active accounts`,
-        trend: `${customers.length} total clients`,
+        value: formatLakhs(unified.totalOutstanding),
+        subtext: `${unified.activeAccountCount} active partner${unified.activeAccountCount === 1 ? '' : 's'}`,
+        trend: `${unified.totalAccountCount} total partner${unified.totalAccountCount === 1 ? '' : 's'}`,
         trendDirection: 'up',
         icon: Users,
         iconBg: '#5B5FFF',
-        comparison: ''
-      }
+        comparison: '',
+      },
     ];
-  }, [sales, customers, invoices, userSettings, dateRange]);
+  }, [sales, allCustomers, scopedCustomers, invoices, userSettings, dateRange]);
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
@@ -126,11 +103,11 @@ export default function KPICards({ dateRange }: KPICardsProps) {
             <p className="text-xs text-muted-foreground uppercase tracking-wide font-semibold mb-2">
               {kpi.label}
             </p>
-            <p className="text-2xl font-bold text-foreground mb-1">{kpi.value}</p>
-            <p className="text-sm text-muted-foreground mb-3">{kpi.subtext}</p>
+            <p className="text-2xl font-bold text-foreground mb-1 tabular-nums">{kpi.value}</p>
+            <p className="text-sm text-muted-foreground mb-3 tabular-nums">{kpi.subtext}</p>
             <p
-              className={`text-sm font-medium ${
-                kpi.trendDirection === 'up' ? 'text-green-600' : 'text-red-600'
+              className={`text-sm font-medium tabular-nums ${
+                kpi.trendDirection === 'up' ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
               }`}
             >
               {kpi.trendDirection === 'up' ? '↗' : '↘'} {kpi.trend} {kpi.comparison}

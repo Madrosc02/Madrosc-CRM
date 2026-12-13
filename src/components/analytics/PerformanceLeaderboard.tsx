@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../contexts/AppContext';
 import { Customer } from '../../types';
+import { formatINR } from '../../lib/currencyFormat';
 
 type LeaderboardType = 'revenue' | 'growth' | 'frequency';
 
@@ -41,7 +42,7 @@ const PerformanceLeaderboard: React.FC = () => {
     const getMetricDisplay = (customer: Customer, type: LeaderboardType) => {
         switch (type) {
             case 'revenue':
-                return `₹${(customer.avg6MoSales / 1000).toFixed(1)}k / mo`;
+                return `${formatINR(customer.avg6MoSales)} / mo`;
             case 'growth':
                 const growth = customer.avg6MoSales > 0
                     ? ((customer.salesThisMonth - customer.avg6MoSales) / customer.avg6MoSales) * 100
@@ -52,7 +53,7 @@ const PerformanceLeaderboard: React.FC = () => {
                     </span>
                 );
             case 'frequency':
-                return `₹${(customer.salesThisMonth / 1000).toFixed(1)}k this month`;
+                return `${formatINR(customer.salesThisMonth)} this month`;
         }
     };
 

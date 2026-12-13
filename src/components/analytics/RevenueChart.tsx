@@ -12,6 +12,7 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { RevenueData } from '../../hooks/useAnalyticsData';
+import { formatINR, formatLakhsAxis } from '../../lib/currencyFormat';
 
 interface RevenueChartProps {
   data: RevenueData[];
@@ -67,7 +68,7 @@ const RevenueChart: React.FC<RevenueChartProps> = ({ data }) => {
               stroke="#94a3b8"
               style={{ fontSize: '12px' }}
             />
-            <YAxis stroke="#94a3b8" style={{ fontSize: '12px' }} />
+            <YAxis stroke="#94a3b8" style={{ fontSize: '12px' }} tickFormatter={(v) => formatLakhsAxis(Number(v))} />
             <Tooltip
               contentStyle={{
                 backgroundColor: '#1e293b',
@@ -75,6 +76,10 @@ const RevenueChart: React.FC<RevenueChartProps> = ({ data }) => {
                 borderRadius: '8px',
                 color: '#fff',
               }}
+              formatter={(value: any, name: any) => [
+                formatINR(Number(value) || 0),
+                name === 'actual' ? 'Billed Revenue' : 'Monthly Target',
+              ]}
             />
             <Line
               type="monotone"
@@ -101,7 +106,7 @@ const RevenueChart: React.FC<RevenueChartProps> = ({ data }) => {
               stroke="#94a3b8"
               style={{ fontSize: '12px' }}
             />
-            <YAxis stroke="#94a3b8" style={{ fontSize: '12px' }} />
+            <YAxis stroke="#94a3b8" style={{ fontSize: '12px' }} tickFormatter={(v) => formatLakhsAxis(Number(v))} />
             <Tooltip
               contentStyle={{
                 backgroundColor: '#1e293b',
@@ -110,6 +115,10 @@ const RevenueChart: React.FC<RevenueChartProps> = ({ data }) => {
                 color: '#fff',
               }}
               cursor={{ fill: '#f1f5f9' }}
+              formatter={(value: any, name: any) => [
+                formatINR(Number(value) || 0),
+                name === 'actual' ? 'Billed Revenue' : 'Monthly Target',
+              ]}
             />
             <Bar dataKey="actual" fill="#4f46e5" radius={[4, 4, 0, 0]} />
             <Bar dataKey="target" fill="#cbd5e1" radius={[4, 4, 0, 0]} />

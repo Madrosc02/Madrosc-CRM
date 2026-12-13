@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useApp } from '../../contexts/AppContext';
 import { Sale } from '../../types';
 import { segmentCustomers, CustomerSegment } from '../../utils/segmentation';
+import { formatINR } from '../../lib/currencyFormat';
 
 interface CustomerSegmentationProps {
     sales: Sale[];
@@ -74,7 +75,7 @@ const CustomerSegmentation: React.FC<CustomerSegmentationProps> = ({ sales, load
                                 Revenue:
                             </span>
                             <span className="font-semibold text-[var(--text-primary-light)] dark:text-[var(--text-primary-dark)]">
-                                ₹{(segment.totalRevenue / 1000).toFixed(0)}k
+                                {formatINR(segment.totalRevenue)}
                             </span>
                         </div>
                     </div>
@@ -111,7 +112,7 @@ const CustomerSegmentation: React.FC<CustomerSegmentationProps> = ({ sales, load
                                     <tr key={customer.id} className="border-b border-blue-200 dark:border-blue-800">
                                         <td className="p-2 text-blue-900 dark:text-blue-100">{customer.firmName}</td>
                                         <td className="p-2 text-right text-blue-900 dark:text-blue-100">
-                                            ₹{customer.salesThisMonth.toLocaleString('en-IN')}
+                                            {formatINR(customer.salesThisMonth)}
                                         </td>
                                         <td className="p-2 text-right text-blue-900 dark:text-blue-100">
                                             {customer.daysSinceLastOrder}d ago

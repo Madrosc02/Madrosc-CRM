@@ -1,5 +1,6 @@
 import React from 'react';
 import { Customer } from '../../types';
+import { formatINR } from '../../lib/currencyFormat';
 
 interface DrillDownModalProps {
     isOpen: boolean;
@@ -55,7 +56,7 @@ const DrillDownModal: React.FC<DrillDownModalProps> = ({ isOpen, onClose, title,
                                     </div>
                                     <div className="text-right">
                                         <p className="font-bold text-indigo-600 dark:text-indigo-400">
-                                            ₹{customer.salesThisMonth.toLocaleString()}
+                                            {formatINR(customer.salesThisMonth)}
                                         </p>
                                         <p className="text-xs text-gray-400">
                                             This Month

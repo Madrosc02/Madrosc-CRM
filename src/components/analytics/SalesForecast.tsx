@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { generateSalesForecast, ForecastData } from '../../services/forecastService';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Cell } from 'recharts';
 import { Sale } from '../../types';
+import { formatINR, formatLakhs, formatLakhsAxis } from '../../lib/currencyFormat';
 
 interface SalesForecastProps {
     sales: Sale[];
@@ -139,7 +140,7 @@ const SalesForecast: React.FC<SalesForecastProps> = ({ sales }) => {
                             axisLine={false}
                             tickLine={false}
                             tick={{ fill: 'var(--text-secondary-light)', fontSize: 12 }}
-                            tickFormatter={(value) => `₹${value / 1000}k`}
+                            tickFormatter={(value) => formatLakhsAxis(Number(value))}
                         />
                         <Tooltip
                             cursor={{ fill: 'var(--hover-bg)' }}
@@ -149,7 +150,7 @@ const SalesForecast: React.FC<SalesForecastProps> = ({ sales }) => {
                                 borderRadius: '0.5rem',
                                 color: 'var(--text-primary-light)'
                             }}
-                            formatter={(value: any) => [`₹${Number(value || 0).toLocaleString()}`, 'Revenue']}
+                            formatter={(value: any) => [formatINR(Number(value || 0)), 'Revenue']}
                         />
                         <ReferenceLine x={currentMonthLabel} stroke="var(--text-secondary-light)" strokeDasharray="3 3" />
                         <Bar dataKey="amount" radius={[4, 4, 0, 0]}>
@@ -170,17 +171,17 @@ const SalesForecast: React.FC<SalesForecastProps> = ({ sales }) => {
                 <div className="p-4 rounded-lg bg-purple-50 dark:bg-purple-900/20 border border-purple-100 dark:border-purple-800">
                     <div className="text-sm text-purple-600 dark:text-purple-300 mb-1">Next 30 Days</div>
                     <div className="text-2xl font-bold text-purple-900 dark:text-purple-100">
-                        ₹{(forecast.next30Days.predicted / 1000).toFixed(1)}k
+                        {formatLakhs(forecast.next30Days.predicted)}
                     </div>
                     <div className="text-xs text-purple-500 dark:text-purple-400 mt-1">
-                        Range: ₹{(forecast.next30Days.range[0] / 1000).toFixed(0)}k - ₹{(forecast.next30Days.range[1] / 1000).toFixed(0)}k
+                        Range: {formatINR(forecast.next30Days.range[0])} – {formatINR(forecast.next30Days.range[1])}
                     </div>
                 </div>
 
                 <div className="p-4 rounded-lg bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-100 dark:border-indigo-800">
                     <div className="text-sm text-indigo-600 dark:text-indigo-300 mb-1">Next 60 Days</div>
                     <div className="text-2xl font-bold text-indigo-900 dark:text-indigo-100">
-                        ₹{(forecast.next60Days.predicted / 1000).toFixed(1)}k
+                        {formatLakhs(forecast.next60Days.predicted)}
                     </div>
                     <div className="text-xs text-indigo-500 dark:text-indigo-400 mt-1">
                         Cumulative Forecast
@@ -190,7 +191,7 @@ const SalesForecast: React.FC<SalesForecastProps> = ({ sales }) => {
                 <div className="p-4 rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-100 dark:border-blue-800">
                     <div className="text-sm text-blue-600 dark:text-blue-300 mb-1">Next 90 Days</div>
                     <div className="text-2xl font-bold text-blue-900 dark:text-blue-100">
-                        ₹{(forecast.next90Days.predicted / 1000).toFixed(1)}k
+                        {formatLakhs(forecast.next90Days.predicted)}
                     </div>
                     <div className="text-xs text-blue-500 dark:text-blue-400 mt-1">
                         Confidence: {(forecast.next90Days.confidence * 100).toFixed(0)}%

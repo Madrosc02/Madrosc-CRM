@@ -1,6 +1,13 @@
-import { useState, useEffect, useMemo } from 'react';
-import { Customer, Sale } from '../types';
+import { useMemo } from 'react';
+import { Customer } from '../types';
 import { useApp } from '../contexts/AppContext';
+import {
+  analyzeUnifiedClientRisks,
+  buildReconciledOrders,
+  computeUnifiedPeriodMetrics,
+  parseLocalDate,
+} from '../lib/analyticsHubEngine';
+import { formatINR } from '../lib/currencyFormat';
 
 export interface RevenueData {
   month: string;
@@ -36,33 +43,58 @@ export interface HealthScoreData {
   actions: HealthAction[];
 }
 
-const parseLocalDate = (dateStr: string): Date => {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
-  if (match) {
-    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  }
-  return new Date(dateStr);
-};
+const toLocalDummy = 0; // removed duplicate parseLocalDate
 
-export const useAnalyticsData = () => {
-  const { customers, sales: allSales, isAnalyticsLoading: loading, analyticsFilters, userSettings } = useApp();
+export const useAnalyticsData = (filteredCustomers?: Customer[]) => {
+  const {
+    customers: allCustomers,
+    sales: allSales,
+    invoices,
+    allPayments,
+    isAnalyticsLoading: loading,
+    analyticsFilters,
+    userSettings,
+  } = useApp();
 
-  // Apply Analytics Date Range Filter
+  const customers = filteredCustomers ?? allCustomers;
+  const allowedCustomerIds = useMemo(
+    () => new Set(customers.map((c) => c.id)),
+    [customers],
+  );
+
+  // Apply Analytics Date Range & Customer Scope Filter
   const filteredSales = useMemo(() => {
+    const scoped = filteredCustomers
+      ? allSales.filter((sale) => allowedCustomerIds.has(sale.customerId))
+      : allSales;
+
     const { start, end } = analyticsFilters.dateRange;
-    if (!start || !end) return allSales;
+    if (!start || !end) return scoped;
 
     const startDate = parseLocalDate(start);
     startDate.setHours(0, 0, 0, 0);
     const endDate = parseLocalDate(end);
     endDate.setHours(23, 59, 59, 999);
-    if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) return allSales;
+    if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) return scoped;
 
-    return allSales.filter(sale => {
+    return scoped.filter(sale => {
       const saleDate = parseLocalDate(sale.date);
       return !Number.isNaN(saleDate.getTime()) && saleDate >= startDate && saleDate <= endDate;
     });
-  }, [allSales, analyticsFilters.dateRange]);
+  }, [allSales, filteredCustomers, allowedCustomerIds, analyticsFilters.dateRange]);
+
+  const unifiedMetrics = useMemo(
+    () =>
+      computeUnifiedPeriodMetrics({
+        allCustomers,
+        scopedCustomers: customers,
+        sales: allSales,
+        invoices,
+        userSettings,
+        dateRange: analyticsFilters.dateRange,
+      }),
+    [allCustomers, customers, allSales, invoices, userSettings, analyticsFilters.dateRange],
+  );
 
   // --- REVENUE OVERVIEW (Actual vs Target) ---
   const revenueOverview = useMemo<RevenueData[]>(() => {
@@ -81,16 +113,26 @@ export const useAnalyticsData = () => {
       }
     }
 
-    // Group sales by month-year
+    // Group reconciled orders by month-year for the scoped customers
     const monthlySales: Record<string, number> = {};
-    allSales.forEach(sale => {
-      const d = parseLocalDate(sale.date);
-      if (Number.isNaN(d.getTime())) return;
+    const reconciled = buildReconciledOrders(
+      allSales,
+      invoices,
+      filteredCustomers ? allowedCustomerIds : undefined,
+    );
+    reconciled.forEach(order => {
+      const d = order.dateObj;
       const key = `${d.getFullYear()}-${d.getMonth()}`;
-      monthlySales[key] = (monthlySales[key] || 0) + (Number(sale.amount) || 0);
+      monthlySales[key] = (monthlySales[key] || 0) + order.amount;
     });
 
-    const baseTarget = userSettings ? userSettings.monthlyRevenueTarget : 2000;
+    const curKey = `${now.getFullYear()}-${now.getMonth()}`;
+    const customerMtdSum = customers.reduce((sum, c) => sum + (Number(c.salesThisMonth) || 0), 0);
+    if ((monthlySales[curKey] || 0) === 0 && customerMtdSum > 0) {
+      monthlySales[curKey] = customerMtdSum;
+    }
+
+    const baseTarget = unifiedMetrics.monthlyTarget;
 
     // Generate month objects between startD and endD
     let currentD = new Date(startD);
@@ -98,23 +140,31 @@ export const useAnalyticsData = () => {
       const key = `${currentD.getFullYear()}-${currentD.getMonth()}`;
       const actual = monthlySales[key] || 0;
 
-      // Target Logic: 10% more than previous month, or base target if no history
+      // Use authoritative monthly target for current month; prior months track 10% growth or base target
+      const isCurrentMonth =
+        currentD.getFullYear() === now.getFullYear() && currentD.getMonth() === now.getMonth();
       const prev = new Date(currentD.getFullYear(), currentD.getMonth() - 1, 1);
       const prevMonthActual = monthlySales[`${prev.getFullYear()}-${prev.getMonth()}`] || 0;
-
-      const target = prevMonthActual > 0 ? Math.round(prevMonthActual * 1.1) : baseTarget;
+      const target = isCurrentMonth
+        ? baseTarget
+        : Math.max(prevMonthActual > 0 ? Math.round(prevMonthActual * 1.1) : baseTarget, baseTarget);
 
       data.push({
         month: currentD.toLocaleString('default', { month: 'short' }) + (startD.getFullYear() !== endD.getFullYear() ? ` '${currentD.getFullYear().toString().slice(2)}` : ''),
         actual,
-        target: Math.max(target, baseTarget)
+        target,
       });
 
       currentD = new Date(currentD.getFullYear(), currentD.getMonth() + 1, 1);
     }
 
     return data;
-  }, [allSales, analyticsFilters.dateRange, userSettings]);
+  }, [allSales, invoices, customers, filteredCustomers, allowedCustomerIds, analyticsFilters.dateRange, unifiedMetrics.monthlyTarget]);
+
+  const unifiedRisks = useMemo(
+    () => analyzeUnifiedClientRisks({ customers, invoices, payments: allPayments }),
+    [customers, invoices, allPayments],
+  );
 
   // --- HEALTH SCORE & EXECUTIVE SUMMARY ---
   const healthScore = useMemo<HealthScoreData>(() => {
@@ -125,79 +175,61 @@ export const useAnalyticsData = () => {
 
     const activeCustomers = customers.filter(c => c.salesThisMonth > 0);
     const activeRatio = customers.length > 0 ? activeCustomers.length / customers.length : 0;
-    
+
     // Check active ratio (deduct up to 30 points)
     if (activeRatio < 0.3) {
       score -= 30;
-      concerns.push(`Low active customers ratio (${Math.round(activeRatio * 100)}%)`);
-      actions.push({ label: "Launch reactivation campaign", type: "campaign" });
+      concerns.push(`Low active partners ratio (${Math.round(activeRatio * 100)}%)`);
+      actions.push({ label: 'Launch reactivation campaign', type: 'campaign' });
     } else if (activeRatio < 0.6) {
       score -= 15;
-      concerns.push("Moderate active customer engagement");
+      concerns.push(`Moderate partner activation (${Math.round(activeRatio * 100)}%)`);
     } else {
-      wins.push(`Strong active customer base (${Math.round(activeRatio * 100)}%)`);
+      wins.push(`Strong active partner base (${Math.round(activeRatio * 100)}%)`);
     }
 
-    // Check outstanding balances (deduct up to 30 points)
-    const highOutstanding = customers.filter(c => c.outstandingBalance > 5000);
-    if (highOutstanding.length > customers.length * 0.2) {
+    // Check high-risk credit & churn exposure using unified risk rule (matches CreditRiskExposure & ChurnRiskDashboard)
+    const highRiskClients = unifiedRisks.filter(r => r.riskLevel === 'High');
+    if (highRiskClients.length > customers.length * 0.25) {
       score -= 30;
-      concerns.push("High number of clients with large outstanding balances");
-      actions.push({ label: "Focus on outstanding payments collection", type: "collection" });
-    } else if (highOutstanding.length > 0) {
-      score -= 10;
-      actions.push({ label: `Collect payments from ${highOutstanding.length} high-balance clients`, type: "collection" });
+      concerns.push(`${highRiskClients.length} high-risk partners (order gap / 31d+ overdue)`);
+      actions.push({ label: 'Prioritize overdue collections in Call Mode', type: 'collection' });
+    } else if (highRiskClients.length > 0) {
+      score -= 15;
+      concerns.push(`${highRiskClients.length} high-risk partner account${highRiskClients.length === 1 ? '' : 's'}`);
+      actions.push({ label: `Follow up with ${highRiskClients.length} high-risk partner${highRiskClients.length === 1 ? '' : 's'}`, type: 'collection' });
     } else {
-      wins.push("Healthy outstanding balance levels");
+      wins.push('Zero high-risk churn or 31d+ overdue blockers');
     }
 
-    // Check sales growth (deduct up to 40 points) comparing current calendar month vs previous month
-    const now = new Date();
-    const curYear = now.getFullYear();
-    const curMonth = now.getMonth();
-    const prevDate = new Date(curYear, curMonth - 1, 1);
-    let thisMonthActual = 0;
-    let lastMonthActual = 0;
-
-    allSales.forEach(s => {
-      const d = parseLocalDate(s.date);
-      if (Number.isNaN(d.getTime())) return;
-      if (d.getFullYear() === curYear && d.getMonth() === curMonth) {
-        thisMonthActual += Number(s.amount) || 0;
-      } else if (d.getFullYear() === prevDate.getFullYear() && d.getMonth() === prevDate.getMonth()) {
-        lastMonthActual += Number(s.amount) || 0;
-      }
-    });
+    // Check sales growth (deduct up to 40 points) using unified MTD vs prior month billing
+    const thisMonthActual = unifiedMetrics.mtdBilledRevenue;
+    const lastMonthActual = unifiedMetrics.prevMonthRevenue;
 
     if (lastMonthActual > 0 || thisMonthActual > 0) {
       if (thisMonthActual < lastMonthActual) {
-        score -= 40;
-        concerns.push("Sales are down compared to last month");
-        actions.push({ label: "Identify dropping accounts", type: "churn" });
+        score -= 30;
+        concerns.push('MTD billing trails prior full-month total');
+        actions.push({ label: 'Identify slipping stockist accounts', type: 'churn' });
       } else if (thisMonthActual > lastMonthActual) {
         const percentageStr = lastMonthActual > 0
           ? `+${Math.round(((thisMonthActual - lastMonthActual) / lastMonthActual) * 100)}%`
-          : "+100%";
+          : '+100%';
         wins.push(`Sales growth maintained (${percentageStr})`);
       }
     }
 
-    // Ensure score stays within 0-100
     score = Math.max(0, Math.min(100, score));
 
     return { score, wins, concerns, actions };
-  }, [customers, allSales]);
+  }, [customers, unifiedRisks, unifiedMetrics.mtdBilledRevenue, unifiedMetrics.prevMonthRevenue]);
 
   // --- ACTIONABLE INSIGHTS ---
   const actionableInsights = useMemo<InsightCategoryData[]>(() => {
-    // 1. Engagement Opportunities (High avg sales, no sales this month)
     const engagementOpps = customers.filter(c => c.avg6MoSales > 1000 && c.salesThisMonth === 0);
-    
-    // 2. No Sales This Month
     const noSales = customers.filter(c => c.salesThisMonth === 0);
-    
-    // 3. Potential Churn Risk (>60 days since last order)
-    const churnRisk = customers.filter(c => c.daysSinceLastOrder > 60);
+    const highRiskIds = new Set(unifiedRisks.filter(r => r.riskLevel === 'High').map(r => r.customerId));
+    const churnRisk = customers.filter(c => highRiskIds.has(c.id));
 
     return [
       {
@@ -209,7 +241,7 @@ export const useAnalyticsData = () => {
           id: c.id,
           name: c.firmName,
           location: `${c.district}, ${c.state}`,
-          metric: `Avg. ₹${c.avg6MoSales.toFixed(0)}`,
+          metric: `Avg. ${formatINR(c.avg6MoSales)}/mo`,
           customer: c
         }))
       },
@@ -227,20 +259,20 @@ export const useAnalyticsData = () => {
         }))
       },
       {
-        category: 'Potential Churn Risk',
+        category: 'High Risk & Overdue Churn',
         iconType: 'AlertCircle',
         count: churnRisk.length,
-        badgeColor: 'bg-purple-100 text-purple-700',
+        badgeColor: 'bg-rose-100 text-rose-700',
         items: churnRisk.map(c => ({
             id: c.id,
             name: c.firmName,
             location: `${c.district}, ${c.state}`,
-            metric: `Inactive: ${c.daysSinceLastOrder} days`,
+            metric: `Inactive ${c.daysSinceLastOrder}d · Bal ${formatINR(c.outstandingBalance || 0)}`,
             customer: c
         }))
       }
     ];
-  }, [customers]);
+  }, [customers, unifiedRisks]);
 
   return {
     loading,

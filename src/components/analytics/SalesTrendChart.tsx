@@ -2,6 +2,7 @@
 import React, { useMemo, useState } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { useApp } from '../../contexts/AppContext';
+import { formatINR, formatLakhsAxis } from '../../lib/currencyFormat';
 
 type DatePreset = '7d' | '1m' | '3m' | '6m' | '1y' | 'custom';
 
@@ -202,7 +203,7 @@ const SalesTrendChart: React.FC = () => {
                             axisLine={false}
                             tickLine={false}
                             tick={{ fill: '#94a3b8', fontSize: 12 }}
-                            tickFormatter={(value) => `₹${(value / 1000).toFixed(0)}k`}
+                            tickFormatter={(value) => formatLakhsAxis(Number(value))}
                         />
                         <Tooltip
                             cursor={{ fill: 'transparent' }}
@@ -214,7 +215,7 @@ const SalesTrendChart: React.FC = () => {
                                 boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)'
                             }}
                             itemStyle={{ color: 'var(--text-primary)' }}
-                            formatter={(value: any) => [`₹${Number(value || 0).toLocaleString('en-IN')}`, 'Sales']}
+                            formatter={(value: any) => [formatINR(Number(value || 0)), 'Sales']}
                         />
                         <Bar dataKey="value" radius={[4, 4, 0, 0]} barSize={40}>
                             {chartData.map((_, index) => (

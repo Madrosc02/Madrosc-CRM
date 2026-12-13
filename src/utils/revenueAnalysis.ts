@@ -1,4 +1,5 @@
 import { Customer } from '../types';
+import { formatINR } from '../lib/currencyFormat';
 
 export interface RevenueOpportunity {
     id: string;
@@ -42,7 +43,7 @@ export function analyzeRevenueOpportunities(customers: Customer[]): RevenueOppor
                     id: `upgrade-${customer.id}`,
                     type: 'tier-upgrade',
                     title: `Upgrade to ${nextTier}`,
-                    description: `${displayName} is only ₹${(gap / 1000).toFixed(1)}k away from ${nextTier} tier.`,
+                    description: `${displayName} is only ${formatINR(gap)} away from ${nextTier} tier.`,
                     potentialRevenue: gap,
                     difficulty: 'Low',
                     action: 'Pitch Volume Discount',
@@ -61,7 +62,7 @@ export function analyzeRevenueOpportunities(customers: Customer[]): RevenueOppor
                 id: `reactivate-${customer.id}`,
                 type: 'reactivation',
                 title: 'Win-Back High Value',
-                description: `Reactivate ${displayName} to restore ₹${(avgSales / 1000).toFixed(1)}k monthly revenue.`,
+                description: `Reactivate ${displayName} to restore ${formatINR(avgSales)} monthly revenue.`,
                 potentialRevenue: avgSales,
                 difficulty: customer.tier === 'Dead' ? 'High' : 'Medium',
                 action: 'Schedule Visit',

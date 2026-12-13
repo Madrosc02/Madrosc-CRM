@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Customer, Invoice, CustomerTier } from '../../types';
 import { useApp } from '../../contexts/AppContext';
+import { formatINR } from '../../lib/currencyFormat';
 
 interface CrossSellMatrixProps {
     customers: Customer[];
@@ -8,6 +10,7 @@ interface CrossSellMatrixProps {
 }
 
 const CrossSellMatrix: React.FC<CrossSellMatrixProps> = ({ customers, invoices }) => {
+    const navigate = useNavigate();
     const { openDetailModal } = useApp();
     const [selectedTier, setSelectedTier] = useState<CustomerTier | 'All'>('All');
 
@@ -150,11 +153,19 @@ const CrossSellMatrix: React.FC<CrossSellMatrixProps> = ({ customers, invoices }
                                             </div>
                                         </div>
                                     </div>
-                                    <div className="flex items-center gap-4 shrink-0">
+                                    <div className="flex items-center gap-3 shrink-0">
                                         <div className="text-right">
                                             <p className="text-[10px] text-gray-500 uppercase font-bold tracking-wider mb-0.5">Opportunity Value</p>
-                                            <p className="font-bold text-indigo-600 dark:text-indigo-400">~₹{(opp.potentialValue / 1000).toFixed(1)}k <span className="text-xs font-normal">/mo</span></p>
+                                            <p className="font-bold text-indigo-600 dark:text-indigo-400">~{formatINR(opp.potentialValue)} <span className="text-xs font-normal">/mo</span></p>
                                         </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => navigate(`/call-mode?customerId=${encodeURIComponent(opp.customer.id)}`)}
+                                            className="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-sm"
+                                            title="Open in Call Mode"
+                                        >
+                                            <i className="fas fa-headset"></i> Call
+                                        </button>
                                         <button 
                                             onClick={() => openDetailModal(opp.customer, 'actions')}
                                             className="h-10 w-10 rounded-full bg-indigo-50 text-indigo-600 dark:bg-indigo-900/30 dark:text-indigo-400 hover:bg-indigo-600 hover:text-white dark:hover:bg-indigo-500 dark:hover:text-white transition-colors flex items-center justify-center shadow-sm"

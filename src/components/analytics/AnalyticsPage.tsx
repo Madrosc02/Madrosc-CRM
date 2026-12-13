@@ -37,8 +37,6 @@ const TopStatesByRevenue = lazy(() => import('../sales-revenue/TopStatesByRevenu
 const ReceivablesAging = lazy(() => import('../sales-revenue/ReceivablesAging'));
 const CollectionSummary = lazy(() => import('../sales-revenue/CollectionSummary'));
 const SalesRepLeaderboard = lazy(() => import('../sales-revenue/SalesRepLeaderboard'));
-const RevenueVsTarget = lazy(() => import('../sales-revenue/RevenueVsTarget'));
-const MayTargetProgress = lazy(() => import('../sales-revenue/MayTargetProgress'));
 const CategoryMix = lazy(() => import('../sales-revenue/CategoryMix'));
 const CreditRiskExposure = lazy(() => import('./CreditRiskExposure'));
 const CrossSellMatrix = lazy(() => import('./CrossSellMatrix'));
@@ -51,7 +49,6 @@ const ChartFallback = () => <div className="h-64 rounded-xl border border-slate-
 
 const AnalyticsPage: React.FC = () => {
     const { loading, analyticsFilters, setAnalyticsFilters, customers, invoices } = useApp();
-    const analyticsData = useAnalyticsData();
     const [activeTab, setActiveTab] = useState('overview');
     const [salesSubTab, setSalesSubTab] = useState('performance');
     const [customersSubTab, setCustomersSubTab] = useState('risk');
@@ -88,6 +85,8 @@ const AnalyticsPage: React.FC = () => {
             return true;
         });
     }, [customers, globalTier, globalState, barSearch]);
+
+    const analyticsData = useAnalyticsData(filteredAnalyticsCustomers);
 
     const filteredCustomerIds = useMemo(
         () => new Set(filteredAnalyticsCustomers.map(c => c.id)),
@@ -184,7 +183,7 @@ const AnalyticsPage: React.FC = () => {
                             {/* OVERVIEW TAB */}
                             {activeTab === 'overview' && (
                                 <FadeIn className="space-y-6">
-                                    <KPIRow />
+                                    <KPIRow filteredCustomers={filteredAnalyticsCustomers} />
                                     <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
                                         <div>
                                             <RevenueChart data={analyticsData.revenueOverview} />
@@ -214,23 +213,26 @@ const AnalyticsPage: React.FC = () => {
 
                                     {salesSubTab === 'performance' && (
                                         <div className="space-y-6">
-                                            <KPICards dateRange={{ from: analyticsFilters.dateRange.start, to: analyticsFilters.dateRange.end }} />
+                                            <KPICards
+                                                dateRange={{ from: analyticsFilters.dateRange.start, to: analyticsFilters.dateRange.end }}
+                                                filteredCustomers={filteredAnalyticsCustomers}
+                                            />
                                             
                                             <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
                                                 <div className="h-full">
-                                                    <QuotaPacingChart />
+                                                    <QuotaPacingChart filteredCustomers={filteredAnalyticsCustomers} />
                                                 </div>
                                                 <div className="h-full">
-                                                    <PipelineFunnel />
+                                                    <PipelineFunnel filteredCustomers={filteredAnalyticsCustomers} />
                                                 </div>
                                             </div>
 
                                             <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
                                                 <div className="h-full">
-                                                    <SalesRepLeaderboard />
+                                                    <SalesRepLeaderboard filteredCustomers={filteredAnalyticsCustomers} />
                                                 </div>
                                                 <div className="h-full">
-                                                    <WinLossAnalysis />
+                                                    <WinLossAnalysis filteredCustomers={filteredAnalyticsCustomers} />
                                                 </div>
                                             </div>
                                         </div>
@@ -238,20 +240,20 @@ const AnalyticsPage: React.FC = () => {
                                     
                                     {salesSubTab === 'receivables' && (
                                         <div className="space-y-6">
-                                            <ReceivablesAging />
-                                            <CollectionSummary />
+                                            <ReceivablesAging filteredCustomers={filteredAnalyticsCustomers} />
+                                            <CollectionSummary filteredCustomers={filteredAnalyticsCustomers} />
                                         </div>
                                     )}
 
                                     {salesSubTab === 'products_regions' && (
                                         <div className="space-y-6">
                                             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                                                <TopProductsByRevenue />
+                                                <TopProductsByRevenue filteredInvoices={filteredInvoicesForBar} />
                                                 <CategoryMix />
                                             </div>
                                             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                                                <TopStatesByRevenue />
-                                                <ZoneDistribution />
+                                                <TopStatesByRevenue filteredCustomers={filteredAnalyticsCustomers} />
+                                                <ZoneDistribution filteredCustomers={filteredAnalyticsCustomers} />
                                             </div>
                                         </div>
                                     )}
@@ -277,7 +279,7 @@ const AnalyticsPage: React.FC = () => {
                                         <div className="space-y-6">
                                             <CreditRiskExposure customers={filteredAnalyticsCustomers} />
                                             <div className="card-base p-6">
-                                                <ChurnRiskDashboard sales={filteredSalesForBar} />
+                                                <ChurnRiskDashboard sales={filteredSalesForBar} filteredCustomers={filteredAnalyticsCustomers} />
                                             </div>
                                             <div className="card-base p-6">
                                                 <CohortAnalysis sales={analyticsData.allSales} />
@@ -292,7 +294,7 @@ const AnalyticsPage: React.FC = () => {
                                                 <CustomerSegmentation sales={filteredSalesForBar} />
                                             </div>
                                             <div className="card-base p-6">
-                                                <TierDistributionChart />
+                                                <TierDistributionChart filteredCustomers={filteredAnalyticsCustomers} />
                                             </div>
                                         </div>
                                     )}
@@ -305,13 +307,13 @@ const AnalyticsPage: React.FC = () => {
                                     <TerritoryKPIRow customers={filteredAnalyticsCustomers} />
                                     <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
                                         <div className="h-full">
-                                            <TerritoryHeatmap />
+                                            <TerritoryHeatmap filteredCustomers={filteredAnalyticsCustomers} />
                                         </div>
                                         <div className="h-full">
                                             <StateLeaderboard customers={filteredAnalyticsCustomers} />
                                         </div>
                                     </div>
-                                    <ProductAffinityMatrix />
+                                    <ProductAffinityMatrix filteredCustomers={filteredAnalyticsCustomers} />
                                     <div>
                                         <TerritoryMatrix customers={filteredAnalyticsCustomers} />
                                     </div>
@@ -337,7 +339,7 @@ const AnalyticsPage: React.FC = () => {
                     <div className="space-y-6 pb-6 mt-1">
                         <Suspense fallback={<ChartFallback />}>
                             <SmartAlerts insights={analyticsData.actionableInsights} />
-                            <PerformanceSnapshot customers={customers} healthScore={analyticsData.healthScore} />
+                            <PerformanceSnapshot customers={filteredAnalyticsCustomers} healthScore={analyticsData.healthScore} />
                         </Suspense>
                     </div>
                 </div>

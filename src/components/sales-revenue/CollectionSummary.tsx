@@ -1,40 +1,48 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { Clock, AlertCircle } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { computeReceivablesAgingBuckets } from '../../lib/commercialOverviewMetrics';
+import { formatINR, formatLakhs } from '../../lib/currencyFormat';
+import type { Customer } from '../../types';
 
-export default function CollectionSummary() {
-  const { customers } = useApp();
+const BUCKET_FILLS: Record<string, string> = {
+  '0-30d': '#10B981',
+  '31-60d': '#F59E0B',
+  '61-90d': '#F97316',
+  '90d+': '#DC2626',
+};
 
-  const { collectionData, totalOutstanding } = useMemo(() => {
-    const buckets = [
-      { name: 'Current (0-30d)', value: 0, fill: '#10B981', count: 0 },
-      { name: '30-60d', value: 0, fill: '#F59E0B', count: 0 },
-      { name: '60-90d', value: 0, fill: '#EF5350', count: 0 },
-      { name: '90d+ Overdue', value: 0, fill: '#DC2626', count: 0 }
-    ];
+export default function CollectionSummary({ filteredCustomers }: { filteredCustomers?: Customer[] }) {
+  const { customers: allCustomers, invoices, allPayments } = useApp();
+  const scopedCustomers = filteredCustomers ?? allCustomers;
 
-    let total = 0;
-    customers.forEach(c => {
-      const bal = Math.max(0, c.outstandingBalance || 0);
-      if (bal === 0) return;
-      total += bal;
-      const days = c.daysSinceLastOrder ?? 0;
-      const idx = days <= 30 ? 0 : days <= 60 ? 1 : days <= 90 ? 2 : 3;
-      buckets[idx].value += bal / 100000;
-      buckets[idx].count += 1;
+  const { collectionData, totalOutstanding, overdue31Plus } = useMemo(() => {
+    const res = computeReceivablesAgingBuckets({
+      scopedCustomers,
+      invoices,
+      payments: allPayments,
+      cutoffEnd: new Date(),
     });
+    return {
+      collectionData: res.buckets.map((b) => ({
+        name: b.key === '0-30d' ? 'Current (0–30d)' : b.key === '90d+' ? '90d+ Overdue' : b.label,
+        value: b.amount,
+        fill: BUCKET_FILLS[b.key] || '#64748B',
+        count: b.accountCount,
+      })),
+      totalOutstanding: res.totalOutstanding,
+      overdue31Plus: res.overdue31Plus,
+    };
+  }, [scopedCustomers, invoices, allPayments]);
 
-    return { collectionData: buckets, totalOutstanding: total / 100000 };
-  }, [customers]);
-
-  const hasOverdue = collectionData[3].value > 0;
+  const hasOverdue = overdue31Plus > 0;
 
   return (
     <div className="bg-card rounded-lg border border-border p-6">
       <h3 className="text-lg font-bold text-foreground mb-1">Collection Summary</h3>
-      <p className="text-sm text-muted-foreground mb-6">Outstanding by aging bucket</p>
+      <p className="text-sm text-muted-foreground mb-6">Outstanding by FIFO invoice aging bucket</p>
 
       <div className="space-y-3 mb-6">
         {collectionData.map((item, index) => (
@@ -43,11 +51,15 @@ export default function CollectionSummary() {
               <Clock className="w-5 h-5" style={{ color: item.fill }} />
               <div>
                 <p className="text-sm font-medium text-foreground">{item.name}</p>
-                <p className="text-xs text-muted-foreground">{item.count} {item.count === 1 ? 'account' : 'accounts'}</p>
+                <p className="text-xs text-muted-foreground">
+                  {item.count} {item.count === 1 ? 'account' : 'accounts'}
+                </p>
               </div>
             </div>
             <div className="ml-auto text-right">
-              <p className="text-sm font-semibold text-foreground">₹{item.value.toFixed(2)}L</p>
+              <p className="text-sm font-semibold text-foreground font-mono tabular-nums">
+                {formatINR(item.value)}
+              </p>
             </div>
           </div>
         ))}
@@ -57,12 +69,14 @@ export default function CollectionSummary() {
         <div className="flex items-center justify-between">
           <div>
             <p className="text-sm text-muted-foreground">Total Outstanding</p>
-            <p className="text-xl font-bold text-foreground">₹{totalOutstanding.toFixed(2)}L</p>
+            <p className="text-xl font-bold text-foreground tabular-nums">
+              {formatLakhs(totalOutstanding)}
+            </p>
           </div>
           {hasOverdue && (
-            <div className="flex items-center gap-2 text-orange-600 text-sm">
+            <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 text-sm font-medium">
               <AlertCircle className="w-4 h-4" />
-              <span>Needs Follow-up</span>
+              <span>{formatLakhs(overdue31Plus)} Overdue (31d+)</span>
             </div>
           )}
         </div>

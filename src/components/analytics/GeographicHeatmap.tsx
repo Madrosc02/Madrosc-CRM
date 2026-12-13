@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { Treemap, ResponsiveContainer, Tooltip } from 'recharts';
 import { useApp } from '../../contexts/AppContext';
+import { formatINR } from '../../lib/currencyFormat';
 
 const GeographicHeatmap: React.FC = () => {
     const { customers } = useApp();
@@ -83,7 +84,7 @@ const GeographicHeatmap: React.FC = () => {
                             content={<CustomizedContent />}
                         >
                             <Tooltip
-                                formatter={(value: any) => [`₹${Number(value || 0).toLocaleString('en-IN')}`, 'Sales Volume']}
+                                formatter={(value: any) => [formatINR(Number(value || 0)), 'Sales Volume']}
                                 contentStyle={{
                                     borderRadius: '0.75rem',
                                     border: '1px solid var(--border-color)',

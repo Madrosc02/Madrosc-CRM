@@ -4,6 +4,7 @@ import { useApp } from '../../contexts/AppContext';
 import { Sale } from '../../types';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import Skeleton from '../ui/Skeleton';
+import { formatINR, formatLakhsAxis } from '../../lib/currencyFormat';
 
 interface OverallSalesTrendChartProps {
     sales: Sale[];
@@ -66,11 +67,11 @@ const OverallSalesTrendChart: React.FC<OverallSalesTrendChartProps> = ({ sales, 
                         axisLine={false} 
                         tickLine={false} 
                         tick={{ fill: '#9ca3af', fontSize: 12 }}
-                        tickFormatter={(value) => `₹${Number(value)/1000}k`} 
+                        tickFormatter={(value) => formatLakhsAxis(Number(value))} 
                         dx={-10}
                     />
                     <Tooltip 
-                        formatter={(value) => [`₹${Number(value).toLocaleString('en-IN')}`, "Sales"]}
+                        formatter={(value) => [formatINR(Number(value)), "Sales"]}
                         contentStyle={{ borderRadius: '0.75rem', border: 'none', boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1)', backgroundColor: 'rgba(255, 255, 255, 0.95)' }}
                         itemStyle={{ color: '#1f2937', fontWeight: 'bold' }}
                     />

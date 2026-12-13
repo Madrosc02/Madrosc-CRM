@@ -1,5 +1,6 @@
-import { ChevronDown, TrendingUp, AlertTriangle, Clock, AlertCircle } from 'lucide-react';
+import { ChevronDown, TrendingUp, AlertTriangle, Clock, AlertCircle, Phone } from 'lucide-react';
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { InsightCategoryData, InsightItem } from '../../hooks/useAnalyticsData';
 
 const iconMap = {
@@ -15,7 +16,7 @@ interface InsightCategoryProps {
   onToggle: (category: string) => void;
 }
 
-function InsightCategory({ insight, expanded, onToggle, openDetailModal }: InsightCategoryProps & { openDetailModal: (customer: any) => void }) {
+function InsightCategory({ insight, expanded, onToggle, openDetailModal, onCallMode }: InsightCategoryProps & { openDetailModal: (customer: any) => void; onCallMode: (customerId: string) => void }) {
   const Icon = iconMap[insight.iconType];
   const [showAll, setShowAll] = useState(false);
   const items = insight.items || [];
@@ -51,11 +52,22 @@ function InsightCategory({ insight, expanded, onToggle, openDetailModal }: Insig
                   <i className="fas fa-map-marker-alt text-slate-400"></i> {item.location}
                 </p>
               </div>
-              <div className="flex items-center gap-4">
-                <span className="text-[13px] font-semibold text-indigo-600 bg-indigo-50 px-2 py-1 rounded-md">{item.metric}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-[13px] font-semibold text-indigo-600 bg-indigo-50 px-2 py-1 rounded-md tabular-nums">{item.metric}</span>
+                {item.customer && (
+                  <button
+                    type="button"
+                    onClick={() => onCallMode(item.customer!.id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors cursor-pointer"
+                    title="Open in Call Mode"
+                  >
+                    <Phone className="w-3 h-3" />
+                    Call
+                  </button>
+                )}
                 <button 
                   onClick={() => item.customer && openDetailModal(item.customer)}
-                  className="text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 w-8 h-8 flex items-center justify-center rounded-lg transition-colors"
+                  className="text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer"
                   title="View Client Profile"
                 >
                   <i className="fas fa-arrow-right"></i>
@@ -93,6 +105,7 @@ interface ActionableInsightsProps {
 const ActionableInsights: React.FC<ActionableInsightsProps> = ({ data }) => {
   const [expanded, setExpanded] = useState<string>('Engagement Opportunities');
   const { openDetailModal } = useApp();
+  const navigate = useNavigate();
 
   const toggleExpanded = (category: string) => {
     setExpanded(expanded === category ? '' : category);
@@ -115,6 +128,7 @@ const ActionableInsights: React.FC<ActionableInsightsProps> = ({ data }) => {
             expanded={expanded === insight.category}
             onToggle={toggleExpanded}
             openDetailModal={openDetailModal}
+            onCallMode={(customerId) => navigate(`/call-mode?customerId=${encodeURIComponent(customerId)}`)}
           />
         ))}
       </div>

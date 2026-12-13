@@ -1,14 +1,28 @@
 import React, { useMemo } from 'react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { useApp } from '../../contexts/AppContext';
+import { computeUnifiedPeriodMetrics } from '../../lib/analyticsHubEngine';
+import { formatINR, formatLakhs } from '../../lib/currencyFormat';
 
 const RevenueGoalWidget: React.FC = () => {
-    const { customers, userSettings } = useApp();
-    const MONTHLY_GOAL = userSettings?.monthlyRevenueTarget || 5000000;
+    const { customers, sales, invoices, userSettings, analyticsFilters } = useApp();
 
-    const currentSales = useMemo(() => {
-        return customers.reduce((sum, c) => sum + (c.salesThisMonth || 0), 0);
-    }, [customers]);
+    const { currentSales, monthlyGoal } = useMemo(() => {
+        const unified = computeUnifiedPeriodMetrics({
+            allCustomers: customers,
+            scopedCustomers: customers,
+            sales,
+            invoices,
+            userSettings,
+            dateRange: analyticsFilters.dateRange,
+        });
+        return {
+            currentSales: unified.mtdBilledRevenue,
+            monthlyGoal: unified.monthlyTarget,
+        };
+    }, [customers, sales, invoices, userSettings, analyticsFilters.dateRange]);
+
+    const MONTHLY_GOAL = monthlyGoal;
 
     const percentage = MONTHLY_GOAL > 0 ? Math.min(100, Math.round((currentSales / MONTHLY_GOAL) * 100)) : 0;
     const remaining = Math.max(0, MONTHLY_GOAL - currentSales);
@@ -46,7 +60,7 @@ const RevenueGoalWidget: React.FC = () => {
                             ))}
                         </Pie>
                         <Tooltip
-                            formatter={(value: any) => [`₹${Number(value || 0).toLocaleString('en-IN')}`, 'Amount']}
+                            formatter={(value: any) => [formatINR(Number(value || 0)), 'Amount']}
                             contentStyle={{
                                 borderRadius: '0.75rem',
                                 border: '1px solid var(--border-color)',
@@ -68,13 +82,13 @@ const RevenueGoalWidget: React.FC = () => {
                 <div>
                     <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mb-0.5">Current Sales</p>
                     <p className="font-bold text-emerald-600 dark:text-emerald-400 text-base tabular-nums">
-                        ₹{(currentSales / 100000).toFixed(2)}L
+                        {formatLakhs(currentSales)}
                     </p>
                 </div>
                 <div className="text-right">
                     <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mb-0.5">Target</p>
                     <p className="font-bold text-slate-900 dark:text-white text-base tabular-nums">
-                        ₹{(MONTHLY_GOAL / 100000).toFixed(2)}L
+                        {formatLakhs(MONTHLY_GOAL)}
                     </p>
                 </div>
             </div>

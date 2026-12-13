@@ -9,6 +9,7 @@ interface StatCardProps {
   prefix?: string;
   suffix?: string;
   decimals?: number;
+  formattedValueOverride?: string;
   gradient: string;
   trend?: 'up' | 'down' | 'neutral';
   trendValue?: string;
@@ -19,7 +20,7 @@ interface StatCardProps {
 }
 
 const StatCard: React.FC<StatCardProps> = ({
-  icon, label, value, prefix = '', suffix = '', decimals = 0,
+  icon, label, value, prefix = '', suffix = '', decimals = 0, formattedValueOverride,
   gradient, trend, trendValue, className = '', onClick, onInfoClick, sparklineData
 }) => {
   const animatedValue = useCountUp(value, 2000);
@@ -103,7 +104,7 @@ const StatCard: React.FC<StatCardProps> = ({
           {label}
         </p>
         <h3 className="text-[26px] font-bold text-slate-900 dark:text-white mb-3 leading-none tracking-tight tabular-nums">
-          {prefix}{formattedValue}{suffix}
+          {formattedValueOverride ?? `${prefix}${formattedValue}${suffix}`}
         </h3>
 
         {trend && (

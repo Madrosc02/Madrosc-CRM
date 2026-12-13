@@ -4,6 +4,7 @@ import { useApp } from '../../contexts/AppContext';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { Sale, Customer } from '../../types';
 import Skeleton from '../ui/Skeleton';
+import { formatINR, formatLakhsAxis } from '../../lib/currencyFormat';
 
 interface SalesByStateChartProps {
     sales: Sale[];
@@ -66,7 +67,7 @@ const SalesByStateChart: React.FC<SalesByStateChartProps> = ({ sales, loading })
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" horizontal={false} />
                     <XAxis
                         type="number"
-                        tickFormatter={(value) => `₹${Number(value) / 1000}k`}
+                        tickFormatter={(value) => formatLakhsAxis(Number(value))}
                         tick={{ fill: 'var(--text-secondary)', fontSize: 12 }}
                         axisLine={false}
                         tickLine={false}
@@ -89,7 +90,7 @@ const SalesByStateChart: React.FC<SalesByStateChartProps> = ({ sales, loading })
                             boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1)'
                         }}
                         itemStyle={{ color: '#1f2937', fontWeight: 'bold' }}
-                        formatter={(value) => [`₹${Number(value).toLocaleString('en-IN')}`, "Sales"]}
+                        formatter={(value) => [formatINR(Number(value)), "Sales"]}
                     />
                     <defs>
                         <linearGradient id="barGradient" x1="0" y1="0" x2="1" y2="0">

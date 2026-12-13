@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Sale } from '../../types';
 import { useTheme } from '../../contexts/ThemeContext';
+import { formatINR } from '../../lib/currencyFormat';
 
 interface CohortData {
     cohort: string; // "YYYY-MM"
@@ -181,7 +182,7 @@ const CohortAnalysis: React.FC<CohortAnalysisProps> = ({ sales, loading: externa
                                     </div>
                                 </td>
                                 {row.retention.map((val, i) => {
-                                    const displayVal = mode === 'retention' ? `${val.toFixed(0)}%` : `₹${(row.revenue[i] / 1000).toFixed(1)}k`;
+                                    const displayVal = mode === 'retention' ? `${val.toFixed(0)}%` : formatINR(row.revenue[i]);
                                     const bg = mode === 'retention' ? getRetentionColor(val, isDark) : getRevenueColor(row.revenue[i], maxRevenue, isDark);
                                     const textColor = (mode === 'retention' ? val > 45 : (row.revenue[i] / maxRevenue) > 0.45) ? 'text-white' : 'text-gray-700 dark:text-gray-300';
                                     
@@ -193,7 +194,7 @@ const CohortAnalysis: React.FC<CohortAnalysisProps> = ({ sales, loading: externa
                                             <div
                                                 className={`w-full h-10 flex items-center justify-center rounded-md font-bold text-[11px] transition-all duration-300 hover:scale-105 hover:shadow-md cursor-default ${textColor} ${isM0 ? 'ring-1 ring-inset ring-black/10 dark:ring-white/10' : ''}`}
                                                 style={{ backgroundColor: bg }}
-                                                title={mode === 'retention' ? `${val.toFixed(1)}% Retention in Month ${i}` : `₹${row.revenue[i].toLocaleString()} ARPU in Month ${i}`}
+                                                title={mode === 'retention' ? `${val.toFixed(1)}% Retention in Month ${i}` : `${formatINR(row.revenue[i])} ARPU in Month ${i}`}
                                             >
                                                 {val > 0 ? displayVal : <span className="opacity-30">-</span>}
                                             </div>

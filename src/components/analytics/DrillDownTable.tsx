@@ -2,6 +2,7 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../contexts/AppContext';
 import { Customer } from '../../types';
+import { formatINR } from '../../lib/currencyFormat';
 
 const DrillDownTable: React.FC = () => {
     const { customers, openDetailModal } = useApp();
@@ -60,9 +61,9 @@ const DrillDownTable: React.FC = () => {
                                     <p className="font-semibold text-gray-800 dark:text-gray-100 cursor-pointer hover:underline" onClick={() => openDetailModal(customer)}>{customer.name}</p>
                                     <p className="text-xs text-gray-500">{customer.district}</p>
                                 </td>
-                                <td className="p-3 font-mono text-red-500">₹{customer.outstandingBalance.toLocaleString('en-IN')}</td>
+                                <td className="p-3 font-mono text-red-500">{formatINR(customer.outstandingBalance)}</td>
                                 <td className="p-3 text-center">{customer.daysSinceLastOrder}</td>
-                                <td className="p-3 font-mono">₹{customer.avg6MoSales.toLocaleString('en-IN')}</td>
+                                <td className="p-3 font-mono">{formatINR(customer.avg6MoSales)}</td>
                              </tr>
                         ))}
                     </tbody>

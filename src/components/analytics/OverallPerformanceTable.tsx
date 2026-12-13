@@ -3,6 +3,7 @@ import React, { useMemo, useState, useEffect } from 'react';
 import { useApp } from '../../contexts/AppContext';
 import { Sale } from '../../types';
 import Skeleton from '../ui/Skeleton';
+import { formatINR } from '../../lib/currencyFormat';
 
 const TrendIndicator: React.FC<{change: number}> = ({ change }) => {
     if (change > 0) return <span className="text-green-500"><i className="fas fa-arrow-up mr-1"></i>{change.toFixed(1)}%</span>;
@@ -70,7 +71,7 @@ const OverallPerformanceTable: React.FC<OverallPerformanceTableProps> = ({ sales
                         {performanceData.length > 0 ? performanceData.map(row => (
                              <tr key={row.month} className="border-b border-[var(--border-light)] dark:border-[var(--border-dark)]">
                                 <td className="p-3 font-semibold">{row.month}</td>
-                                <td className="p-3 text-right font-mono">₹{row.sales.toLocaleString('en-IN')}</td>
+                                <td className="p-3 text-right font-mono">{formatINR(row.sales)}</td>
                                 <td className="p-3 text-center font-mono">{row.orders}</td>
                                 <td className="p-3 text-center font-semibold"><TrendIndicator change={row.change} /></td>
                              </tr>

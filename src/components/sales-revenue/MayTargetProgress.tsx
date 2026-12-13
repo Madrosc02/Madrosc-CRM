@@ -1,19 +1,39 @@
 'use client';
 
-import React from 'react';
-import { AlertCircle } from 'lucide-react';
+import { useMemo } from 'react';
+import { AlertCircle, CheckCircle2 } from 'lucide-react';
+import { useApp } from '../../contexts/AppContext';
+import { computeUnifiedPeriodMetrics } from '../../lib/analyticsHubEngine';
+import { formatLakhs } from '../../lib/currencyFormat';
 
 export default function MayTargetProgress() {
-  const achieved = 85;
-  const target = 30.0;
-  const actual = 25.6;
+  const { customers, sales, invoices, userSettings, analyticsFilters } = useApp();
 
+  const { achieved, actual, target, isOnTrack } = useMemo(() => {
+    const unified = computeUnifiedPeriodMetrics({
+      allCustomers: customers,
+      scopedCustomers: customers,
+      sales,
+      invoices,
+      userSettings,
+      dateRange: analyticsFilters.dateRange,
+    });
+    const pct = Math.min(100, Math.round(unified.targetAchievementPct));
+    return {
+      achieved: pct,
+      actual: unified.mtdBilledRevenue,
+      target: unified.monthlyTarget,
+      isOnTrack: unified.targetAchievementPct >= 80,
+    };
+  }, [customers, sales, invoices, userSettings, analyticsFilters.dateRange]);
+
+  const monthLabel = new Date().toLocaleString('en-US', { month: 'long' });
   const circumference = 2 * Math.PI * 45;
   const strokeDashoffset = circumference - (achieved / 100) * circumference;
 
   return (
     <div className="bg-card rounded-lg border border-border p-6">
-      <h3 className="text-lg font-bold text-foreground mb-1">May Target Progress</h3>
+      <h3 className="text-lg font-bold text-foreground mb-1">{monthLabel} Target Progress</h3>
       <p className="text-sm text-muted-foreground mb-6">Current month achievement</p>
 
       <div className="flex flex-col items-center justify-center py-8">
@@ -32,7 +52,7 @@ export default function MayTargetProgress() {
               cy="60"
               r="45"
               fill="none"
-              stroke="#F59E0B"
+              stroke={isOnTrack ? '#10B981' : '#F59E0B'}
               strokeWidth="8"
               strokeDasharray={circumference}
               strokeDashoffset={strokeDashoffset}
@@ -42,7 +62,7 @@ export default function MayTargetProgress() {
             />
           </svg>
           <div className="text-center">
-            <p className="text-4xl font-bold text-foreground">{achieved}%</p>
+            <p className="text-4xl font-bold text-foreground tabular-nums">{achieved}%</p>
             <p className="text-sm text-muted-foreground mt-2">Achieved</p>
           </div>
         </div>
@@ -51,17 +71,17 @@ export default function MayTargetProgress() {
       <div className="mt-6 space-y-3">
         <div className="flex items-center justify-between">
           <span className="text-sm text-muted-foreground">Achievement</span>
-          <span className="text-sm font-semibold text-foreground">₹{actual}L</span>
+          <span className="text-sm font-semibold text-foreground tabular-nums">{formatLakhs(actual)}</span>
         </div>
         <div className="flex items-center justify-between">
           <span className="text-sm text-muted-foreground">Target</span>
-          <span className="text-sm font-semibold text-foreground">₹{target}L</span>
+          <span className="text-sm font-semibold text-foreground tabular-nums">{formatLakhs(target)}</span>
         </div>
       </div>
 
-      <div className="mt-4 flex items-center gap-2 text-orange-600 text-sm font-medium">
-        <AlertCircle className="w-4 h-4" />
-        At Risk
+      <div className={`mt-4 flex items-center gap-2 text-sm font-medium ${isOnTrack ? 'text-emerald-600' : 'text-orange-600'}`}>
+        {isOnTrack ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
+        {isOnTrack ? 'On Track' : 'At Risk'}
       </div>
     </div>
   );

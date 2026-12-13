@@ -1,10 +1,12 @@
 import React, { useMemo } from 'react';
 import { useApp } from '../../contexts/AppContext';
 import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, Legend } from 'recharts';
-import { CustomerTier } from '../../types';
+import { Customer, CustomerTier } from '../../types';
+import { formatINR } from '../../lib/currencyFormat';
 
-const TierDistributionChart: React.FC = () => {
-    const { customers } = useApp();
+const TierDistributionChart: React.FC<{ filteredCustomers?: Customer[] }> = ({ filteredCustomers }) => {
+    const { customers: allCustomers } = useApp();
+    const customers = filteredCustomers ?? allCustomers;
 
     const COLORS: Record<CustomerTier, string> = {
         Platinum: '#6366F1', // Indigo
@@ -102,7 +104,7 @@ const TierDistributionChart: React.FC = () => {
                                         </div>
                                         <div className="text-right">
                                             <span className="font-mono font-bold text-slate-800 dark:text-slate-100 text-sm">
-                                                ₹{(tier.revenue / 1000).toFixed(1)}k
+                                                {formatINR(tier.revenue)}
                                             </span>
                                             <span className="text-xs text-slate-500 ml-2 font-medium">({tier.percentRev.toFixed(1)}%)</span>
                                         </div>
@@ -118,7 +120,7 @@ const TierDistributionChart: React.FC = () => {
                                     </div>
                                     <div className="flex justify-between text-[10px] text-slate-400 font-medium">
                                         <span>{tier.value} clients</span>
-                                        <span>AOV: ₹{tier.value > 0 ? Math.round(tier.revenue / tier.value).toLocaleString('en-IN') : 0}</span>
+                                        <span>AOV: {formatINR(tier.value > 0 ? tier.revenue / tier.value : 0)}</span>
                                     </div>
                                 </div>
                             ))}

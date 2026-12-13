@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../contexts/AppContext';
 import { analyzeRevenueOpportunities } from '../../utils/revenueAnalysis';
+import { formatINR } from '../../lib/currencyFormat';
 
 const RevenueOpportunityAnalyzer: React.FC = () => {
     const { customers, openDetailModal } = useApp();
@@ -26,7 +27,7 @@ const RevenueOpportunityAnalyzer: React.FC = () => {
                         Revenue Opportunities
                     </h3>
                     <p className="text-sm text-[var(--text-secondary-light)] dark:text-[var(--text-secondary-dark)] mt-1">
-                        Unlock <span className="font-bold text-indigo-600 dark:text-indigo-400">₹{(totalPotential / 1000).toFixed(1)}k</span> in additional revenue
+                        Unlock <span className="font-bold text-indigo-600 dark:text-indigo-400">{formatINR(totalPotential)}</span> in additional revenue
                     </p>
                 </div>
                 {opportunities.length > 4 && (
@@ -51,7 +52,7 @@ const RevenueOpportunityAnalyzer: React.FC = () => {
                                 {op.type === 'tier-upgrade' ? 'Tier Upgrade' : op.type === 'reactivation' ? 'Reactivation' : 'Consistency'}
                             </span>
                             <span className="text-sm font-bold text-green-600 dark:text-green-400">
-                                +₹{(op.potentialRevenue / 1000).toFixed(1)}k
+                                +{formatINR(op.potentialRevenue)}
                             </span>
                         </div>
                         <h4 className="font-bold text-[var(--text-primary-light)] dark:text-[var(--text-primary-dark)] mb-1">

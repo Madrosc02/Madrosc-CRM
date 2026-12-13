@@ -21,8 +21,9 @@ const ZONE_COLORS: Record<string, string> = {
   'Other': '#94A3B8'
 };
 
-export default function ZoneDistribution() {
-  const { customers } = useApp();
+export default function ZoneDistribution({ filteredCustomers }: { filteredCustomers?: import('../../types').Customer[] }) {
+  const { customers: allCustomers } = useApp();
+  const customers = filteredCustomers ?? allCustomers;
 
   const zoneData = useMemo(() => {
     const totals: Record<string, number> = {};

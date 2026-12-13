@@ -1,80 +1,83 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { computeReceivablesAgingBuckets } from '../../lib/commercialOverviewMetrics';
+import { formatINR, formatLakhs, formatLakhsAxis } from '../../lib/currencyFormat';
+import type { Customer } from '../../types';
 
 const CHART_HEIGHT = 280;
 
-export default function ReceivablesAging() {
-  const { customers } = useApp();
+const BUCKET_COLORS: Record<string, string> = {
+  '0-30d': '#10B981',
+  '31-60d': '#F59E0B',
+  '61-90d': '#F97316',
+  '90d+': '#EF4444',
+};
 
-  const { buckets, maxValLakhs, overdue90Lakhs } = useMemo(() => {
-    const totals = { b0: 0, b30: 0, b60: 0, b90: 0 };
-    customers.forEach(c => {
-      const bal = Math.max(0, c.outstandingBalance || 0);
-      if (bal === 0) return;
-      const days = c.daysSinceLastOrder ?? 0;
-      if (days <= 30) totals.b0 += bal;
-      else if (days <= 60) totals.b30 += bal;
-      else if (days <= 90) totals.b60 += bal;
-      else totals.b90 += bal;
+export default function ReceivablesAging({ filteredCustomers }: { filteredCustomers?: Customer[] }) {
+  const { customers: allCustomers, invoices, allPayments } = useApp();
+  const scopedCustomers = filteredCustomers ?? allCustomers;
+
+  const { buckets, maxVal, overdue90 } = useMemo(() => {
+    const res = computeReceivablesAgingBuckets({
+      scopedCustomers,
+      invoices,
+      payments: allPayments,
+      cutoffEnd: new Date(),
     });
+    const data = res.buckets.map((b) => ({
+      label: b.key === '0-30d' ? 'Current (0–30d)' : b.key === '90d+' ? '90d+ Overdue' : b.label,
+      value: b.amount,
+      color: BUCKET_COLORS[b.key] || '#64748B',
+    }));
+    const highest = Math.max(...data.map((d) => d.value), 100000);
+    const scaleMax = Math.ceil(highest / 400000) * 400000 || 2000000;
+    const overdue90Amt = res.buckets.find((b) => b.key === '90d+')?.amount ?? 0;
+    return { buckets: data, maxVal: scaleMax, overdue90: overdue90Amt };
+  }, [scopedCustomers, invoices, allPayments]);
 
-    const toLakhs = (v: number) => v / 100000;
-    const data = [
-      { label: 'Current (0-30d)', value: toLakhs(totals.b0), color: '#10B981' },
-      { label: '30-60d', value: toLakhs(totals.b30), color: '#FFA500' },
-      { label: '60-90d', value: toLakhs(totals.b60), color: '#FF7F50' },
-      { label: '90d+ Overdue', value: toLakhs(totals.b90), color: '#FF4444' }
-    ];
-    const highest = Math.max(...data.map(d => d.value), 1);
-    const scaleMax = Math.ceil(highest / 4) * 4 || 20;
-    return { buckets: data, maxValLakhs: scaleMax, overdue90Lakhs: toLakhs(totals.b90) };
-  }, [customers]);
-
-  const ticks = [1, 0.75, 0.5, 0.25, 0].map(f => `₹${(maxValLakhs * f).toFixed(maxValLakhs < 4 ? 1 : 0)}L`);
+  const ticks = [1, 0.75, 0.5, 0.25, 0].map((f) => formatLakhsAxis(maxVal * f));
 
   return (
-    <div className="bg-white rounded-lg border border-gray-200 p-6 mt-6">
-      {/* Header Section */}
+    <div className="bg-white dark:bg-slate-900 rounded-lg border border-border p-6 mt-6">
       <div className="flex items-start justify-between mb-6">
         <div>
-          <h2 className="text-xl font-semibold text-gray-900">Receivables Aging</h2>
-          <p className="text-sm text-gray-500 mt-1">Outstanding payment buckets — critical for cash flow management</p>
+          <h2 className="text-xl font-semibold text-foreground">Receivables Aging</h2>
+          <p className="text-sm text-muted-foreground mt-1">
+            FIFO invoice-to-payment aging buckets — reconciled with Dashboard &amp; Credit Risk
+          </p>
         </div>
-        <div className="flex items-center gap-2 text-orange-600 bg-orange-50 px-3 py-2 rounded">
+        <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 rounded">
           <AlertCircle className="w-4 h-4" />
-          <span className="text-sm font-medium">₹{overdue90Lakhs.toFixed(1)}L overdue 90d+</span>
+          <span className="text-sm font-medium tabular-nums">{formatLakhs(overdue90)} overdue 90d+</span>
         </div>
       </div>
 
-      {/* Chart Container */}
       <div className="flex gap-4 pb-8">
-        {/* Y-Axis Labels aligned to CHART_HEIGHT */}
-        <div className="flex flex-col justify-between pr-4" style={{ minWidth: '50px', height: `${CHART_HEIGHT}px` }}>
-          {ticks.map(t => (
-            <span key={t} className="text-xs text-gray-500 font-medium">{t}</span>
+        <div className="flex flex-col justify-between pr-4" style={{ minWidth: '56px', height: `${CHART_HEIGHT}px` }}>
+          {ticks.map((t, i) => (
+            <span key={`${i}-${t}`} className="text-xs text-muted-foreground font-medium tabular-nums">
+              {t}
+            </span>
           ))}
         </div>
 
-        {/* Chart Area */}
         <div className="flex-1 relative" style={{ height: `${CHART_HEIGHT}px` }}>
-          {/* Background Grid */}
-          <div className="absolute inset-0 bg-gray-50 rounded-lg">
+          <div className="absolute inset-0 bg-muted/40 rounded-lg">
             <div className="absolute w-full h-full flex flex-col justify-between pointer-events-none">
-              <div className="border-t border-gray-200"></div>
-              <div className="border-t border-gray-200"></div>
-              <div className="border-t border-gray-200"></div>
-              <div className="border-t border-gray-200"></div>
-              <div className="border-t border-gray-200"></div>
+              <div className="border-t border-border"></div>
+              <div className="border-t border-border"></div>
+              <div className="border-t border-border"></div>
+              <div className="border-t border-border"></div>
+              <div className="border-t border-border"></div>
             </div>
           </div>
 
-          {/* Bars Container */}
           <div className="absolute inset-0 flex items-end justify-around px-4 gap-8 py-0">
             {buckets.map((item) => {
-              const heightPercent = Math.min(100, Math.max(0, (item.value / maxValLakhs) * 100));
+              const heightPercent = Math.min(100, Math.max(0, (item.value / maxVal) * 100));
 
               return (
                 <div key={item.label} className="relative flex flex-col items-center justify-end flex-1 h-full">
@@ -84,11 +87,11 @@ export default function ReceivablesAging() {
                       backgroundColor: item.color,
                       height: `${heightPercent}%`,
                       minHeight: item.value > 0 ? '6px' : '2px',
-                      maxWidth: '120px'
+                      maxWidth: '120px',
                     }}
-                    title={`${item.label}: ₹${item.value.toFixed(2)}L`}
+                    title={`${item.label}: ${formatINR(item.value)}`}
                   />
-                  <span className="absolute -bottom-7 text-xs text-gray-600 text-center font-medium whitespace-nowrap">
+                  <span className="absolute -bottom-7 text-xs text-muted-foreground text-center font-medium whitespace-nowrap">
                     {item.label}
                   </span>
                 </div>
