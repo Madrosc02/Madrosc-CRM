@@ -168,7 +168,8 @@ export function TerritoryCard({
             ? '6-month rolling order trajectory, RFM behavioral cohorts & 90-day dynamic tier governance'
             : 'In-depth executive scorecard: quota pacing, collections vs. overdue, activity telemetry, AOV & 6M trend'
       }
-      bodyClassName="px-0 pb-0 md:px-0 md:pb-0"
+      headerClassName="rounded-t-lg border-b border-emerald-200 bg-emerald-50/75 pb-3.5 dark:border-emerald-800/45 dark:bg-emerald-950/35"
+      bodyClassName="px-0 pb-0 pt-3 md:px-0 md:pb-0"
       action={
         <div className="flex flex-wrap items-center gap-2">
           <div

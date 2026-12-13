@@ -33,7 +33,7 @@ export function AttentionCard({
       id="needs-attention"
       title="Needs attention"
       subtitle="Top urgent PCD blockers, SLA breaches & collections"
-      headerClassName="rounded-t-lg border-b border-rose-200/50 bg-gradient-to-r from-rose-50/40 via-amber-50/25 to-transparent pb-3 dark:border-rose-900/30 dark:from-rose-950/20 dark:via-amber-950/10 dark:to-transparent"
+      headerClassName="rounded-t-lg border-b border-rose-200 bg-rose-100/70 pb-3.5 dark:border-rose-800/45 dark:bg-rose-950/35"
       bodyClassName="pt-2.5 pb-3"
       action={
         onViewAll && (totalAlertCount ?? items.length) > 0 ? (

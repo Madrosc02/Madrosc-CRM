@@ -25,7 +25,7 @@ export function Panel({
   return (
     <section
       aria-labelledby={`${id}-title`}
-      className={cn('flex flex-col rounded-lg border border-border bg-card shadow-xs', className)}
+      className={cn('flex flex-col rounded-lg border border-border bg-white shadow-xs dark:bg-slate-900', className)}
     >
       <header className={cn('flex flex-wrap items-start justify-between gap-3 px-4 pt-4 md:px-5 md:pt-5', headerClassName)}>
         <div className="flex flex-col gap-0.5">

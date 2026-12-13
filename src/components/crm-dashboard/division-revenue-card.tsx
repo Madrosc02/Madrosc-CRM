@@ -100,7 +100,8 @@ export function DivisionRevenueCard({
       id="division-revenue"
       title="Revenue by Division"
       subtitle={`${periodLabel} · ${scopeLabel}`}
-      className="lg:max-h-[250px]"
+      className="lg:max-h-[268px]"
+      headerClassName="rounded-t-lg border-b border-violet-200 bg-violet-50/90 pb-3.5 dark:border-violet-800/45 dark:bg-violet-950/35"
       bodyClassName="pt-2.5 pb-3 md:pb-4 justify-center"
       action={<PanelBadge>{slices.length > 0 ? `${slices.length} segments` : 'No billing'}</PanelBadge>}
     >

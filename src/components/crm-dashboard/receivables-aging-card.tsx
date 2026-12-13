@@ -6,31 +6,35 @@ import type { ReceivablesAgingBucket } from './types'
 
 const BUCKET_STYLES: Record<
   ReceivablesAgingBucket['key'],
-  { barClass: string; dotClass: string; textClass: string; pillBg: string }
+  { barClass: string; dotClass: string; textClass: string; pillBg: string; tileClass: string }
 > = {
   '0-30d': {
-    barClass: 'bg-teal-600 dark:bg-teal-500',
-    dotClass: 'bg-teal-600 dark:bg-teal-500',
-    textClass: 'text-teal-700 dark:text-teal-300',
-    pillBg: 'bg-teal-500/12',
+    barClass: 'bg-emerald-600 dark:bg-emerald-500',
+    dotClass: 'bg-emerald-600 dark:bg-emerald-500',
+    textClass: 'text-emerald-700 dark:text-emerald-300',
+    pillBg: 'bg-emerald-500/12',
+    tileClass: 'border-emerald-200/80 bg-emerald-50/75 dark:border-emerald-800/40 dark:bg-emerald-950/25',
   },
   '31-60d': {
-    barClass: 'bg-amber-600 dark:bg-amber-600',
+    barClass: 'bg-amber-500 dark:bg-amber-500',
     dotClass: 'bg-amber-500 dark:bg-amber-400',
     textClass: 'text-amber-700 dark:text-amber-300',
     pillBg: 'bg-amber-500/12',
+    tileClass: 'border-amber-200/80 bg-amber-50/75 dark:border-amber-800/40 dark:bg-amber-950/25',
   },
   '61-90d': {
-    barClass: 'bg-red-500 dark:bg-red-500',
-    dotClass: 'bg-red-500 dark:bg-red-400',
-    textClass: 'text-red-700 dark:text-red-300',
-    pillBg: 'bg-red-500/12',
+    barClass: 'bg-orange-500 dark:bg-orange-500',
+    dotClass: 'bg-orange-500 dark:bg-orange-400',
+    textClass: 'text-orange-700 dark:text-orange-300',
+    pillBg: 'bg-orange-500/12',
+    tileClass: 'border-orange-200/80 bg-orange-50/75 dark:border-orange-800/40 dark:bg-orange-950/25',
   },
   '90d+': {
-    barClass: 'bg-red-700 dark:bg-red-700',
-    dotClass: 'bg-red-700 dark:bg-red-500',
-    textClass: 'text-red-800 dark:text-red-300',
-    pillBg: 'bg-destructive-soft',
+    barClass: 'bg-rose-600 dark:bg-rose-600',
+    dotClass: 'bg-rose-600 dark:bg-rose-400',
+    textClass: 'text-rose-800 dark:text-rose-300',
+    pillBg: 'bg-rose-500/12',
+    tileClass: 'border-rose-200/80 bg-rose-50/75 dark:border-rose-800/40 dark:bg-rose-950/25',
   },
 }
 
@@ -56,7 +60,8 @@ export function ReceivablesAgingCard({
       id="receivables-aging"
       title="Receivables Aging Breakdown"
       subtitle={`Open balance by invoice age · ${scopeLabel}`}
-      className="lg:max-h-[250px]"
+      className="lg:max-h-[268px]"
+      headerClassName="rounded-t-lg border-b border-teal-200 bg-teal-50/90 pb-3.5 dark:border-teal-800/45 dark:bg-teal-950/35"
       bodyClassName="pt-2.5 pb-3 md:pb-4 justify-between"
       action={
         <div className="flex items-center gap-2">
@@ -133,8 +138,9 @@ export function ReceivablesAgingCard({
                 onMouseEnter={() => setHoveredKey(bucket.key)}
                 onMouseLeave={() => setHoveredKey(null)}
                 className={cn(
-                  'flex flex-col justify-between gap-1 rounded-md border border-border bg-muted/25 px-2.5 py-2 transition-all cursor-default',
-                  isHovered && 'border-primary/40 bg-muted/60 shadow-xs',
+                  'flex flex-col justify-between gap-1 rounded-md border px-2.5 py-2 transition-all cursor-default',
+                  style.tileClass,
+                  isHovered && 'ring-1 ring-primary/35 shadow-xs',
                   isDimmed && 'opacity-55',
                 )}
               >

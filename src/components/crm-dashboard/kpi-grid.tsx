@@ -19,13 +19,24 @@ const AGING_SEGMENT_CLASSES: Record<KpiAgingSegment['tone'], string> = {
 
 const KPI_CARD_TINTS: Record<KpiMetric['id'], string> = {
   'billed-sales':
-    'bg-gradient-to-b from-blue-50/60 to-white border-blue-200/70 hover:border-blue-300/80 dark:from-blue-950/25 dark:to-slate-900 dark:border-blue-800/35 dark:hover:border-blue-700/50',
+    'bg-gradient-to-b from-blue-100/75 via-blue-50/80 to-white border-blue-200 hover:border-blue-300 dark:from-blue-950/35 dark:via-blue-950/15 dark:to-slate-900 dark:border-blue-800/45 dark:hover:border-blue-700/60',
   'target-attainment':
-    'bg-gradient-to-b from-emerald-50/60 to-white border-emerald-200/70 hover:border-emerald-300/80 dark:from-emerald-950/25 dark:to-slate-900 dark:border-emerald-800/35 dark:hover:border-emerald-700/50',
+    'bg-gradient-to-b from-emerald-100/75 via-emerald-50/80 to-white border-emerald-200 hover:border-emerald-300 dark:from-emerald-950/35 dark:via-emerald-950/15 dark:to-slate-900 dark:border-emerald-800/45 dark:hover:border-emerald-700/60',
   'total-receivables':
-    'bg-gradient-to-b from-amber-50/60 to-white border-amber-200/70 hover:border-amber-300/80 dark:from-amber-950/25 dark:to-slate-900 dark:border-amber-800/35 dark:hover:border-amber-700/50',
+    'bg-gradient-to-b from-amber-100/75 via-amber-50/80 to-white border-amber-200 hover:border-amber-300 dark:from-amber-950/35 dark:via-amber-950/15 dark:to-slate-900 dark:border-amber-800/45 dark:hover:border-amber-700/60',
   'active-partners':
-    'bg-gradient-to-b from-indigo-50/60 to-white border-indigo-200/70 hover:border-indigo-300/80 dark:from-indigo-950/25 dark:to-slate-900 dark:border-indigo-800/35 dark:hover:border-indigo-700/50',
+    'bg-gradient-to-b from-indigo-100/75 via-indigo-50/80 to-white border-indigo-200 hover:border-indigo-300 dark:from-indigo-950/35 dark:via-indigo-950/15 dark:to-slate-900 dark:border-indigo-800/45 dark:hover:border-indigo-700/60',
+}
+
+const KPI_ICON_TINTS: Record<KpiMetric['id'], string> = {
+  'billed-sales':
+    'bg-blue-100/90 text-blue-700 ring-1 ring-blue-200/80 dark:bg-blue-900/50 dark:text-blue-300 dark:ring-blue-700/50',
+  'target-attainment':
+    'bg-emerald-100/90 text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-900/50 dark:text-emerald-300 dark:ring-emerald-700/50',
+  'total-receivables':
+    'bg-amber-100/90 text-amber-700 ring-1 ring-amber-200/80 dark:bg-amber-900/50 dark:text-amber-300 dark:ring-amber-700/50',
+  'active-partners':
+    'bg-indigo-100/90 text-indigo-700 ring-1 ring-indigo-200/80 dark:bg-indigo-900/50 dark:text-indigo-300 dark:ring-indigo-700/50',
 }
 
 function formatKpiValue(metric: KpiMetric): string {
@@ -227,7 +238,7 @@ export function KpiCard({
           <h3 className="text-sm font-medium text-foreground/80">{metric.label}</h3>
           <span className="text-[11px] font-medium text-primary/90">{metric.periodScope}</span>
         </div>
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-info-soft text-primary">
+        <span className={cn('flex size-7 shrink-0 items-center justify-center rounded-md', KPI_ICON_TINTS[metric.id])}>
           <Icon className="size-4" aria-hidden="true" />
         </span>
       </div>

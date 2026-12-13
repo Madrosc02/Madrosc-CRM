@@ -214,6 +214,7 @@ export function SalesTrendCard({
       id="sales-trend"
       title="Sales Trend"
       subtitle={series.subtitle}
+      headerClassName="rounded-t-lg border-b border-blue-200 bg-blue-50/85 pb-3.5 dark:border-blue-800/45 dark:bg-blue-950/35"
       action={
         <div className="flex flex-wrap items-center gap-2">
           <div
@@ -319,13 +320,17 @@ export function SalesTrendCard({
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-muted/40 px-3.5 py-2.5 text-xs">
             <div className="flex flex-wrap items-center gap-3">
               {activeSelection === null ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                  <Building2 className="size-3 text-primary" aria-hidden="true" />
-                  Scope: <strong className="text-foreground">Madrosc Pharma (Overall Company)</strong>
+                <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-card px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                  <Building2 className="size-3 shrink-0 text-primary" aria-hidden="true" />
+                  <span>
+                    Scope: <strong className="text-foreground">Madrosc Pharma (Overall Company)</strong>
+                  </span>
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-600/12 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 ring-1 ring-blue-600/25 dark:bg-blue-500/20 dark:text-blue-300 dark:ring-blue-400/30">
-                  Filtered by {SELECTION_TYPE_LABEL[activeSelection.type]}: {activeSelection.name}
+                <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-blue-600/12 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 ring-1 ring-blue-600/25 dark:bg-blue-500/20 dark:text-blue-300 dark:ring-blue-400/30">
+                  <span>
+                    Filtered by {SELECTION_TYPE_LABEL[activeSelection.type]}: {activeSelection.name}
+                  </span>
                   <button
                     type="button"
                     onClick={() => onSelectEntity(null)}
@@ -630,6 +635,19 @@ export function SalesTrendCard({
   )
 }
 
+type ScopeTab = 'clients' | 'executives' | 'territories' | 'all'
+
+type VirtualScopeRow =
+  | { kind: 'header'; key: string; label: string; height: number }
+  | { kind: 'exec'; key: string; exec: ExecutivePerformance; id: string; height: number }
+  | { kind: 'partner'; key: string; partner: FranchisePartner; height: number }
+  | { kind: 'territory'; key: string; territory: TerritoryPerformance; height: number }
+
+const LIST_VIEWPORT_HEIGHT = 260
+const HEADER_ROW_HEIGHT = 26
+const ITEM_ROW_HEIGHT = 36
+const OVERSCAN_COUNT = 6
+
 function SearchableScopeCombobox({
   activeSelection,
   executives,
@@ -645,8 +663,11 @@ function SearchableScopeCombobox({
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const [activeTab, setActiveTab] = useState<ScopeTab>('clients')
+  const [scrollTop, setScrollTop] = useState(0)
   const containerRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!open) return
@@ -670,6 +691,19 @@ function SearchableScopeCombobox({
 
   const q = query.trim().toLowerCase()
 
+  const sortedPartners = useMemo(
+    () =>
+      partners
+        .slice()
+        .sort((a, b) => b.billedThisMonth - a.billedThisMonth || b.avg6MoSales - a.avg6MoSales),
+    [partners],
+  )
+
+  const sortedTerritories = useMemo(
+    () => territories.slice().sort((a, b) => b.billed - a.billed),
+    [territories],
+  )
+
   const filteredExecs = useMemo(
     () =>
       executives.filter(
@@ -683,27 +717,122 @@ function SearchableScopeCombobox({
 
   const filteredPartners = useMemo(
     () =>
-      partners
-        .slice()
-        .sort((a, b) => b.billedThisMonth - a.billedThisMonth || b.avg6MoSales - a.avg6MoSales)
-        .filter(
-          (p) =>
-            !q ||
-            p.name.toLowerCase().includes(q) ||
-            p.territory.toLowerCase().includes(q) ||
-            (p.owner || '').toLowerCase().includes(q),
-        ),
-    [partners, q],
+      sortedPartners.filter(
+        (p) =>
+          !q ||
+          p.name.toLowerCase().includes(q) ||
+          p.territory.toLowerCase().includes(q) ||
+          (p.owner || '').toLowerCase().includes(q),
+      ),
+    [sortedPartners, q],
   )
 
   const filteredTerritories = useMemo(
-    () =>
-      territories
-        .slice()
-        .sort((a, b) => b.billed - a.billed)
-        .filter((t) => !q || t.state.toLowerCase().includes(q)),
-    [territories, q],
+    () => sortedTerritories.filter((t) => !q || t.state.toLowerCase().includes(q)),
+    [sortedTerritories, q],
   )
+
+  const totalAllCount =
+    filteredPartners.length + filteredExecs.length + filteredTerritories.length
+
+  const virtualRows = useMemo<VirtualScopeRow[]>(() => {
+    const rows: VirtualScopeRow[] = []
+
+    if (activeTab === 'clients' || activeTab === 'all') {
+      if (activeTab === 'all' && filteredPartners.length > 0) {
+        rows.push({
+          kind: 'header',
+          key: 'hdr-clients',
+          label: `Clients (${filteredPartners.length})`,
+          height: HEADER_ROW_HEIGHT,
+        })
+      }
+      for (const partner of filteredPartners) {
+        rows.push({
+          kind: 'partner',
+          key: `partner-${partner.id}`,
+          partner,
+          height: ITEM_ROW_HEIGHT,
+        })
+      }
+    }
+
+    if (activeTab === 'executives' || activeTab === 'all') {
+      if (activeTab === 'all' && filteredExecs.length > 0) {
+        rows.push({
+          kind: 'header',
+          key: 'hdr-execs',
+          label: `Executives (${filteredExecs.length})`,
+          height: HEADER_ROW_HEIGHT,
+        })
+      }
+      for (const exec of filteredExecs) {
+        const id = exec.isUnassigned ? 'unassigned' : exec.owner
+        rows.push({
+          kind: 'exec',
+          key: `exec-${id}`,
+          exec,
+          id,
+          height: ITEM_ROW_HEIGHT,
+        })
+      }
+    }
+
+    if (activeTab === 'territories' || activeTab === 'all') {
+      if (activeTab === 'all' && filteredTerritories.length > 0) {
+        rows.push({
+          kind: 'header',
+          key: 'hdr-territories',
+          label: `Territories (${filteredTerritories.length})`,
+          height: HEADER_ROW_HEIGHT,
+        })
+      }
+      for (const territory of filteredTerritories) {
+        rows.push({
+          kind: 'territory',
+          key: `terr-${territory.state}`,
+          territory,
+          height: ITEM_ROW_HEIGHT,
+        })
+      }
+    }
+
+    return rows
+  }, [activeTab, filteredPartners, filteredExecs, filteredTerritories])
+
+  // Reset scroll offset when tab, query, or open state changes
+  useEffect(() => {
+    setScrollTop(0)
+    if (listRef.current) {
+      listRef.current.scrollTop = 0
+    }
+  }, [activeTab, q, open])
+
+  const { offsets, totalHeight, visibleStart, visibleEnd } = useMemo(() => {
+    const offs = new Array<number>(virtualRows.length + 1)
+    offs[0] = 0
+    for (let i = 0; i < virtualRows.length; i++) {
+      offs[i + 1] = offs[i] + virtualRows[i].height
+    }
+    const tot = offs[virtualRows.length]
+
+    let start = 0
+    while (start < virtualRows.length && offs[start + 1] <= scrollTop) {
+      start++
+    }
+    let end = start
+    const maxBottom = scrollTop + LIST_VIEWPORT_HEIGHT
+    while (end < virtualRows.length && offs[end] < maxBottom) {
+      end++
+    }
+
+    return {
+      offsets: offs,
+      totalHeight: tot,
+      visibleStart: Math.max(0, start - OVERSCAN_COUNT),
+      visibleEnd: Math.min(virtualRows.length, end + OVERSCAN_COUNT),
+    }
+  }, [virtualRows, scrollTop])
 
   const triggerLabel = activeSelection
     ? `${SELECTION_TYPE_LABEL[activeSelection.type]}: ${activeSelection.name}`
@@ -714,6 +843,13 @@ function SearchableScopeCombobox({
     setOpen(false)
     setQuery('')
   }
+
+  const tabs: { key: ScopeTab; label: string; count: number }[] = [
+    { key: 'clients', label: 'Clients', count: filteredPartners.length },
+    { key: 'executives', label: 'Executives', count: filteredExecs.length },
+    { key: 'territories', label: 'Territories', count: filteredTerritories.length },
+    { key: 'all', label: 'All', count: totalAllCount },
+  ]
 
   return (
     <div ref={containerRef} className="relative">
@@ -740,8 +876,29 @@ function SearchableScopeCombobox({
         <div
           role="listbox"
           aria-label="Filter Sales Trend by Company, Executive, Partner, or Territory"
-          className="absolute right-0 z-50 mt-1.5 w-[330px] max-w-[92vw] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"
+          className="absolute right-0 z-50 mt-1.5 w-[360px] sm:w-[400px] max-w-[92vw] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"
         >
+          {/* Pinned Top Reset Option */}
+          <div className="border-b border-border bg-muted/30 p-1.5">
+            <button
+              type="button"
+              onClick={() => pick(null)}
+              className={cn(
+                'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer',
+                activeSelection === null
+                  ? 'bg-primary/12 font-semibold text-primary'
+                  : 'text-foreground hover:bg-muted',
+              )}
+            >
+              <span className="inline-flex min-w-0 items-center gap-2 truncate">
+                <Building2 className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                <span className="truncate">Madrosc Pharma (Overall Company)</span>
+              </span>
+              {activeSelection === null && <Check className="size-3.5 shrink-0 text-primary" />}
+            </button>
+          </div>
+
+          {/* Search Input */}
           <div className="flex items-center gap-2 border-b border-border px-3 py-2">
             <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             <input
@@ -749,7 +906,7 @@ function SearchableScopeCombobox({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search executive, partner, or state..."
+              placeholder="Search partner, executive, or state..."
               className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
             {query && (
@@ -764,132 +921,155 @@ function SearchableScopeCombobox({
             )}
           </div>
 
-          <div className="max-h-72 overflow-y-auto p-1.5 custom-scrollbar">
-            {/* Group 1: Overall Company */}
-            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Company
-            </div>
-            <button
-              type="button"
-              onClick={() => pick(null)}
-              className={cn(
-                'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer',
-                activeSelection === null
-                  ? 'bg-primary/10 font-semibold text-primary'
-                  : 'text-foreground hover:bg-muted',
-              )}
-            >
-              <span className="inline-flex items-center gap-2 truncate">
-                <Building2 className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                Madrosc Pharma (Overall Company)
-              </span>
-              {activeSelection === null && <Check className="size-3.5 shrink-0 text-primary" />}
-            </button>
+          {/* Segmented Tabs with Live Counts */}
+          <div
+            role="tablist"
+            aria-label="Filter scope category"
+            className="grid grid-cols-4 gap-1 border-b border-border bg-muted/35 p-1.5"
+          >
+            {tabs.map((tab) => {
+              const isTabActive = activeTab === tab.key
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={isTabActive}
+                  onClick={() => setActiveTab(tab.key)}
+                  className={cn(
+                    'inline-flex items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+                    isTabActive
+                      ? 'bg-card text-foreground shadow-xs ring-1 ring-border/70 font-semibold'
+                      : 'text-muted-foreground hover:text-foreground hover:bg-muted/60',
+                  )}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={cn(
+                      'rounded px-1 py-0.2 text-[10px] font-semibold tabular-nums',
+                      isTabActive
+                        ? 'bg-primary/12 text-primary'
+                        : 'bg-muted text-muted-foreground',
+                    )}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
 
-            {/* Group 2: Sales Executives */}
-            {filteredExecs.length > 0 && (
-              <>
-                <div className="mt-2 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Sales Executives
-                </div>
-                {filteredExecs.map((exec) => {
-                  const id = exec.isUnassigned ? 'unassigned' : exec.owner
-                  const isSelected = activeSelection?.type === 'executive' && activeSelection.id === id
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => pick({ type: 'executive', id, name: exec.owner })}
-                      className={cn(
-                        'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer',
-                        isSelected
-                          ? 'bg-primary/10 font-semibold text-primary'
-                          : 'text-foreground hover:bg-muted',
-                      )}
-                    >
-                      <span className="inline-flex min-w-0 items-center gap-2 truncate">
-                        <UserCheck className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                        <span className="truncate">{exec.owner}</span>
-                      </span>
-                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-foreground tabular-nums">
-                        {formatLakh(exec.billedMtd)} MTD
-                      </span>
-                    </button>
-                  )
-                })}
-              </>
-            )}
-
-            {/* Group 3: Franchise Partners */}
-            {filteredPartners.length > 0 && (
-              <>
-                <div className="mt-2 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Franchise Partners
-                </div>
-                {filteredPartners.map((partner) => {
-                  const isSelected = activeSelection?.type === 'partner' && activeSelection.id === partner.id
-                  return (
-                    <button
-                      key={partner.id}
-                      type="button"
-                      onClick={() => pick({ type: 'partner', id: partner.id, name: partner.name })}
-                      className={cn(
-                        'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer',
-                        isSelected
-                          ? 'bg-primary/10 font-semibold text-primary'
-                          : 'text-foreground hover:bg-muted',
-                      )}
-                    >
-                      <span className="inline-flex min-w-0 items-center gap-2 truncate">
-                        <Users className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                        <span className="truncate">{partner.name}</span>
-                      </span>
-                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                        {partner.territory}
-                      </span>
-                    </button>
-                  )
-                })}
-              </>
-            )}
-
-            {/* Group 4: Territories */}
-            {filteredTerritories.length > 0 && (
-              <>
-                <div className="mt-2 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Territories
-                </div>
-                {filteredTerritories.map((terr) => {
-                  const isSelected = activeSelection?.type === 'territory' && activeSelection.id === terr.state
-                  return (
-                    <button
-                      key={terr.state}
-                      type="button"
-                      onClick={() => pick({ type: 'territory', id: terr.state, name: terr.state })}
-                      className={cn(
-                        'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer',
-                        isSelected
-                          ? 'bg-primary/10 font-semibold text-primary'
-                          : 'text-foreground hover:bg-muted',
-                      )}
-                    >
-                      <span className="inline-flex min-w-0 items-center gap-2 truncate">
-                        <MapPin className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                        <span className="truncate">{terr.state}</span>
-                      </span>
-                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-foreground tabular-nums">
-                        {formatLakh(terr.billed)}
-                      </span>
-                    </button>
-                  )
-                })}
-              </>
-            )}
-
-            {filteredExecs.length === 0 && filteredPartners.length === 0 && filteredTerritories.length === 0 && (
-              <p className="px-3 py-4 text-center text-xs text-muted-foreground">
-                No executives, partners, or territories match &ldquo;{query}&rdquo;.
+          {/* Virtualized / Windowed Scrollable List Body */}
+          <div
+            ref={listRef}
+            onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+            className="max-h-[260px] overflow-y-auto p-1.5 custom-scrollbar"
+          >
+            {virtualRows.length === 0 ? (
+              <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+                No {activeTab === 'all' ? 'clients, executives, or territories' : activeTab} match &ldquo;{query}&rdquo;.
               </p>
+            ) : (
+              <div style={{ height: totalHeight, position: 'relative' }}>
+                <div style={{ transform: `translateY(${offsets[visibleStart]}px)` }}>
+                  {virtualRows.slice(visibleStart, visibleEnd).map((row) => {
+                    if (row.kind === 'header') {
+                      return (
+                        <div
+                          key={row.key}
+                          style={{ height: row.height }}
+                          className="flex items-center px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground"
+                        >
+                          {row.label}
+                        </div>
+                      )
+                    }
+
+                    if (row.kind === 'partner') {
+                      const partner = row.partner
+                      const isSelected =
+                        activeSelection?.type === 'partner' && activeSelection.id === partner.id
+                      return (
+                        <button
+                          key={row.key}
+                          type="button"
+                          style={{ height: row.height }}
+                          onClick={() => pick({ type: 'partner', id: partner.id, name: partner.name })}
+                          className={cn(
+                            'flex w-full items-center justify-between gap-2 rounded-md px-2.5 text-left text-xs transition-colors cursor-pointer',
+                            isSelected
+                              ? 'bg-primary/10 font-semibold text-primary'
+                              : 'text-foreground hover:bg-muted',
+                          )}
+                        >
+                          <span className="inline-flex min-w-0 items-center gap-2 truncate">
+                            <Users className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                            <span className="truncate">{partner.name}</span>
+                          </span>
+                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground max-w-[120px] truncate">
+                            {partner.territory}
+                            {partner.owner ? ` · ${partner.owner}` : ''}
+                          </span>
+                        </button>
+                      )
+                    }
+
+                    if (row.kind === 'exec') {
+                      const exec = row.exec
+                      const isSelected =
+                        activeSelection?.type === 'executive' && activeSelection.id === row.id
+                      return (
+                        <button
+                          key={row.key}
+                          type="button"
+                          style={{ height: row.height }}
+                          onClick={() => pick({ type: 'executive', id: row.id, name: exec.owner })}
+                          className={cn(
+                            'flex w-full items-center justify-between gap-2 rounded-md px-2.5 text-left text-xs transition-colors cursor-pointer',
+                            isSelected
+                              ? 'bg-primary/10 font-semibold text-primary'
+                              : 'text-foreground hover:bg-muted',
+                          )}
+                        >
+                          <span className="inline-flex min-w-0 items-center gap-2 truncate">
+                            <UserCheck className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                            <span className="truncate">{exec.owner}</span>
+                          </span>
+                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-foreground tabular-nums">
+                            {formatLakh(exec.billedMtd)} MTD
+                          </span>
+                        </button>
+                      )
+                    }
+
+                    const terr = row.territory
+                    const isSelected =
+                      activeSelection?.type === 'territory' && activeSelection.id === terr.state
+                    return (
+                      <button
+                        key={row.key}
+                        type="button"
+                        style={{ height: row.height }}
+                        onClick={() => pick({ type: 'territory', id: terr.state, name: terr.state })}
+                        className={cn(
+                          'flex w-full items-center justify-between gap-2 rounded-md px-2.5 text-left text-xs transition-colors cursor-pointer',
+                          isSelected
+                            ? 'bg-primary/10 font-semibold text-primary'
+                            : 'text-foreground hover:bg-muted',
+                        )}
+                      >
+                        <span className="inline-flex min-w-0 items-center gap-2 truncate">
+                          <MapPin className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                          <span className="truncate">{terr.state}</span>
+                        </span>
+                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-foreground tabular-nums">
+                          {formatLakh(terr.billed)}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
             )}
           </div>
         </div>

@@ -83,7 +83,8 @@ export function FranchiseTable({
       id="franchise-follow-ups"
       title="Action Queue"
       subtitle={subtitle ?? 'Prioritized by overdue collectibles & commercial blockers'}
-      bodyClassName="px-0 pb-0 md:px-0 md:pb-0"
+      headerClassName="rounded-t-lg border-b border-amber-200 bg-amber-50/80 pb-3.5 dark:border-amber-800/45 dark:bg-amber-950/35"
+      bodyClassName="px-0 pb-0 pt-3 md:px-0 md:pb-0"
       action={
         <div className="flex flex-wrap items-center gap-2">
           {onAutoRouteUnassigned && counts.unassigned > 0 && activeTab === 'unassigned' && (
