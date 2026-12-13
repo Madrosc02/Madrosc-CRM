@@ -17,6 +17,17 @@ const AGING_SEGMENT_CLASSES: Record<KpiAgingSegment['tone'], string> = {
   '90+': 'bg-red-700 dark:bg-red-600',
 }
 
+const KPI_CARD_TINTS: Record<KpiMetric['id'], string> = {
+  'billed-sales':
+    'bg-gradient-to-b from-blue-50/60 to-white border-blue-200/70 hover:border-blue-300/80 dark:from-blue-950/25 dark:to-slate-900 dark:border-blue-800/35 dark:hover:border-blue-700/50',
+  'target-attainment':
+    'bg-gradient-to-b from-emerald-50/60 to-white border-emerald-200/70 hover:border-emerald-300/80 dark:from-emerald-950/25 dark:to-slate-900 dark:border-emerald-800/35 dark:hover:border-emerald-700/50',
+  'total-receivables':
+    'bg-gradient-to-b from-amber-50/60 to-white border-amber-200/70 hover:border-amber-300/80 dark:from-amber-950/25 dark:to-slate-900 dark:border-amber-800/35 dark:hover:border-amber-700/50',
+  'active-partners':
+    'bg-gradient-to-b from-indigo-50/60 to-white border-indigo-200/70 hover:border-indigo-300/80 dark:from-indigo-950/25 dark:to-slate-900 dark:border-indigo-800/35 dark:hover:border-indigo-700/50',
+}
+
 function formatKpiValue(metric: KpiMetric): string {
   switch (metric.format) {
     case 'inr-lakh':
@@ -184,7 +195,7 @@ function PartnerActivityDots({ dots }: { dots: KpiPartnerDot[] }) {
           className={cn(
             'size-2.5 rounded-full transition-colors',
             dot.active
-              ? 'bg-emerald-600 dark:bg-emerald-400 shadow-[0_0_0_2px_rgba(5,150,105,0.12)]'
+              ? 'bg-blue-600 dark:bg-blue-400 shadow-[0_0_0_2px_rgba(37,99,235,0.14)]'
               : 'bg-slate-300 dark:bg-slate-700',
           )}
         />
@@ -206,7 +217,10 @@ export function KpiCard({
     <button
       type="button"
       onClick={() => onClick?.(metric)}
-      className="group flex flex-col justify-between gap-2.5 rounded-lg border border-border bg-card p-4 text-left shadow-xs transition-all hover:border-primary/40 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
+      className={cn(
+        'group flex flex-col justify-between gap-2.5 rounded-lg border p-4 text-left shadow-xs transition-all hover:shadow-sm focus-visible:outline-2 focus-visible:outline-primary cursor-pointer',
+        KPI_CARD_TINTS[metric.id],
+      )}
     >
       <div className="flex w-full items-start justify-between gap-2">
         <div className="flex flex-col gap-0.5">

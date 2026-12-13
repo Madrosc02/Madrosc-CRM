@@ -8,16 +8,26 @@ interface PanelProps {
   action?: ReactNode
   children: ReactNode
   className?: string
+  headerClassName?: string
   bodyClassName?: string
 }
 
-export function Panel({ id, title, subtitle, action, children, className, bodyClassName }: PanelProps) {
+export function Panel({
+  id,
+  title,
+  subtitle,
+  action,
+  children,
+  className,
+  headerClassName,
+  bodyClassName,
+}: PanelProps) {
   return (
     <section
       aria-labelledby={`${id}-title`}
       className={cn('flex flex-col rounded-lg border border-border bg-card shadow-xs', className)}
     >
-      <header className="flex flex-wrap items-start justify-between gap-3 px-4 pt-4 md:px-5 md:pt-5">
+      <header className={cn('flex flex-wrap items-start justify-between gap-3 px-4 pt-4 md:px-5 md:pt-5', headerClassName)}>
         <div className="flex flex-col gap-0.5">
           <h2 id={`${id}-title`} className="text-lg font-semibold tracking-tight text-foreground">
             {title}
