@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
     Calendar,
+    Clock,
     IndianRupee,
     Mail,
     MessageCircle,
@@ -10,6 +11,7 @@ import {
     Send,
     ShoppingCart,
     StickyNote,
+    Zap,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -39,13 +41,38 @@ const DISPOSITIONS: {
     value: ActivityOutcome;
     label: string;
     followUpDays: number;
-    defaultTask: (name: string) => string;
+    defaultTask: (firm: string) => string;
 }[] = [
-    { value: 'Connected', label: 'Connected', followUpDays: 5, defaultTask: (n) => `Follow up on order pipeline with ${n}` },
-    { value: 'PaymentPromised', label: 'Payment Promised', followUpDays: 2, defaultTask: (n) => `Verify promised NEFT/RTGS payment from ${n}` },
-    { value: 'OrderTaken', label: 'Order Taken', followUpDays: 7, defaultTask: (n) => `Confirm stock delivery & reorder check with ${n}` },
-    { value: 'NoAnswer', label: 'No Answer', followUpDays: 1, defaultTask: (n) => `Retry unanswered outbound call to ${n}` },
-    { value: 'QuoteSent', label: 'Quote Sent', followUpDays: 3, defaultTask: (n) => `Close pending rate card / quote with ${n}` },
+    {
+        value: 'Connected',
+        label: 'Connected',
+        followUpDays: 5,
+        defaultTask: (firm) => `Follow-up call with ${firm}`,
+    },
+    {
+        value: 'PaymentPromised',
+        label: 'Payment Promised',
+        followUpDays: 2,
+        defaultTask: (firm) => `Verify promised NEFT/UTR payment from ${firm}`,
+    },
+    {
+        value: 'OrderTaken',
+        label: 'Order Taken',
+        followUpDays: 7,
+        defaultTask: (firm) => `Confirm LR & dispatch receipt with ${firm}`,
+    },
+    {
+        value: 'NoAnswer',
+        label: 'No Answer',
+        followUpDays: 1,
+        defaultTask: (firm) => `Re-attempt call (no answer) for ${firm}`,
+    },
+    {
+        value: 'QuoteSent',
+        label: 'Quote Sent',
+        followUpDays: 2,
+        defaultTask: (firm) => `Follow up on shared PTR quotation with ${firm}`,
+    },
 ];
 
 function addDaysLocalIso(days: number): string {
@@ -130,6 +157,39 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
         const m = Math.floor(seconds / 60).toString().padStart(2, '0');
         const s = (seconds % 60).toString().padStart(2, '0');
         return `${m}:${s}`;
+    };
+
+    const handleSpeedDisposition = async (preset: {
+        outcome: ActivityOutcome;
+        note: string;
+        taskTitle: string;
+        dueIso: string;
+        label: string;
+    }) => {
+        if (isSaving) return;
+        setIsSaving(true);
+        const owner = extractOwnerTag(customer.tags);
+        try {
+            const formatted = formatActivityRemark({
+                channel: 'Call',
+                outcome: preset.outcome,
+                execName: owner,
+                body: preset.note,
+            });
+            await addRemark(customer.id, formatted);
+            await addTask({
+                customerId: customer.id,
+                customerName: customer.firmName || customer.name,
+                task: preset.taskTitle,
+                dueDate: preset.dueIso,
+            });
+            addToast(`Logged "${preset.label}" & scheduled follow-up`, 'success');
+            onNoteSaved?.();
+        } catch (err: any) {
+            addToast(err?.message || 'Failed to save quick outcome', 'error');
+        } finally {
+            setIsSaving(false);
+        }
     };
 
     const handleSave = async (e: React.FormEvent) => {
@@ -250,25 +310,69 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
         return items.sort((a, b) => b.timestampMs - a.timestampMs);
     }, [customerRemarks, customerInvoices, customerPayments]);
 
+    const firmLabel = customer.firmName || customer.name;
+    const plus2hIso = new Date(Date.now() + 2 * 3600 * 1000).toISOString().slice(0, 19);
+
     return (
-        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2 items-stretch">
-            {/* 1. Pinned Add Remark & Disposition Logger */}
-            <section className="rounded-xl border border-slate-800/90 bg-[#0e1525] p-4 shadow-sm flex flex-col justify-between">
+        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2 items-stretch text-foreground">
+            {/* 1. Omnichannel Call Log + 1-Click Speed Dispositions */}
+            <section className="rounded-xl border border-border bg-card p-4 shadow-sm flex flex-col justify-between">
                 <form onSubmit={handleSave} className="flex flex-col gap-3">
                     <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-sm font-semibold text-white">Omnichannel Call Log</h3>
+                        <h3 className="text-sm font-bold text-foreground">Omnichannel Call Log</h3>
                         <button
                             type="button"
                             onClick={handleVoiceRecord}
                             title={isRecording ? 'Stop dictation' : 'Voice dictation'}
                             className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
                                 isRecording
-                                    ? 'border-red-500/50 bg-red-500/15 text-red-300 animate-pulse'
-                                    : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+                                    ? 'border-red-500/50 bg-red-500/15 text-red-700 dark:text-red-300 animate-pulse'
+                                    : 'border-border bg-muted/60 text-foreground hover:bg-muted'
                             }`}
                         >
                             {isRecording ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
                             {isRecording ? 'Listening…' : 'Voice'}
+                        </button>
+                    </div>
+
+                    {/* 1-Click Speed Dispositions */}
+                    <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/35 px-2.5 py-2 text-[10px]">
+                        <span className="inline-flex items-center gap-1 font-bold uppercase tracking-wider text-muted-foreground mr-1">
+                            <Zap className="h-3 w-3 text-amber-500" />
+                            1-Click Log:
+                        </span>
+                        <button
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() =>
+                                void handleSpeedDisposition({
+                                    outcome: 'NoAnswer',
+                                    note: 'Dialed partner — no answer / ringing. Retry tomorrow.',
+                                    taskTitle: `Retry Call (No Answer): ${firmLabel}`,
+                                    dueIso: `${addDaysLocalIso(1)}T10:00:00`,
+                                    label: 'No Answer +1d',
+                                })
+                            }
+                            className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-0.5 font-semibold text-foreground hover:border-primary hover:text-primary cursor-pointer"
+                        >
+                            No Answer · +1d
+                        </button>
+                        <button
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() =>
+                                void handleSpeedDisposition({
+                                    outcome: 'Connected',
+                                    note: 'Line busy / asked to call back in 2 hours.',
+                                    taskTitle: `Callback Busy Line: ${firmLabel}`,
+                                    dueIso: plus2hIso,
+                                    label: 'Busy +2h',
+                                })
+                            }
+                            className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-0.5 font-semibold text-foreground hover:border-primary hover:text-primary cursor-pointer"
+                        >
+                            <Clock className="h-2.5 w-2.5" />
+                            Busy · +2h
                         </button>
                     </div>
 
@@ -281,8 +385,8 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                                 onClick={() => handleDispositionSelect(opt)}
                                 className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
                                     disposition === opt.value
-                                        ? 'border-blue-500 bg-blue-500/20 text-blue-200 font-semibold'
-                                        : 'border-slate-700/80 bg-slate-900 text-slate-400 hover:text-slate-200'
+                                        ? 'border-primary bg-primary/15 text-primary font-semibold'
+                                        : 'border-border bg-muted/40 text-muted-foreground hover:text-foreground'
                                 }`}
                             >
                                 {opt.label}
@@ -296,29 +400,29 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                         value={remarkText}
                         onChange={(e) => setRemarkText(e.target.value)}
                         placeholder="Log call outcome, promised UTR date, scheme feedback, or order indent…"
-                        className="w-full resize-none rounded-lg border border-slate-700/80 bg-slate-950/70 p-3 text-xs leading-relaxed text-slate-100 placeholder-slate-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/40"
+                        className="w-full resize-none rounded-lg border border-border bg-background p-3 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/40"
                     />
 
                     {/* Auto-suggested Follow-Up Task Date */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/50 px-3 py-2 text-xs">
-                        <label className="inline-flex items-center gap-2 text-slate-300 cursor-pointer">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
+                        <label className="inline-flex items-center gap-2 text-foreground cursor-pointer">
                             <input
                                 type="checkbox"
                                 checked={scheduleFollowUp}
                                 onChange={(e) => setScheduleFollowUp(e.target.checked)}
-                                className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-blue-500 focus:ring-blue-500"
+                                className="h-3.5 w-3.5 rounded border-border bg-card text-primary focus:ring-primary"
                             />
                             <span>Auto-schedule follow-up</span>
                         </label>
                         {scheduleFollowUp && (
                             <div className="inline-flex items-center gap-1.5">
-                                <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                                <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
                                 <input
                                     type="date"
                                     aria-label="Suggested follow-up date"
                                     value={followUpDate}
                                     onChange={(e) => setFollowUpDate(e.target.value)}
-                                    className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-200 focus:border-blue-500 focus:outline-none"
+                                    className="rounded border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground focus:border-primary focus:outline-none"
                                 />
                             </div>
                         )}
@@ -327,7 +431,7 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                     <button
                         type="submit"
                         disabled={!remarkText.trim() || isSaving}
-                        className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                        className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-opacity"
                     >
                         <Send className="h-3.5 w-3.5" />
                         {isSaving ? 'Saving Log…' : 'Save Interaction Log'}
@@ -336,16 +440,16 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
             </section>
 
             {/* 2. Unified Omnichannel Interaction History Feed */}
-            <section className="flex flex-col rounded-xl border border-slate-800/90 bg-[#0e1525] p-4 shadow-sm">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-2.5 mb-3">
-                    <h3 className="text-sm font-semibold text-white">Interaction History</h3>
-                    <span className="text-[11px] font-medium text-slate-400 tabular-nums">
+            <section className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-sm">
+                <div className="flex items-center justify-between border-b border-border pb-2.5 mb-3">
+                    <h3 className="text-sm font-bold text-foreground">Interaction History</h3>
+                    <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
                         {unifiedFeed.length} events
                     </span>
                 </div>
 
                 {unifiedFeed.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-slate-400">
+                    <p className="py-6 text-center text-xs text-muted-foreground">
                         No calls, WhatsApp messages, orders, or payments recorded yet.
                     </p>
                 ) : (
@@ -353,23 +457,23 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                         {unifiedFeed.map((item) => (
                             <li
                                 key={item.id}
-                                className="flex items-start gap-2.5 rounded-lg border border-slate-800/80 bg-slate-950/50 p-2.5 text-xs"
+                                className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/35 p-2.5 text-xs"
                             >
                                 <FeedIcon kind={item.kind} />
                                 <div className="min-w-0 flex-1">
                                     <div className="flex flex-wrap items-center justify-between gap-1.5">
-                                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                                             {item.kind}
                                             {item.badge && item.badge !== item.kind ? ` · ${item.badge}` : ''}
                                         </span>
-                                        <span className="text-[10px] text-slate-500 tabular-nums">
+                                        <span className="text-[10px] text-muted-foreground tabular-nums">
                                             {item.dateIso ? formatDisplayDate(item.dateIso.slice(0, 10)) : '—'}
                                         </span>
                                     </div>
-                                    <p className="mt-0.5 text-slate-100 leading-snug whitespace-pre-line">
+                                    <p className="mt-0.5 text-foreground leading-snug whitespace-pre-line">
                                         {item.title}
                                     </p>
-                                    <p className="mt-1 text-[11px] text-slate-400">{item.subtitle}</p>
+                                    <p className="mt-1 text-[11px] text-muted-foreground">{item.subtitle}</p>
                                 </div>
                             </li>
                         ))}
@@ -384,37 +488,37 @@ function FeedIcon({ kind }: { kind: UnifiedFeedItem['kind'] }) {
     switch (kind) {
         case 'Call':
             return (
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-500/15 text-blue-400">
+                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400">
                     <Phone className="h-3 w-3" />
                 </span>
             );
         case 'WhatsApp':
             return (
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400">
+                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                     <MessageCircle className="h-3 w-3" />
                 </span>
             );
         case 'Email':
             return (
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-500/15 text-indigo-300">
+                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
                     <Mail className="h-3 w-3" />
                 </span>
             );
         case 'Order':
             return (
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-300">
+                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-300">
                     <ShoppingCart className="h-3 w-3" />
                 </span>
             );
         case 'Payment':
             return (
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-cyan-500/15 text-cyan-300">
+                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-cyan-500/15 text-cyan-600 dark:text-cyan-300">
                     <IndianRupee className="h-3 w-3" />
                 </span>
             );
         default:
             return (
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-700/60 text-slate-300">
+                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
                     <StickyNote className="h-3 w-3" />
                 </span>
             );

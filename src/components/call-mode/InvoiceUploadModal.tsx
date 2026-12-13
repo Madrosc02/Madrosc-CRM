@@ -93,8 +93,8 @@ export const InvoiceUploadModal: React.FC<InvoiceUploadModalProps> = ({ isOpen, 
     };
 
     return (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[200] flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl shadow-xl max-w-2xl w-full overflow-hidden">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[200] flex items-center justify-center p-4">
+            <div className="bg-card text-foreground border border-border rounded-2xl shadow-xl max-w-2xl w-full overflow-hidden">
                 <div className="bg-gradient-to-r from-blue-600 to-indigo-600 p-6 text-white flex items-center justify-between">
                     <div>
                         <h2 className="text-xl font-bold">Smart GST Billing Scanner</h2>
@@ -107,15 +107,15 @@ export const InvoiceUploadModal: React.FC<InvoiceUploadModalProps> = ({ isOpen, 
 
                 <div className="p-6">
                     {!file && !isScanning && !parsedData && (
-                        <div 
-                            className="border-2 border-dashed border-slate-300 rounded-xl p-10 flex flex-col items-center justify-center text-center cursor-pointer hover:bg-slate-50 hover:border-blue-400 transition-all"
+                        <div
+                            className="border-2 border-dashed border-border rounded-xl p-10 flex flex-col items-center justify-center text-center cursor-pointer hover:bg-muted/50 hover:border-primary transition-all"
                             onClick={() => fileInputRef.current?.click()}
                         >
-                            <div className="w-16 h-16 bg-blue-50 rounded-full flex items-center justify-center mb-4">
-                                <UploadCloud className="w-8 h-8 text-blue-500" />
+                            <div className="w-16 h-16 bg-blue-500/10 rounded-full flex items-center justify-center mb-4">
+                                <UploadCloud className="w-8 h-8 text-primary" />
                             </div>
-                            <h3 className="text-lg font-semibold text-slate-800 mb-2">Click to Upload GST Invoice</h3>
-                            <p className="text-sm text-slate-500 max-w-sm">Only digital PDF invoices are supported for automatic text extraction.</p>
+                            <h3 className="text-lg font-semibold text-foreground mb-2">Click to Upload GST Invoice</h3>
+                            <p className="text-sm text-muted-foreground max-w-sm">Only digital PDF invoices are supported for automatic text extraction.</p>
                             <input 
                                 type="file" 
                                 ref={fileInputRef} 
@@ -210,10 +210,10 @@ export const InvoiceUploadModal: React.FC<InvoiceUploadModalProps> = ({ isOpen, 
                                 </table>
                             </div>
 
-                            <div className="flex items-center justify-end gap-3 mt-6 pt-6 border-t border-slate-100">
-                                <button 
+                            <div className="flex items-center justify-end gap-3 mt-6 pt-6 border-t border-border">
+                                <button
                                     onClick={resetState}
-                                    className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg font-medium transition-colors"
+                                    className="px-4 py-2 text-muted-foreground hover:bg-muted rounded-lg font-medium transition-colors"
                                     disabled={isSaving}
                                 >
                                     Cancel

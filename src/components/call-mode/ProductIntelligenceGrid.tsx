@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
     AlertCircle,
     Award,
+    CheckCircle2,
     Plus,
     ShoppingBag,
     Sparkles,
@@ -13,6 +14,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { formatActivityRemark } from '../../lib/activityTelemetry';
 import { extractOwnerTag } from '../../lib/pacingAndRouting';
+import { computePartnerTrajectory } from '../../lib/partnerTrajectory';
 import { exportQuoteForMargErpCsv } from '../../lib/templateEngine';
 import * as api from '../../services/api';
 import { formatINR, formatLakh } from '../crm-dashboard/format';
@@ -31,19 +33,22 @@ import type {
     Product,
     Quote,
     QuoteItem,
+    Sale,
 } from '../../types';
 
 interface ProductIntelligenceGridProps {
     customer: Customer;
     customerInvoices: Invoice[];
+    customerSales?: Sale[];
 }
 
 interface ClientTopSku {
     key: string;
     brandName: string;
-    packing?: string;
+    subtitle: string;
     units: number;
     revenue: number;
+    sharePct: number;
     schemeLabel: SlabRule;
     product: Product;
 }
@@ -51,17 +56,22 @@ interface ClientTopSku {
 interface ClientDecliningSku {
     key: string;
     brandName: string;
+    subtitle: string;
     dropPct: number;
     daysSinceLast: number;
     priorRevenue: number;
+    statusLabel: 'Dropped' | 'Slowing' | 'Overdue';
     product: Product;
 }
 
 interface CompanyTopSku {
     key: string;
     brandName: string;
+    subtitle: string;
     units: number;
     revenue: number;
+    buyerCount: number;
+    popularityPct: number;
     schemeLabel: SlabRule;
     isCrossSellGap: boolean;
     product: Product;
@@ -95,6 +105,7 @@ function synthesizeFallbackProduct(brandName: string, rate: number, packing?: st
 export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = ({
     customer,
     customerInvoices,
+    customerSales = [],
 }) => {
     const {
         isDemoMode,
@@ -113,6 +124,11 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
     const [isSavingQuote, setIsSavingQuote] = useState(false);
     const [dbClientRows, setDbClientRows] = useState<ClientProductIntelligenceRow[] | null>(null);
     const [dbCompanyRows, setDbCompanyRows] = useState<CompanyTopSkuRow[] | null>(null);
+
+    const trajectory = useMemo(
+        () => computePartnerTrajectory(customer, customerSales, new Date()),
+        [customer, customerSales],
+    );
 
     useEffect(() => {
         setQuoteLines([]);
@@ -162,6 +178,7 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
     const { clientTopSkus, clientDecliningSkus, companyTopSkus } = useMemo(() => {
         const nowMs = Date.now();
         const DAY_MS = 1000 * 60 * 60 * 24;
+        const earlyCycleThreshold = Math.max(25, Math.round(trajectory.avgReorderCycleDays * 1.3));
 
         const clientStats = new Map<
             string,
@@ -199,7 +216,7 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                 };
                 prev.units += qty;
                 prev.revenue += amt;
-                if (ageDays <= 90) prev.recentRevenue += amt;
+                if (ageDays <= 45) prev.recentRevenue += amt;
                 else prev.priorRevenue += amt;
                 if (!Number.isNaN(invMs) && invMs > prev.lastDateMs) {
                     prev.lastDateMs = invMs;
@@ -209,19 +226,27 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
             });
         });
 
-        const topClient: ClientTopSku[] =
+        const totalClientBasket = Array.from(clientStats.values()).reduce(
+            (s, v) => s + v.revenue,
+            0,
+        );
+
+        const rawTopClient =
             dbClientRows && dbClientRows.length > 0
                 ? dbClientRows
                       .map((row) => {
                           const prod =
                               productByName.get(row.productKey) ||
                               synthesizeFallbackProduct(row.brandName, row.ptrRate, row.packing || undefined);
+                          const rev = row.revenue90d > 0 ? row.revenue90d : row.totalRevenue;
                           return {
                               key: row.productKey,
                               brandName: row.brandName,
-                              packing: row.packing || undefined,
+                              subtitle: [prod.packing || row.packing, prod.segment]
+                                  .filter(Boolean)
+                                  .join(' · '),
                               units: row.units90d > 0 ? row.units90d : row.totalUnits,
-                              revenue: row.revenue90d > 0 ? row.revenue90d : row.totalRevenue,
+                              revenue: rev,
                               schemeLabel: normalizeSlabRule(row.schemeLabel),
                               product: prod,
                           };
@@ -236,7 +261,9 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                           return {
                               key,
                               brandName: prod.brandName,
-                              packing: prod.packing || st.packing,
+                              subtitle: [prod.packing || st.packing, prod.segment]
+                                  .filter(Boolean)
+                                  .join(' · '),
                               units: st.units,
                               revenue: st.revenue,
                               schemeLabel: deriveSchemeSlab(prod),
@@ -246,20 +273,40 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                       .sort((a, b) => b.revenue - a.revenue || b.units - a.units)
                       .slice(0, 5);
 
+        const topSum = rawTopClient.reduce((s, r) => s + r.revenue, 0) || totalClientBasket || 1;
+        const topClient: ClientTopSku[] = rawTopClient.map((r) => ({
+            ...r,
+            sharePct: Math.min(100, Math.round((r.revenue / topSum) * 100)),
+        }));
+
         const decliningClient: ClientDecliningSku[] =
             dbClientRows && dbClientRows.length > 0
                 ? dbClientRows
-                      .filter((r) => r.isDeclining)
+                      .filter(
+                          (r) =>
+                              r.isDeclining ||
+                              r.deltaPct <= -25 ||
+                              r.daysSinceLastOrder >= earlyCycleThreshold,
+                      )
                       .map((row) => {
                           const prod =
                               productByName.get(row.productKey) ||
                               synthesizeFallbackProduct(row.brandName, row.ptrRate, row.packing || undefined);
+                          const dropPct =
+                              Math.abs(Math.min(0, Math.round(row.deltaPct))) ||
+                              Math.min(100, Math.max(25, Math.round((row.daysSinceLastOrder / 90) * 100)));
+                          const statusLabel: ClientDecliningSku['statusLabel'] =
+                              dropPct >= 60 ? 'Dropped' : dropPct >= 30 ? 'Slowing' : 'Overdue';
                           return {
                               key: row.productKey,
                               brandName: row.brandName,
-                              dropPct: Math.abs(Math.min(0, Math.round(row.deltaPct))) || 40,
+                              subtitle: [prod.packing || row.packing, `PTR ₹${prod.purchaseRate}`]
+                                  .filter(Boolean)
+                                  .join(' · '),
+                              dropPct,
                               daysSinceLast: row.daysSinceLastOrder,
                               priorRevenue: row.revenuePrior90d || row.totalRevenue,
+                              statusLabel,
                               product: prod,
                           };
                       })
@@ -272,28 +319,41 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                           let dropPct = 0;
                           if (st.priorRevenue > 0 && st.recentRevenue < st.priorRevenue) {
                               dropPct = Math.round(((st.priorRevenue - st.recentRevenue) / st.priorRevenue) * 100);
-                          } else if (daysSinceLast > 30) {
-                              dropPct = Math.min(100, Math.max(30, Math.round((daysSinceLast / 90) * 100)));
+                          } else if (daysSinceLast >= earlyCycleThreshold) {
+                              dropPct = Math.min(100, Math.max(25, Math.round((daysSinceLast / 90) * 100)));
                           }
                           const prod =
                               productByName.get(key) ||
                               synthesizeFallbackProduct(st.brandName, st.lastRate, st.packing);
+                          const statusLabel: ClientDecliningSku['statusLabel'] =
+                              dropPct >= 60 ? 'Dropped' : dropPct >= 30 ? 'Slowing' : 'Overdue';
                           return {
                               key,
                               brandName: prod.brandName,
+                              subtitle: [prod.packing || st.packing, `PTR ₹${prod.purchaseRate}`]
+                                  .filter(Boolean)
+                                  .join(' · '),
                               dropPct,
                               daysSinceLast,
                               priorRevenue: st.priorRevenue || st.revenue,
+                              statusLabel,
                               product: prod,
                           };
                       })
-                      .filter((item) => item.dropPct >= 30 || item.daysSinceLast > 30)
+                      .filter((item) => item.dropPct >= 25 || item.daysSinceLast >= earlyCycleThreshold)
                       .sort((a, b) => b.dropPct - a.dropPct || b.daysSinceLast - a.daysSinceLast)
                       .slice(0, 5);
 
         const companyStats = new Map<
             string,
-            { brandName: string; units: number; revenue: number; lastRate: number; packing?: string }
+            {
+                brandName: string;
+                units: number;
+                revenue: number;
+                lastRate: number;
+                packing?: string;
+                buyers: Set<string>;
+            }
         >();
 
         (allInvoices as Invoice[]).forEach((inv) => {
@@ -309,9 +369,11 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                     revenue: 0,
                     lastRate: Number(item.rate) || 0,
                     packing: item.pack,
+                    buyers: new Set<string>(),
                 };
                 prev.units += qty;
                 prev.revenue += amt;
+                if (inv.customerId) prev.buyers.add(inv.customerId);
                 companyStats.set(key, prev);
             });
         });
@@ -327,6 +389,7 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                         revenue: 0,
                         lastRate: p.purchaseRate,
                         packing: p.packing,
+                        buyers: new Set<string>(),
                     });
                 }
             });
@@ -336,7 +399,7 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                 ? new Set(dbClientRows.map((r) => r.productKey))
                 : new Set(clientStats.keys());
 
-        const topCompany: CompanyTopSku[] =
+        const rawTopCompany =
             dbCompanyRows && dbCompanyRows.length > 0
                 ? dbCompanyRows
                       .map((row) => {
@@ -346,8 +409,12 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                           return {
                               key: row.productKey,
                               brandName: row.brandName,
+                              subtitle: [prod.packing || row.packing, `PTR ₹${prod.purchaseRate}`]
+                                  .filter(Boolean)
+                                  .join(' · '),
                               units: row.units90d > 0 ? row.units90d : row.totalUnits,
                               revenue: row.revenue90d > 0 ? row.revenue90d : row.totalRevenue,
+                              buyerCount: row.buyerCount,
                               schemeLabel: normalizeSlabRule(row.schemeLabel),
                               isCrossSellGap: !clientKeys.has(row.productKey),
                               product: prod,
@@ -363,8 +430,12 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                           return {
                               key,
                               brandName: prod.brandName,
+                              subtitle: [prod.packing || st.packing, `PTR ₹${prod.purchaseRate}`]
+                                  .filter(Boolean)
+                                  .join(' · '),
                               units: st.units,
                               revenue: st.revenue,
+                              buyerCount: st.buyers.size,
                               schemeLabel: deriveSchemeSlab(prod),
                               isCrossSellGap: !hasClientOrdered,
                               product: prod,
@@ -377,14 +448,30 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                       })
                       .slice(0, 5);
 
+        const maxCompRev = Math.max(1, ...rawTopCompany.map((r) => r.revenue));
+        const topCompany: CompanyTopSku[] = rawTopCompany.map((r, idx) => ({
+            ...r,
+            popularityPct:
+                r.revenue > 0
+                    ? Math.max(18, Math.round((r.revenue / maxCompRev) * 100))
+                    : Math.max(25, 100 - idx * 15),
+        }));
+
         return {
             clientTopSkus: topClient,
             clientDecliningSkus: decliningClient,
             companyTopSkus: topCompany,
         };
-    }, [customerInvoices, allInvoices, products, productByName, dbClientRows, dbCompanyRows]);
+    }, [
+        customerInvoices,
+        allInvoices,
+        products,
+        productByName,
+        dbClientRows,
+        dbCompanyRows,
+        trajectory.avgReorderCycleDays,
+    ]);
 
-    // Open slide-over Quote Drawer on any + Quote click
     const handleAddToQuoteAndOpen = (product: Product, slab: SlabRule) => {
         setQuoteLines((prev) => {
             const existing = prev.find((l) => l.product.id === product.id);
@@ -492,16 +579,16 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
 
     return (
         <div className="space-y-3">
-            {/* Compact Product Intelligence Header + Open Drawer trigger */}
+            {/* Compact Header + Quote Drawer Button */}
             <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                     3-Way Product &amp; Cross-Sell Intelligence (90D Cohort)
                 </span>
                 {(quoteLines.length > 0 || customerQuotes.length > 0) && (
                     <button
                         type="button"
                         onClick={() => setIsDrawerOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
                     >
                         <ShoppingBag className="h-3.5 w-3.5" />
                         Open Quote Drawer ({quoteLines.length} Draft · {customerQuotes.length} Saved)
@@ -509,54 +596,83 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                 )}
             </div>
 
-            {/* 3-Column Equal Product Intelligence Grid */}
+            {/* Redesigned 3-Column Equal BI Cards */}
             <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-3">
                 {/* Card 1: Client Top Selling SKUs */}
-                <section className="flex flex-col rounded-xl border border-slate-800/90 bg-[#0e1525] p-4 shadow-sm">
-                    <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5 mb-2.5">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                            <TrendingUp className="h-4 w-4 shrink-0 text-blue-400" />
-                            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200 truncate">
-                                Client Top Selling SKUs
+                <section className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-sm">
+                    <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5 mb-3">
+                        <div className="flex items-center gap-2 min-w-0">
+                            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-blue-500/15 text-blue-600 dark:text-blue-400">
+                                <TrendingUp className="h-3.5 w-3.5" />
+                            </span>
+                            <h4 className="text-xs font-bold uppercase tracking-wider text-foreground whitespace-nowrap">
+                                Client Top Selling
                             </h4>
                         </div>
-                        <span className="rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-blue-300 tabular-nums">
-                            {clientTopSkus.length}
+                        <span className="rounded-full bg-blue-500/15 px-2 py-0.5 text-[10px] font-bold text-blue-700 dark:text-blue-300 tabular-nums">
+                            {clientTopSkus.length} SKUs
                         </span>
                     </div>
 
                     {clientTopSkus.length === 0 ? (
-                        <p className="py-6 text-center text-xs text-slate-400">
-                            No invoice SKUs recorded yet for this partner. Use Madrosc Bestsellers to quote.
-                        </p>
+                        <div className="flex flex-1 flex-col items-center justify-center py-6 text-center text-xs text-muted-foreground">
+                            No invoice SKUs recorded yet for this partner. Pitch from Madrosc Bestsellers.
+                        </div>
                     ) : (
-                        <ul className="space-y-2 flex-1">
-                            {clientTopSkus.map((sku) => (
+                        <ul className="space-y-2.5 flex-1">
+                            {clientTopSkus.map((sku, idx) => (
                                 <li
                                     key={sku.key}
-                                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-800/80 bg-slate-950/55 px-2.5 py-2 text-xs"
+                                    className="group rounded-lg border border-border bg-muted/35 p-2.5 text-xs hover:border-blue-500/40 transition-colors"
                                 >
-                                    <div className="min-w-0">
-                                        <p className="font-semibold text-white truncate">{sku.brandName}</p>
-                                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400 tabular-nums">
-                                            <span>{sku.units} units</span>
+                                    <div className="flex items-start justify-between gap-2">
+                                        <div className="flex items-start gap-2 min-w-0">
+                                            <span
+                                                className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded text-[10px] font-bold tabular-nums ${
+                                                    idx === 0
+                                                        ? 'bg-blue-600 text-white'
+                                                        : 'bg-secondary text-secondary-foreground'
+                                                }`}
+                                            >
+                                                #{idx + 1}
+                                            </span>
+                                            <div className="min-w-0">
+                                                <p className="font-bold text-foreground truncate">{sku.brandName}</p>
+                                                <p className="text-[10px] text-muted-foreground truncate">
+                                                    {sku.subtitle}
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleAddToQuoteAndOpen(sku.product, sku.schemeLabel)}
+                                            className="shrink-0 inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[10px] font-semibold text-foreground hover:bg-blue-600 hover:border-blue-600 hover:text-white transition-colors cursor-pointer"
+                                        >
+                                            <Plus className="h-3 w-3" />
+                                            Quote
+                                        </button>
+                                    </div>
+                                    <div className="mt-2 flex items-center justify-between text-[11px] tabular-nums">
+                                        <div className="flex items-center gap-1.5 text-muted-foreground">
+                                            <span className="font-medium text-foreground">{sku.units}u</span>
                                             <span>·</span>
-                                            <span className="font-semibold text-emerald-300">
+                                            <span className="font-bold text-emerald-600 dark:text-emerald-300">
                                                 {formatINR(sku.revenue)}
                                             </span>
-                                            <span className="rounded bg-blue-500/15 px-1.5 py-0.2 text-[10px] font-semibold text-blue-300">
+                                            <span className="rounded bg-blue-500/15 px-1.5 py-0.2 text-[9px] font-bold text-blue-700 dark:text-blue-300">
                                                 {sku.schemeLabel}
                                             </span>
                                         </div>
+                                        <span className="text-[10px] font-bold text-blue-600 dark:text-blue-300">
+                                            {sku.sharePct}% share
+                                        </span>
                                     </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => handleAddToQuoteAndOpen(sku.product, sku.schemeLabel)}
-                                        className="shrink-0 inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-200 hover:bg-blue-600 hover:border-blue-500 hover:text-white transition-colors cursor-pointer"
-                                    >
-                                        <Plus className="h-3 w-3" />
-                                        Quote
-                                    </button>
+                                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                                        <div
+                                            className="h-full rounded-full bg-gradient-to-r from-blue-600 to-cyan-500"
+                                            style={{ width: `${Math.max(8, sku.sharePct)}%` }}
+                                        />
+                                    </div>
                                 </li>
                             ))}
                         </ul>
@@ -564,113 +680,180 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                 </section>
 
                 {/* Card 2: Client Declining / Dropped SKUs */}
-                <section className="flex flex-col rounded-xl border border-slate-800/90 bg-[#0e1525] p-4 shadow-sm">
-                    <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5 mb-2.5">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                            <TrendingDown className="h-4 w-4 shrink-0 text-amber-400" />
-                            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200 truncate">
-                                Declining / Dropped SKUs
+                <section className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-sm">
+                    <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5 mb-3">
+                        <div className="flex items-center gap-2 min-w-0">
+                            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                                <TrendingDown className="h-3.5 w-3.5" />
+                            </span>
+                            <h4 className="text-xs font-bold uppercase tracking-wider text-foreground whitespace-nowrap">
+                                Declining / Slowing
                             </h4>
                         </div>
-                        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 tabular-nums">
-                            {clientDecliningSkus.length}
+                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300 tabular-nums">
+                            {clientDecliningSkus.length} flagged
                         </span>
                     </div>
 
                     {clientDecliningSkus.length === 0 ? (
-                        <div className="flex flex-1 flex-col items-center justify-center py-6 text-center text-xs text-slate-400">
-                            <AlertCircle className="h-4 w-4 text-emerald-400 mb-1.5" />
-                            <span>No &gt;30% declining or dropped SKUs in 90d window.</span>
+                        <div className="flex flex-1 flex-col items-center justify-center py-6 text-center text-xs text-muted-foreground">
+                            <AlertCircle className="h-5 w-5 text-emerald-500 mb-1.5" />
+                            <span>Zero slowing or dropped SKUs in current reorder cycle.</span>
                         </div>
                     ) : (
-                        <ul className="space-y-2 flex-1">
+                        <ul className="space-y-2.5 flex-1">
                             {clientDecliningSkus.map((sku) => (
                                 <li
                                     key={sku.key}
-                                    className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/20 bg-slate-950/55 px-2.5 py-2 text-xs"
+                                    className="rounded-lg border border-amber-500/25 bg-amber-500/5 p-2.5 text-xs hover:border-amber-500/50 transition-colors"
                                 >
-                                    <div className="min-w-0">
-                                        <p className="font-semibold text-white truncate">{sku.brandName}</p>
-                                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
-                                            <span className="rounded bg-red-500/15 px-1.5 py-0.2 text-[10px] font-bold text-red-300">
-                                                -{sku.dropPct}%
-                                            </span>
-                                            <span className="text-slate-400">
-                                                {sku.daysSinceLast}d since last order
-                                            </span>
+                                    <div className="flex items-start justify-between gap-2">
+                                        <div className="min-w-0">
+                                            <div className="flex items-center gap-1.5">
+                                                <p className="font-bold text-foreground truncate">{sku.brandName}</p>
+                                                <span
+                                                    className={`rounded px-1.5 py-0.2 text-[9px] font-bold uppercase ${
+                                                        sku.statusLabel === 'Dropped'
+                                                            ? 'bg-red-500/20 text-red-700 dark:text-red-300'
+                                                            : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                                                    }`}
+                                                >
+                                                    {sku.statusLabel}
+                                                </span>
+                                            </div>
+                                            <p className="text-[10px] text-muted-foreground truncate">
+                                                {sku.subtitle} · Prior {formatLakh(sku.priorRevenue)}
+                                            </p>
                                         </div>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                handleAddToQuoteAndOpen(sku.product, deriveSchemeSlab(sku.product))
+                                            }
+                                            className="shrink-0 inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[10px] font-semibold text-foreground hover:bg-blue-600 hover:border-blue-600 hover:text-white transition-colors cursor-pointer"
+                                        >
+                                            <Plus className="h-3 w-3" />
+                                            Quote
+                                        </button>
                                     </div>
-                                    <button
-                                        type="button"
-                                        onClick={() =>
-                                            handleAddToQuoteAndOpen(sku.product, deriveSchemeSlab(sku.product))
-                                        }
-                                        className="shrink-0 inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-200 hover:bg-blue-600 hover:border-blue-500 hover:text-white transition-colors cursor-pointer"
-                                    >
-                                        <Plus className="h-3 w-3" />
-                                        Quote
-                                    </button>
+                                    <div className="mt-2 flex items-center justify-between text-[11px] tabular-nums">
+                                        <span className="font-bold text-red-600 dark:text-red-400">
+                                            -{sku.dropPct}% volume drop
+                                        </span>
+                                        <span className="text-muted-foreground">
+                                            {sku.daysSinceLast}d since last bill
+                                        </span>
+                                    </div>
+                                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                                        <div
+                                            className={`h-full rounded-full ${
+                                                sku.dropPct >= 60 ? 'bg-red-500' : 'bg-amber-500'
+                                            }`}
+                                            style={{ width: `${Math.min(100, Math.max(12, sku.dropPct))}%` }}
+                                        />
+                                    </div>
                                 </li>
                             ))}
                         </ul>
                     )}
                 </section>
 
-                {/* Card 3: MADROSC BESTSELLERS (Never truncates!) */}
-                <section className="flex flex-col rounded-xl border border-slate-800/90 bg-[#0e1525] p-4 shadow-sm">
-                    <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5 mb-2.5">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                            <Award className="h-4 w-4 shrink-0 text-emerald-400" />
-                            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                {/* Card 3: MADROSC BESTSELLERS */}
+                <section className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-sm">
+                    <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5 mb-3">
+                        <div className="flex items-center gap-2 min-w-0">
+                            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                                <Award className="h-3.5 w-3.5" />
+                            </span>
+                            <h4 className="text-xs font-bold uppercase tracking-wider text-foreground whitespace-nowrap">
                                 MADROSC BESTSELLERS
                             </h4>
                         </div>
-                        <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 shrink-0">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 shrink-0">
                             <Sparkles className="h-2.5 w-2.5" />
                             Cross-Sell
                         </span>
                     </div>
 
                     {companyTopSkus.length === 0 ? (
-                        <p className="py-6 text-center text-xs text-slate-400">
+                        <p className="py-6 text-center text-xs text-muted-foreground">
                             Add products in Product Catalog to unlock Madrosc bestsellers.
                         </p>
                     ) : (
-                        <ul className="space-y-2 flex-1">
-                            {companyTopSkus.map((sku) => (
+                        <ul className="space-y-2.5 flex-1">
+                            {companyTopSkus.map((sku, idx) => (
                                 <li
                                     key={sku.key}
-                                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-800/80 bg-slate-950/55 px-2.5 py-2 text-xs"
+                                    className={`rounded-lg border p-2.5 text-xs transition-colors ${
+                                        sku.isCrossSellGap
+                                            ? 'border-emerald-500/30 bg-emerald-500/5 hover:border-emerald-500/60'
+                                            : 'border-border bg-muted/35 hover:border-primary/40'
+                                    }`}
                                 >
-                                    <div className="min-w-0">
-                                        <div className="flex flex-wrap items-center gap-1.5">
-                                            <p className="font-semibold text-white truncate">{sku.brandName}</p>
-                                            {sku.isCrossSellGap && (
-                                                <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-emerald-300">
-                                                    Cross-Sell Gap
-                                                </span>
-                                            )}
+                                    <div className="flex items-start justify-between gap-2">
+                                        <div className="flex items-start gap-2 min-w-0">
+                                            <span
+                                                className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded text-[10px] font-bold tabular-nums ${
+                                                    sku.isCrossSellGap
+                                                        ? 'bg-emerald-600 text-white'
+                                                        : 'bg-secondary text-secondary-foreground'
+                                                }`}
+                                            >
+                                                #{idx + 1}
+                                            </span>
+                                            <div className="min-w-0">
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    <p className="font-bold text-foreground truncate">
+                                                        {sku.brandName}
+                                                    </p>
+                                                    {sku.isCrossSellGap ? (
+                                                        <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.2 text-[9px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+                                                            Cross-Sell Gap
+                                                        </span>
+                                                    ) : (
+                                                        <span className="inline-flex items-center gap-0.5 rounded-full border border-border bg-card px-1.5 py-0.2 text-[9px] font-semibold text-muted-foreground">
+                                                            <CheckCircle2 className="h-2.5 w-2.5 text-emerald-500" />
+                                                            Active SKU
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <p className="text-[10px] text-muted-foreground truncate">
+                                                    {sku.subtitle} · {sku.schemeLabel}
+                                                </p>
+                                            </div>
                                         </div>
-                                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400 tabular-nums">
+                                        <button
+                                            type="button"
+                                            onClick={() => handleAddToQuoteAndOpen(sku.product, sku.schemeLabel)}
+                                            className="shrink-0 inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[10px] font-semibold text-foreground hover:bg-emerald-600 hover:border-emerald-600 hover:text-white transition-colors cursor-pointer"
+                                        >
+                                            <Plus className="h-3 w-3" />
+                                            Quote
+                                        </button>
+                                    </div>
+                                    <div className="mt-2 flex items-center justify-between text-[11px] tabular-nums text-muted-foreground">
+                                        <span>
                                             {sku.revenue > 0 ? (
                                                 <>
-                                                    <span>{sku.units} units</span>
-                                                    <span>·</span>
-                                                    <span>{formatLakh(sku.revenue)} co.</span>
+                                                    <strong className="text-foreground">{sku.units}u</strong> ·{' '}
+                                                    {formatLakh(sku.revenue)} co.
                                                 </>
                                             ) : (
-                                                <span>PTR ₹{sku.product.purchaseRate} · {sku.schemeLabel}</span>
+                                                <span>Catalog Flagship</span>
                                             )}
-                                        </div>
+                                        </span>
+                                        <span className="text-[10px] font-semibold text-foreground/80">
+                                            {sku.buyerCount > 0 ? `${sku.buyerCount} buyers` : 'Priority Push'}
+                                        </span>
                                     </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => handleAddToQuoteAndOpen(sku.product, sku.schemeLabel)}
-                                        className="shrink-0 inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-200 hover:bg-emerald-600 hover:border-emerald-500 hover:text-white transition-colors cursor-pointer"
-                                    >
-                                        <Plus className="h-3 w-3" />
-                                        Quote
-                                    </button>
+                                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                                        <div
+                                            className={`h-full rounded-full ${
+                                                sku.isCrossSellGap ? 'bg-emerald-500' : 'bg-blue-500/80'
+                                            }`}
+                                            style={{ width: `${sku.popularityPct}%` }}
+                                        />
+                                    </div>
                                 </li>
                             ))}
                         </ul>

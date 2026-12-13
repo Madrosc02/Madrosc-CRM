@@ -1,10 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useApp } from '../../contexts/AppContext';
 import { chatWithAI } from '../../services/geminiService';
 import Spinner from '../ui/Spinner';
 import MarkdownRenderer from '../ui/MarkdownRenderer';
 
+export const AI_ASSISTANT_TOGGLE_EVENT = 'madrosc:toggle-ai-assistant';
+
 const AIChatAssistant: React.FC = () => {
+    const { pathname } = useLocation();
+    const isCallMode = pathname === '/call-mode';
     const { customers, tasks, sales } = useApp();
     const [isOpen, setIsOpen] = useState(false);
     const [messages, setMessages] = useState<{ role: 'user' | 'ai'; content: string }[]>([
@@ -21,6 +26,12 @@ const AIChatAssistant: React.FC = () => {
     useEffect(() => {
         scrollToBottom();
     }, [messages, isOpen]);
+
+    useEffect(() => {
+        const handler = () => setIsOpen((prev) => !prev);
+        window.addEventListener(AI_ASSISTANT_TOGGLE_EVENT, handler);
+        return () => window.removeEventListener(AI_ASSISTANT_TOGGLE_EVENT, handler);
+    }, []);
 
     const handleSend = async () => {
         if (!input.trim()) return;
@@ -49,18 +60,24 @@ const AIChatAssistant: React.FC = () => {
 
     return (
         <>
-            {/* Floating Toggle Button */}
-            <button
-                onClick={() => setIsOpen(!isOpen)}
-                aria-label="Toggle AI Assistant"
-                className="fixed bottom-16 right-6 w-12 h-12 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-full shadow-lg hover:shadow-xl transition-all transform hover:scale-105 flex items-center justify-center z-50"
-            >
-                {isOpen ? <i className="fas fa-times text-lg"></i> : <i className="fas fa-robot text-lg"></i>}
-            </button>
+            {/* Floating Toggle Button (hidden in /call-mode where trigger is docked inside header) */}
+            {!isCallMode && (
+                <button
+                    onClick={() => setIsOpen(!isOpen)}
+                    aria-label="Toggle AI Assistant"
+                    className="fixed bottom-6 right-6 w-12 h-12 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-full shadow-lg hover:shadow-xl transition-all transform hover:scale-105 flex items-center justify-center z-50"
+                >
+                    {isOpen ? <i className="fas fa-times text-lg"></i> : <i className="fas fa-robot text-lg"></i>}
+                </button>
+            )}
 
             {/* Chat Window */}
             {isOpen && (
-                <div className="fixed bottom-32 right-6 w-96 h-[500px] bg-white dark:bg-[var(--color-surface-dark)] rounded-xl shadow-2xl border border-[var(--color-border-light)] dark:border-[var(--color-border-dark)] flex flex-col z-50 overflow-hidden animate-fade-in-up">
+                <div
+                    className={`fixed right-6 w-96 h-[500px] bg-white dark:bg-[var(--color-surface-dark)] rounded-xl shadow-2xl border border-[var(--color-border-light)] dark:border-[var(--color-border-dark)] flex flex-col z-50 overflow-hidden animate-fade-in-up ${
+                        isCallMode ? 'bottom-20' : 'bottom-24'
+                    }`}
+                >
                     {/* Header */}
                     <div className="p-4 bg-gradient-to-r from-blue-600 to-indigo-600 text-white flex justify-between items-center">
                         <h3 className="font-semibold flex items-center">

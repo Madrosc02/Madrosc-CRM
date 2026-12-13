@@ -1,4 +1,4 @@
-import type { Customer, Invoice, Payment, Product, Remark, Sale } from '../types'
+import type { Customer, Invoice, Payment, Product, Quote, Remark, Sale } from '../types'
 import { extractPartnerMeta } from './partnerMetadata'
 import { computePartnerTrajectory } from './partnerTrajectory'
 
@@ -7,6 +7,15 @@ export interface DivisionMixSlice {
   amount: number
   sharePct: number
   colorClass: string
+}
+
+export interface UnpaidBillDetail {
+  id: string
+  invoiceNo: string
+  date: string
+  ageDays: number
+  unpaidAmount: number
+  bucket: '0-30d' | '31-60d' | '60d+'
 }
 
 export interface PartnerLedgerSnapshot {
@@ -27,6 +36,8 @@ export interface PartnerLedgerSnapshot {
   aging31_60: number
   aging60Plus: number
   overdueTotal: number
+  unpaidBills: UnpaidBillDetail[]
+  autoFreeGoodsValueYtd: number
   totalInvoiced: number
   totalPaid: number
   divisionMix: DivisionMixSlice[]
@@ -74,9 +85,10 @@ export function computePartnerLedger(params: {
   payments: Payment[]
   products: Product[]
   remarks?: Remark[]
+  quotes?: Quote[]
   now?: Date
 }): PartnerLedgerSnapshot {
-  const { customer, sales, invoices, payments, products, remarks = [], now = new Date() } = params
+  const { customer, sales, invoices, payments, products, remarks = [], quotes = [], now = new Date() } = params
   const nowMs = now.getTime()
   const curYear = now.getFullYear()
   const meta = extractPartnerMeta(customer)
@@ -187,6 +199,36 @@ export function computePartnerLedger(params: {
 
   // Open unpaid invoices contribute live aging days if not yet cleared
   const unpaidSlices = invRemaining.filter((s) => s.rem > 0)
+  const unpaidBills: UnpaidBillDetail[] = unpaidSlices.map((s) => {
+    const ageDays = Math.max(0, Math.floor((nowMs - s.ms) / DAY_MS))
+    return {
+      id: s.inv.id,
+      invoiceNo: s.inv.invoiceNo || 'Invoice',
+      date: s.inv.date.slice(0, 10),
+      ageDays,
+      unpaidAmount: Math.round(s.rem),
+      bucket: ageDays > 60 ? '60d+' : ageDays > 30 ? '31-60d' : '0-30d',
+    }
+  })
+
+  // Auto-calculate YTD free-goods scheme promo value from saved quotes
+  const autoFreeGoodsValueYtd = Math.round(
+    quotes
+      .filter((q) => {
+        if (q.customerId !== customer.id || q.status === 'Cancelled') return false
+        const qYear = new Date(q.createdAt).getFullYear()
+        return Number.isNaN(qYear) || qYear === curYear
+      })
+      .reduce(
+        (sum, q) =>
+          sum +
+          (q.items || []).reduce(
+            (iSum, item) => iSum + (Number(item.freeSchemeUnits) || 0) * (Number(item.ptrRate) || 0),
+            0,
+          ),
+        0,
+      ),
+  )
   let openWeightedDays = 0
   let openUnpaidAmt = 0
   for (const s of unpaidSlices) {
@@ -326,6 +368,8 @@ export function computePartnerLedger(params: {
     aging31_60: d31_60,
     aging60Plus: d60Plus,
     overdueTotal,
+    unpaidBills,
+    autoFreeGoodsValueYtd,
     totalInvoiced,
     totalPaid,
     divisionMix,

@@ -275,3 +275,54 @@ export function getAvailableExecutives(customers: Customer[]): string[] {
   }
   return Array.from(set).sort((a, b) => a.localeCompare(b))
 }
+
+export function extractGapReasons(tags?: string[]): Record<string, string> {
+  const map: Record<string, string> = {}
+  for (const t of tags || []) {
+    if (t.toLowerCase().startsWith('gapreason:')) {
+      const rest = t.slice('gapreason:'.length)
+      const [period, ...reasonParts] = rest.split('|')
+      if (period?.trim() && reasonParts.length > 0) {
+        map[period.trim()] = reasonParts.join('|').trim()
+      }
+    }
+  }
+  return map
+}
+
+export function upsertGapReasonTag(
+  tags: string[] | undefined,
+  periodLabel: string,
+  reason: string,
+): string[] {
+  const targetPrefix = `gapreason:${periodLabel.trim().toLowerCase()}|`
+  const cleaned = (tags || []).filter((t) => !t.toLowerCase().startsWith(targetPrefix))
+  if (reason.trim()) {
+    cleaned.push(`GapReason:${periodLabel.trim()}|${reason.trim()}`)
+  }
+  return cleaned
+}
+
+export function reconcilePartnerDivisions(params: {
+  coveredDivisions: string[]
+  invoicedSegments: string[]
+}): {
+  contractedMonopoly: string[]
+  activeUnlocked: string[]
+  untappedVacant: string[]
+} {
+  const contractedLower = new Set(params.coveredDivisions.map((d) => d.toLowerCase()))
+  const invoicedNormalized = Array.from(new Set(params.invoicedSegments.filter(Boolean)))
+  const invoicedLower = new Set(invoicedNormalized.map((d) => d.toLowerCase()))
+
+  const activeUnlocked = invoicedNormalized.filter((d) => !contractedLower.has(d.toLowerCase()))
+  const untappedVacant = MADROSC_DIVISIONS.filter(
+    (d) => !contractedLower.has(d.toLowerCase()) && !invoicedLower.has(d.toLowerCase()),
+  )
+
+  return {
+    contractedMonopoly: params.coveredDivisions,
+    activeUnlocked,
+    untappedVacant,
+  }
+}

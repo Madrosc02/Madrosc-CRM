@@ -15,11 +15,17 @@ import {
     Banknote,
     BarChart3,
     Calendar,
+    Check,
     GitCompare,
     TrendingDown,
     TrendingUp,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { useToast } from '../../contexts/ToastContext';
+import { formatActivityRemark } from '../../lib/activityTelemetry';
+import { extractOwnerTag } from '../../lib/pacingAndRouting';
+import { extractGapReasons, upsertGapReasonTag } from '../../lib/partnerMetadata';
+import { computePartnerTrajectory } from '../../lib/partnerTrajectory';
 import * as api from '../../services/api';
 import { formatINR, formatLakh, formatLakhAxis } from '../crm-dashboard/format';
 import type { Customer, Payment, Sale, SalesTimeseriesPoint } from '../../types';
@@ -27,6 +33,8 @@ import type { Customer, Payment, Sale, SalesTimeseriesPoint } from '../../types'
 type ChartKind = 'bar' | 'line';
 type Granularity = 'monthly' | 'yearly';
 type RangePreset = '3M' | '6M' | '1Y' | '2Y' | 'ALL' | 'CUSTOM';
+
+const GAP_REASON_PRESETS = ['Stock Excess', 'Competitor Switch', 'Credit Hold', 'Seasonal Pause'];
 
 interface SalesPerformanceChartProps {
     customer: Customer;
@@ -59,7 +67,8 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
     customerPayments,
     onLogZeroOrderGap,
 }) => {
-    const { isDemoMode } = useApp();
+    const { isDemoMode, updateCustomer, addRemark } = useApp();
+    const { addToast } = useToast();
     const now = useMemo(() => new Date(), []);
     const [chartKind, setChartKind] = useState<ChartKind>('bar');
     const [granularity, setGranularity] = useState<Granularity>('monthly');
@@ -72,6 +81,14 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
     });
     const [toDate, setToDate] = useState<string>(() => toLocalIsoDate(now));
     const [rpcSeries, setRpcSeries] = useState<SalesTimeseriesPoint[] | null>(null);
+    const [activeGapPicker, setActiveGapPicker] = useState<string | null>(null);
+    const [customGapReason, setCustomGapReason] = useState('');
+
+    const gapReasonsMap = useMemo(() => extractGapReasons(customer.tags), [customer.tags]);
+    const trajectory = useMemo(
+        () => computePartnerTrajectory(customer, customerSales, now),
+        [customer, customerSales, now],
+    );
 
     const { resolvedStartIso, resolvedEndIso } = useMemo(() => {
         if (preset === 'CUSTOM' && fromDate && toDate && fromDate <= toDate) {
@@ -114,6 +131,11 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
     }, [preset, fromDate, toDate, customerSales, now]);
 
     useEffect(() => {
+        setActiveGapPicker(null);
+        setCustomGapReason('');
+    }, [customer.id]);
+
+    useEffect(() => {
         if (isDemoMode || customer.id.startsWith('demo-')) {
             setRpcSeries(null);
             return;
@@ -135,6 +157,30 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
             cancelled = true;
         };
     }, [isDemoMode, customer.id, resolvedStartIso, resolvedEndIso, granularity]);
+
+    const handleSaveGapReason = async (periodLabel: string, reason: string) => {
+        const trimmed = reason.trim();
+        if (!trimmed) return;
+        const owner = extractOwnerTag(customer.tags);
+        const nextTags = upsertGapReasonTag(customer.tags, periodLabel, trimmed);
+        try {
+            await updateCustomer(customer.id, { tags: nextTags });
+            await addRemark(
+                customer.id,
+                formatActivityRemark({
+                    channel: 'Call',
+                    outcome: 'Connected',
+                    execName: owner,
+                    body: `Zero-Order Gap (${periodLabel}): ${trimmed}`,
+                }),
+            );
+            setActiveGapPicker(null);
+            setCustomGapReason('');
+            addToast(`Logged gap reason for ${periodLabel}: ${trimmed}`, 'success');
+        } catch (err: any) {
+            addToast(err?.message || 'Failed to save gap reason', 'error');
+        }
+    };
 
     const { chartData, zeroGaps, kpis, windowSubtitle } = useMemo(() => {
         const monthTotals = new Map<string, number>();
@@ -276,7 +322,6 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
             }
         }
 
-        // Flag Zero-Order Gaps (₹0 billing periods once partner has historical billing or across the selected window)
         const points: MonthDatum[] = rawPoints.map((pt) => ({
             ...pt,
             isZeroGap: pt.currentAmount <= 0,
@@ -288,12 +333,17 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
         const prevYearTotal = points.reduce((s, p) => s + p.prevYearAmount, 0);
         const monthlyAvg = points.length > 0 ? Math.round(periodSales / points.length) : 0;
 
+        const mtdBilled = monthTotals.get(currentMonthKey) ?? Number(customer.salesThisMonth) ?? 0;
+        const baseline3m =
+            trajectory.rolling3mAvg > 0 ? trajectory.rolling3mAvg : Number(customer.avg6MoSales) || 0;
+        const mtdVsAvgPct =
+            baseline3m > 0 ? Math.round(((mtdBilled - baseline3m) / baseline3m) * 1000) / 10 : null;
+
         let peakPoint = points[0];
         for (const p of points) {
             if (!peakPoint || p.currentAmount > peakPoint.currentAmount) peakPoint = p;
         }
 
-        // Honest Growth % math: YoY when Compare YoY active & prior-year > 0; otherwise strict MoM (no inflated 2H vs 1H)
         let growthPct: number | null = null;
         let growthLabel = 'MoM Growth';
 
@@ -301,8 +351,6 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
             growthPct = Math.round(((periodSales - prevYearTotal) / prevYearTotal) * 1000) / 10;
             growthLabel = 'YoY Growth';
         } else if (points.length >= 2) {
-            // Prefer comparing last completed month (index -2) vs the month before it (index -3) if current month is partial,
-            // or current (index -1) vs previous (index -2) when current month already exceeds/equals previous pace.
             const latest = points[points.length - 1];
             const prev = points[points.length - 2];
             const priorPrev = points.length >= 3 ? points[points.length - 3] : null;
@@ -317,7 +365,7 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                 growthLabel = `${prev.label} vs ${priorPrev.label} MoM`;
             } else {
                 growthPct = null;
-                growthLabel = 'MoM (Insufficient Baseline)';
+                growthLabel = 'MoM (No Prior Base)';
             }
         }
 
@@ -332,6 +380,9 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                 periodSales,
                 totalCollections,
                 monthlyAvg,
+                mtdBilled,
+                baseline3m,
+                mtdVsAvgPct,
                 peakMonthLabel: peakPoint && peakPoint.currentAmount > 0 ? peakPoint.label : '—',
                 peakMonthValue: peakPoint?.currentAmount ?? 0,
                 growthPct,
@@ -342,6 +393,8 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
         customerSales,
         customerPayments,
         customer.salesThisMonth,
+        customer.avg6MoSales,
+        trajectory.rolling3mAvg,
         preset,
         fromDate,
         toDate,
@@ -354,27 +407,40 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
     ]);
 
     return (
-        <section className="rounded-xl border border-slate-800/90 bg-[#0e1525] p-4 shadow-sm">
+        <section className="rounded-xl border border-border bg-card p-4 shadow-sm text-foreground">
             {/* Top Header & Interactive Controls */}
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-3.5">
-                <div className="flex items-center gap-2">
-                    <BarChart3 className="h-4 w-4 text-blue-400" />
-                    <h3 className="text-sm font-bold text-white">Sales Performance Trajectory</h3>
-                    <span className="rounded border border-slate-800 bg-slate-950 px-2 py-0.5 text-[10px] font-medium text-slate-400">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 mb-3.5">
+                <div className="flex flex-wrap items-center gap-2">
+                    <BarChart3 className="h-4 w-4 text-primary" />
+                    <h3 className="text-sm font-bold text-foreground">Sales Performance Trajectory</h3>
+                    <span className="rounded border border-border bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
                         {windowSubtitle}
                     </span>
+                    {kpis.baseline3m > 0 && (
+                        <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                (kpis.mtdVsAvgPct ?? 0) >= 0
+                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                    : 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                            }`}
+                        >
+                            MTD {formatLakh(kpis.mtdBilled)} vs {formatLakh(kpis.baseline3m)} 3M Avg (
+                            {(kpis.mtdVsAvgPct ?? 0) >= 0 ? '+' : ''}
+                            {kpis.mtdVsAvgPct}%)
+                        </span>
+                    )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                     {/* Bar | Line Switcher */}
-                    <div className="inline-flex rounded-lg border border-slate-700/80 bg-slate-950 p-0.5 text-[11px]">
+                    <div className="inline-flex rounded-lg border border-border bg-muted/60 p-0.5 text-[11px]">
                         <button
                             type="button"
                             onClick={() => setChartKind('bar')}
                             className={`rounded-md px-2.5 py-1 font-semibold transition-colors cursor-pointer ${
                                 chartKind === 'bar'
-                                    ? 'bg-blue-600 text-white'
-                                    : 'text-slate-400 hover:text-slate-200'
+                                    ? 'bg-primary text-primary-foreground shadow-sm'
+                                    : 'text-muted-foreground hover:text-foreground'
                             }`}
                         >
                             Bar
@@ -384,23 +450,23 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                             onClick={() => setChartKind('line')}
                             className={`rounded-md px-2.5 py-1 font-semibold transition-colors cursor-pointer ${
                                 chartKind === 'line'
-                                    ? 'bg-blue-600 text-white'
-                                    : 'text-slate-400 hover:text-slate-200'
+                                    ? 'bg-primary text-primary-foreground shadow-sm'
+                                    : 'text-muted-foreground hover:text-foreground'
                             }`}
                         >
                             Line
                         </button>
                     </div>
 
-                    {/* Monthly | Yearly Granularity */}
-                    <div className="inline-flex rounded-lg border border-slate-700/80 bg-slate-950 p-0.5 text-[11px]">
+                    {/* Monthly | Yearly */}
+                    <div className="inline-flex rounded-lg border border-border bg-muted/60 p-0.5 text-[11px]">
                         <button
                             type="button"
                             onClick={() => setGranularity('monthly')}
                             className={`rounded-md px-2 py-1 font-semibold transition-colors cursor-pointer ${
                                 granularity === 'monthly'
-                                    ? 'bg-slate-800 text-white'
-                                    : 'text-slate-400 hover:text-slate-200'
+                                    ? 'bg-card text-foreground shadow-sm'
+                                    : 'text-muted-foreground hover:text-foreground'
                             }`}
                         >
                             Mo
@@ -410,16 +476,16 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                             onClick={() => setGranularity('yearly')}
                             className={`rounded-md px-2 py-1 font-semibold transition-colors cursor-pointer ${
                                 granularity === 'yearly'
-                                    ? 'bg-slate-800 text-white'
-                                    : 'text-slate-400 hover:text-slate-200'
+                                    ? 'bg-card text-foreground shadow-sm'
+                                    : 'text-muted-foreground hover:text-foreground'
                             }`}
                         >
                             Yr
                         </button>
                     </div>
 
-                    {/* Presets: 3M, 6M, 1Y, 2Y, All */}
-                    <div className="inline-flex rounded-lg border border-slate-700/80 bg-slate-950 p-0.5 text-[11px]">
+                    {/* Presets */}
+                    <div className="inline-flex rounded-lg border border-border bg-muted/60 p-0.5 text-[11px]">
                         {(['3M', '6M', '1Y', '2Y', 'ALL'] as const).map((r) => (
                             <button
                                 key={r}
@@ -427,8 +493,8 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                                 onClick={() => setPreset(r)}
                                 className={`rounded-md px-2 py-1 font-semibold transition-colors cursor-pointer ${
                                     preset === r
-                                        ? 'bg-slate-800 text-white'
-                                        : 'text-slate-400 hover:text-slate-200'
+                                        ? 'bg-card text-foreground shadow-sm'
+                                        : 'text-muted-foreground hover:text-foreground'
                                 }`}
                             >
                                 {r === 'ALL' ? 'All' : r}
@@ -440,11 +506,11 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                     <div
                         className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] ${
                             preset === 'CUSTOM'
-                                ? 'border-blue-500/50 bg-blue-500/10 text-blue-200'
-                                : 'border-slate-700/80 bg-slate-950 text-slate-300'
+                                ? 'border-primary/50 bg-primary/10 text-foreground'
+                                : 'border-border bg-muted/60 text-foreground'
                         }`}
                     >
-                        <Calendar className="h-3 w-3 text-slate-400 shrink-0" />
+                        <Calendar className="h-3 w-3 text-muted-foreground shrink-0" />
                         <input
                             type="date"
                             aria-label="Custom range from"
@@ -453,9 +519,9 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                                 setFromDate(e.target.value);
                                 setPreset('CUSTOM');
                             }}
-                            className="bg-transparent text-[11px] text-slate-200 focus:outline-none w-[102px]"
+                            className="bg-transparent text-[11px] text-foreground focus:outline-none w-[100px]"
                         />
-                        <span className="text-slate-500">–</span>
+                        <span className="text-muted-foreground">–</span>
                         <input
                             type="date"
                             aria-label="Custom range to"
@@ -464,7 +530,7 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                                 setToDate(e.target.value);
                                 setPreset('CUSTOM');
                             }}
-                            className="bg-transparent text-[11px] text-slate-200 focus:outline-none w-[102px]"
+                            className="bg-transparent text-[11px] text-foreground focus:outline-none w-[100px]"
                         />
                     </div>
 
@@ -472,73 +538,75 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                     <button
                         type="button"
                         onClick={() => setCompareYoY((prev) => !prev)}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
                             compareYoY
-                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                                : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-slate-200'
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'border-border bg-muted/60 text-muted-foreground hover:text-foreground'
                         }`}
                     >
                         <GitCompare className="h-3 w-3" />
-                        Compare YoY
+                        YoY
                     </button>
 
                     {/* Show Collections Overlay Toggle */}
                     <button
                         type="button"
                         onClick={() => setShowCollections((prev) => !prev)}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
                             showCollections
-                                ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
-                                : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-slate-200'
+                                ? 'border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                : 'border-border bg-muted/60 text-muted-foreground hover:text-foreground'
                         }`}
                     >
                         <Banknote className="h-3 w-3" />
-                        Show Collections
+                        Collections
                     </button>
                 </div>
             </div>
 
             {/* 4 Summary KPIs */}
-            <div className="mb-3.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+            <div className="mb-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="rounded-lg border border-border bg-muted/35 px-3 py-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground block">
                         Period Sales {showCollections ? '· Collected' : ''}
                     </span>
                     <div className="mt-0.5 flex items-baseline gap-2">
-                        <span className="text-base font-bold tabular-nums text-white">
+                        <span className="text-base font-bold tabular-nums text-foreground">
                             {formatLakh(kpis.periodSales)}
                         </span>
                         {showCollections && (
-                            <span className="text-xs font-semibold tabular-nums text-amber-300">
+                            <span className="text-xs font-semibold tabular-nums text-amber-600 dark:text-amber-300">
                                 ({formatLakh(kpis.totalCollections)})
                             </span>
                         )}
                     </div>
                 </div>
-                <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+                <div className="rounded-lg border border-border bg-muted/35 px-3 py-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground block">
                         Monthly Avg
                     </span>
-                    <span className="mt-0.5 block text-base font-bold tabular-nums text-blue-300">
+                    <span className="mt-0.5 block text-base font-bold tabular-nums text-primary">
                         {formatLakh(kpis.monthlyAvg)}
                     </span>
                 </div>
-                <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
-                        Peak Month ({kpis.peakMonthLabel})
+                <div className="rounded-lg border border-border bg-muted/35 px-3 py-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground block">
+                        Peak ({kpis.peakMonthLabel})
                     </span>
-                    <span className="mt-0.5 block text-base font-bold tabular-nums text-emerald-300">
+                    <span className="mt-0.5 block text-base font-bold tabular-nums text-emerald-600 dark:text-emerald-300">
                         {kpis.peakMonthValue > 0 ? formatLakh(kpis.peakMonthValue) : '—'}
                     </span>
                 </div>
-                <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block truncate">
+                <div className="rounded-lg border border-border bg-muted/35 px-3 py-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground block truncate">
                         {kpis.growthLabel}
                     </span>
                     {kpis.growthPct !== null ? (
                         <span
                             className={`mt-0.5 inline-flex items-center gap-1 text-base font-bold tabular-nums ${
-                                kpis.growthPct >= 0 ? 'text-emerald-400' : 'text-red-400'
+                                kpis.growthPct >= 0
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-red-600 dark:text-red-400'
                             }`}
                         >
                             {kpis.growthPct >= 0 ? (
@@ -550,47 +618,48 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                             {kpis.growthPct}%
                         </span>
                     ) : (
-                        <span className="mt-0.5 block text-sm font-semibold text-slate-400">
+                        <span className="mt-0.5 block text-sm font-semibold text-muted-foreground">
                             N/A
                         </span>
                     )}
                 </div>
             </div>
 
-            {/* Interactive Recharts Canvas */}
-            <div className="h-[225px] w-full">
+            {/* Interactive Recharts Canvas (Semantic Light/Dark Theme Tokens) */}
+            <div className="h-[215px] w-full">
                 <ResponsiveContainer width="100%" height="100%">
                     <ComposedChart
                         data={chartData}
                         margin={{ top: 8, right: 10, left: -12, bottom: 0 }}
                         onClick={(state: any) => {
                             const active = state?.activePayload?.[0]?.payload as MonthDatum | undefined;
-                            if (active?.isZeroGap && onLogZeroOrderGap) {
-                                onLogZeroOrderGap(active.label);
+                            if (active?.isZeroGap) {
+                                setActiveGapPicker(active.label);
                             }
                         }}
                     >
-                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
+                        <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" vertical={false} />
                         <XAxis
                             dataKey="label"
-                            tick={{ fill: '#94a3b8', fontSize: 11 }}
-                            axisLine={{ stroke: '#1e293b' }}
+                            tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
+                            axisLine={{ stroke: 'var(--border)' }}
                             tickLine={false}
                         />
                         <YAxis
                             tickFormatter={formatLakhAxis}
-                            tick={{ fill: '#94a3b8', fontSize: 11 }}
+                            tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
                             axisLine={false}
                             tickLine={false}
                         />
                         <Tooltip
                             cursor={{ fill: 'rgba(59, 130, 246, 0.08)' }}
                             contentStyle={{
-                                backgroundColor: '#0b1220',
-                                borderColor: '#334155',
+                                backgroundColor: 'var(--popover)',
+                                borderColor: 'var(--border)',
                                 borderRadius: '0.75rem',
                                 fontSize: '12px',
-                                color: '#f8fafc',
+                                color: 'var(--popover-foreground)',
+                                boxShadow: '0 8px 24px rgba(15, 23, 42, 0.14)',
                             }}
                             formatter={(value: any, name: any) => [
                                 formatINR(Number(value) || 0),
@@ -612,7 +681,7 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                                     <Cell
                                         key={entry.key}
                                         fill={entry.isZeroGap ? '#ef4444' : '#3b82f6'}
-                                        fillOpacity={entry.isZeroGap ? 0.35 : 0.95}
+                                        fillOpacity={entry.isZeroGap ? 0.32 : 0.92}
                                     />
                                 ))}
                             </Bar>
@@ -677,26 +746,87 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                 </ResponsiveContainer>
             </div>
 
-            {/* Clickable Zero-Order Gap Indicators */}
+            {/* Persistent Zero-Order Gap Indicators */}
             {zeroGaps.length > 0 && (
-                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-red-500/25 bg-red-500/10 px-3 py-2 text-[11px]">
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-red-300 shrink-0">
-                        <AlertTriangle className="h-3.5 w-3.5" />
-                        Zero-Order Gaps ({zeroGaps.length}):
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                        {zeroGaps.slice(0, 8).map((gap) => (
-                            <button
-                                key={gap.key}
-                                type="button"
-                                onClick={() => onLogZeroOrderGap?.(gap.label)}
-                                title={`Log pause reason for ${gap.label}`}
-                                className="rounded border border-red-400/35 bg-red-950/60 px-2 py-0.5 text-[10px] font-semibold text-red-200 hover:bg-red-500/30 hover:text-white transition-colors cursor-pointer"
-                            >
-                                {gap.label} (₹0) + Log Reason
-                            </button>
-                        ))}
+                <div className="mt-3 space-y-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-red-600 dark:text-red-300 shrink-0">
+                            <AlertTriangle className="h-3.5 w-3.5" />
+                            Zero-Order Gaps ({zeroGaps.length}):
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            {zeroGaps.slice(0, 8).map((gap) => {
+                                const loggedReason = gapReasonsMap[gap.label];
+                                return (
+                                    <button
+                                        key={gap.key}
+                                        type="button"
+                                        onClick={() =>
+                                            setActiveGapPicker((prev) =>
+                                                prev === gap.label ? null : gap.label,
+                                            )
+                                        }
+                                        className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+                                            loggedReason
+                                                ? 'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                                                : 'border-red-500/35 bg-red-500/10 text-red-700 dark:text-red-200 hover:bg-red-500/20'
+                                        }`}
+                                    >
+                                        {loggedReason ? (
+                                            <>
+                                                <Check className="h-2.5 w-2.5" />
+                                                {gap.label}: {loggedReason}
+                                            </>
+                                        ) : (
+                                            `${gap.label} (₹0) + Log Reason`
+                                        )}
+                                    </button>
+                                );
+                            })}
+                        </div>
                     </div>
+
+                    {activeGapPicker && (
+                        <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2">
+                            <span className="text-[10px] font-semibold text-foreground mr-1">
+                                Log pause reason for {activeGapPicker}:
+                            </span>
+                            {GAP_REASON_PRESETS.map((reason) => (
+                                <button
+                                    key={reason}
+                                    type="button"
+                                    onClick={() => void handleSaveGapReason(activeGapPicker, reason)}
+                                    className="rounded border border-border bg-card px-2 py-0.5 text-[10px] font-medium text-foreground hover:border-primary hover:text-primary cursor-pointer"
+                                >
+                                    {reason}
+                                </button>
+                            ))}
+                            <input
+                                type="text"
+                                value={customGapReason}
+                                onChange={(e) => setCustomGapReason(e.target.value)}
+                                placeholder="Custom reason…"
+                                className="rounded border border-border bg-background px-2 py-0.5 text-[10px] text-foreground focus:border-primary focus:outline-none"
+                            />
+                            <button
+                                type="button"
+                                disabled={!customGapReason.trim()}
+                                onClick={() => void handleSaveGapReason(activeGapPicker, customGapReason)}
+                                className="rounded bg-primary px-2 py-0.5 text-[10px] font-semibold text-primary-foreground disabled:opacity-45 cursor-pointer"
+                            >
+                                Save
+                            </button>
+                            {onLogZeroOrderGap && (
+                                <button
+                                    type="button"
+                                    onClick={() => onLogZeroOrderGap(activeGapPicker)}
+                                    className="ml-auto text-[10px] font-medium text-primary hover:underline cursor-pointer"
+                                >
+                                    Open in Call Log →
+                                </button>
+                            )}
+                        </div>
+                    )}
                 </div>
             )}
         </section>

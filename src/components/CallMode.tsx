@@ -1,9 +1,12 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { ArrowDownRight, Check, Copy, MessageCircle, Phone } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
+import { AI_ASSISTANT_TOGGLE_EVENT } from './ai/AIChatAssistant';
 import { CallModeHeader, type CallTimerState } from './call-mode/CallModeHeader';
 import { CallModeLeftColumn } from './call-mode/CallModeLeftColumn';
+import { LocalAreaPulseCard } from './call-mode/LocalAreaPulseCard';
 import { SalesPerformanceChart } from './call-mode/SalesPerformanceChart';
 import { ProductIntelligenceGrid } from './call-mode/ProductIntelligenceGrid';
 import { CallModeRightColumn } from './call-mode/CallModeRightColumn';
@@ -12,10 +15,14 @@ import { InvoiceUploadModal } from './call-mode/InvoiceUploadModal';
 import { TemplateDispatchModal } from './call-mode/TemplateDispatchModal';
 import { formatActivityRemark } from '../lib/activityTelemetry';
 import { extractOwnerTag } from '../lib/pacingAndRouting';
-import { computePartnerLedger } from '../lib/partnerLedger';
-import { getAvailableExecutives, upsertStructuredTag } from '../lib/partnerMetadata';
-import { formatLakh } from './crm-dashboard/format';
-import { ArrowDownRight, Check, Copy, MessageCircle, Phone } from 'lucide-react';
+import { computePartnerLedger, type UnpaidBillDetail } from '../lib/partnerLedger';
+import {
+    extractPartnerMeta,
+    getAvailableExecutives,
+    normalizeTerritoryPart,
+    upsertStructuredTag,
+} from '../lib/partnerMetadata';
+import { formatDisplayDate, formatINR, formatLakh } from './crm-dashboard/format';
 
 const QUEUE_LABELS: Record<string, string> = {
     All: 'Overdue & Reorder Queue',
@@ -37,6 +44,7 @@ const CallMode: React.FC = () => {
         invoices,
         allPayments,
         tasks,
+        quotes,
         addRemark,
         updateCustomer,
         openAddTaskModal,
@@ -51,18 +59,20 @@ const CallMode: React.FC = () => {
     const [selectedTier, setSelectedTier] = useState<string>('All');
     const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
     const [templateChannel, setTemplateChannel] = useState<'WhatsApp' | 'Email' | null>(null);
+    const [templateSlugOverride, setTemplateSlugOverride] = useState<string | undefined>(undefined);
+    const [templateBodyOverride, setTemplateBodyOverride] = useState<string | undefined>(undefined);
     const [remarkText, setRemarkText] = useState('');
     const [showStickyMiniBar, setShowStickyMiniBar] = useState(false);
     const [miniPhoneCopied, setMiniPhoneCopied] = useState(false);
 
     const availableOwners = useMemo(() => getAvailableExecutives(customers), [customers]);
 
-    // Manual 3-state call timer: Ready -> Live Call -> Wrap-Up (never auto-starts on page load)
     const [callState, setCallState] = useState<CallTimerState>('ready');
     const [callDuration, setCallDuration] = useState(0);
     const [autoAdvance, setAutoAdvance] = useState(false);
 
-    const mainScrollRef = useRef<HTMLDivElement>(null);
+    const leftScrollRef = useRef<HTMLDivElement>(null);
+    const rightScrollRef = useRef<HTMLDivElement>(null);
     const executionRowRef = useRef<HTMLDivElement>(null);
     const remarkTextareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -86,16 +96,20 @@ const CallMode: React.FC = () => {
     }, [filteredCustomers.length, currentIndex]);
 
     const currentCustomer = filteredCustomers[currentIndex];
+    const partnerMeta = useMemo(
+        () => (currentCustomer ? extractPartnerMeta(currentCustomer) : null),
+        [currentCustomer],
+    );
 
-    // Reset timer & scroll position whenever active partner switches
+    // Reset timer & independent scroll panes when active partner switches
     useEffect(() => {
         setCallState('ready');
         setCallDuration(0);
         setShowStickyMiniBar(false);
-        mainScrollRef.current?.scrollTo({ top: 0 });
+        leftScrollRef.current?.scrollTo({ top: 0 });
+        rightScrollRef.current?.scrollTo({ top: 0 });
     }, [currentCustomer?.id]);
 
-    // Tick ONLY while callState === 'live'
     useEffect(() => {
         if (callState !== 'live') return;
         const timer = setInterval(() => {
@@ -141,9 +155,10 @@ const CallMode: React.FC = () => {
                       payments: customerPayments,
                       products,
                       remarks: customerRemarks,
+                      quotes,
                   })
                 : null,
-        [currentCustomer, customerSales, customerInvoices, customerPayments, products, customerRemarks],
+        [currentCustomer, customerSales, customerInvoices, customerPayments, products, customerRemarks, quotes],
     );
 
     const jumpToCallLog = useCallback((prefillText?: string) => {
@@ -225,12 +240,26 @@ const CallMode: React.FC = () => {
 
     const handleWhatsApp = () => {
         if (!currentCustomer) return;
+        setTemplateSlugOverride(undefined);
+        setTemplateBodyOverride(undefined);
         setTemplateChannel('WhatsApp');
     };
 
     const handleEmail = () => {
         if (!currentCustomer) return;
+        setTemplateSlugOverride(undefined);
+        setTemplateBodyOverride(undefined);
         setTemplateChannel('Email');
+    };
+
+    const handleRemindUnpaidBill = (bill: UnpaidBillDetail) => {
+        if (!currentCustomer) return;
+        const owner = extractOwnerTag(currentCustomer.tags) || 'Madrosc Team';
+        setTemplateSlugOverride('overdue-reminder');
+        setTemplateBodyOverride(
+            `Namaste ${currentCustomer.personName || currentCustomer.firmName}, this is ${owner} from Madrosc Pharma. Gentle reminder for overdue Invoice ${bill.invoiceNo} dated ${formatDisplayDate(bill.date)} (${bill.ageDays} days old) with open balance ${formatINR(bill.unpaidAmount)}. Please share NEFT/UPI UTR details today.`,
+        );
+        setTemplateChannel('WhatsApp');
     };
 
     const handleCallNow = () => {
@@ -252,7 +281,7 @@ const CallMode: React.FC = () => {
             }
             window.location.href = `tel:${phoneToUse}`;
         } else {
-            alert('No phone number available for this customer.');
+            addToast('No phone number available for this customer.', 'error');
         }
     };
 
@@ -292,7 +321,7 @@ const CallMode: React.FC = () => {
 
     if (!currentCustomer && filteredCustomers.length > 0) {
         return (
-            <div className="fixed inset-0 lg:left-60 z-40 flex items-center justify-center bg-[#060a13] text-slate-300">
+            <div className="fixed inset-0 lg:left-60 z-40 flex items-center justify-center bg-background text-muted-foreground">
                 Loading Call Mode cockpit…
             </div>
         );
@@ -300,16 +329,16 @@ const CallMode: React.FC = () => {
 
     if (filteredCustomers.length === 0) {
         return (
-            <div className="fixed inset-0 lg:left-60 z-40 flex items-center justify-center bg-[#060a13] text-slate-100 p-6">
-                <div className="rounded-xl border border-slate-800 bg-[#0e1525] p-8 text-center max-w-md shadow-xl">
-                    <h2 className="text-xl font-bold text-white mb-2">No Partners in Queue</h2>
-                    <p className="text-sm text-slate-400 mb-5">
+            <div className="fixed inset-0 lg:left-60 z-40 flex items-center justify-center bg-background text-foreground p-6">
+                <div className="rounded-xl border border-border bg-card p-8 text-center max-w-md shadow-xl">
+                    <h2 className="text-xl font-bold text-foreground mb-2">No Partners in Queue</h2>
+                    <p className="text-sm text-muted-foreground mb-5">
                         No franchise partners match the selected filter ({QUEUE_LABELS[selectedTier] || selectedTier}).
                     </p>
                     <button
                         type="button"
                         onClick={() => setSelectedTier('All')}
-                        className="rounded-lg bg-blue-600 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-500 cursor-pointer"
+                        className="rounded-lg bg-primary px-5 py-2 text-xs font-semibold text-primary-foreground hover:opacity-95 cursor-pointer"
                     >
                         Reset to Overdue &amp; Reorder Queue
                     </button>
@@ -319,7 +348,7 @@ const CallMode: React.FC = () => {
     }
 
     return (
-        <div className="fixed inset-0 lg:left-60 z-40 flex flex-col overflow-hidden bg-[#060a13] text-slate-100 font-sans">
+        <div className="fixed inset-0 lg:left-60 z-40 flex flex-col overflow-hidden bg-background text-foreground font-sans">
             <CallModeHeader
                 currentIndex={currentIndex}
                 totalCustomers={filteredCustomers.length}
@@ -341,88 +370,23 @@ const CallMode: React.FC = () => {
                 handleCallNow={handleCallNow}
                 onOpenSearch={openCommandPalette}
                 onOpenTasks={() => currentCustomer && openDetailModal(currentCustomer, 'tasks')}
+                onToggleAiAssistant={() =>
+                    window.dispatchEvent(new CustomEvent(AI_ASSISTANT_TOGGLE_EVENT))
+                }
             />
 
-            {/* 2-Column Asymmetric Cockpit: 32% Left Client Dossier + 68% Wide Analytical & Execution Stage */}
-            <main
-                ref={mainScrollRef}
-                onScroll={(e) => setShowStickyMiniBar(e.currentTarget.scrollTop > 180)}
-                className="flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-5"
-            >
-                {/* Sticky Mini-Header on Scroll */}
-                {showStickyMiniBar && currentCustomer && (
-                    <div className="sticky top-0 z-20 -mt-2 mb-3 mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-2.5 rounded-xl border border-blue-500/30 bg-[#0b1220]/95 px-4 py-2 text-xs shadow-lg backdrop-blur">
-                        <div className="flex flex-wrap items-center gap-3 min-w-0">
-                            <span className="font-bold text-white truncate max-w-[260px]">
-                                {currentCustomer.firmName || currentCustomer.name}
-                            </span>
-                            <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-bold uppercase text-cyan-300">
-                                {currentCustomer.tier || 'Bronze'}
-                            </span>
-                            {(currentCustomer.contact || currentCustomer.phone) && (
-                                <button
-                                    type="button"
-                                    onClick={handleCopyMiniPhone}
-                                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-200 hover:border-blue-500 cursor-pointer"
-                                    title="Copy primary phone"
-                                >
-                                    {miniPhoneCopied ? (
-                                        <Check className="h-3 w-3 text-emerald-400" />
-                                    ) : (
-                                        <Copy className="h-3 w-3 text-slate-400" />
-                                    )}
-                                    {currentCustomer.contact || currentCustomer.phone}
-                                </button>
-                            )}
-                            {partnerLedger && (
-                                <span
-                                    className={`font-semibold tabular-nums ${
-                                        partnerLedger.availableCredit > 0
-                                            ? 'text-emerald-300'
-                                            : 'text-red-300'
-                                    }`}
-                                >
-                                    Avail Credit: {formatLakh(partnerLedger.availableCredit)}
-                                </span>
-                            )}
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                            <button
-                                type="button"
-                                onClick={handleWhatsApp}
-                                className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 cursor-pointer"
-                            >
-                                <MessageCircle className="h-3 w-3" />
-                                WhatsApp
-                            </button>
-                            <button
-                                type="button"
-                                onClick={handleCallNow}
-                                className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-500 cursor-pointer"
-                            >
-                                <Phone className="h-3 w-3" />
-                                Call Now
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => jumpToCallLog()}
-                                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-800 cursor-pointer"
-                            >
-                                <ArrowDownRight className="h-3 w-3 text-blue-400" />
-                                Jump to Call Log
-                            </button>
-                        </div>
-                    </div>
-                )}
-
+            {/* 2-Column Independent Scroll Cockpit: 32% Left Client Dossier + 68% Wide Analytical Stage */}
+            <main className="flex-1 overflow-y-auto lg:overflow-hidden px-4 py-3.5 md:px-5">
                 <div
-                    className={`mx-auto grid max-w-[1680px] grid-cols-1 gap-4 lg:grid-cols-[minmax(320px,32%)_minmax(0,1fr)] items-start transition-all duration-200 ${
+                    className={`mx-auto grid max-w-[1680px] h-full grid-cols-1 gap-4 lg:grid-cols-[minmax(320px,32%)_minmax(0,1fr)] items-start transition-all duration-200 ${
                         isAnimating ? 'opacity-0 translate-x-3' : 'opacity-100 translate-x-0'
                     }`}
                 >
-                    {/* Left Column (32%): Deep Client Dossier & Local Area Pulse */}
-                    <div className="min-w-0">
+                    {/* Left Column (32%): Independent Desktop Scroll Dossier */}
+                    <div
+                        ref={leftScrollRef}
+                        className="min-w-0 lg:h-full lg:overflow-y-auto lg:pr-1.5 pb-4"
+                    >
                         <CallModeLeftColumn
                             customer={currentCustomer}
                             customerSales={customerSales}
@@ -433,13 +397,84 @@ const CallMode: React.FC = () => {
                             onOpenFullProfile={() => openDetailModal(currentCustomer, 'overview')}
                             onOpenInvoiceScan={() => setIsInvoiceModalOpen(true)}
                             onQuickPitchDivision={(division) =>
-                                jumpToCallLog(`Vacant Division Cross-Sell Pitch (${division}): `)
+                                jumpToCallLog(`Untapped Division Cross-Sell Pitch (${division}): `)
                             }
+                            onRemindUnpaidBill={handleRemindUnpaidBill}
                         />
                     </div>
 
-                    {/* Right-Center Stage (68%): Wide Chart + 3-Way Product Intelligence + Side-by-Side Execution Row */}
-                    <div className="flex min-w-0 flex-col gap-3.5">
+                    {/* Right-Center Wide Stage (68%): Independent Desktop Scroll + Flush Docked Scroll Bar */}
+                    <div
+                        ref={rightScrollRef}
+                        onScroll={(e) => setShowStickyMiniBar(e.currentTarget.scrollTop > 160)}
+                        className="flex min-w-0 flex-col gap-3.5 lg:h-full lg:overflow-y-auto lg:pr-1.5 pb-4"
+                    >
+                        {/* Flush Sticky Mini-Header Docked Directly Inside Stage Top on Scroll */}
+                        {showStickyMiniBar && currentCustomer && (
+                            <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-card/95 px-3.5 py-2 text-xs shadow-md backdrop-blur">
+                                <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                                    <span className="font-bold text-foreground truncate max-w-[240px]">
+                                        {currentCustomer.firmName || currentCustomer.name}
+                                    </span>
+                                    <span className="rounded bg-secondary px-2 py-0.5 text-[10px] font-bold uppercase text-secondary-foreground">
+                                        {currentCustomer.tier || 'Bronze'}
+                                    </span>
+                                    {(currentCustomer.contact || currentCustomer.phone) && (
+                                        <button
+                                            type="button"
+                                            onClick={handleCopyMiniPhone}
+                                            className="inline-flex items-center gap-1 rounded border border-border bg-muted/60 px-2 py-0.5 font-mono text-[11px] text-foreground hover:border-primary cursor-pointer"
+                                        >
+                                            {miniPhoneCopied ? (
+                                                <Check className="h-3 w-3 text-emerald-500" />
+                                            ) : (
+                                                <Copy className="h-3 w-3 text-muted-foreground" />
+                                            )}
+                                            {currentCustomer.contact || currentCustomer.phone}
+                                        </button>
+                                    )}
+                                    {partnerLedger && (
+                                        <span
+                                            className={`font-semibold tabular-nums ${
+                                                partnerLedger.availableCredit > 0
+                                                    ? 'text-emerald-600 dark:text-emerald-300'
+                                                    : 'text-red-600 dark:text-red-300'
+                                            }`}
+                                        >
+                                            Avail Credit: {formatLakh(partnerLedger.availableCredit)}
+                                        </span>
+                                    )}
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                        type="button"
+                                        onClick={handleWhatsApp}
+                                        className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+                                    >
+                                        <MessageCircle className="h-3 w-3" />
+                                        WhatsApp
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={handleCallNow}
+                                        className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-500 cursor-pointer"
+                                    >
+                                        <Phone className="h-3 w-3" />
+                                        Call Now
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => jumpToCallLog()}
+                                        className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-muted cursor-pointer"
+                                    >
+                                        <ArrowDownRight className="h-3 w-3 text-primary" />
+                                        Call Log
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
                         <SalesPerformanceChart
                             customer={currentCustomer}
                             customerSales={customerSales}
@@ -449,9 +484,21 @@ const CallMode: React.FC = () => {
                             }
                         />
 
+                        {/* Elevated Territory Weather & Regional News Pulse (Visible Above-the-Fold) */}
+                        <LocalAreaPulseCard
+                            customerId={currentCustomer.id}
+                            city={partnerMeta?.city}
+                            district={normalizeTerritoryPart(currentCustomer.district)}
+                            state={normalizeTerritoryPart(currentCustomer.state)}
+                            pincode={partnerMeta?.pincode}
+                            latitude={currentCustomer.latitude}
+                            longitude={currentCustomer.longitude}
+                        />
+
                         <ProductIntelligenceGrid
                             customer={currentCustomer}
                             customerInvoices={customerInvoices}
+                            customerSales={customerSales}
                         />
 
                         <div id="call-mode-execution-row" ref={executionRowRef}>
@@ -494,7 +541,13 @@ const CallMode: React.FC = () => {
                     channel={templateChannel || 'WhatsApp'}
                     customer={currentCustomer}
                     customerInvoices={customerInvoices}
-                    onClose={() => setTemplateChannel(null)}
+                    initialTemplateSlug={templateSlugOverride}
+                    initialBodyOverride={templateBodyOverride}
+                    onClose={() => {
+                        setTemplateChannel(null);
+                        setTemplateSlugOverride(undefined);
+                        setTemplateBodyOverride(undefined);
+                    }}
                 />
             )}
         </div>

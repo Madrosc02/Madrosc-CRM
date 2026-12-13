@@ -6,6 +6,8 @@ import {
     CalendarCheck2,
     Check,
     CheckCircle2,
+    ChevronDown,
+    ChevronUp,
     Copy,
     ExternalLink,
     FileCheck2,
@@ -21,7 +23,6 @@ import {
     ShieldCheck,
     Target,
     Trash2,
-    TrendingUp,
     Unlock,
     Users,
     X,
@@ -29,7 +30,7 @@ import {
 import { useApp } from '../../contexts/AppContext';
 import { useToast } from '../../contexts/ToastContext';
 import { indianStates, indianStatesAndDistricts } from '../../data/indianStatesAndDistricts';
-import { computePartnerLedger } from '../../lib/partnerLedger';
+import { computePartnerLedger, type UnpaidBillDetail } from '../../lib/partnerLedger';
 import {
     type AgreementStatus,
     type BuyingContact,
@@ -39,13 +40,13 @@ import {
     MADROSC_DIVISIONS,
     normalizeTerritoryPart,
     type PreferredPayMode,
+    reconcilePartnerDivisions,
     replaceBuyingCommitteeTags,
     upsertStructuredTag,
 } from '../../lib/partnerMetadata';
 import { computePartnerTrajectory } from '../../lib/partnerTrajectory';
 import { buildWhatsAppUrl } from '../../utils';
 import { formatDisplayDate, formatINR, formatLakh } from '../crm-dashboard/format';
-import { LocalAreaPulseCard } from './LocalAreaPulseCard';
 import type {
     Customer,
     Goal,
@@ -67,16 +68,20 @@ interface CallModeLeftColumnProps {
     onOpenFullProfile: () => void;
     onOpenInvoiceScan: () => void;
     onQuickPitchDivision?: (division: string) => void;
+    onRemindUnpaidBill?: (bill: UnpaidBillDetail) => void;
 }
 
 type EditSection = 'none' | 'dossier' | 'territory' | 'commercial';
 
 const TIER_BADGE_CLASSES: Record<string, string> = {
-    Platinum: 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30',
-    Gold: 'bg-amber-500/15 text-amber-300 border-amber-400/30',
-    Silver: 'bg-slate-400/15 text-slate-200 border-slate-400/30',
-    Bronze: 'bg-orange-500/15 text-orange-300 border-orange-400/30',
-    Dead: 'bg-red-500/15 text-red-300 border-red-400/30',
+    Platinum:
+        'bg-cyan-500/15 text-cyan-800 border-cyan-500/35 dark:text-cyan-300 dark:border-cyan-400/30',
+    Gold: 'bg-amber-500/15 text-amber-800 border-amber-500/35 dark:text-amber-300 dark:border-amber-400/30',
+    Silver:
+        'bg-slate-500/15 text-slate-700 border-slate-400/40 dark:text-slate-200 dark:border-slate-400/30',
+    Bronze:
+        'bg-orange-500/15 text-orange-800 border-orange-500/35 dark:text-orange-300 dark:border-orange-400/30',
+    Dead: 'bg-red-500/15 text-red-800 border-red-500/35 dark:text-red-300 dark:border-red-400/30',
 };
 
 function licenseExpiryState(dateStr: string): 'valid' | 'expiring' | 'expired' | 'missing' {
@@ -95,13 +100,14 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
     customerInvoices,
     customerPayments,
     customerRemarks,
-    customerTasks,
     onOpenFullProfile,
     onOpenInvoiceScan,
     onQuickPitchDivision,
+    onRemindUnpaidBill,
 }) => {
     const {
         products,
+        quotes,
         getGoalsForCustomer,
         healthSummaries,
         paymentCommitments,
@@ -120,8 +126,18 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                 payments: customerPayments,
                 products,
                 remarks: customerRemarks,
+                quotes,
             }),
-        [customer, customerSales, customerInvoices, customerPayments, products, customerRemarks],
+        [customer, customerSales, customerInvoices, customerPayments, products, customerRemarks, quotes],
+    );
+
+    const divisionState = useMemo(
+        () =>
+            reconcilePartnerDivisions({
+                coveredDivisions: partnerMeta.coveredDivisions,
+                invoicedSegments: ledger.divisionMix.map((m) => m.segment),
+            }),
+        [partnerMeta.coveredDivisions, ledger.divisionMix],
     );
 
     const activeCommitments = useMemo(
@@ -136,14 +152,15 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
     const [copiedValue, setCopiedValue] = useState<string | null>(null);
     const [editSection, setEditSection] = useState<EditSection>('none');
     const [isSaving, setIsSaving] = useState(false);
+    const [showUnpaidBills, setShowUnpaidBills] = useState(false);
 
-    // Inline Buying Committee add state
+    // Buying Committee add state
     const [showAddContact, setShowAddContact] = useState(false);
     const [newContactRole, setNewContactRole] = useState<BuyingRole>('Purchase Manager');
     const [newContactName, setNewContactName] = useState('');
     const [newContactPhone, setNewContactPhone] = useState('');
 
-    // Form fields across inline editors
+    // Form fields
     const [editCity, setEditCity] = useState('');
     const [editPincode, setEditPincode] = useState('');
     const [editState, setEditState] = useState('');
@@ -169,6 +186,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
     useEffect(() => {
         setEditSection('none');
         setShowAddContact(false);
+        setShowUnpaidBills(false);
         setEditCity(partnerMeta.city);
         setEditPincode(partnerMeta.pincode);
         setEditState(normalizeTerritoryPart(customer.state));
@@ -329,14 +347,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
         ];
         const nextTags = replaceBuyingCommitteeTags(customer.tags, nextList);
         try {
-            await updateCustomer(customer.id, {
-                monthlyPotential: Math.max(0, Number(editDistrictPotential) || 0),
-                mrCount: Math.max(0, Math.round(Number(editFieldMrs) || 0)),
-                promoSpendYtd: Math.max(0, Number(editPromoSpendYtd) || 0),
-                preferredPaymentMode: editPayMode,
-                chequeReturnCount: Math.max(0, Math.round(Number(editChequeReturns) || 0)),
-                tags: nextTags,
-            });
+            await updateCustomer(customer.id, { tags: nextTags });
             setNewContactName('');
             setNewContactPhone('');
             setShowAddContact(false);
@@ -350,14 +361,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
         const nextList = partnerMeta.buyingCommittee.filter((c) => c.id !== contactId);
         const nextTags = replaceBuyingCommitteeTags(customer.tags, nextList);
         try {
-            await updateCustomer(customer.id, {
-                monthlyPotential: Math.max(0, Number(editDistrictPotential) || 0),
-                mrCount: Math.max(0, Math.round(Number(editFieldMrs) || 0)),
-                promoSpendYtd: Math.max(0, Number(editPromoSpendYtd) || 0),
-                preferredPaymentMode: editPayMode,
-                chequeReturnCount: Math.max(0, Math.round(Number(editChequeReturns) || 0)),
-                tags: nextTags,
-            });
+            await updateCustomer(customer.id, { tags: nextTags });
             addToast('Contact removed', 'success');
         } catch (err: any) {
             addToast(err?.message || 'Failed to remove contact', 'error');
@@ -370,7 +374,6 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
         [customer, customerSales, cutoffEnd],
     );
 
-    // Unified Customer Health Score (synced with ledger + overdue risk)
     const health = useMemo(() => {
         if (dbHealth) {
             const paymentLabel =
@@ -478,7 +481,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
     const dl21bState = licenseExpiryState(partnerMeta.dl21bExpiry);
     const gstValid = isValidGstin(partnerMeta.gstin);
 
-    // Wallet Share & Promo ROI math
+    // Wallet Share & Auto Promo ROI math
     const avgMonthlyBilled =
         trajectory.rolling3mAvg > 0
             ? trajectory.rolling3mAvg
@@ -487,9 +490,10 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
         partnerMeta.districtPotential > 0
             ? Math.min(100, Math.round((avgMonthlyBilled / partnerMeta.districtPotential) * 1000) / 10)
             : 0;
+    const totalPromoSpendYtd = partnerMeta.promoSpendYtd + ledger.autoFreeGoodsValueYtd;
     const promoPctOfNet =
         ledger.ytdSales > 0
-            ? Math.round((partnerMeta.promoSpendYtd / ledger.ytdSales) * 1000) / 10
+            ? Math.round((totalPromoSpendYtd / ledger.ytdSales) * 1000) / 10
             : 0;
     const promoOverThreshold = promoPctOfNet > 2.0;
 
@@ -528,9 +532,9 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
         partnerMeta.preferredPayMode || ledger.latestPaymentMode || 'NEFT';
 
     return (
-        <aside className="flex flex-col gap-3.5">
+        <aside className="flex flex-col gap-3.5 text-foreground">
             {/* 1. Identity, Multi-Contact Buying Committee & 4-Point Statutory Gate */}
-            <section className="rounded-xl border border-slate-800/90 bg-[#0e1525] p-4 shadow-sm space-y-3.5">
+            <section className="rounded-xl border border-border bg-card p-4 shadow-sm space-y-3.5">
                 <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
@@ -544,10 +548,10 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                             <span
                                 className={`inline-flex items-center rounded border px-2 py-0.5 text-[10px] font-semibold ${
                                     trajectory.cohort === 'At-Risk'
-                                        ? 'bg-red-500/15 text-red-300 border-red-400/30'
+                                        ? 'bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/35'
                                         : trajectory.cohort === 'Slipping'
-                                          ? 'bg-amber-500/15 text-amber-300 border-amber-400/30'
-                                          : 'bg-blue-500/15 text-blue-300 border-blue-400/25'
+                                          ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/35'
+                                          : 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30'
                                 }`}
                             >
                                 {trajectory.cohort}
@@ -555,8 +559,8 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                             <span
                                 className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold ${
                                     partnerMeta.monopolyStatus === 'Monopoly'
-                                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
-                                        : 'bg-slate-800 text-slate-300 border-slate-700'
+                                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35'
+                                        : 'bg-muted text-muted-foreground border-border'
                                 }`}
                             >
                                 {partnerMeta.monopolyStatus === 'Monopoly' ? (
@@ -568,11 +572,11 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                             </span>
                         </div>
 
-                        <h2 className="text-lg font-bold tracking-tight text-white leading-snug">
+                        <h2 className="text-lg font-bold tracking-tight text-foreground leading-snug">
                             {customer.firmName || customer.name}
                         </h2>
-                        <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-300">
-                            <MapPin className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+                        <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                            <MapPin className="h-3.5 w-3.5 shrink-0 text-primary" />
                             <span className="truncate">{locationLine}</span>
                         </p>
                     </div>
@@ -585,15 +589,11 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                         title="Edit Location, GSTIN, Form 20B/21B & Agreement"
                         className={`shrink-0 inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
                             editSection === 'dossier'
-                                ? 'border-blue-500 bg-blue-500/20 text-blue-200'
-                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
+                                ? 'border-primary bg-primary/15 text-primary'
+                                : 'border-border bg-muted/60 text-foreground hover:bg-muted'
                         }`}
                     >
-                        {editSection === 'dossier' ? (
-                            <X className="h-3 w-3" />
-                        ) : (
-                            <Pencil className="h-3 w-3" />
-                        )}
+                        {editSection === 'dossier' ? <X className="h-3 w-3" /> : <Pencil className="h-3 w-3" />}
                         {editSection === 'dossier' ? 'Close' : 'Edit'}
                     </button>
                 </div>
@@ -602,22 +602,22 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                 {editSection === 'dossier' && (
                     <form
                         onSubmit={handleSaveIdentityAndGate}
-                        className="space-y-2.5 rounded-lg border border-blue-500/30 bg-slate-950/90 p-3 text-xs"
+                        className="space-y-2.5 rounded-lg border border-primary/30 bg-muted/40 p-3 text-xs"
                     >
                         <div className="grid grid-cols-3 gap-2">
                             <div className="col-span-2">
-                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                                     City / Town
                                 </label>
                                 <input
                                     type="text"
                                     value={editCity}
                                     onChange={(e) => setEditCity(e.target.value)}
-                                    className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none"
+                                    className="w-full rounded border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
                                 />
                             </div>
                             <div>
-                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                                     Pincode
                                 </label>
                                 <input
@@ -625,14 +625,14 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                     maxLength={6}
                                     value={editPincode}
                                     onChange={(e) => setEditPincode(e.target.value.replace(/\D/g, ''))}
-                                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 font-mono text-xs text-white focus:border-blue-500 focus:outline-none"
+                                    className="w-full rounded border border-border bg-background px-2 py-1.5 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
                                 />
                             </div>
                         </div>
 
                         <div className="grid grid-cols-2 gap-2">
                             <div>
-                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                                     State
                                 </label>
                                 <select
@@ -645,7 +645,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                             setEditDistrict(list[0]);
                                         }
                                     }}
-                                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none"
+                                    className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
                                 >
                                     <option value="">Select state</option>
                                     {indianStates.map((st) => (
@@ -656,7 +656,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                 </select>
                             </div>
                             <div>
-                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                                     District
                                 </label>
                                 {stateDistrictOptions.length > 0 ? (
@@ -665,7 +665,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                             stateDistrictOptions.includes(editDistrict) ? editDistrict : ''
                                         }
                                         onChange={(e) => setEditDistrict(e.target.value)}
-                                        className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none"
+                                        className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
                                     >
                                         <option value="">Select district</option>
                                         {stateDistrictOptions.map((d) => (
@@ -679,7 +679,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                         type="text"
                                         value={editDistrict}
                                         onChange={(e) => setEditDistrict(e.target.value)}
-                                        className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none"
+                                        className="w-full rounded border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
                                     />
                                 )}
                             </div>
@@ -687,7 +687,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
 
                         <div className="grid grid-cols-2 gap-2">
                             <div>
-                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                                     15-Digit GSTIN
                                 </label>
                                 <input
@@ -696,17 +696,17 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                     value={editGstin}
                                     onChange={(e) => setEditGstin(e.target.value.toUpperCase())}
                                     placeholder="27AABCM1234K1Z5"
-                                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 font-mono text-xs uppercase text-white focus:border-blue-500 focus:outline-none"
+                                    className="w-full rounded border border-border bg-background px-2 py-1.5 font-mono text-xs uppercase text-foreground focus:border-primary focus:outline-none"
                                 />
                             </div>
                             <div>
-                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                                     Agreement Status
                                 </label>
                                 <select
                                     value={editAgreement}
                                     onChange={(e) => setEditAgreement(e.target.value as AgreementStatus)}
-                                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none"
+                                    className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
                                 >
                                     <option value="Signed">Signed</option>
                                     <option value="Pending Renewal">Pending Renewal</option>
@@ -717,25 +717,25 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
 
                         <div className="grid grid-cols-2 gap-2">
                             <div>
-                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                                     Form 20B Expiry
                                 </label>
                                 <input
                                     type="date"
                                     value={editDl20b}
                                     onChange={(e) => setEditDl20b(e.target.value)}
-                                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none"
+                                    className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
                                 />
                             </div>
                             <div>
-                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                                     Form 21B Expiry
                                 </label>
                                 <input
                                     type="date"
                                     value={editDl21b}
                                     onChange={(e) => setEditDl21b(e.target.value)}
-                                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none"
+                                    className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
                                 />
                             </div>
                         </div>
@@ -744,14 +744,14 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                             <button
                                 type="button"
                                 onClick={() => setEditSection('none')}
-                                className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800 cursor-pointer"
+                                className="rounded border border-border bg-card px-2.5 py-1 text-[11px] text-foreground hover:bg-muted cursor-pointer"
                             >
                                 Cancel
                             </button>
                             <button
                                 type="submit"
                                 disabled={isSaving}
-                                className="rounded bg-blue-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-blue-500 disabled:opacity-50 cursor-pointer"
+                                className="rounded bg-primary px-3 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-95 disabled:opacity-50 cursor-pointer"
                             >
                                 {isSaving ? 'Saving…' : 'Save Dossier'}
                             </button>
@@ -759,17 +759,17 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                     </form>
                 )}
 
-                {/* Module 2: Multi-Contact Buying Committee */}
-                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+                {/* Buying Committee */}
+                <div className="rounded-lg border border-border bg-muted/40 p-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                            <Users className="h-3 w-3 text-blue-400" />
+                        <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            <Users className="h-3 w-3 text-primary" />
                             Buying Committee ({partnerMeta.buyingCommittee.length})
                         </span>
                         <button
                             type="button"
                             onClick={() => setShowAddContact((p) => !p)}
-                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-400 hover:text-blue-300 cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-primary hover:underline cursor-pointer"
                         >
                             <Plus className="h-3 w-3" />
                             {showAddContact ? 'Close' : 'Add Contact'}
@@ -779,13 +779,13 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                     {showAddContact && (
                         <form
                             onSubmit={handleAddBuyingContact}
-                            className="grid grid-cols-1 gap-1.5 rounded border border-slate-700 bg-[#0b1220] p-2 text-xs"
+                            className="grid grid-cols-1 gap-1.5 rounded border border-border bg-card p-2 text-xs"
                         >
                             <div className="grid grid-cols-2 gap-1.5">
                                 <select
                                     value={newContactRole}
                                     onChange={(e) => setNewContactRole(e.target.value as BuyingRole)}
-                                    className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-white"
+                                    className="rounded border border-border bg-background px-2 py-1 text-[11px] text-foreground"
                                 >
                                     <option value="Proprietor">Proprietor</option>
                                     <option value="Purchase Manager">Purchase Manager</option>
@@ -797,7 +797,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                     value={newContactPhone}
                                     onChange={(e) => setNewContactPhone(e.target.value)}
                                     placeholder="Mobile no."
-                                    className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-white"
+                                    className="rounded border border-border bg-background px-2 py-1 text-[11px] text-foreground"
                                 />
                             </div>
                             <div className="flex gap-1.5">
@@ -806,11 +806,11 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                     value={newContactName}
                                     onChange={(e) => setNewContactName(e.target.value)}
                                     placeholder="Contact name"
-                                    className="flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-white"
+                                    className="flex-1 rounded border border-border bg-background px-2 py-1 text-[11px] text-foreground"
                                 />
                                 <button
                                     type="submit"
-                                    className="rounded bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-500 cursor-pointer"
+                                    className="rounded bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground cursor-pointer"
                                 >
                                     Save
                                 </button>
@@ -820,23 +820,28 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
 
                     <ul className="space-y-1.5">
                         {partnerMeta.buyingCommittee.map((person) => {
-                            const waUrl = person.phone ? buildWhatsAppUrl(person.phone, `Namaste ${person.name} ji, calling from Madrosc Pharma regarding ${customer.firmName || customer.name}.`) : null;
+                            const waUrl = person.phone
+                                ? buildWhatsAppUrl(
+                                      person.phone,
+                                      `Namaste ${person.name} ji, calling from Madrosc Pharma regarding ${customer.firmName || customer.name}.`,
+                                  )
+                                : null;
                             return (
                                 <li
                                     key={person.id}
-                                    className="flex items-center justify-between gap-2 rounded border border-slate-800/80 bg-[#0e1525] px-2.5 py-1.5 text-xs"
+                                    className="flex items-center justify-between gap-2 rounded border border-border bg-card px-2.5 py-1.5 text-xs"
                                 >
                                     <div className="min-w-0">
                                         <div className="flex items-center gap-1.5">
-                                            <span className="truncate font-semibold text-slate-100">
+                                            <span className="truncate font-semibold text-foreground">
                                                 {person.name}
                                             </span>
-                                            <span className="rounded bg-slate-800 px-1.5 py-0.2 text-[9px] font-semibold text-slate-300">
+                                            <span className="rounded bg-secondary px-1.5 py-0.2 text-[9px] font-semibold text-secondary-foreground">
                                                 {person.role}
                                             </span>
                                         </div>
                                         {person.phone && (
-                                            <span className="font-mono text-[11px] text-slate-400 block">
+                                            <span className="font-mono text-[11px] text-muted-foreground block">
                                                 {person.phone}
                                             </span>
                                         )}
@@ -846,12 +851,14 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                             <>
                                                 <button
                                                     type="button"
-                                                    onClick={() => handleCopy(person.phone, `${person.role} Phone`)}
+                                                    onClick={() =>
+                                                        handleCopy(person.phone, `${person.role} Phone`)
+                                                    }
                                                     title="Copy phone"
-                                                    className="rounded border border-slate-700 bg-slate-900 p-1 text-slate-300 hover:text-white cursor-pointer"
+                                                    className="rounded border border-border bg-muted/60 p-1 text-muted-foreground hover:text-foreground cursor-pointer"
                                                 >
                                                     {copiedValue === `${person.role} Phone` ? (
-                                                        <Check className="h-3 w-3 text-emerald-400" />
+                                                        <Check className="h-3 w-3 text-emerald-500" />
                                                     ) : (
                                                         <Copy className="h-3 w-3" />
                                                     )}
@@ -862,7 +869,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                                         target="_blank"
                                                         rel="noopener noreferrer"
                                                         title="Open WhatsApp chat"
-                                                        className="rounded border border-emerald-500/35 bg-emerald-500/15 p-1 text-emerald-300 hover:bg-emerald-500/25"
+                                                        className="rounded border border-emerald-500/35 bg-emerald-500/15 p-1 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25"
                                                     >
                                                         <MessageCircle className="h-3 w-3" />
                                                     </a>
@@ -874,7 +881,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                                 type="button"
                                                 onClick={() => void handleRemoveBuyingContact(person.id)}
                                                 title="Remove contact"
-                                                className="rounded p-1 text-slate-500 hover:text-red-400 cursor-pointer"
+                                                className="rounded p-1 text-muted-foreground hover:text-destructive cursor-pointer"
                                             >
                                                 <Trash2 className="h-3 w-3" />
                                             </button>
@@ -886,15 +893,15 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                     </ul>
 
                     {customer.email && (
-                        <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-slate-300">
+                        <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-muted-foreground">
                             <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
-                                <Mail className="h-3 w-3 shrink-0 text-blue-400" />
+                                <Mail className="h-3 w-3 shrink-0 text-primary" />
                                 <span className="truncate">{customer.email}</span>
                             </span>
                             <button
                                 type="button"
                                 onClick={() => handleCopy(customer.email || '', 'Email')}
-                                className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300 hover:text-white cursor-pointer"
+                                className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-card px-1.5 py-0.5 text-[10px] text-foreground hover:bg-muted cursor-pointer"
                             >
                                 {copiedValue === 'Email' ? 'Copied' : 'Copy'}
                             </button>
@@ -902,15 +909,15 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                     )}
                 </div>
 
-                {/* Module 3: 4-Point Statutory & Dispatch Gate */}
+                {/* 4-Point Statutory & Dispatch Gate */}
                 <div className="space-y-2">
                     <div className="flex items-center justify-between">
-                        <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                            <ShieldCheck className="h-3 w-3 text-emerald-400" />
+                        <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            <ShieldCheck className="h-3 w-3 text-emerald-500" />
                             4-Point Statutory &amp; Dispatch Gate
                         </span>
                         {health.hasCreditHold && (
-                            <span className="inline-flex items-center gap-1 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">
+                            <span className="inline-flex items-center gap-1 rounded bg-red-500/15 px-1.5 py-0.5 text-[10px] font-bold text-red-700 dark:text-red-300">
                                 <ShieldAlert className="h-3 w-3" />
                                 Credit Hold
                             </span>
@@ -921,20 +928,20 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                         <div
                             className={`rounded-lg border p-2 ${
                                 gstValid
-                                    ? 'border-emerald-500/25 bg-emerald-500/10'
+                                    ? 'border-emerald-500/30 bg-emerald-500/10'
                                     : partnerMeta.gstin
-                                      ? 'border-amber-500/30 bg-amber-500/10'
-                                      : 'border-slate-800 bg-slate-950/60'
+                                      ? 'border-amber-500/35 bg-amber-500/10'
+                                      : 'border-border bg-muted/40'
                             }`}
                         >
-                            <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
+                            <span className="text-[9px] font-bold uppercase tracking-wider text-muted-foreground block">
                                 15-Digit GSTIN
                             </span>
                             {partnerMeta.gstin ? (
                                 <button
                                     type="button"
                                     onClick={() => handleCopy(partnerMeta.gstin, 'GSTIN')}
-                                    className="mt-0.5 font-mono font-semibold text-slate-100 truncate block w-full text-left cursor-pointer hover:text-blue-300"
+                                    className="mt-0.5 font-mono font-semibold text-foreground truncate block w-full text-left cursor-pointer hover:text-primary"
                                 >
                                     {partnerMeta.gstin}
                                 </button>
@@ -942,7 +949,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                 <button
                                     type="button"
                                     onClick={() => setEditSection('dossier')}
-                                    className="mt-0.5 font-medium text-blue-400 hover:underline cursor-pointer"
+                                    className="mt-0.5 font-medium text-primary hover:underline cursor-pointer"
                                 >
                                     + Add GSTIN
                                 </button>
@@ -952,10 +959,10 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                         <div
                             className={`rounded-lg border p-2 ${
                                 partnerMeta.agreementStatus === 'Signed'
-                                    ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-200'
+                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
                                     : partnerMeta.agreementStatus === 'Pending Renewal'
-                                      ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
-                                      : 'border-red-500/35 bg-red-500/15 text-red-200'
+                                      ? 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+                                      : 'border-red-500/35 bg-red-500/10 text-red-800 dark:text-red-200'
                             }`}
                         >
                             <span className="text-[9px] font-bold uppercase tracking-wider opacity-75 block">
@@ -973,21 +980,23 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
 
                 {/* Annual Milestone Bar */}
                 {activeGoal && goalPct !== null && (
-                    <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
+                    <div className="rounded-lg border border-border bg-muted/40 p-2.5">
                         <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200 truncate">
-                                <Target className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-foreground truncate">
+                                <Target className="h-3.5 w-3.5 shrink-0 text-primary" />
                                 <span className="truncate">{activeGoal.title}</span>
                             </span>
-                            <span className="font-bold tabular-nums text-emerald-400">{goalPct}%</span>
+                            <span className="font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                                {goalPct}%
+                            </span>
                         </div>
-                        <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                        <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
                             <div
                                 className="h-full rounded-full bg-gradient-to-r from-blue-500 to-emerald-400 transition-all duration-500"
                                 style={{ width: `${goalPct}%` }}
                             />
                         </div>
-                        <div className="mt-1 flex justify-between text-[10px] tabular-nums text-slate-400">
+                        <div className="mt-1 flex justify-between text-[10px] tabular-nums text-muted-foreground">
                             <span>{formatLakh(activeGoal.currentAmount)} achieved</span>
                             <span>Goal {formatLakh(activeGoal.targetAmount)}</span>
                         </div>
@@ -995,11 +1004,11 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                 )}
             </section>
 
-            {/* 2. Territory & Division Lock Matrix (Module 1) */}
-            <section className="rounded-xl border border-slate-800/90 bg-[#0e1525] p-4 shadow-sm space-y-2.5">
+            {/* 2. Territory & Division Lock Matrix (Reconciled against Invoice Division Mix!) */}
+            <section className="rounded-xl border border-border bg-card p-4 shadow-sm space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                        <Lock className="h-3.5 w-3.5 text-emerald-400" />
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        <Lock className="h-3.5 w-3.5 text-emerald-500" />
                         Territory &amp; Division Lock Matrix
                     </span>
                     <button
@@ -1007,7 +1016,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                         onClick={() =>
                             setEditSection((prev) => (prev === 'territory' ? 'none' : 'territory'))
                         }
-                        className="text-[11px] font-medium text-blue-400 hover:text-blue-300 cursor-pointer"
+                        className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
                     >
                         {editSection === 'territory' ? 'Close' : 'Configure'}
                     </button>
@@ -1016,36 +1025,36 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                 {editSection === 'territory' ? (
                     <form
                         onSubmit={handleSaveTerritoryMatrix}
-                        className="space-y-2.5 rounded-lg border border-blue-500/30 bg-slate-950/85 p-3 text-xs"
+                        className="space-y-2.5 rounded-lg border border-primary/30 bg-muted/40 p-3 text-xs"
                     >
                         <div className="grid grid-cols-2 gap-2">
                             <div>
-                                <label className="mb-1 block text-[10px] font-semibold uppercase text-slate-400">
+                                <label className="mb-1 block text-[10px] font-semibold uppercase text-muted-foreground">
                                     Rights Mode
                                 </label>
                                 <select
                                     value={editMonopoly}
                                     onChange={(e) => setEditMonopoly(e.target.value as MonopolyStatus)}
-                                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                                    className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
                                 >
                                     <option value="Monopoly">Monopoly</option>
                                     <option value="Non-Monopoly">Non-Monopoly</option>
                                 </select>
                             </div>
                             <div>
-                                <label className="mb-1 block text-[10px] font-semibold uppercase text-slate-400">
+                                <label className="mb-1 block text-[10px] font-semibold uppercase text-muted-foreground">
                                     Monopoly Expiry
                                 </label>
                                 <input
                                     type="date"
                                     value={editMonoExpiry}
                                     onChange={(e) => setEditMonoExpiry(e.target.value)}
-                                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                                    className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
                                 />
                             </div>
                         </div>
                         <div>
-                            <label className="mb-1 block text-[10px] font-semibold uppercase text-slate-400">
+                            <label className="mb-1 block text-[10px] font-semibold uppercase text-muted-foreground">
                                 Locked Pincodes (comma-separated)
                             </label>
                             <input
@@ -1053,12 +1062,12 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                 value={editLockedPins}
                                 onChange={(e) => setEditLockedPins(e.target.value)}
                                 placeholder="400069, 400059"
-                                className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-white"
+                                className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs text-foreground"
                             />
                         </div>
                         <div>
-                            <span className="mb-1 block text-[10px] font-semibold uppercase text-slate-400">
-                                Covered Divisions
+                            <span className="mb-1 block text-[10px] font-semibold uppercase text-muted-foreground">
+                                Contracted Monopoly Divisions
                             </span>
                             <div className="flex flex-wrap gap-1">
                                 {MADROSC_DIVISIONS.map((div) => {
@@ -1070,8 +1079,8 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                             onClick={() => toggleDivision(div)}
                                             className={`rounded border px-2 py-0.5 text-[10px] font-medium cursor-pointer ${
                                                 active
-                                                    ? 'border-emerald-500 bg-emerald-500/20 text-emerald-200'
-                                                    : 'border-slate-700 bg-slate-900 text-slate-400'
+                                                    ? 'border-emerald-500 bg-emerald-500/20 text-emerald-800 dark:text-emerald-200'
+                                                    : 'border-border bg-card text-muted-foreground'
                                             }`}
                                         >
                                             {div}
@@ -1084,14 +1093,14 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                             <button
                                 type="button"
                                 onClick={() => setEditSection('none')}
-                                className="rounded border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 cursor-pointer"
+                                className="rounded border border-border bg-card px-2.5 py-1 text-[11px] text-foreground cursor-pointer"
                             >
                                 Cancel
                             </button>
                             <button
                                 type="submit"
                                 disabled={isSaving}
-                                className="rounded bg-blue-600 px-3 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                                className="rounded bg-primary px-3 py-1 text-[11px] font-semibold text-primary-foreground cursor-pointer"
                             >
                                 Save Lock
                             </button>
@@ -1099,10 +1108,12 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                     </form>
                 ) : (
                     <div className="space-y-2 text-xs">
-                        <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-2">
+                        <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-2.5 py-2">
                             <div className="min-w-0">
-                                <span className="text-[10px] text-slate-400 block">Locked District / Pins</span>
-                                <span className="font-semibold text-slate-100 truncate block">
+                                <span className="text-[10px] text-muted-foreground block">
+                                    Locked District / Pins
+                                </span>
+                                <span className="font-semibold text-foreground truncate block">
                                     {cleanDistrict || cleanState || 'Unassigned'}{' '}
                                     {partnerMeta.lockedPincodes.length > 0
                                         ? `(${partnerMeta.lockedPincodes.join(', ')})`
@@ -1110,8 +1121,10 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                 </span>
                             </div>
                             <div className="text-right shrink-0">
-                                <span className="text-[10px] text-slate-400 block">Agreement Exp</span>
-                                <span className="font-semibold text-slate-200 tabular-nums">
+                                <span className="text-[10px] text-muted-foreground block">
+                                    Agreement Exp
+                                </span>
+                                <span className="font-semibold text-foreground tabular-nums">
                                     {partnerMeta.monopolyExpiryDate
                                         ? formatDisplayDate(partnerMeta.monopolyExpiryDate)
                                         : 'Annual Rolling'}
@@ -1120,37 +1133,51 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                         </div>
 
                         <div>
-                            <span className="text-[10px] uppercase tracking-wider text-slate-400 block mb-1">
-                                Covered Divisions ({partnerMeta.coveredDivisions.length})
+                            <span className="text-[10px] uppercase tracking-wider text-muted-foreground block mb-1">
+                                Contracted ({divisionState.contractedMonopoly.length}) &amp; Active (
+                                {divisionState.activeUnlocked.length})
                             </span>
                             <div className="flex flex-wrap gap-1">
-                                {partnerMeta.coveredDivisions.length === 0 ? (
-                                    <span className="text-[11px] text-slate-500">General / No division lock tagged</span>
-                                ) : (
-                                    partnerMeta.coveredDivisions.map((d) => (
-                                        <span
-                                            key={d}
-                                            className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300"
-                                        >
-                                            {d}
+                                {divisionState.contractedMonopoly.map((d) => (
+                                    <span
+                                        key={`con-${d}`}
+                                        className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+                                    >
+                                        <Lock className="h-2.5 w-2.5" />
+                                        {d}
+                                    </span>
+                                ))}
+                                {divisionState.activeUnlocked.map((d) => (
+                                    <span
+                                        key={`act-${d}`}
+                                        title="Active in invoices (not Monopoly locked)"
+                                        className="inline-flex items-center gap-1 rounded border border-blue-500/35 bg-blue-500/10 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300"
+                                    >
+                                        <Check className="h-2.5 w-2.5" />
+                                        {d}
+                                    </span>
+                                ))}
+                                {divisionState.contractedMonopoly.length === 0 &&
+                                    divisionState.activeUnlocked.length === 0 && (
+                                        <span className="text-[11px] text-muted-foreground">
+                                            General / Open portfolio
                                         </span>
-                                    ))
-                                )}
+                                    )}
                             </div>
                         </div>
 
-                        {partnerMeta.openDivisions.length > 0 && (
+                        {divisionState.untappedVacant.length > 0 && (
                             <div>
-                                <span className="text-[10px] uppercase tracking-wider text-slate-400 block mb-1">
-                                    Open / Vacant Divisions (Cross-Sell Pitch)
+                                <span className="text-[10px] uppercase tracking-wider text-muted-foreground block mb-1">
+                                    Untapped Vacant Divisions (Cross-Sell Pitch)
                                 </span>
                                 <div className="flex flex-wrap gap-1">
-                                    {partnerMeta.openDivisions.slice(0, 4).map((d) => (
+                                    {divisionState.untappedVacant.slice(0, 4).map((d) => (
                                         <button
                                             key={d}
                                             type="button"
                                             onClick={() => onQuickPitchDivision?.(d)}
-                                            className="rounded border border-dashed border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200 hover:bg-amber-500/20 cursor-pointer"
+                                            className="rounded border border-dashed border-amber-500/45 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-500/20 cursor-pointer"
                                         >
                                             + {d}
                                         </button>
@@ -1162,20 +1189,20 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                 )}
             </section>
 
-            {/* 3. Commercial Metrics, Product Division Mix Bar, Wallet Share/ROI & Cheque Discipline */}
-            <section className="rounded-xl border border-slate-800/90 bg-[#0e1525] p-4 shadow-sm space-y-3.5">
+            {/* 3. Commercial Metrics, Division Mix, Credit & Expandable Unpaid Bills, Wallet Share & Cheque Discipline */}
+            <section className="rounded-xl border border-border bg-card p-4 shadow-sm space-y-3.5">
                 <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                         Commercial &amp; Credit Dossier
                     </span>
                     <div className="flex items-center gap-1.5">
                         <span
                             className={`rounded-full border px-2 py-0.5 text-[10px] font-bold tabular-nums ${
                                 health.status === 'Healthy'
-                                    ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+                                    ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                                     : health.status === 'Watch'
-                                      ? 'border-amber-500/35 bg-amber-500/15 text-amber-300'
-                                      : 'border-red-500/35 bg-red-500/15 text-red-300'
+                                      ? 'border-amber-500/35 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                                      : 'border-red-500/35 bg-red-500/15 text-red-700 dark:text-red-300'
                             }`}
                         >
                             Health {health.totalScore}/100
@@ -1187,7 +1214,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                     prev === 'commercial' ? 'none' : 'commercial',
                                 )
                             }
-                            className="rounded border border-slate-700 bg-slate-900 p-1 text-slate-300 hover:text-white cursor-pointer"
+                            className="rounded border border-border bg-muted/60 p-1 text-muted-foreground hover:text-foreground cursor-pointer"
                             title="Edit Wallet Potential, MRs, Promo Spend, Payment Mode & Cheque Returns"
                         >
                             <Pencil className="h-3 w-3" />
@@ -1197,60 +1224,60 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
 
                 {/* Single-Source Ledger Grid */}
                 <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
-                        <span className="text-[10px] uppercase tracking-wider text-slate-400 block">
+                    <div className="rounded-lg border border-border bg-muted/35 p-2.5">
+                        <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">
                             YTD Sales
                         </span>
-                        <span className="mt-0.5 block text-sm font-bold tabular-nums text-white">
+                        <span className="mt-0.5 block text-sm font-bold tabular-nums text-foreground">
                             {formatLakh(ledger.ytdSales)}
                         </span>
                     </div>
 
-                    <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
-                        <span className="text-[10px] uppercase tracking-wider text-slate-400 block">
+                    <div className="rounded-lg border border-border bg-muted/35 p-2.5">
+                        <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">
                             Avg Order Value (AOV)
                         </span>
-                        <span className="mt-0.5 block text-sm font-bold tabular-nums text-white">
+                        <span className="mt-0.5 block text-sm font-bold tabular-nums text-foreground">
                             {formatINR(ledger.avgOrderValue)}
                         </span>
                     </div>
 
-                    <div className="col-span-2 flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-2">
+                    <div className="col-span-2 flex items-center justify-between rounded-lg border border-border bg-muted/35 px-2.5 py-2">
                         <div>
-                            <span className="text-[10px] uppercase tracking-wider text-slate-400 block">
+                            <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">
                                 Last Order {ledger.lastOrderInvoiceNo ? `(${ledger.lastOrderInvoiceNo})` : ''}
                             </span>
-                            <span className="text-xs font-semibold text-slate-200">
+                            <span className="text-xs font-semibold text-foreground">
                                 {ledger.lastOrderDateIso ? formatDisplayDate(ledger.lastOrderDateIso) : '—'}
                             </span>
                         </div>
-                        <span className="text-sm font-bold tabular-nums text-emerald-300">
+                        <span className="text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-300">
                             {ledger.lastOrderAmount > 0 ? formatINR(ledger.lastOrderAmount) : '—'}
                         </span>
                     </div>
 
-                    <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
-                        <span className="text-[10px] uppercase tracking-wider text-slate-400 block">
+                    <div className="rounded-lg border border-border bg-muted/35 p-2.5">
+                        <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">
                             Avg Reorder Cycle
                         </span>
-                        <span className="mt-0.5 block text-sm font-bold tabular-nums text-blue-300">
+                        <span className="mt-0.5 block text-sm font-bold tabular-nums text-primary">
                             {ledger.avgReorderCycleDays} Days
                         </span>
                     </div>
 
-                    <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
-                        <span className="text-[10px] uppercase tracking-wider text-slate-400 block">
+                    <div className="rounded-lg border border-border bg-muted/35 p-2.5">
+                        <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">
                             Avg Payment Days
                         </span>
                         <span
                             className={`mt-0.5 block text-sm font-bold tabular-nums ${
                                 ledger.avgPaymentDaysTone === 'bad'
-                                    ? 'text-red-400'
+                                    ? 'text-red-600 dark:text-red-400'
                                     : ledger.avgPaymentDaysTone === 'warn'
-                                      ? 'text-amber-300'
+                                      ? 'text-amber-700 dark:text-amber-300'
                                       : ledger.avgPaymentDaysTone === 'good'
-                                        ? 'text-emerald-300'
-                                        : 'text-slate-400'
+                                        ? 'text-emerald-600 dark:text-emerald-300'
+                                        : 'text-muted-foreground'
                             }`}
                         >
                             {ledger.avgPaymentDaysLabel}
@@ -1258,13 +1285,13 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                     </div>
                 </div>
 
-                {/* Module 5: Product Division Mix Horizontal Stacked Bar */}
+                {/* Product Division Mix */}
                 {ledger.divisionMix.length > 0 && (
-                    <div className="border-t border-slate-800 pt-3">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1.5">
+                    <div className="border-t border-border pt-3">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-1.5">
                             Product Division Mix
                         </span>
-                        <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+                        <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-secondary">
                             {ledger.divisionMix.map((slice) => (
                                 <div
                                     key={slice.segment}
@@ -1274,7 +1301,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                 />
                             ))}
                         </div>
-                        <div className="mt-2 flex flex-wrap gap-2 text-[10px] text-slate-300">
+                        <div className="mt-2 flex flex-wrap gap-2 text-[10px] text-foreground">
                             {ledger.divisionMix.map((slice) => (
                                 <span key={slice.segment} className="inline-flex items-center gap-1">
                                     <span className={`h-2 w-2 rounded-full ${slice.colorClass}`} />
@@ -1285,17 +1312,17 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                     </div>
                 )}
 
-                {/* Credit Limit vs Used & Overdue Aging */}
-                <div className="border-t border-slate-800 pt-3">
+                {/* Credit Limit vs Used + Overdue Aging + Expandable Unpaid Bills */}
+                <div className="border-t border-border pt-3">
                     <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold uppercase tracking-wider text-slate-400">
+                        <span className="font-semibold uppercase tracking-wider text-muted-foreground">
                             Credit Limit vs. Used
                         </span>
-                        <span className="font-bold tabular-nums text-white">
+                        <span className="font-bold tabular-nums text-foreground">
                             {formatLakh(ledger.creditUsed)} / {formatLakh(ledger.creditLimit)}
                         </span>
                     </div>
-                    <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-secondary">
                         <div
                             className={`h-full rounded-full transition-all duration-500 ${
                                 ledger.creditPct >= 80 || ledger.overdueTotal > 0
@@ -1307,45 +1334,113 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                             style={{ width: `${ledger.creditPct}%` }}
                         />
                     </div>
-                    <div className="mt-2.5 grid grid-cols-3 gap-2 text-center tabular-nums">
-                        <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2">
-                            <span className="text-[10px] text-slate-400 block">0–30d</span>
-                            <span className="text-xs font-semibold text-slate-200 mt-0.5 block">
+
+                    <div className="mt-2.5 flex items-center justify-between gap-2 text-[10px] text-muted-foreground mb-1.5">
+                        <span className="font-semibold uppercase tracking-wider">Overdue Aging</span>
+                        {ledger.unpaidBills.length > 0 && (
+                            <button
+                                type="button"
+                                onClick={() => setShowUnpaidBills((p) => !p)}
+                                className="inline-flex items-center gap-1 font-semibold text-primary hover:underline cursor-pointer"
+                            >
+                                Unpaid Bills ({ledger.unpaidBills.length})
+                                {showUnpaidBills ? (
+                                    <ChevronUp className="h-3 w-3" />
+                                ) : (
+                                    <ChevronDown className="h-3 w-3" />
+                                )}
+                            </button>
+                        )}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                        <button
+                            type="button"
+                            onClick={() => ledger.unpaidBills.length > 0 && setShowUnpaidBills((p) => !p)}
+                            className="rounded-lg border border-border bg-muted/35 p-2 text-center hover:border-primary/40 cursor-pointer"
+                        >
+                            <span className="text-[10px] text-muted-foreground block">0–30d</span>
+                            <span className="text-xs font-semibold text-foreground mt-0.5 block">
                                 {ledger.aging0_30 > 0 ? formatLakh(ledger.aging0_30) : '₹0'}
                             </span>
-                        </div>
-                        <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2">
-                            <span className="text-[10px] text-slate-400 block">31–60d</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => ledger.unpaidBills.length > 0 && setShowUnpaidBills((p) => !p)}
+                            className="rounded-lg border border-border bg-muted/35 p-2 text-center hover:border-amber-500/40 cursor-pointer"
+                        >
+                            <span className="text-[10px] text-muted-foreground block">31–60d</span>
                             <span
                                 className={`text-xs font-semibold mt-0.5 block ${
-                                    ledger.aging31_60 > 0 ? 'text-amber-400' : 'text-slate-400'
+                                    ledger.aging31_60 > 0
+                                        ? 'text-amber-700 dark:text-amber-400'
+                                        : 'text-muted-foreground'
                                 }`}
                             >
                                 {ledger.aging31_60 > 0 ? formatLakh(ledger.aging31_60) : '₹0'}
                             </span>
-                        </div>
-                        <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2">
-                            <span className="text-[10px] text-slate-400 block">60d+</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => ledger.unpaidBills.length > 0 && setShowUnpaidBills((p) => !p)}
+                            className="rounded-lg border border-border bg-muted/35 p-2 text-center hover:border-red-500/40 cursor-pointer"
+                        >
+                            <span className="text-[10px] text-muted-foreground block">60d+</span>
                             <span
                                 className={`text-xs font-semibold mt-0.5 block ${
-                                    ledger.aging60Plus > 0 ? 'text-red-400' : 'text-slate-400'
+                                    ledger.aging60Plus > 0
+                                        ? 'text-red-600 dark:text-red-400'
+                                        : 'text-muted-foreground'
                                 }`}
                             >
                                 {ledger.aging60Plus > 0 ? formatLakh(ledger.aging60Plus) : '₹0'}
                             </span>
-                        </div>
+                        </button>
                     </div>
+
+                    {/* Expandable Bill-by-Bill Unpaid Invoice Chaser */}
+                    {showUnpaidBills && ledger.unpaidBills.length > 0 && (
+                        <div className="mt-2.5 space-y-1.5 rounded-lg border border-border bg-muted/40 p-2.5 text-[11px]">
+                            {ledger.unpaidBills.map((bill) => (
+                                <div
+                                    key={bill.id}
+                                    className="flex items-center justify-between gap-2 rounded border border-border bg-card px-2 py-1.5"
+                                >
+                                    <div className="min-w-0">
+                                        <span className="font-mono font-bold text-foreground block truncate">
+                                            {bill.invoiceNo}
+                                        </span>
+                                        <span className="text-[10px] text-muted-foreground">
+                                            {formatDisplayDate(bill.date)} · {bill.ageDays}d old
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                        <span className="font-bold tabular-nums text-foreground">
+                                            {formatINR(bill.unpaidAmount)}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => onRemindUnpaidBill?.(bill)}
+                                            className="rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+                                        >
+                                            Remind Bill
+                                        </button>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    )}
                 </div>
 
-                {/* Inline Commercial Editor (Wallet Share & Cheque Discipline) */}
+                {/* Inline Commercial Editor */}
                 {editSection === 'commercial' && (
                     <form
                         onSubmit={handleSaveCommercialInputs}
-                        className="space-y-2.5 rounded-lg border border-blue-500/30 bg-slate-950/85 p-3 text-xs"
+                        className="space-y-2.5 rounded-lg border border-primary/30 bg-muted/40 p-3 text-xs"
                     >
                         <div className="grid grid-cols-2 gap-2">
                             <div>
-                                <label className="mb-1 block text-[10px] uppercase text-slate-400">
+                                <label className="mb-1 block text-[10px] uppercase text-muted-foreground">
                                     District Potential (₹)
                                 </label>
                                 <input
@@ -1354,11 +1449,11 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                     step="50000"
                                     value={editDistrictPotential}
                                     onChange={(e) => setEditDistrictPotential(e.target.value)}
-                                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                                    className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
                                 />
                             </div>
                             <div>
-                                <label className="mb-1 block text-[10px] uppercase text-slate-400">
+                                <label className="mb-1 block text-[10px] uppercase text-muted-foreground">
                                     Field MRs Count
                                 </label>
                                 <input
@@ -1366,31 +1461,31 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                     min="0"
                                     value={editFieldMrs}
                                     onChange={(e) => setEditFieldMrs(e.target.value)}
-                                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                                    className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
                                 />
                             </div>
                         </div>
                         <div className="grid grid-cols-3 gap-2">
                             <div>
-                                <label className="mb-1 block text-[10px] uppercase text-slate-400">
-                                    Promo YTD (₹)
+                                <label className="mb-1 block text-[10px] uppercase text-muted-foreground">
+                                    Manual Promo (₹)
                                 </label>
                                 <input
                                     type="number"
                                     min="0"
                                     value={editPromoSpendYtd}
                                     onChange={(e) => setEditPromoSpendYtd(e.target.value)}
-                                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                                    className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
                                 />
                             </div>
                             <div>
-                                <label className="mb-1 block text-[10px] uppercase text-slate-400">
+                                <label className="mb-1 block text-[10px] uppercase text-muted-foreground">
                                     Pay Mode
                                 </label>
                                 <select
                                     value={editPayMode}
                                     onChange={(e) => setEditPayMode(e.target.value as PreferredPayMode)}
-                                    className="w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-xs text-white"
+                                    className="w-full rounded border border-border bg-background px-1.5 py-1 text-xs text-foreground"
                                 >
                                     <option value="NEFT">NEFT</option>
                                     <option value="RTGS">RTGS</option>
@@ -1399,7 +1494,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                 </select>
                             </div>
                             <div>
-                                <label className="mb-1 block text-[10px] uppercase text-slate-400">
+                                <label className="mb-1 block text-[10px] uppercase text-muted-foreground">
                                     Chq Returns
                                 </label>
                                 <input
@@ -1407,7 +1502,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                     min="0"
                                     value={editChequeReturns}
                                     onChange={(e) => setEditChequeReturns(e.target.value)}
-                                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                                    className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
                                 />
                             </div>
                         </div>
@@ -1415,14 +1510,14 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                             <button
                                 type="button"
                                 onClick={() => setEditSection('none')}
-                                className="rounded border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 cursor-pointer"
+                                className="rounded border border-border bg-card px-2.5 py-1 text-[11px] text-foreground cursor-pointer"
                             >
                                 Cancel
                             </button>
                             <button
                                 type="submit"
                                 disabled={isSaving}
-                                className="rounded bg-blue-600 px-3 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                                className="rounded bg-primary px-3 py-1 text-[11px] font-semibold text-primary-foreground cursor-pointer"
                             >
                                 Save
                             </button>
@@ -1430,53 +1525,68 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                     </form>
                 )}
 
-                {/* Module 4: Partner Wallet Share & Promotional ROI */}
-                <div className="border-t border-slate-800 pt-3">
-                    <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-                        <Briefcase className="h-3 w-3 text-blue-400" />
+                {/* Partner Wallet Share & Promotional ROI (includes Auto Free-Goods YTD) */}
+                <div className="border-t border-border pt-3">
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-2">
+                        <Briefcase className="h-3 w-3 text-primary" />
                         Partner Wallet Share &amp; Promo ROI
                     </span>
                     <div className="grid grid-cols-2 gap-2 text-xs">
-                        <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2">
-                            <span className="text-[10px] text-slate-400 block">Dist. Potential / Mo</span>
-                            <span className="font-bold tabular-nums text-white">
+                        <div className="rounded-lg border border-border bg-muted/35 p-2">
+                            <span className="text-[10px] text-muted-foreground block">
+                                Dist. Potential / Mo
+                            </span>
+                            <span className="font-bold tabular-nums text-foreground">
                                 {formatLakh(partnerMeta.districtPotential)}
                             </span>
                         </div>
-                        <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2">
-                            <span className="text-[10px] text-slate-400 block">Madrosc Wallet Share</span>
-                            <span className="font-bold tabular-nums text-emerald-300">
+                        <div className="rounded-lg border border-border bg-muted/35 p-2">
+                            <span className="text-[10px] text-muted-foreground block">
+                                Madrosc Wallet Share
+                            </span>
+                            <span className="font-bold tabular-nums text-emerald-600 dark:text-emerald-300">
                                 {walletSharePct}%
                             </span>
                         </div>
-                        <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2">
-                            <span className="text-[10px] text-slate-400 block">Field MRs Deployed</span>
-                            <span className="font-bold tabular-nums text-slate-100">
+                        <div className="rounded-lg border border-border bg-muted/35 p-2">
+                            <span className="text-[10px] text-muted-foreground block">
+                                Field MRs Deployed
+                            </span>
+                            <span className="font-bold tabular-nums text-foreground">
                                 {partnerMeta.fieldMrsCount} MRs
                             </span>
                         </div>
                         <div
                             className={`rounded-lg border p-2 ${
                                 promoOverThreshold
-                                    ? 'border-red-500/35 bg-red-500/15'
-                                    : 'border-slate-800 bg-slate-950/60'
+                                    ? 'border-red-500/35 bg-red-500/10'
+                                    : 'border-border bg-muted/35'
                             }`}
                         >
-                            <span className="text-[10px] text-slate-400 block">Promo &amp; Sample YTD</span>
+                            <span className="text-[10px] text-muted-foreground block">
+                                Promo &amp; Sample YTD
+                            </span>
                             <div className="flex items-baseline justify-between gap-1">
-                                <span className="font-bold tabular-nums text-white">
-                                    {formatINR(partnerMeta.promoSpendYtd)}
+                                <span className="font-bold tabular-nums text-foreground">
+                                    {formatINR(totalPromoSpendYtd)}
                                 </span>
                                 <span
                                     className={`text-[10px] font-bold tabular-nums ${
-                                        promoOverThreshold ? 'text-red-300' : 'text-emerald-300'
+                                        promoOverThreshold
+                                            ? 'text-red-600 dark:text-red-300'
+                                            : 'text-emerald-600 dark:text-emerald-300'
                                     }`}
                                 >
                                     {promoPctOfNet}%
                                 </span>
                             </div>
+                            {ledger.autoFreeGoodsValueYtd > 0 && (
+                                <span className="mt-0.5 block text-[9px] text-muted-foreground">
+                                    Incl. {formatINR(ledger.autoFreeGoodsValueYtd)} quote free goods
+                                </span>
+                            )}
                             {promoOverThreshold && (
-                                <span className="mt-0.5 block text-[9px] font-semibold text-red-300">
+                                <span className="mt-0.5 block text-[9px] font-semibold text-red-600 dark:text-red-300">
                                     ⚠ Exceeds 2.0% ROI cap
                                 </span>
                             )}
@@ -1484,30 +1594,30 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                     </div>
                 </div>
 
-                {/* Module 6: Payment Promise & Cheque Discipline */}
-                <div className="border-t border-slate-800 pt-3 space-y-2">
-                    <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        <Banknote className="h-3 w-3 text-emerald-400" />
+                {/* Payment Promise & Cheque Discipline */}
+                <div className="border-t border-border pt-3 space-y-2">
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                        <Banknote className="h-3 w-3 text-emerald-500" />
                         Payment Promise &amp; Cheque Discipline
                     </span>
                     <div className="grid grid-cols-2 gap-2 text-xs">
-                        <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-2">
-                            <span className="text-[10px] text-slate-400 block">Preferred Mode</span>
-                            <span className="font-bold text-slate-100">{preferredPayModeDisplay}</span>
+                        <div className="rounded-lg border border-border bg-muted/35 px-2.5 py-2">
+                            <span className="text-[10px] text-muted-foreground block">Preferred Mode</span>
+                            <span className="font-bold text-foreground">{preferredPayModeDisplay}</span>
                         </div>
                         <div
                             className={`rounded-lg border px-2.5 py-2 ${
                                 partnerMeta.chequeReturnCount > 0
                                     ? 'border-red-500/40 bg-red-500/15'
-                                    : 'border-slate-800 bg-slate-950/60'
+                                    : 'border-border bg-muted/35'
                             }`}
                         >
-                            <span className="text-[10px] text-slate-400 block">Cheque Returns</span>
+                            <span className="text-[10px] text-muted-foreground block">Cheque Returns</span>
                             <span
                                 className={`font-bold tabular-nums ${
                                     partnerMeta.chequeReturnCount > 0
-                                        ? 'text-red-300'
-                                        : 'text-emerald-300'
+                                        ? 'text-red-600 dark:text-red-300'
+                                        : 'text-emerald-600 dark:text-emerald-300'
                                 }`}
                             >
                                 {partnerMeta.chequeReturnCount} Returns
@@ -1520,22 +1630,22 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                             {activeCommitments.slice(0, 2).map((pc) => (
                                 <div
                                     key={pc.id}
-                                    className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1.5 text-[11px]"
+                                    className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px]"
                                 >
-                                    <span className="inline-flex items-center gap-1 font-semibold text-emerald-200 tabular-nums">
+                                    <span className="inline-flex items-center gap-1 font-semibold text-emerald-800 dark:text-emerald-200 tabular-nums">
                                         <CalendarCheck2 className="h-3.5 w-3.5" />
                                         {pc.promisedAmount ? formatINR(pc.promisedAmount) : 'Promised'}
                                         {pc.paymentMode ? ` (${pc.paymentMode})` : ''}
                                     </span>
-                                    <span className="text-emerald-300/90 tabular-nums">
+                                    <span className="text-emerald-700 dark:text-emerald-300 tabular-nums">
                                         UTR Due {formatDisplayDate(pc.promisedDate)}
                                     </span>
                                 </div>
                             ))}
                         </div>
                     ) : ledger.latestRemarkPaymentPromise ? (
-                        <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1.5 text-[11px]">
-                            <span className="inline-flex items-center gap-1 font-semibold text-emerald-200 tabular-nums">
+                        <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px]">
+                            <span className="inline-flex items-center gap-1 font-semibold text-emerald-800 dark:text-emerald-200 tabular-nums">
                                 <CalendarCheck2 className="h-3.5 w-3.5" />
                                 {ledger.latestRemarkPaymentPromise.amount
                                     ? formatINR(ledger.latestRemarkPaymentPromise.amount)
@@ -1544,54 +1654,43 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                     ? ` (${ledger.latestRemarkPaymentPromise.mode})`
                                     : ''}
                             </span>
-                            <span className="text-emerald-300/90 tabular-nums">
+                            <span className="text-emerald-700 dark:text-emerald-300 tabular-nums">
                                 Logged {formatDisplayDate(ledger.latestRemarkPaymentPromise.date)}
                             </span>
                         </div>
                     ) : (
-                        <p className="text-[11px] text-slate-500">
+                        <p className="text-[11px] text-muted-foreground">
                             No active UTR payment commitment pending.
                         </p>
                     )}
                 </div>
 
                 {/* Health Breakdown & Action Shortcuts */}
-                <div className="border-t border-slate-800 pt-3 space-y-2 text-xs">
+                <div className="border-t border-border pt-3 space-y-2 text-xs">
                     <HealthSubBar label="Payment & Overdue" tag={health.paymentLabel} pct={health.paymentScore} />
                     <HealthSubBar label="Order Rhythm" tag={health.orderLabel} pct={health.orderScore} />
                     <HealthSubBar label="Engagement" tag={health.engagementLabel} pct={health.engagementScore} />
                 </div>
 
-                <div className="flex gap-2 border-t border-slate-800 pt-3">
+                <div className="flex gap-2 border-t border-border pt-3">
                     <button
                         type="button"
                         onClick={onOpenFullProfile}
-                        className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
+                        className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-border bg-muted/60 px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted cursor-pointer"
                     >
-                        <ExternalLink className="h-3.5 w-3.5 text-blue-400" />
+                        <ExternalLink className="h-3.5 w-3.5 text-primary" />
                         Full Profile
                     </button>
                     <button
                         type="button"
                         onClick={onOpenInvoiceScan}
-                        className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
+                        className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-border bg-muted/60 px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted cursor-pointer"
                     >
-                        <FileUp className="h-3.5 w-3.5 text-emerald-400" />
+                        <FileUp className="h-3.5 w-3.5 text-emerald-500" />
                         Scan Invoice
                     </button>
                 </div>
             </section>
-
-            {/* 4. Local Area Weather & Territory Demand Signals */}
-            <LocalAreaPulseCard
-                customerId={customer.id}
-                city={cleanCity}
-                district={cleanDistrict}
-                state={cleanState}
-                pincode={partnerMeta.pincode}
-                latitude={customer.latitude}
-                longitude={customer.longitude}
-            />
         </aside>
     );
 };
@@ -1607,12 +1706,12 @@ function GateDateBox({
 }) {
     const classes =
         state === 'expired'
-            ? 'border-red-500/40 bg-red-500/15 text-red-200'
+            ? 'border-red-500/40 bg-red-500/10 text-red-800 dark:text-red-200'
             : state === 'expiring'
-              ? 'border-amber-500/35 bg-amber-500/15 text-amber-200'
+              ? 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-200'
               : state === 'valid'
-                ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-200'
-                : 'border-slate-800 bg-slate-950/60 text-slate-400';
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                : 'border-border bg-muted/40 text-muted-foreground';
 
     return (
         <div className={`rounded-lg border p-2 ${classes}`}>
@@ -1621,7 +1720,7 @@ function GateDateBox({
             </span>
             <span className="mt-0.5 inline-flex items-center gap-1 font-semibold tabular-nums">
                 {state === 'valid' ? (
-                    <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
+                    <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-500" />
                 ) : state === 'expired' || state === 'expiring' ? (
                     <AlertTriangle className="h-3 w-3 shrink-0" />
                 ) : (
@@ -1634,14 +1733,14 @@ function GateDateBox({
 }
 
 function HealthSubBar({ label, tag, pct }: { label: string; tag: string; pct: number }) {
-    const barColor = pct >= 75 ? 'bg-emerald-400' : pct >= 50 ? 'bg-amber-400' : 'bg-red-500';
+    const barColor = pct >= 75 ? 'bg-emerald-500' : pct >= 50 ? 'bg-amber-400' : 'bg-red-500';
     return (
         <div>
             <div className="flex items-center justify-between text-[11px] mb-1">
-                <span className="text-slate-300">{label}</span>
-                <span className="font-semibold text-slate-200">{tag}</span>
+                <span className="text-muted-foreground">{label}</span>
+                <span className="font-semibold text-foreground">{tag}</span>
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
                 <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
             </div>
         </div>

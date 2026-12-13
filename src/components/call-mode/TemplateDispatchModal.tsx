@@ -16,6 +16,8 @@ interface TemplateDispatchModalProps {
     customer: Customer;
     customerInvoices: Invoice[];
     onClose: () => void;
+    initialTemplateSlug?: string;
+    initialBodyOverride?: string;
 }
 
 export const TemplateDispatchModal: React.FC<TemplateDispatchModalProps> = ({
@@ -24,6 +26,8 @@ export const TemplateDispatchModal: React.FC<TemplateDispatchModalProps> = ({
     customer,
     customerInvoices,
     onClose,
+    initialTemplateSlug,
+    initialBodyOverride,
 }) => {
     const { messageTemplates, sendTemplateMessage } = useApp();
     const { addToast } = useToast();
@@ -43,22 +47,35 @@ export const TemplateDispatchModal: React.FC<TemplateDispatchModalProps> = ({
     const [body, setBody] = useState('');
     const [isSending, setIsSending] = useState(false);
 
-    // Pick smartest initial template when opening or switching partner/channel
     useEffect(() => {
         if (!isOpen || availableTemplates.length === 0) return;
         const preferredSlug =
-            (customer.outstandingBalance || 0) > 0
+            initialTemplateSlug ||
+            ((customer.outstandingBalance || 0) > 0
                 ? 'overdue-reminder'
                 : (customer.tags || []).some((t) => /(dl|kyc|expiry)/i.test(t))
                   ? 'dl-renewal'
-                  : 'scheme-offer';
+                  : 'scheme-offer');
 
         const initial =
             availableTemplates.find((t) => t.slug === preferredSlug) || availableTemplates[0];
         setSelectedTemplateId(initial.id);
         setSubject(initial.subjectTemplate ? renderMergeString(initial.subjectTemplate, mergeCtx) : '');
-        setBody(renderMergeString(initial.bodyTemplate, mergeCtx));
-    }, [isOpen, channel, customer.id, customer.outstandingBalance, customer.tags, availableTemplates, mergeCtx]);
+        setBody(
+            initialBodyOverride ||
+                renderMergeString(initial.bodyTemplate, mergeCtx),
+        );
+    }, [
+        isOpen,
+        channel,
+        customer.id,
+        customer.outstandingBalance,
+        customer.tags,
+        availableTemplates,
+        mergeCtx,
+        initialTemplateSlug,
+        initialBodyOverride,
+    ]);
 
     if (!isOpen) return null;
 
@@ -121,20 +138,20 @@ export const TemplateDispatchModal: React.FC<TemplateDispatchModalProps> = ({
 
     return (
         <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
             onClick={onClose}
         >
             <div
-                className="w-full max-w-xl rounded-2xl border border-slate-800 bg-[#0e1525] text-slate-100 shadow-2xl overflow-hidden"
+                className="w-full max-w-xl rounded-2xl border border-border bg-card text-foreground shadow-2xl overflow-hidden"
                 onClick={(e) => e.stopPropagation()}
             >
-                <div className="flex items-center justify-between border-b border-slate-800 bg-[#0b1220] px-5 py-3.5">
+                <div className="flex items-center justify-between border-b border-border bg-muted/60 px-5 py-3.5">
                     <div className="flex items-center gap-2.5">
                         <div
                             className={`flex h-8 w-8 items-center justify-center rounded-lg border ${
                                 channel === 'WhatsApp'
-                                    ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
-                                    : 'border-blue-500/35 bg-blue-500/15 text-blue-300'
+                                    ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                                    : 'border-blue-500/35 bg-blue-500/15 text-blue-600 dark:text-blue-300'
                             }`}
                         >
                             {channel === 'WhatsApp' ? (
@@ -144,10 +161,10 @@ export const TemplateDispatchModal: React.FC<TemplateDispatchModalProps> = ({
                             )}
                         </div>
                         <div>
-                            <h2 className="text-sm font-bold text-white">
+                            <h2 className="text-sm font-bold text-foreground">
                                 Send {channel} Template · {customer.firmName || customer.name}
                             </h2>
-                            <p className="text-[11px] text-slate-400">
+                            <p className="text-[11px] text-muted-foreground">
                                 Dynamic tags merged &amp; auto-logged to Interaction History
                             </p>
                         </div>
@@ -156,7 +173,7 @@ export const TemplateDispatchModal: React.FC<TemplateDispatchModalProps> = ({
                         type="button"
                         onClick={onClose}
                         aria-label="Close template modal"
-                        className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-400 hover:text-white cursor-pointer"
+                        className="rounded-lg border border-border bg-card p-1.5 text-muted-foreground hover:text-foreground cursor-pointer"
                     >
                         <X className="h-4 w-4" />
                     </button>
@@ -164,7 +181,7 @@ export const TemplateDispatchModal: React.FC<TemplateDispatchModalProps> = ({
 
                 <form onSubmit={handleSend} className="space-y-4 p-5">
                     <div>
-                        <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                             Select PCD Pharma Template
                         </span>
                         <div className="flex flex-wrap gap-1.5">
@@ -178,7 +195,7 @@ export const TemplateDispatchModal: React.FC<TemplateDispatchModalProps> = ({
                                         className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                                             active
                                                 ? 'border-blue-500 bg-blue-600 text-white'
-                                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                                                : 'border-border bg-muted/60 text-foreground hover:bg-muted'
                                         }`}
                                     >
                                         {tpl.category}
@@ -188,12 +205,14 @@ export const TemplateDispatchModal: React.FC<TemplateDispatchModalProps> = ({
                         </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-[11px] text-slate-400">
-                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-blue-400 mt-0.5" />
+                    <div className="flex flex-wrap gap-1.5 rounded-lg border border-border bg-muted/50 px-3 py-2 text-[11px] text-muted-foreground">
+                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary mt-0.5" />
                         <span>
-                            Merged: <strong className="text-slate-200">{mergeCtx.partnerName}</strong> · Due{' '}
-                            <strong className="text-amber-300">{mergeCtx.overdueAmount}</strong> · Inv{' '}
-                            <strong className="text-slate-200">{mergeCtx.invoiceNo}</strong>
+                            Merged: <strong className="text-foreground">{mergeCtx.partnerName}</strong> · Due{' '}
+                            <strong className="text-amber-600 dark:text-amber-300">
+                                {mergeCtx.overdueAmount}
+                            </strong>{' '}
+                            · Inv <strong className="text-foreground">{mergeCtx.invoiceNo}</strong>
                         </span>
                     </div>
 
@@ -201,7 +220,7 @@ export const TemplateDispatchModal: React.FC<TemplateDispatchModalProps> = ({
                         <div>
                             <label
                                 htmlFor="tpl-subject"
-                                className="mb-1 block text-xs font-semibold text-slate-300"
+                                className="mb-1 block text-xs font-semibold text-foreground"
                             >
                                 Email Subject
                             </label>
@@ -210,7 +229,7 @@ export const TemplateDispatchModal: React.FC<TemplateDispatchModalProps> = ({
                                 type="text"
                                 value={subject}
                                 onChange={(e) => setSubject(e.target.value)}
-                                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-blue-500 focus:outline-none"
+                                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-primary focus:outline-none"
                             />
                         </div>
                     )}
@@ -218,7 +237,7 @@ export const TemplateDispatchModal: React.FC<TemplateDispatchModalProps> = ({
                     <div>
                         <label
                             htmlFor="tpl-body"
-                            className="mb-1 block text-xs font-semibold text-slate-300"
+                            className="mb-1 block text-xs font-semibold text-foreground"
                         >
                             Message Preview (editable before dispatch)
                         </label>
@@ -227,14 +246,14 @@ export const TemplateDispatchModal: React.FC<TemplateDispatchModalProps> = ({
                             rows={5}
                             value={body}
                             onChange={(e) => setBody(e.target.value)}
-                            className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 text-xs leading-relaxed text-slate-100 focus:border-blue-500 focus:outline-none"
+                            className="w-full rounded-lg border border-border bg-background p-3 text-xs leading-relaxed text-foreground focus:border-primary focus:outline-none"
                         />
                     </div>
 
                     <div className="flex items-center justify-between gap-3 pt-1">
-                        <span className="text-[11px] text-slate-400 truncate">
+                        <span className="text-[11px] text-muted-foreground truncate">
                             To:{' '}
-                            <strong className="text-slate-200">
+                            <strong className="text-foreground">
                                 {channel === 'WhatsApp'
                                     ? customer.contact || customer.phone || 'Missing phone'
                                     : customer.email || 'Missing email'}
@@ -244,7 +263,7 @@ export const TemplateDispatchModal: React.FC<TemplateDispatchModalProps> = ({
                             <button
                                 type="button"
                                 onClick={onClose}
-                                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 cursor-pointer"
+                                className="rounded-lg border border-border bg-muted/60 px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted cursor-pointer"
                             >
                                 Cancel
                             </button>

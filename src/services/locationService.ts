@@ -11,6 +11,8 @@ export interface WeatherForecastDay {
 
 export interface WeatherData {
     temperature: number;
+    feelsLike?: number;
+    windSpeed?: number;
     condition: string;
     isDay: boolean;
     humidity?: number;
@@ -26,20 +28,23 @@ export interface NewsItem {
     url: string;
 }
 
+export type NewsScope = 'local' | 'state' | 'national' | 'none';
+
 export interface AreaPulseData {
     weather: WeatherData | null;
     seasonalTip: string;
     news: NewsItem[];
+    newsScope: NewsScope;
+    newsScopeLabel: string;
     isFallbackWeather: boolean;
     isLiveNews: boolean;
     cacheHit?: boolean;
 }
 
-const THREE_HOURS_MS = 3 * 60 * 60 * 1000;
-const clientPulseCache = new Map<string, { expiresAtMs: number; data: AreaPulseData }>();
-
 const GEO_API_URL = 'https://geocoding-api.open-meteo.com/v1/search';
 const WEATHER_API_URL = 'https://api.open-meteo.com/v1/forecast';
+const THREE_HOURS_MS = 3 * 60 * 60 * 1000;
+const clientPulseCache = new Map<string, { expiresAtMs: number; data: AreaPulseData }>();
 
 function getWeatherCondition(code: number): string {
     if (code === 0) return 'Clear Sky';
@@ -73,7 +78,7 @@ export function buildPharmaSeasonalTip(
     if (typeof temp === 'number' && temp <= 17) {
         return `${areaLabel}: Cool/foggy spell (${Math.round(temp)}°C) — stock cough syrups, anti-allergics & winter cardio refills.`;
     }
-    const month = now.getMonth(); // 0-11
+    const month = now.getMonth();
     if (month >= 5 && month <= 8) {
         return `${areaLabel}: Monsoon demand window — prioritize pediatric anti-infectives, GI probiotics & dermatology stock.`;
     }
@@ -81,6 +86,45 @@ export function buildPharmaSeasonalTip(
         return `${areaLabel}: Winter peak — lead with respiratory, cough/cold syrups & chronic cardiac/diabetic refills.`;
     }
     return `${areaLabel}: Steady seasonal weather — reinforce high-margin chronic cardio/diabetic (CARDIOMAD-AM) & PPI schemes.`;
+}
+
+async function fetchRssQuery(query: string): Promise<NewsItem[]> {
+    const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-IN&gl=IN&ceid=IN:en`;
+    try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3500);
+        const res = await fetch(
+            `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`,
+            { signal: controller.signal },
+        );
+        clearTimeout(timer);
+        if (!res.ok) return [];
+        const json = await res.json();
+        if (json?.status === 'ok' && Array.isArray(json.items) && json.items.length > 0) {
+            return json.items.slice(0, 3).map((item: any, idx: number) => ({
+                id: `rss-${idx}-${item.guid || item.link || idx}`,
+                title: String(item.title || '').replace(/\s*-\s*[^-]+$/, '').trim(),
+                source: item.author || item.source || 'Google News',
+                time: item.pubDate
+                    ? new Date(item.pubDate).toLocaleDateString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                      })
+                    : 'Recent',
+                url: item.link || '#',
+            })).filter((it: NewsItem) => Boolean(it.title));
+        }
+    } catch {
+        // Ignore offline/CORS errors
+    }
+    return [];
+}
+
+function formatScopeLabel(scope: NewsScope, areaLabel: string, state: string): string {
+    if (scope === 'local') return `${areaLabel} Feed`;
+    if (scope === 'state') return `${state || areaLabel} State Feed`;
+    if (scope === 'national') return 'India Pharma Feed';
+    return 'Offline';
 }
 
 export const locationService = {
@@ -111,7 +155,7 @@ export const locationService = {
     async getWeather(lat: number, lon: number, resolvedPlace?: string): Promise<WeatherData | null> {
         try {
             const response = await fetch(
-                `${WEATHER_API_URL}?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=5&timezone=auto`,
+                `${WEATHER_API_URL}?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=5&timezone=auto`,
             );
             if (!response.ok) return null;
             const data = await response.json();
@@ -136,6 +180,14 @@ export const locationService = {
 
             return {
                 temperature: Math.round(Number(data.current.temperature_2m)),
+                feelsLike:
+                    data.current.apparent_temperature !== undefined
+                        ? Math.round(Number(data.current.apparent_temperature))
+                        : undefined,
+                windSpeed:
+                    data.current.wind_speed_10m !== undefined
+                        ? Math.round(Number(data.current.wind_speed_10m))
+                        : undefined,
                 condition: getWeatherCondition(Number(data.current.weather_code)),
                 isDay: data.current.is_day === 1,
                 humidity:
@@ -155,40 +207,29 @@ export const locationService = {
         return res.items;
     },
 
-    async getNewsWithMeta(cityOrDistrict: string, state = ''): Promise<{ items: NewsItem[]; isLive: boolean }> {
-        const cleanArea = cityOrDistrict.trim() || state.trim() || 'India';
-        const q = encodeURIComponent(`${cleanArea} healthcare OR pharma OR medical`);
-        const rssUrl = `https://news.google.com/rss/search?q=${q}&hl=en-IN&gl=IN&ceid=IN:en`;
-        try {
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 3500);
-            const res = await fetch(
-                `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`,
-                { signal: controller.signal },
-            );
-            clearTimeout(timer);
-            if (res.ok) {
-                const json = await res.json();
-                if (json?.status === 'ok' && Array.isArray(json.items) && json.items.length > 0) {
-                    const liveItems: NewsItem[] = json.items.slice(0, 3).map((item: any, idx: number) => ({
-                        id: `live-${idx}-${item.guid || item.link || idx}`,
-                        title: String(item.title || '').replace(/\s*-\s*[^-]+$/, '').trim(),
-                        source: item.author || item.source || 'Local News',
-                        time: item.pubDate
-                            ? new Date(item.pubDate).toLocaleDateString('en-IN', {
-                                  day: '2-digit',
-                                  month: 'short',
-                              })
-                            : 'Recent',
-                        url: item.link || '#',
-                    }));
-                    return { items: liveItems, isLive: true };
-                }
-            }
-        } catch {
-            // Fall through to deterministic area-aware healthcare headlines
+    async getNewsWithMeta(
+        cityOrDistrict: string,
+        state = '',
+    ): Promise<{ items: NewsItem[]; isLive: boolean; newsScope: NewsScope }> {
+        const cleanArea = cityOrDistrict.trim();
+        const cleanState = state.trim();
+
+        if (cleanArea && !/^unknown$/i.test(cleanArea)) {
+            const localItems = await fetchRssQuery(`${cleanArea} healthcare OR pharma OR medical`);
+            if (localItems.length > 0) return { items: localItems, isLive: true, newsScope: 'local' };
         }
-        return { items: [], isLive: false };
+
+        if (cleanState && !/^unknown$/i.test(cleanState) && cleanState.toLowerCase() !== cleanArea.toLowerCase()) {
+            const stateItems = await fetchRssQuery(`${cleanState} pharmaceutical OR healthcare OR hospital`);
+            if (stateItems.length > 0) return { items: stateItems, isLive: true, newsScope: 'state' };
+        }
+
+        const nationalItems = await fetchRssQuery('India pharmaceutical OR healthcare industry');
+        if (nationalItems.length > 0) {
+            return { items: nationalItems, isLive: true, newsScope: 'national' };
+        }
+
+        return { items: [], isLive: false, newsScope: 'none' };
     },
 
     async getAreaPulse(
@@ -211,7 +252,7 @@ export const locationService = {
             .map((v) => v.trim().toLowerCase())
             .join('|');
 
-        // 1. Instant browser 3-hour cache hit when switching partners
+        // 1. Instant browser 3-hour cache hit
         if (!opts?.forceRefresh) {
             const mem = clientPulseCache.get(cacheKey);
             if (mem && mem.expiresAtMs > Date.now()) {
@@ -219,7 +260,7 @@ export const locationService = {
             }
         }
 
-        // 2. Try Supabase Edge Function (Open-Meteo + NewsData.io + 3-hour DB cache)
+        // 2. Try Supabase Edge Function (Open-Meteo + NewsData.io + Google News RSS cascade + 3-hour DB cache)
         if (isSupabaseConfigured) {
             try {
                 const { data, error } = await supabase.functions.invoke('area-pulse-connector', {
@@ -235,10 +276,15 @@ export const locationService = {
                     },
                 });
                 if (!error && data && !data.error) {
+                    const scope: NewsScope =
+                        data.newsScope || (Array.isArray(data.news) && data.news.length > 0 ? 'local' : 'none');
                     const edgePulse: AreaPulseData = {
                         weather: data.weather ?? null,
-                        seasonalTip: data.seasonalTip || buildPharmaSeasonalTip(areaLabel, data.weather ?? null),
+                        seasonalTip:
+                            data.seasonalTip || buildPharmaSeasonalTip(areaLabel, data.weather ?? null),
                         news: Array.isArray(data.news) ? data.news.slice(0, 3) : [],
+                        newsScope: scope,
+                        newsScopeLabel: formatScopeLabel(scope, areaLabel, state),
                         isFallbackWeather: Boolean(data.isFallbackWeather),
                         isLiveNews: Boolean(data.isLiveNews),
                         cacheHit: Boolean(data.cacheHit),
@@ -254,7 +300,7 @@ export const locationService = {
             }
         }
 
-        // 3. Direct Open-Meteo + RSS fallback (Demo Mode or pre-deployment)
+        // 3. Direct Open-Meteo + Google News RSS cascade fallback
         let coords: { lat: number; lon: number; name?: string } | null =
             typeof opts?.latitude === 'number' && typeof opts?.longitude === 'number'
                 ? { lat: opts.latitude, lon: opts.longitude, name: areaLabel }
@@ -276,6 +322,8 @@ export const locationService = {
             weather,
             seasonalTip: buildPharmaSeasonalTip(areaLabel, weather),
             news: newsRes.items.slice(0, 3),
+            newsScope: newsRes.newsScope,
+            newsScopeLabel: formatScopeLabel(newsRes.newsScope, areaLabel, state),
             isFallbackWeather: weather === null,
             isLiveNews: newsRes.isLive,
             cacheHit: false,

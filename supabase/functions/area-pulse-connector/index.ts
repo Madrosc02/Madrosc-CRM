@@ -59,7 +59,7 @@ function buildSeasonalTip(areaLabel: string, weather: any): string {
 }
 
 async function fetchWeatherOpenMeteo(lat: number, lon: number, resolvedPlace: string) {
-  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=5&timezone=auto`
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=5&timezone=auto`
   const res = await fetch(url)
   if (!res.ok) return null
   const data = await res.json()
@@ -84,6 +84,14 @@ async function fetchWeatherOpenMeteo(lat: number, lon: number, resolvedPlace: st
 
   return {
     temperature: Math.round(Number(data.current.temperature_2m)),
+    feelsLike:
+      data.current.apparent_temperature !== undefined
+        ? Math.round(Number(data.current.apparent_temperature))
+        : undefined,
+    windSpeed:
+      data.current.wind_speed_10m !== undefined
+        ? Math.round(Number(data.current.wind_speed_10m))
+        : undefined,
     condition: getWeatherCondition(Number(data.current.weather_code)),
     isDay: data.current.is_day === 1,
     humidity:
@@ -95,66 +103,83 @@ async function fetchWeatherOpenMeteo(lat: number, lon: number, resolvedPlace: st
   }
 }
 
+async function fetchGoogleRss(query: string) {
+  try {
+    const rssRes = await fetch(
+      `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-IN&gl=IN&ceid=IN:en`,
+    )
+    if (!rssRes.ok) return []
+    const xml = await rssRes.text()
+    const matches = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 3)
+    return matches
+      .map((m, idx) => {
+        const block = m[1]
+        const titleRaw = /<title><!\[CDATA\[(.*?)\]\]><\/title>|<title>(.*?)<\/title>/i.exec(block)
+        const linkRaw = /<link>(.*?)<\/link>/i.exec(block)
+        const srcRaw = /<source[^>]*>(.*?)<\/source>/i.exec(block)
+        const pubRaw = /<pubDate>(.*?)<\/pubDate>/i.exec(block)
+        const title = (titleRaw?.[1] || titleRaw?.[2] || '').replace(/\s*-\s*[^-]+$/, '').trim()
+        return {
+          id: `rss-${idx}`,
+          title,
+          source: srcRaw?.[1]?.trim() || 'Google News',
+          time: pubRaw?.[1]
+            ? new Date(pubRaw[1]).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
+            : 'Recent',
+          url: linkRaw?.[1]?.trim() || '#',
+        }
+      })
+      .filter((it) => Boolean(it.title))
+  } catch {
+    return []
+  }
+}
+
 async function fetchNewsDataIo(areaLabel: string, stateLabel: string) {
   const apiKey = Deno.env.get('NEWSDATA_API_KEY')
+  const attempts: { query: string; scope: 'local' | 'state' | 'national' }[] = []
+  if (areaLabel && areaLabel !== 'India') {
+    attempts.push({ query: `${areaLabel} pharma OR healthcare OR hospital`, scope: 'local' })
+  }
+  if (stateLabel && stateLabel !== 'India' && stateLabel.toLowerCase() !== areaLabel.toLowerCase()) {
+    attempts.push({ query: `${stateLabel} pharmaceutical OR healthcare`, scope: 'state' })
+  }
+  attempts.push({ query: 'India pharmaceutical OR healthcare industry', scope: 'national' })
+
   if (apiKey) {
-    const query = `${areaLabel} ${stateLabel}`.trim()
-    const url = `https://newsdata.io/api/1/latest?apikey=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(query)}&country=in&language=en&category=health,business`
-    try {
-      const res = await fetch(url)
-      if (res.ok) {
-        const json = await res.json()
-        if (Array.isArray(json.results) && json.results.length > 0) {
-          const items = json.results.slice(0, 3).map((item: any, idx: number) => ({
-            id: `nd-${idx}-${item.article_id || idx}`,
-            title: String(item.title || '').trim(),
-            source: item.source_name || item.source_id || 'NewsData.io',
-            time: item.pubDate
-              ? new Date(item.pubDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
-              : 'Recent',
-            url: item.link || '#',
-          }))
-          return { items, isLive: true }
-        }
-      }
-    } catch {
-      // Fall through to RSS
-    }
-  }
-
-  // Secondary free Google News RSS parse
-  try {
-    const q = encodeURIComponent(`${areaLabel} health OR pharma OR hospital`)
-    const rssRes = await fetch(`https://news.google.com/rss/search?q=${q}&hl=en-IN&gl=IN&ceid=IN:en`)
-    if (rssRes.ok) {
-      const xml = await rssRes.text()
-      const matches = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 3)
-      if (matches.length > 0) {
-        const items = matches.map((m, idx) => {
-          const block = m[1]
-          const titleRaw = /<title><!\[CDATA\[(.*?)\]\]><\/title>|<title>(.*?)<\/title>/i.exec(block)
-          const linkRaw = /<link>(.*?)<\/link>/i.exec(block)
-          const srcRaw = /<source[^>]*>(.*?)<\/source>/i.exec(block)
-          const pubRaw = /<pubDate>(.*?)<\/pubDate>/i.exec(block)
-          const title = (titleRaw?.[1] || titleRaw?.[2] || '').replace(/\s*-\s*[^-]+$/, '').trim()
-          return {
-            id: `rss-${idx}`,
-            title,
-            source: srcRaw?.[1]?.trim() || 'Regional News',
-            time: pubRaw?.[1]
-              ? new Date(pubRaw[1]).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
-              : 'Recent',
-            url: linkRaw?.[1]?.trim() || '#',
+    for (const att of attempts) {
+      const url = `https://newsdata.io/api/1/latest?apikey=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(att.query)}&country=in&language=en&category=health,business`
+      try {
+        const res = await fetch(url)
+        if (res.ok) {
+          const json = await res.json()
+          if (Array.isArray(json.results) && json.results.length > 0) {
+            const items = json.results.slice(0, 3).map((item: any, idx: number) => ({
+              id: `nd-${idx}-${item.article_id || idx}`,
+              title: String(item.title || '').trim(),
+              source: item.source_name || item.source_id || 'NewsData.io',
+              time: item.pubDate
+                ? new Date(item.pubDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
+                : 'Recent',
+              url: item.link || '#',
+            }))
+            return { items, isLive: true, newsScope: att.scope }
           }
-        }).filter((it) => Boolean(it.title))
-        if (items.length > 0) return { items, isLive: true }
+        }
+      } catch {
+        // Continue to next scope
       }
     }
-  } catch {
-    // Fall through
   }
 
-  return { items: [], isLive: false }
+  for (const att of attempts) {
+    const rssItems = await fetchGoogleRss(att.query)
+    if (rssItems.length > 0) {
+      return { items: rssItems, isLive: true, newsScope: att.scope }
+    }
+  }
+
+  return { items: [], isLive: false, newsScope: 'none' }
 }
 
 Deno.serve(async (req) => {
@@ -316,6 +341,7 @@ Deno.serve(async (req) => {
         cacheHit: false,
         cachedAt: nowIso,
         expiresAt: expiresIso,
+        newsScope: newsRes.newsScope,
         weather,
         news: newsRes.items,
         seasonalTip,

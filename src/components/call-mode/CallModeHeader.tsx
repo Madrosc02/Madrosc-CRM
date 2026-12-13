@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import {
     Bell,
+    Bot,
     ChevronDown,
     ChevronLeft,
     Mail,
@@ -39,6 +40,7 @@ interface CallModeHeaderProps {
     handleCallNow: () => void;
     onOpenSearch?: () => void;
     onOpenTasks?: () => void;
+    onToggleAiAssistant?: () => void;
 }
 
 export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
@@ -62,13 +64,15 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
     handleCallNow,
     onOpenSearch,
     onOpenTasks,
+    onToggleAiAssistant,
 }) => {
     const tierSelectRef = useRef<HTMLSelectElement>(null);
     const meta = currentCustomer ? extractPartnerMeta(currentCustomer) : null;
     const owner = meta?.owner ?? null;
-    const territoryLabel = currentCustomer?.state?.trim() && !/^unknown$/i.test(currentCustomer.state)
-        ? currentCustomer.state
-        : meta?.city || meta?.monopolyStatus || 'India';
+    const territoryLabel =
+        currentCustomer?.state?.trim() && !/^unknown$/i.test(currentCustomer.state)
+            ? currentCustomer.state
+            : meta?.city || meta?.monopolyStatus || 'India';
 
     const formatDuration = (seconds: number) => {
         const m = Math.floor(seconds / 60).toString().padStart(2, '0');
@@ -77,69 +81,76 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
     };
 
     return (
-        <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-[#0b1220]/95 px-4 py-3 backdrop-blur md:px-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-                {/* Left: Back button, High-Contrast Title, Queue Subtitle & Owner Pill */}
-                <div className="flex min-w-0 items-center gap-3">
+        <header className="sticky top-0 z-30 border-b border-border bg-card/95 px-4 py-2.5 text-foreground backdrop-blur md:px-5">
+            <div className="mx-auto flex max-w-[1680px] flex-wrap xl:flex-nowrap items-center justify-between gap-2.5">
+                {/* Left: Back, High-Contrast Title, Owner Dropdown & Queue Subtitle */}
+                <div className="flex min-w-0 items-center gap-2.5">
                     <button
                         type="button"
                         onClick={handleExit}
                         title="Back to Dashboard"
-                        className="rounded-lg border border-slate-800 bg-slate-900/80 p-2 text-slate-300 hover:bg-slate-800 hover:text-white transition-colors cursor-pointer"
+                        className="rounded-lg border border-border bg-muted/60 p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer shrink-0"
                     >
                         <ChevronLeft className="h-4 w-4" />
                     </button>
 
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#0F4C81] to-[#2563EB] text-white shadow-sm ring-1 ring-white/15">
-                        <Phone className="h-4 w-4" />
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#0F4C81] to-[#2563EB] text-white shadow-sm ring-1 ring-black/10 dark:ring-white/15">
+                        <Phone className="h-3.5 w-3.5" />
                     </div>
 
                     <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                            <h1 className="text-base font-bold tracking-tight text-white">Call Mode</h1>
+                            <h1 className="text-sm font-bold tracking-tight text-foreground whitespace-nowrap">
+                                Call Mode
+                            </h1>
                             <div
                                 className={`relative inline-flex items-center rounded-full border text-[11px] font-semibold ${
                                     owner
-                                        ? 'bg-blue-500/15 text-blue-300 border-blue-400/25'
-                                        : 'bg-red-500/15 text-red-300 border-red-400/30'
+                                        ? 'bg-blue-500/10 text-blue-700 border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-400/25'
+                                        : 'bg-red-500/10 text-red-700 border-red-500/30 dark:bg-red-500/15 dark:text-red-300 dark:border-red-400/30'
                                 }`}
                             >
-                                <UserCheck className="pointer-events-none ml-2.5 h-3 w-3 shrink-0" />
+                                <UserCheck className="pointer-events-none ml-2 h-3 w-3 shrink-0" />
                                 <select
                                     aria-label="Assign executive owner"
                                     value={owner ?? ''}
                                     disabled={!currentCustomer}
                                     onChange={(e) => onChangeOwner(e.target.value ? e.target.value : null)}
-                                    className="appearance-none bg-transparent py-0.5 pl-1.5 pr-6 text-[11px] font-semibold text-inherit focus:outline-none cursor-pointer"
+                                    className="appearance-none bg-transparent py-0.5 pl-1 pr-5 text-[11px] font-semibold text-inherit focus:outline-none cursor-pointer"
                                 >
-                                    <option value="" className="bg-slate-900 text-slate-200">
+                                    <option value="" className="bg-popover text-popover-foreground">
                                         Unassigned
                                     </option>
                                     {availableOwners.map((exec) => (
-                                        <option key={exec} value={exec} className="bg-slate-900 text-slate-100">
+                                        <option
+                                            key={exec}
+                                            value={exec}
+                                            className="bg-popover text-popover-foreground"
+                                        >
                                             Owner: {exec}
                                         </option>
                                     ))}
                                 </select>
-                                <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 opacity-75" />
+                                <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 h-3 w-3 -translate-y-1/2 opacity-75" />
                             </div>
                         </div>
-                        <p className="text-xs text-slate-400 truncate mt-0.5">
-                            {queueLabel} • Client {totalCustomers > 0 ? currentIndex + 1 : 0} of {totalCustomers} •{' '}
-                            {territoryLabel} Territory
+                        <p className="text-[11px] text-muted-foreground truncate">
+                            {queueLabel} • {totalCustomers > 0 ? currentIndex + 1 : 0}/{totalCustomers} •{' '}
+                            {territoryLabel}
                         </p>
                     </div>
                 </div>
 
-                {/* Middle: Manual 3-State Call Timer (Ready / Live Call / Wrap-Up) + Utility Icons */}
-                <div className="flex items-center gap-2">
+                {/* Middle + Right: Single-Row Command Controls */}
+                <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5">
+                    {/* Manual 3-State Call Timer */}
                     <div
-                        className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                        className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium shrink-0 ${
                             callState === 'live'
-                                ? 'border-red-500/40 bg-red-500/10 text-red-200'
+                                ? 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-200'
                                 : callState === 'wrapup'
-                                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
-                                  : 'border-slate-700/80 bg-slate-900/90 text-slate-300'
+                                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-200'
+                                  : 'border-border bg-muted/60 text-foreground'
                         }`}
                     >
                         <span
@@ -148,21 +159,19 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
                                     ? 'bg-red-500 animate-pulse'
                                     : callState === 'wrapup'
                                       ? 'bg-amber-400'
-                                      : 'bg-emerald-400'
+                                      : 'bg-emerald-500'
                             }`}
                         />
-                        <span className="font-semibold">
-                            {callState === 'live' ? 'Live Call' : callState === 'wrapup' ? 'Wrap-Up' : 'Ready'}
+                        <span className="font-semibold hidden sm:inline">
+                            {callState === 'live' ? 'Live' : callState === 'wrapup' ? 'Wrap-Up' : 'Ready'}
                         </span>
-                        <span className="font-mono font-bold tabular-nums text-white">
-                            {formatDuration(callDuration)}
-                        </span>
+                        <span className="font-mono font-bold tabular-nums">{formatDuration(callDuration)}</span>
 
                         {callState === 'ready' && (
                             <button
                                 type="button"
                                 onClick={onStartCall}
-                                className="ml-1 inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-emerald-500 cursor-pointer"
                             >
                                 <Play className="h-2.5 w-2.5 fill-current" />
                                 Start
@@ -172,10 +181,10 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
                             <button
                                 type="button"
                                 onClick={onWrapUpCall}
-                                className="ml-1 inline-flex items-center gap-1 rounded bg-amber-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-500 cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded bg-amber-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-500 cursor-pointer"
                             >
                                 <Square className="h-2.5 w-2.5 fill-current" />
-                                Wrap-Up
+                                Wrap
                             </button>
                         )}
                         {callState === 'wrapup' && (
@@ -183,67 +192,63 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
                                 type="button"
                                 onClick={onResetTimer}
                                 title="Reset call timer"
-                                className="ml-1 inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded border border-border bg-card px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted cursor-pointer"
                             >
                                 <RotateCcw className="h-2.5 w-2.5" />
-                                Reset
                             </button>
                         )}
                     </div>
 
-                    <button
-                        type="button"
-                        onClick={onOpenSearch}
-                        title="Search Customers (Ctrl+K)"
-                        className="rounded-lg border border-slate-800 bg-slate-900/80 p-2 text-slate-300 hover:bg-slate-800 hover:text-white transition-colors cursor-pointer"
-                    >
-                        <Search className="h-4 w-4" />
-                    </button>
-                    <button
-                        type="button"
-                        onClick={onOpenTasks}
-                        title="View Customer Tasks"
-                        className="rounded-lg border border-slate-800 bg-slate-900/80 p-2 text-slate-300 hover:bg-slate-800 hover:text-white transition-colors cursor-pointer"
-                    >
-                        <Bell className="h-4 w-4" />
-                    </button>
-                </div>
-
-                {/* Right: Queue Filter + Omnichannel Actions */}
-                <div className="flex flex-wrap items-center gap-2">
+                    {/* Queue Filter Dropdown */}
                     <div className="relative">
                         <select
                             ref={tierSelectRef}
                             aria-label="Filter Call Mode queue"
                             value={selectedTier}
                             onChange={handleTierChange}
-                            className="h-9 appearance-none rounded-lg border border-slate-700/80 bg-slate-900 pl-3 pr-8 text-xs font-medium text-slate-200 hover:bg-slate-800 focus:border-blue-500 focus:outline-none cursor-pointer"
+                            className="h-8 appearance-none rounded-lg border border-border bg-muted/60 pl-2.5 pr-7 text-xs font-medium text-foreground hover:bg-muted focus:border-primary focus:outline-none cursor-pointer"
                         >
-                            <option value="All">Overdue &amp; Reorder Queue</option>
-                            <option value="High Risk">Smart: High Risk</option>
-                            <option value="Upsell">Smart: Easy Upsell</option>
-                            <option value="Platinum">Platinum</option>
-                            <option value="Gold">Gold</option>
-                            <option value="Silver">Silver</option>
-                            <option value="Bronze">Bronze</option>
-                            <option value="Dead">Dead</option>
+                            <option value="All" className="bg-popover text-popover-foreground">
+                                Overdue &amp; Reorder
+                            </option>
+                            <option value="High Risk" className="bg-popover text-popover-foreground">
+                                Smart: High Risk
+                            </option>
+                            <option value="Upsell" className="bg-popover text-popover-foreground">
+                                Smart: Easy Upsell
+                            </option>
+                            <option value="Platinum" className="bg-popover text-popover-foreground">
+                                Platinum
+                            </option>
+                            <option value="Gold" className="bg-popover text-popover-foreground">
+                                Gold
+                            </option>
+                            <option value="Silver" className="bg-popover text-popover-foreground">
+                                Silver
+                            </option>
+                            <option value="Bronze" className="bg-popover text-popover-foreground">
+                                Bronze
+                            </option>
+                            <option value="Dead" className="bg-popover text-popover-foreground">
+                                Dead
+                            </option>
                         </select>
-                        <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                        <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                     </div>
 
                     <button
                         type="button"
                         onClick={handleCreateTask}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 text-xs font-semibold text-slate-100 hover:bg-slate-800 transition-colors cursor-pointer"
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-muted/60 px-2.5 text-xs font-semibold text-foreground hover:bg-muted transition-colors cursor-pointer whitespace-nowrap"
                     >
-                        <Plus className="h-3.5 w-3.5 text-blue-400" />
-                        Create Task
+                        <Plus className="h-3.5 w-3.5 text-primary" />
+                        Task
                     </button>
 
                     <button
                         type="button"
                         onClick={handleWhatsApp}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-500 shadow-sm transition-colors cursor-pointer"
+                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-500 shadow-sm transition-colors cursor-pointer whitespace-nowrap"
                     >
                         <MessageCircle className="h-3.5 w-3.5" />
                         WhatsApp
@@ -252,20 +257,51 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
                     <button
                         type="button"
                         onClick={handleEmail}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-800 border border-slate-700 px-3 text-xs font-semibold text-slate-100 hover:bg-slate-700 transition-colors cursor-pointer"
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-muted/60 px-2.5 text-xs font-semibold text-foreground hover:bg-muted transition-colors cursor-pointer whitespace-nowrap"
                     >
-                        <Mail className="h-3.5 w-3.5 text-blue-400" />
+                        <Mail className="h-3.5 w-3.5 text-primary" />
                         Email
                     </button>
 
                     <button
                         type="button"
                         onClick={handleCallNow}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white hover:bg-blue-500 shadow-sm transition-colors cursor-pointer"
+                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-500 shadow-sm transition-colors cursor-pointer whitespace-nowrap"
                     >
                         <Phone className="h-3.5 w-3.5" />
                         Call Now
                     </button>
+
+                    {/* Docked Search, Tasks & AI Assistant Trigger */}
+                    <div className="flex items-center gap-1 border-l border-border pl-1.5">
+                        <button
+                            type="button"
+                            onClick={onOpenSearch}
+                            title="Search Customers (Ctrl+K)"
+                            className="rounded-lg border border-border bg-muted/60 p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
+                        >
+                            <Search className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={onOpenTasks}
+                            title="View Customer Tasks"
+                            className="rounded-lg border border-border bg-muted/60 p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
+                        >
+                            <Bell className="h-3.5 w-3.5" />
+                        </button>
+                        {onToggleAiAssistant && (
+                            <button
+                                type="button"
+                                onClick={onToggleAiAssistant}
+                                title="Open AI CRM Assistant"
+                                className="inline-flex h-8 items-center gap-1 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 px-2.5 text-xs font-semibold text-white shadow-sm hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
+                            >
+                                <Bot className="h-3.5 w-3.5" />
+                                <span className="hidden md:inline">AI</span>
+                            </button>
+                        )}
+                    </div>
                 </div>
             </div>
         </header>
