@@ -116,7 +116,7 @@ export function SalesTrendCard({
               aria-label="Compare partner trajectory"
               value={selectedComparePartnerId}
               onChange={(e) => onSelectComparePartner(e.target.value)}
-              className="h-8 max-w-52 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground focus:border-primary focus:outline-none cursor-pointer"
+              className="h-8 min-w-[240px] max-w-full sm:max-w-[300px] rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground focus:border-primary focus:outline-none cursor-pointer"
             >
               <option value="all">Portfolio aggregate (no overlay)</option>
               {partnerOptions.map((opt) => (
