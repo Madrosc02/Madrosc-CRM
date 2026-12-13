@@ -43,8 +43,16 @@ const QuotaPacingChart: React.FC<QuotaPacingChartProps> = ({ filteredCustomers }
     });
   }, [allCustomers, scopedCustomers, sales, invoices, userSettings, analyticsFilters.dateRange]);
 
+  const yAxisMax = useMemo(() => {
+    const maxPoint = pacing.points.reduce(
+      (m, p) => Math.max(m, p.actual ?? 0, p.projected ?? 0, p.target ?? 0),
+      pacing.monthlyTarget || 100000,
+    );
+    return Math.ceil((maxPoint * 1.15) / 100000) * 100000;
+  }, [pacing]);
+
   return (
-    <div className="card-base p-6 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 h-full flex flex-col">
+    <div className="bg-white dark:bg-[#0e1525] rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs h-full flex flex-col">
       <div className="flex flex-wrap justify-between items-start gap-3 mb-6">
         <div>
           <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
@@ -74,9 +82,9 @@ const QuotaPacingChart: React.FC<QuotaPacingChartProps> = ({ filteredCustomers }
         </div>
       </div>
 
-      <div className="flex-1 min-h-[250px] relative">
+      <div className="flex-1 min-h-[260px] relative">
         <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={pacing.points} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+          <AreaChart data={pacing.points} margin={{ top: 20, right: 28, left: 4, bottom: 8 }}>
             <defs>
               <linearGradient id="colorActual" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="5%" stopColor="#6366F1" stopOpacity={0.3} />
@@ -93,9 +101,12 @@ const QuotaPacingChart: React.FC<QuotaPacingChartProps> = ({ filteredCustomers }
               tick={{ fontSize: 10, fill: '#64748B' }}
               axisLine={false}
               tickLine={false}
-              interval={4}
+              interval="preserveStartEnd"
+              minTickGap={24}
+              padding={{ left: 8, right: 20 }}
             />
             <YAxis
+              domain={[0, yAxisMax]}
               tick={{ fontSize: 10, fill: '#64748B' }}
               axisLine={false}
               tickLine={false}

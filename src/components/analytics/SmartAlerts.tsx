@@ -46,33 +46,34 @@ export const SmartAlerts: React.FC<SmartAlertsProps> = ({ insights = [] }) => {
     <div className="space-y-5">
       {/* Smart Alerts Header */}
       <div className="flex items-center justify-between px-1">
-        <h3 className="font-semibold text-[16px] text-slate-900 tracking-tight">
+        <h3 className="font-semibold text-[16px] text-slate-900 dark:text-slate-100 tracking-tight">
           Smart Alerts
         </h3>
-        <span className="flex items-center gap-1 px-2.5 py-0.5 bg-purple-50 text-purple-600 text-[11px] font-semibold rounded-full border border-purple-100">
+        <span className="flex items-center gap-1 px-2.5 py-0.5 bg-blue-50 text-blue-700 dark:bg-[#1b2845] dark:text-blue-300 text-[11px] font-semibold rounded-full border border-blue-200/70 dark:border-blue-500/30">
           <i className="far fa-clock text-[10px]"></i> {activeAlertCount} Active
         </span>
       </div>
 
       {/* Overdue Tasks Alert */}
-      <div className="bg-[#fffcf3] border border-amber-200/60 rounded-[16px] p-4">
+      <div className="bg-amber-50/60 dark:bg-[#141e33] border border-amber-200/70 dark:border-amber-800/40 rounded-xl p-4">
         <div className="flex items-start gap-3.5">
-          <div className="bg-white border border-amber-100 w-9 h-9 rounded-[10px] flex items-center justify-center text-amber-500 shadow-sm shrink-0">
+          <div className="bg-white dark:bg-[#1b2845] border border-amber-200/70 dark:border-amber-800/40 w-9 h-9 rounded-lg flex items-center justify-center text-amber-600 dark:text-amber-400 shadow-xs shrink-0">
             <i className="fas fa-exclamation-triangle text-[14px]"></i>
           </div>
           <div className="flex-1">
             <div className="flex items-center justify-between mb-1.5">
-              <h4 className="font-semibold text-slate-900 text-[13.5px]">Overdue Tasks</h4>
-              <span className="px-2 py-0.5 bg-amber-100/80 text-amber-700 text-[11px] font-bold rounded-full flex items-center gap-1">
+              <h4 className="font-semibold text-slate-900 dark:text-slate-100 text-[13.5px]">Overdue Tasks</h4>
+              <span className="px-2 py-0.5 bg-amber-100/80 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 text-[11px] font-bold rounded-full flex items-center gap-1">
                 <i className="fas fa-exclamation-triangle text-[9px]"></i> {overdueCount} New
               </span>
             </div>
-            <p className="text-[12.5px] text-slate-500 leading-relaxed mb-3 pr-2">
+            <p className="text-[12.5px] text-slate-600 dark:text-slate-300 leading-relaxed mb-3 pr-2">
               You have {overdueCount} overdue tasks requiring attention.
             </p>
-            <button 
+            <button
+              type="button"
               onClick={handleViewTasks}
-              className="text-amber-600 text-[12.5px] font-semibold flex items-center gap-1 hover:text-amber-700 transition-colors"
+              className="text-amber-700 dark:text-amber-300 text-[12.5px] font-semibold flex items-center gap-1 hover:underline transition-colors cursor-pointer"
             >
               View Tasks <i className="fas fa-chevron-right text-[9px] mt-[1px]"></i>
             </button>
@@ -81,24 +82,25 @@ export const SmartAlerts: React.FC<SmartAlertsProps> = ({ insights = [] }) => {
       </div>
 
       {/* New Customers Alert */}
-      <div className="bg-blue-50/40 border border-blue-200/60 rounded-[16px] p-4">
+      <div className="bg-blue-50/50 dark:bg-[#141e33] border border-blue-200/70 dark:border-blue-800/40 rounded-xl p-4">
         <div className="flex items-start gap-3.5">
-          <div className="bg-white border border-blue-100 w-9 h-9 rounded-[10px] flex items-center justify-center text-blue-500 shadow-sm shrink-0">
+          <div className="bg-white dark:bg-[#1b2845] border border-blue-200/70 dark:border-blue-800/40 w-9 h-9 rounded-lg flex items-center justify-center text-blue-600 dark:text-blue-400 shadow-xs shrink-0">
             <i className="fas fa-user-plus text-[14px]"></i>
           </div>
           <div className="flex-1">
             <div className="flex items-center justify-between mb-1.5">
-              <h4 className="font-semibold text-slate-900 text-[13.5px]">Engagement Opportunities</h4>
-              <span className="px-2 py-0.5 bg-blue-100/80 text-blue-700 text-[11px] font-bold rounded-full flex items-center gap-1">
+              <h4 className="font-semibold text-slate-900 dark:text-slate-100 text-[13.5px]">Engagement Opportunities</h4>
+              <span className="px-2 py-0.5 bg-blue-100/80 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-[11px] font-bold rounded-full flex items-center gap-1">
                 <i className="fas fa-arrow-trend-up text-[9px]"></i> {engagementCount} Clients
               </span>
             </div>
-            <p className="text-[12.5px] text-slate-500 leading-relaxed mb-3">
+            <p className="text-[12.5px] text-slate-600 dark:text-slate-300 leading-relaxed mb-3">
               {engagementCount} regular buyers have no orders recorded this month.
             </p>
-            <button 
+            <button
+              type="button"
               onClick={openAddCustomerModal}
-              className="text-blue-600 text-[12.5px] font-semibold flex items-center gap-1 hover:text-blue-700 transition-colors"
+              className="text-blue-700 dark:text-blue-300 text-[12.5px] font-semibold flex items-center gap-1 hover:underline transition-colors cursor-pointer"
             >
               Onboard Now <i className="fas fa-chevron-right text-[9px] mt-[1px]"></i>
             </button>

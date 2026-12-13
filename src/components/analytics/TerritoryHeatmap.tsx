@@ -3,10 +3,10 @@ import { ComposableMap, Geographies, Geography, ZoomableGroup, Marker } from 're
 import { scaleLinear } from 'd3-scale';
 import { Tooltip } from 'react-tooltip';
 import { useApp } from '../../contexts/AppContext';
-import StateProfileDrawer from './StateProfileDrawer';
 import { Customer } from '../../types';
 import { computeStateDivisionMatrix } from '../../lib/analyticsHubEngine';
 import { formatINR } from '../../lib/currencyFormat';
+import { useAnalyticsDrilldown } from './AnalyticsDrilldownContext';
 
 const INDIA_TOPO_JSON = '/india-states.json';
 
@@ -39,11 +39,10 @@ const STATE_CENTERS: Record<string, [number, number]> = {
 };
 
 const TerritoryHeatmap: React.FC<TerritoryHeatmapProps> = ({ filteredCustomers }) => {
+    const drilldown = useAnalyticsDrilldown();
     const { customers, invoices, allPayments, products, userSettings } = useApp();
     const [activeMetric, setActiveMetric] = useState<MetricType>('revenue');
     const [hoveredState, setHoveredState] = useState<string | null>(null);
-    const [selectedState, setSelectedState] = useState<string | null>(null);
-    const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
     const activeCustomers = filteredCustomers ?? customers;
 
@@ -122,8 +121,11 @@ const TerritoryHeatmap: React.FC<TerritoryHeatmapProps> = ({ filteredCustomers }
     const handleStateClick = (stateName: string) => {
         const matchedKey = Object.keys(stateData).find(k => k.toLowerCase() === stateName.toLowerCase());
         if (matchedKey && stateData[matchedKey]?.customerCount > 0) {
-            setSelectedState(matchedKey);
-            setIsDrawerOpen(true);
+            drilldown?.openDrilldown({
+                kind: 'state',
+                stateName: matchedKey,
+                customers: stateData[matchedKey].customers,
+            });
         }
     };
 
@@ -303,13 +305,6 @@ const TerritoryHeatmap: React.FC<TerritoryHeatmapProps> = ({ filteredCustomers }
                     </Tooltip>
                 </div>
             </div>
-
-            <StateProfileDrawer
-                isOpen={isDrawerOpen}
-                onClose={() => setIsDrawerOpen(false)}
-                stateName={selectedState}
-                customers={selectedState ? (stateData[selectedState]?.customers || []) : []}
-            />
         </>
     );
 };

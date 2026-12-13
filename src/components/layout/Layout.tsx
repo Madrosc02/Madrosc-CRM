@@ -57,6 +57,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
   const username = user?.email?.split('@')[0] || 'User';
   const pageTitle = ROUTE_TITLES[location.pathname] || 'Dashboard';
+  const isAnalyticsRoute = location.pathname === '/analytics';
 
   const navSections: NavSection[] = useMemo(() => {
     const coreItems: NavSection['items'] = [
@@ -103,30 +104,32 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       />
 
       <div className="flex min-w-0 flex-1 flex-col app-canvas">
-        <TopBar
-          breadcrumbs={['Workspace', pageTitle]}
-          searchQuery={searchQuery}
-          isDemo={isDemoMode}
-          user={{
-            id: user?.id || 'user',
-            name: username,
-            role: userRole === 'admin' ? 'Administrator' : 'Executive',
-          }}
-          pendingTasks={pendingTasks}
-          overdueCount={overdueCount}
-          customers={customers}
-          onSearchChange={setSearchQuery}
-          onOpenCommandPalette={openCommandPalette}
-          onToggleDemo={toggleDemoMode}
-          onResetDemo={resetDemoData}
-          onMenuClick={() => setIsMobileSidebarOpen(true)}
-          onTaskClick={(cust) => {
-            if (cust) openDetailModal(cust, 'tasks');
-            else navigate('/dashboard');
-          }}
-          onNavigateSettings={() => navigate('/settings')}
-          onSignOut={signOut}
-        />
+        <div className={isAnalyticsRoute ? 'sticky top-0 z-50 bg-card' : undefined}>
+          <TopBar
+            breadcrumbs={['Workspace', pageTitle]}
+            searchQuery={searchQuery}
+            isDemo={isDemoMode}
+            user={{
+              id: user?.id || 'user',
+              name: username,
+              role: userRole === 'admin' ? 'Administrator' : 'Executive',
+            }}
+            pendingTasks={pendingTasks}
+            overdueCount={overdueCount}
+            customers={customers}
+            onSearchChange={setSearchQuery}
+            onOpenCommandPalette={openCommandPalette}
+            onToggleDemo={toggleDemoMode}
+            onResetDemo={resetDemoData}
+            onMenuClick={() => setIsMobileSidebarOpen(true)}
+            onTaskClick={(cust) => {
+              if (cust) openDetailModal(cust, 'tasks');
+              else navigate('/dashboard');
+            }}
+            onNavigateSettings={() => navigate('/settings')}
+            onSignOut={signOut}
+          />
+        </div>
 
         <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5 px-4 py-5 md:px-6 md:py-6">
           {children}

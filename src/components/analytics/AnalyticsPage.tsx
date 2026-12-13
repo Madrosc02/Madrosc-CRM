@@ -6,6 +6,11 @@ import FadeIn from '../ui/FadeIn';
 import AnalyticsTabs from './AnalyticsTabs';
 import { useAnalyticsData } from '../../hooks/useAnalyticsData';
 import AnalyticsControlBar from './AnalyticsControlBar';
+import {
+    AnalyticsDrilldownProvider,
+    type IntelligenceDrilldownTarget,
+} from './AnalyticsDrilldownContext';
+import IntelligenceDrawer from './IntelligenceDrawer';
 
 // Lazy load heavy chart components
 const CustomerPerformanceDetail = lazy(() => import('./CustomerPerformanceDetail'));
@@ -13,6 +18,7 @@ const ActionableInsights = lazy(() => import('./ActionableInsights'));
 const ExecutiveSummary = lazy(() => import('./ExecutiveSummary'));
 const CustomerSegmentation = lazy(() => import('./CustomerSegmentation'));
 const ChurnRiskDashboard = lazy(() => import('./ChurnRiskDashboard'));
+const ReorderCycleDriftRadar = lazy(() => import('./ReorderCycleDriftRadar'));
 const SmartAlerts = lazy(() => import('./SmartAlerts'));
 const TerritoryHeatmap = lazy(() => import('./TerritoryHeatmap'));
 const StateLeaderboard = lazy(() => import('./StateLeaderboard'));
@@ -23,6 +29,8 @@ const PharmaRiskAndSkuTables = lazy(() => import('./PharmaRiskAndSkuTables'));
 const PerformanceSnapshot = lazy(() => import('./PerformanceSnapshot'));
 const RevenueChart = lazy(() => import('./RevenueChart'));
 const KPICards = lazy(() => import('../sales-revenue/KPICards'));
+const CommercialHealthStrip = lazy(() => import('../sales-revenue/CommercialHealthStrip'));
+const PortfolioExpiryPushPulse = lazy(() => import('../sales-revenue/PortfolioExpiryPushPulse'));
 const ZoneDistribution = lazy(() => import('../sales-revenue/ZoneDistribution'));
 const TopProductsByRevenue = lazy(() => import('../sales-revenue/TopProductsByRevenue'));
 const TopStatesByRevenue = lazy(() => import('../sales-revenue/TopStatesByRevenue'));
@@ -46,6 +54,7 @@ const AnalyticsPage: React.FC = () => {
     const [salesSubTab, setSalesSubTab] = useState('performance');
     const [customersSubTab, setCustomersSubTab] = useState('risk');
     const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+    const [drilldownTarget, setDrilldownTarget] = useState<IntelligenceDrilldownTarget | null>(null);
 
     const [globalTier, setGlobalTier] = useState('all');
     const [globalState, setGlobalState] = useState('all');
@@ -126,24 +135,15 @@ const AnalyticsPage: React.FC = () => {
         return <DashboardSkeleton />;
     }
     return (
+        <AnalyticsDrilldownProvider onOpen={setDrilldownTarget}>
         <div className="flex flex-col lg:flex-row gap-6 relative items-start w-full">
             {/* Main Content Area (Left) */}
             <div className="flex-1 w-full space-y-5 overflow-x-clip min-w-0 transition-all duration-300">
                 {/* Header Row */}
-                <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
-                    <div className="flex items-center gap-3">
-                        <div>
-                            <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight whitespace-nowrap">Analytics Hub</h1>
-                            <p className="text-xs text-slate-500 dark:text-slate-400">Madrosc Pharma · Reconciled inside-sales &amp; franchise performance</p>
-                        </div>
-                        <button
-                            type="button"
-                            onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-                            className="w-8 h-8 flex items-center justify-center rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-blue-600 hover:bg-slate-50 transition-colors shadow-xs cursor-pointer"
-                            title={isSidebarOpen ? 'Hide Insights' : 'Show Insights'}
-                        >
-                            <i className={`fas fa-${isSidebarOpen ? 'angle-double-right' : 'lightbulb'} text-xs`}></i>
-                        </button>
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-1">
+                    <div>
+                        <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100 tracking-tight whitespace-nowrap">Analytics Hub</h1>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">Madrosc Pharma · Reconciled inside-sales &amp; franchise performance</p>
                     </div>
                     {selectedCustomerData && (
                         <button
@@ -168,6 +168,8 @@ const AnalyticsPage: React.FC = () => {
                     searchQuery={barSearch}
                     setSearchQuery={setBarSearch}
                     onExport={handleExportAnalyticsCsv}
+                    isInsightsOpen={isSidebarOpen}
+                    onToggleInsights={() => setIsSidebarOpen(prev => !prev)}
                 />
 
                 {selectedCustomerData ? (
@@ -221,6 +223,7 @@ const AnalyticsPage: React.FC = () => {
                                                 dateRange={{ from: analyticsFilters.dateRange.start, to: analyticsFilters.dateRange.end }}
                                                 filteredCustomers={filteredAnalyticsCustomers}
                                             />
+                                            <CommercialHealthStrip filteredCustomers={filteredAnalyticsCustomers} />
                                             
                                             <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
                                                 <div className="h-full">
@@ -231,14 +234,9 @@ const AnalyticsPage: React.FC = () => {
                                                 </div>
                                             </div>
 
-                                            <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-                                                <div className="h-full">
-                                                    <SalesRepLeaderboard filteredCustomers={filteredAnalyticsCustomers} />
-                                                </div>
-                                                <div className="h-full">
-                                                    <WinLossAnalysis filteredCustomers={filteredAnalyticsCustomers} />
-                                                </div>
-                                            </div>
+                                            <SalesRepLeaderboard filteredCustomers={filteredAnalyticsCustomers} />
+
+                                            <WinLossAnalysis filteredCustomers={filteredAnalyticsCustomers} />
                                         </div>
                                     )}
                                     
@@ -251,6 +249,7 @@ const AnalyticsPage: React.FC = () => {
 
                                     {salesSubTab === 'products_regions' && (
                                         <div className="space-y-6">
+                                            <PortfolioExpiryPushPulse filteredInvoices={filteredInvoicesForBar} />
                                             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                                                 <TopProductsByRevenue filteredInvoices={filteredInvoicesForBar} />
                                                 <CategoryMix />
@@ -282,9 +281,10 @@ const AnalyticsPage: React.FC = () => {
                                     {customersSubTab === 'risk' && (
                                         <div className="space-y-6">
                                             <CreditRiskExposure customers={filteredAnalyticsCustomers} />
-                                            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs">
+                                            <div className="bg-white dark:bg-[#0e1525] rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs">
                                                 <ChurnRiskDashboard sales={filteredSalesForBar} filteredCustomers={filteredAnalyticsCustomers} />
                                             </div>
+                                            <ReorderCycleDriftRadar customers={filteredAnalyticsCustomers} />
                                             <PharmaRiskAndSkuTables customers={filteredAnalyticsCustomers} />
                                         </div>
                                     )}
@@ -327,14 +327,15 @@ const AnalyticsPage: React.FC = () => {
                 )}
             </div>
 
-            {/* Collapsible Right Sidebar */}
-            {isSidebarOpen ? (
-                <div className="hidden lg:block w-[280px] shrink-0 animate-fade-in pl-4">
+            {/* Collapsible Right Insights Sidebar (toggled from top filter bar) */}
+            {isSidebarOpen && (
+                <div className="hidden lg:block w-[280px] shrink-0 animate-fade-in pl-2">
                     <div className="flex justify-end mb-2">
-                        <button 
+                        <button
+                            type="button"
                             onClick={() => setIsSidebarOpen(false)}
-                            className="text-xs flex items-center gap-1 text-slate-400 hover:text-slate-700 font-medium transition-colors"
-                            title="Collapse Sidebar"
+                            className="text-xs flex items-center gap-1 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 font-medium transition-colors cursor-pointer"
+                            title="Collapse Insights"
                         >
                             Collapse <i className="fas fa-angle-double-right"></i>
                         </button>
@@ -346,19 +347,14 @@ const AnalyticsPage: React.FC = () => {
                         </Suspense>
                     </div>
                 </div>
-            ) : (
-                <div className="hidden lg:flex shrink-0 sticky top-48 h-[100px] items-center justify-end pl-2">
-                    <button
-                        onClick={() => setIsSidebarOpen(true)}
-                        className="w-8 py-6 bg-white border border-slate-200 shadow-sm rounded-l-xl flex flex-col items-center justify-center text-slate-400 hover:text-indigo-600 hover:bg-slate-50 transition-all hover:-translate-x-1"
-                        title="Show Insights Sidebar"
-                    >
-                        <i className="fas fa-angle-double-left mb-2 text-[10px]"></i>
-                        <span className="text-[9px] uppercase font-bold tracking-widest rotate-180" style={{ writingMode: 'vertical-rl' }}>Insights</span>
-                    </button>
-                </div>
             )}
         </div>
+        <IntelligenceDrawer
+            target={drilldownTarget}
+            onClose={() => setDrilldownTarget(null)}
+            onSelectTarget={setDrilldownTarget}
+        />
+        </AnalyticsDrilldownProvider>
     );
 };
 

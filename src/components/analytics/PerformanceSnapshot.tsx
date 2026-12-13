@@ -19,10 +19,10 @@ function ProgressBar({ label, value, color }: PerformanceMetric) {
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <span className="text-sm font-medium text-slate-700">{label}</span>
-        <span className="text-sm font-bold text-slate-900">{value}%</span>
+        <span className="text-sm font-medium text-slate-700 dark:text-slate-300">{label}</span>
+        <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">{value}%</span>
       </div>
-      <div className="w-full bg-slate-200 rounded-full h-2">
+      <div className="w-full bg-slate-200 dark:bg-[#1b2845] rounded-full h-2">
         <div
           className={`h-full rounded-full ${color} transition-all duration-300`}
           style={{ width: `${value}%` }}
@@ -60,9 +60,9 @@ const PerformanceSnapshot: React.FC<PerformanceSnapshotProps> = ({ customers = [
   }, [customers, healthScore]);
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
-      <h3 className="text-lg font-bold text-slate-900 mb-6 flex items-center gap-2">
-        <BarChart3 className="w-5 h-5" />
+    <div className="bg-white dark:bg-[#0e1525] rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs">
+      <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 mb-6 flex items-center gap-2">
+        <BarChart3 className="w-5 h-5 text-blue-600 dark:text-blue-400" />
         Performance Snapshot
       </h3>
 

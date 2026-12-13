@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
-import { ArrowUpRight, ArrowDownRight, Download } from 'lucide-react';
+import { Download, MessageCircle, PhoneCall } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import {
   computeExecutiveLeaderboard,
@@ -9,17 +9,20 @@ import {
 } from '../../lib/analyticsHubEngine';
 import { formatINR } from '../../lib/currencyFormat';
 import type { Customer } from '../../types';
+import { useAnalyticsDrilldown } from '../analytics/AnalyticsDrilldownContext';
 
 interface SalesRepLeaderboardProps {
   filteredCustomers?: Customer[];
 }
 
 export default function SalesRepLeaderboard({ filteredCustomers }: SalesRepLeaderboardProps) {
+  const drilldown = useAnalyticsDrilldown();
   const {
     customers: allCustomers,
     sales,
     invoices,
     remarks,
+    quotes,
     userSettings,
     analyticsFilters,
   } = useApp();
@@ -39,29 +42,34 @@ export default function SalesRepLeaderboard({ filteredCustomers }: SalesRepLeade
       sales,
       invoices,
       remarks,
+      quotes,
       monthlyTarget: unified.monthlyTarget,
     });
-  }, [allCustomers, scopedCustomers, sales, invoices, remarks, userSettings, analyticsFilters.dateRange]);
+  }, [allCustomers, scopedCustomers, sales, invoices, remarks, quotes, userSettings, analyticsFilters.dateRange]);
 
   const handleExport = () => {
     const headers = [
       'Rank',
       'Inside Sales Executive',
+      'Role',
       'Territory Desk',
+      'Connected Calls (30D)',
+      'WhatsApp Catalogs (30D)',
+      'Quotes -> Orders %',
+      'Quota Attainment %',
       'MTD Revenue (INR)',
-      'vs Quota %',
-      '30D Touchpoints',
-      'Active Partners %',
     ];
     const rows = repData.map((r) =>
       [
         r.rank,
         `"${r.name.replace(/"/g, '""')}"`,
+        `"${r.role}"`,
         `"${r.territoryDesk.replace(/"/g, '""')}"`,
+        r.connectedCalls30d,
+        r.whatsappCatalogs30d,
+        `${r.quoteToOrderPct}%`,
+        `${r.quotaPct}%`,
         r.revenue,
-        r.vsTargetPct !== null ? `${r.vsTargetPct}%` : 'N/A',
-        r.touchpoints30d,
-        `${r.conversionPct}%`,
       ].join(','),
     );
     const blob = new Blob([[headers.join(','), ...rows].join('\n')], {
@@ -69,22 +77,24 @@ export default function SalesRepLeaderboard({ filteredCustomers }: SalesRepLeade
     });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `inside_sales_leaderboard_${new Date().toISOString().split('T')[0]}.csv`;
+    link.download = `chandigarh_inside_sales_leaderboard_${new Date().toISOString().split('T')[0]}.csv`;
     link.click();
   };
 
   return (
-    <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 h-full flex flex-col shadow-xs">
-      <div className="flex items-start justify-between gap-3 mb-4">
+    <div className="bg-white dark:bg-[#0e1525] rounded-xl border border-slate-200 dark:border-slate-800 p-6 h-full flex flex-col shadow-xs">
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">Sales Rep Leaderboard</h3>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200/80 dark:bg-blue-950/40 dark:text-blue-300">
+            <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+              Inside-Sales Effort-to-Revenue Leaderboard
+            </h3>
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200/80 dark:bg-[#1b2845] dark:text-blue-300 dark:border-blue-500/30">
               Chandigarh Inside-Sales Desk
             </span>
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Assigned franchise partners, MTD billing, quota pacing &amp; 30D call/WhatsApp cadence
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            Connected calls, WhatsApp catalogs sent, Quotes → Orders conversion, visual quota pacing &amp; MTD billing — click any executive to inspect partners &amp; invoices
           </p>
         </div>
         <button
@@ -93,21 +103,21 @@ export default function SalesRepLeaderboard({ filteredCustomers }: SalesRepLeade
           className="flex items-center gap-1.5 text-blue-600 dark:text-blue-400 text-xs font-semibold hover:text-blue-700 transition-colors cursor-pointer shrink-0"
         >
           <Download className="w-3.5 h-3.5" />
-          Export
+          Export CSV
         </button>
       </div>
 
       <div className="flex-1 min-w-0">
-        <table className="w-full table-fixed text-xs">
+        <table className="w-full text-xs">
           <thead>
-            <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
-              <th className="text-left py-2 px-1.5 font-semibold w-8">#</th>
-              <th className="text-left py-2 px-1.5 font-semibold w-[30%]">Executive</th>
-              <th className="text-left py-2 px-1.5 font-semibold w-[22%] hidden sm:table-cell">Desk / States</th>
-              <th className="text-right py-2 px-1.5 font-semibold w-[16%]">MTD Rev</th>
-              <th className="text-right py-2 px-1.5 font-semibold w-[13%]">Quota</th>
-              <th className="text-right py-2 px-1.5 font-semibold w-[9%]">30D</th>
-              <th className="text-right py-2 px-1.5 font-semibold w-[10%]">Active</th>
+            <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <th className="text-left py-2.5 px-2 font-semibold">#</th>
+              <th className="text-left py-2.5 px-2 font-semibold">Executive</th>
+              <th className="text-right py-2.5 px-2 font-semibold">Connected Calls</th>
+              <th className="text-right py-2.5 px-2 font-semibold">WA Catalogs</th>
+              <th className="text-right py-2.5 px-2 font-semibold">Quotes → Orders</th>
+              <th className="text-left py-2.5 px-3 font-semibold min-w-[170px]">Visual Quota Bar</th>
+              <th className="text-right py-2.5 px-2 font-semibold">MTD Revenue</th>
             </tr>
           </thead>
           <tbody>
@@ -121,56 +131,67 @@ export default function SalesRepLeaderboard({ filteredCustomers }: SalesRepLeade
               repData.map((rep) => (
                 <tr
                   key={rep.name}
-                  className="border-b border-slate-100 dark:border-slate-800/70 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                  onClick={() => drilldown?.openDrilldown({ kind: 'executive', executive: rep })}
+                  className="border-b border-slate-100 dark:border-slate-800/70 hover:bg-blue-50/40 dark:hover:bg-[#141e33] transition-colors cursor-pointer group"
                 >
-                  <td className="py-2.5 px-1.5">
+                  <td className="py-3 px-2">
                     <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70 dark:bg-amber-900/30 dark:text-amber-300 font-semibold text-[11px] tabular-nums">
                       {rep.rank}
                     </span>
                   </td>
-                  <td className="py-2.5 px-1.5">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-blue-50 text-blue-700 border border-blue-200/70 dark:bg-blue-950/50 dark:text-blue-300 font-semibold text-[11px] shrink-0">
+                  <td className="py-3 px-2">
+                    <div className="flex items-center gap-2.5">
+                      <span className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-blue-50 text-blue-700 border border-blue-200/70 dark:bg-[#1b2845] dark:text-blue-300 font-semibold text-xs shrink-0">
                         {rep.initials}
                       </span>
-                      <div className="min-w-0">
-                        <span className="font-semibold text-slate-900 dark:text-slate-100 block truncate">{rep.name}</span>
-                        <span className="text-[10px] text-slate-500 dark:text-slate-400 block truncate">
-                          {rep.role} · {rep.activeAccounts}/{rep.totalAccounts}
+                      <div>
+                        <span className="font-semibold text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 block whitespace-nowrap">
+                          {rep.name}
+                        </span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 block whitespace-nowrap">
+                          {rep.role} · {rep.territoryDesk} · {rep.activeAccounts}/{rep.totalAccounts} active
                         </span>
                       </div>
                     </div>
                   </td>
-                  <td className="py-2.5 px-1.5 text-slate-600 dark:text-slate-300 truncate hidden sm:table-cell" title={rep.territoryDesk}>
-                    {rep.territoryDesk}
+                  <td className="py-3 px-2 text-right tabular-nums">
+                    <span className="inline-flex items-center gap-1 font-semibold text-slate-800 dark:text-slate-200">
+                      <PhoneCall className="w-3 h-3 text-blue-500" />
+                      {rep.connectedCalls30d}
+                    </span>
                   </td>
-                  <td className="py-2.5 px-1.5 text-right font-semibold text-slate-900 dark:text-slate-100 tabular-nums font-mono">
-                    {formatINR(rep.revenue)}
+                  <td className="py-3 px-2 text-right tabular-nums">
+                    <span className="inline-flex items-center gap-1 font-semibold text-slate-800 dark:text-slate-200">
+                      <MessageCircle className="w-3 h-3 text-emerald-500" />
+                      {rep.whatsappCatalogs30d}
+                    </span>
                   </td>
-                  <td className="py-2.5 px-1.5 text-right">
-                    {rep.vsTargetPct !== null ? (
-                      <span
-                        className={`inline-flex items-center justify-end gap-0.5 font-semibold tabular-nums ${
-                          rep.vsTargetPct >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
-                        }`}
-                      >
-                        {rep.vsTargetPct >= 0 ? (
-                          <ArrowUpRight className="w-3 h-3 shrink-0" />
-                        ) : (
-                          <ArrowDownRight className="w-3 h-3 shrink-0" />
-                        )}
-                        {rep.vsTargetPct >= 0 ? '+' : ''}
-                        {rep.vsTargetPct}%
+                  <td className="py-3 px-2 text-right tabular-nums">
+                    <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/70 dark:bg-[#1b2845] dark:text-indigo-300 dark:border-indigo-500/30">
+                      {rep.quoteToOrderPct}%
+                    </span>
+                  </td>
+                  <td className="py-3 px-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex-1 h-2 bg-slate-100 dark:bg-[#1b2845] rounded-full overflow-hidden min-w-[90px]">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            rep.quotaPct >= 100
+                              ? 'bg-emerald-500'
+                              : rep.quotaPct >= 65
+                                ? 'bg-blue-600'
+                                : 'bg-amber-500'
+                          }`}
+                          style={{ width: `${Math.min(100, rep.quotaPct)}%` }}
+                        />
+                      </div>
+                      <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 tabular-nums w-11 text-right">
+                        {rep.quotaPct}%
                       </span>
-                    ) : (
-                      <span className="text-slate-400">—</span>
-                    )}
+                    </div>
                   </td>
-                  <td className="py-2.5 px-1.5 text-right text-slate-700 dark:text-slate-300 font-medium tabular-nums">
-                    {rep.touchpoints30d}
-                  </td>
-                  <td className="py-2.5 px-1.5 text-right text-slate-700 dark:text-slate-300 font-semibold tabular-nums">
-                    {rep.conversionPct}%
+                  <td className="py-3 px-2 text-right font-semibold text-slate-900 dark:text-slate-100 tabular-nums font-mono whitespace-nowrap">
+                    {formatINR(rep.revenue)}
                   </td>
                 </tr>
               ))

@@ -3,6 +3,7 @@ import { Customer } from '../../types';
 import { useApp } from '../../contexts/AppContext';
 import { computeStateDivisionMatrix } from '../../lib/analyticsHubEngine';
 import { formatINR } from '../../lib/currencyFormat';
+import { useAnalyticsDrilldown } from './AnalyticsDrilldownContext';
 
 interface TerritoryMatrixProps {
     customers: Customer[];
@@ -37,6 +38,7 @@ const TrendSparkline: React.FC<{ data: number[] }> = ({ data }) => {
 };
 
 const TerritoryMatrix: React.FC<TerritoryMatrixProps> = ({ customers }) => {
+    const drilldown = useAnalyticsDrilldown();
     const { invoices, allPayments, products, userSettings } = useApp();
 
     const stateData = useMemo(() => {
@@ -92,7 +94,17 @@ const TerritoryMatrix: React.FC<TerritoryMatrixProps> = ({ customers }) => {
                     </thead>
                     <tbody>
                         {stateData.length > 0 ? stateData.map((row) => (
-                            <tr key={row.state} className="border-b border-gray-100 dark:border-gray-800 hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors">
+                            <tr
+                                key={row.state}
+                                onClick={() =>
+                                    drilldown?.openDrilldown({
+                                        kind: 'state',
+                                        stateName: row.state,
+                                        customers: row.customers,
+                                    })
+                                }
+                                className="border-b border-gray-100 dark:border-gray-800 hover:bg-blue-50/40 dark:hover:bg-[#141e33] transition-colors cursor-pointer"
+                            >
                                 <td className="p-4 font-semibold text-slate-800 dark:text-slate-200">
                                     {row.state}
                                 </td>

@@ -1,10 +1,10 @@
 import React, { useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { useApp } from '../../contexts/AppContext';
 import { formatINR } from '../../lib/currencyFormat';
+import { useAnalyticsDrilldown } from './AnalyticsDrilldownContext';
 
 export function TopClients() {
-  const navigate = useNavigate();
+  const drilldown = useAnalyticsDrilldown();
   const { customers } = useApp();
 
   const topClients = useMemo(() => {
@@ -27,8 +27,8 @@ export function TopClients() {
         {topClients.map((client, idx) => (
           <div
             key={client.id}
-            onClick={() => navigate(`/call-mode?customerId=${encodeURIComponent(client.id)}`)}
-            className="flex items-center justify-between p-4 hover:bg-slate-50 dark:hover:bg-slate-800/60 rounded-lg transition-colors cursor-pointer"
+            onClick={() => drilldown?.openDrilldown({ kind: 'partner', customer: client })}
+            className="flex items-center justify-between p-4 hover:bg-slate-50 dark:hover:bg-[#141e33] rounded-lg transition-colors cursor-pointer"
           >
             <div className="flex items-center gap-4 min-w-0">
               <div className="w-8 h-8 bg-yellow-100 dark:bg-yellow-900/40 rounded-full flex items-center justify-center font-bold text-yellow-700 dark:text-yellow-300 text-sm shrink-0">

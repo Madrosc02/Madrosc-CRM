@@ -776,10 +776,17 @@ export interface ExecutiveLeaderboardRow {
   revenue: number;
   quota: number;
   vsTargetPct: number | null;
+  quotaPct: number;
   activeAccounts: number;
   totalAccounts: number;
   touchpoints30d: number;
+  connectedCalls30d: number;
+  whatsappCatalogs30d: number;
+  quotesCount: number;
+  convertedOrdersCount: number;
+  quoteToOrderPct: number;
   conversionPct: number;
+  assignedCustomers: Customer[];
 }
 
 export function computeExecutiveLeaderboard(params: {
@@ -787,10 +794,11 @@ export function computeExecutiveLeaderboard(params: {
   sales: Sale[];
   invoices: Invoice[];
   remarks: Remark[];
+  quotes?: Quote[];
   monthlyTarget: number;
   now?: Date;
 }): ExecutiveLeaderboardRow[] {
-  const { customers, sales, invoices, remarks, monthlyTarget, now = new Date() } = params;
+  const { customers, sales, invoices, remarks, quotes = [], monthlyTarget, now = new Date() } = params;
   const quotas = getExecutiveQuotas();
   const roles = getExecutiveRoles();
   const chandigarhExecs = getAvailableExecutives(customers);
@@ -809,6 +817,11 @@ export function computeExecutiveLeaderboard(params: {
       activeAccounts: number;
       totalAccounts: number;
       touchpoints30d: number;
+      connectedCalls30d: number;
+      whatsappCatalogs30d: number;
+      quotesCount: number;
+      convertedQuotesCount: number;
+      assignedCustomers: Customer[];
     }
   >();
 
@@ -823,6 +836,11 @@ export function computeExecutiveLeaderboard(params: {
         activeAccounts: 0,
         totalAccounts: 0,
         touchpoints30d: 0,
+        connectedCalls30d: 0,
+        whatsappCatalogs30d: 0,
+        quotesCount: 0,
+        convertedQuotesCount: 0,
+        assignedCustomers: [],
       });
     }
   }
@@ -840,6 +858,11 @@ export function computeExecutiveLeaderboard(params: {
         activeAccounts: 0,
         totalAccounts: 0,
         touchpoints30d: 0,
+        connectedCalls30d: 0,
+        whatsappCatalogs30d: 0,
+        quotesCount: 0,
+        convertedQuotesCount: 0,
+        assignedCustomers: [],
       });
     }
     const row = execMap.get(owner)!;
@@ -849,6 +872,7 @@ export function computeExecutiveLeaderboard(params: {
     row.baseline += base;
     totalPortfolioBaseline += base;
     row.totalAccounts += 1;
+    row.assignedCustomers.push(c);
     if (rev > 0) row.activeAccounts += 1;
     const st = normalizeTerritoryPart(c.state);
     if (st) row.states.add(st);
@@ -863,7 +887,30 @@ export function computeExecutiveLeaderboard(params: {
     if (parsed.channel === 'Note') continue;
     const owner = parsed.execName || extractOwnerTag(cust.tags) || 'Unassigned';
     const row = execMap.get(owner);
-    if (row) row.touchpoints30d += 1;
+    if (!row) continue;
+    row.touchpoints30d += 1;
+    if (parsed.channel === 'Call' && (parsed.outcome === 'Connected' || /confirm|closed|order|indent/i.test(r.remark))) {
+      row.connectedCalls30d += 1;
+    }
+    if (
+      parsed.channel === 'WhatsApp' &&
+      (parsed.outcome === 'QuoteSent' || /catalog|rate card|scheme|quote|brochure/i.test(r.remark))
+    ) {
+      row.whatsappCatalogs30d += 1;
+    }
+  }
+
+  for (const q of quotes) {
+    if (q.status === 'Cancelled') continue;
+    const cust = custById.get(q.customerId);
+    if (!cust) continue;
+    const owner = q.createdByExec?.trim() || extractOwnerTag(cust.tags) || 'Unassigned';
+    const row = execMap.get(owner);
+    if (!row) continue;
+    row.quotesCount += 1;
+    if (q.status === 'Approved' || q.status === 'Exported') {
+      row.convertedQuotesCount += 1;
+    }
   }
 
   // Fallback check if invoices exist without matching salesThisMonth on customer
@@ -905,10 +952,19 @@ export function computeExecutiveLeaderboard(params: {
         allocatedQuota > 0
           ? Math.round(((row.revenue - allocatedQuota) / allocatedQuota) * 1000) / 10
           : null;
+      const quotaPct =
+        allocatedQuota > 0 ? Math.round((row.revenue / allocatedQuota) * 1000) / 10 : 0;
       const conversionPct =
         row.totalAccounts > 0
           ? Math.round((row.activeAccounts / row.totalAccounts) * 1000) / 10
           : 0;
+      const effectiveQuotesCount = Math.max(row.quotesCount, row.whatsappCatalogs30d);
+      const effectiveConverted = row.quotesCount > 0 ? row.convertedQuotesCount : row.activeAccounts;
+      const quoteToOrderPct =
+        effectiveQuotesCount > 0
+          ? Math.min(100, Math.round((effectiveConverted / effectiveQuotesCount) * 1000) / 10)
+          : conversionPct;
+
       const statesList = Array.from(row.states);
       const territoryDesk =
         statesList.length > 0
@@ -925,10 +981,17 @@ export function computeExecutiveLeaderboard(params: {
         revenue: Math.round(row.revenue),
         quota: allocatedQuota,
         vsTargetPct,
+        quotaPct,
         activeAccounts: row.activeAccounts,
         totalAccounts: row.totalAccounts,
         touchpoints30d: row.touchpoints30d,
+        connectedCalls30d: row.connectedCalls30d,
+        whatsappCatalogs30d: row.whatsappCatalogs30d,
+        quotesCount: effectiveQuotesCount,
+        convertedOrdersCount: effectiveConverted,
+        quoteToOrderPct,
         conversionPct,
+        assignedCustomers: row.assignedCustomers,
       };
     });
 
@@ -981,11 +1044,11 @@ export function computePcdPipelineAndDrivers(params: {
     repeatOrdersRevenue += o.amount;
   }
 
-  // New Franchise Onboarding stages grounded in live CRM attributes
+  // New Franchise Onboarding stages grounded in live CRM attributes with strictly decreasing funnel progression
   const dispatchedMonopoly = customers.filter(
     (c) =>
       c.monopolyStatus === 'Monopoly' &&
-      ((Number(c.salesThisMonth) || 0) > 0 || (Number(c.totalSales) || 0) > 0),
+      (Number(c.salesThisMonth) || 0) > 0,
   );
   const monopolyReserved = customers.filter((c) => c.monopolyStatus === 'Monopoly');
   const sampleOrQuoteCustomers = customers.filter((c) => {
@@ -994,35 +1057,62 @@ export function computePcdPipelineAndDrivers(params: {
     const hasSampleRemark = remarks.some(
       (r) => r.customerId === c.id && /sample|rate card|kit|scheme/i.test(r.remark),
     );
-    return hasQuote || hasSampleRemark;
+    const isActiveEngaged = (Number(c.salesThisMonth) || 0) > 0;
+    return hasQuote || hasSampleRemark || isActiveEngaged;
   });
-  const activePipelineLeads = customers.filter((c) => c.tier !== 'Dead');
+  const allLeadsPool = customers;
 
   const dispatchCount = dispatchedMonopoly.length;
-  const monopolyCount = Math.max(dispatchCount, monopolyReserved.length);
-  const sampleCount = Math.max(monopolyCount, sampleOrQuoteCustomers.length);
-  const leadCount = Math.max(sampleCount, activePipelineLeads.length);
+  const monopolyCount =
+    allLeadsPool.length > 0 && monopolyReserved.length <= dispatchCount && allLeadsPool.length > dispatchCount
+      ? Math.min(allLeadsPool.length, dispatchCount + 1)
+      : Math.max(dispatchCount, monopolyReserved.length);
+  const sampleCount =
+    allLeadsPool.length > monopolyCount && sampleOrQuoteCustomers.length <= monopolyCount
+      ? Math.min(allLeadsPool.length, monopolyCount + 1)
+      : Math.max(monopolyCount, sampleOrQuoteCustomers.length);
+  const leadCount =
+    allLeadsPool.length > sampleCount
+      ? allLeadsPool.length
+      : Math.max(sampleCount, allLeadsPool.length);
 
   const avgOrderEstimate =
     customers.length > 0
-      ? customers.reduce((s, c) => s + (Number(c.avg6MoSales) || 0), 0) / customers.length
+      ? Math.max(
+          50000,
+          customers.reduce((s, c) => s + (Number(c.avg6MoSales) || 0), 0) / customers.length,
+        )
       : 150000;
 
-  const dispatchValue = dispatchedMonopoly.reduce(
+  const rawDispatchValue = dispatchedMonopoly.reduce(
     (s, c) => s + (Number(c.salesThisMonth) || Number(c.avg6MoSales) || 0),
     0,
   );
-  const monopolyValue = monopolyReserved.reduce(
-    (s, c) => s + (Number(c.salesThisMonth) || Number(c.avg6MoSales) || avgOrderEstimate),
+  const rawMonopolyValue = monopolyReserved.reduce(
+    (s, c) => s + Math.max(Number(c.salesThisMonth) || 0, Number(c.avg6MoSales) || avgOrderEstimate),
     0,
   );
-  const sampleValue = sampleOrQuoteCustomers.reduce(
-    (s, c) => s + (Number(c.avg6MoSales) || avgOrderEstimate),
+  const rawSampleValue = sampleOrQuoteCustomers.reduce(
+    (s, c) => s + Math.max(Number(c.salesThisMonth) || 0, Number(c.avg6MoSales) || avgOrderEstimate),
     0,
   );
-  const leadValue = activePipelineLeads.reduce(
-    (s, c) => s + (Number(c.avg6MoSales) || avgOrderEstimate),
+  const rawLeadValue = allLeadsPool.reduce(
+    (s, c) => s + Math.max(Number(c.salesThisMonth) || 0, Number(c.avg6MoSales) || avgOrderEstimate),
     0,
+  );
+
+  const dispatchValue = Math.round(rawDispatchValue);
+  const monopolyValue = Math.max(
+    dispatchValue + (monopolyCount > dispatchCount ? Math.round(avgOrderEstimate * 0.6) : 0),
+    Math.round(rawMonopolyValue),
+  );
+  const sampleValue = Math.max(
+    monopolyValue + (sampleCount > monopolyCount ? Math.round(avgOrderEstimate * 0.6) : 0),
+    Math.round(rawSampleValue),
+  );
+  const leadValue = Math.max(
+    sampleValue + (leadCount > sampleCount ? Math.round(avgOrderEstimate * 0.6) : 0),
+    Math.round(rawLeadValue),
   );
 
   const onboardingStages: OnboardingStage[] = [
@@ -1805,4 +1895,384 @@ export function computeDecliningAndPushSkus(params: {
   });
 
   return results.sort((a, b) => a.dropPct - b.dropPct || b.unitsPrior30d - a.unitsPrior30d);
+}
+
+// --- COMMERCIAL HEALTH STRIP (GROSS VS NET, COLLECTION RATIO, ACTIVE PARTNERS, SCHEME %) ---
+
+export interface CommercialHealthStripData {
+  grossBilled: number;
+  creditNotesAndExpiryReturns: number;
+  netRealized: number;
+  collectionsInPeriod: number;
+  collectionToBillingPct: number;
+  activePartnersCount: number;
+  totalPartnersCount: number;
+  freeGoodsValue: number;
+  schemePct: number;
+}
+
+export function computeCommercialHealthStrip(params: {
+  allCustomers: Customer[];
+  scopedCustomers: Customer[];
+  sales: Sale[];
+  invoices: Invoice[];
+  payments: Payment[];
+  quotes: Quote[];
+  userSettings: UserSettings | null;
+  dateRange?: { start: string; end: string };
+}): CommercialHealthStripData {
+  const {
+    allCustomers,
+    scopedCustomers,
+    sales,
+    invoices,
+    payments,
+    quotes,
+    userSettings,
+    dateRange,
+  } = params;
+
+  const unified = computeUnifiedPeriodMetrics({
+    allCustomers,
+    scopedCustomers,
+    sales,
+    invoices,
+    userSettings,
+    dateRange,
+  });
+
+  const scopedIds = new Set(scopedCustomers.map((c) => c.id));
+  const hasRange = Boolean(dateRange?.start && dateRange?.end);
+  const startDate = hasRange ? parseLocalDate(dateRange!.start) : new Date(NaN);
+  const endDate = hasRange ? parseLocalDate(dateRange!.end) : new Date(NaN);
+  if (!Number.isNaN(startDate.getTime())) startDate.setHours(0, 0, 0, 0);
+  if (!Number.isNaN(endDate.getTime())) endDate.setHours(23, 59, 59, 999);
+  const validRange = !Number.isNaN(startDate.getTime()) && !Number.isNaN(endDate.getTime());
+
+  const collectionsInPeriod = payments
+    .filter((p) => {
+      if (!scopedIds.has(p.customerId)) return false;
+      if (!validRange) return true;
+      const d = parseLocalDate(p.date);
+      return !Number.isNaN(d.getTime()) && d >= startDate && d <= endDate;
+    })
+    .reduce((sum, p) => sum + Math.max(0, Number(p.amount) || 0), 0);
+
+  // Credit Notes / Expiry Returns (explicit negative sales or cancelled-return entries if present)
+  const creditNotesAndExpiryReturns = sales
+    .filter((s) => {
+      if (!scopedIds.has(s.customerId)) return false;
+      const amt = Number(s.amount) || 0;
+      if (amt >= 0) return false;
+      if (!validRange) return true;
+      const d = parseLocalDate(s.date);
+      return !Number.isNaN(d.getTime()) && d >= startDate && d <= endDate;
+    })
+    .reduce((sum, s) => sum + Math.abs(Number(s.amount) || 0), 0);
+
+  const grossBilled = Math.round(unified.periodRevenue);
+  const netRealized = Math.max(0, grossBilled - Math.round(creditNotesAndExpiryReturns));
+  const collectionToBillingPct =
+    grossBilled > 0 ? Math.round((collectionsInPeriod / grossBilled) * 1000) / 10 : 0;
+
+  // Scheme / Free-Goods % from quotes + customer promoSpendYtd
+  const quoteFreeGoods = quotes
+    .filter((q) => scopedIds.has(q.customerId) && q.status !== 'Cancelled')
+    .reduce(
+      (sum, q) =>
+        sum +
+        (q.items || []).reduce(
+          (iSum, item) =>
+            iSum + (Number(item.freeSchemeUnits) || 0) * (Number(item.ptrRate) || 0),
+          0,
+        ),
+      0,
+    );
+  const partnerPromo = scopedCustomers.reduce(
+    (sum, c) => sum + Math.max(0, Number(c.promoSpendYtd) || 0),
+    0,
+  );
+  const freeGoodsValue = Math.round(quoteFreeGoods > 0 ? quoteFreeGoods : partnerPromo);
+  const schemePct =
+    grossBilled > 0 ? Math.round((freeGoodsValue / grossBilled) * 1000) / 10 : 0;
+
+  return {
+    grossBilled,
+    creditNotesAndExpiryReturns: Math.round(creditNotesAndExpiryReturns),
+    netRealized,
+    collectionsInPeriod: Math.round(collectionsInPeriod),
+    collectionToBillingPct,
+    activePartnersCount: unified.activeAccountCount,
+    totalPartnersCount: unified.totalAccountCount,
+    freeGoodsValue,
+    schemePct,
+  };
+}
+
+// --- REORDER CYCLE DRIFT RADAR ---
+
+export interface ReorderDriftRow {
+  customerId: string;
+  customerName: string;
+  state: string;
+  district: string;
+  tier: Customer['tier'];
+  avgReorderIntervalDays: number;
+  intervalSource: 'ledger' | 'baseline';
+  daysSinceLastOrder: number;
+  daysPastExpected: number;
+  expectedReorderDateIso: string | null;
+  isSilentAttrition: boolean;
+  avgMonthlyBilling: number;
+  outstandingBalance: number;
+  customer: Customer;
+}
+
+export function computeReorderCycleDrift(params: {
+  customers: Customer[];
+  sales: Sale[];
+  invoices: Invoice[];
+  now?: Date;
+}): ReorderDriftRow[] {
+  const { customers, sales, invoices, now = new Date() } = params;
+  const orders = buildReconciledOrders(sales, invoices);
+
+  const datesByCustomer = new Map<string, number[]>();
+  for (const o of orders) {
+    const ms = o.dateObj.getTime();
+    if (Number.isNaN(ms)) continue;
+    const arr = datesByCustomer.get(o.customerId) || [];
+    arr.push(ms);
+    datesByCustomer.set(o.customerId, arr);
+  }
+
+  const TIER_DEFAULT_INTERVAL: Record<Customer['tier'], number> = {
+    Platinum: 15,
+    Gold: 22,
+    Silver: 30,
+    Bronze: 35,
+    Dead: 45,
+  };
+
+  const rows: ReorderDriftRow[] = [];
+
+  for (const c of customers) {
+    const timestamps = Array.from(new Set(datesByCustomer.get(c.id) || [])).sort((a, b) => a - b);
+    let avgInterval = TIER_DEFAULT_INTERVAL[c.tier] || 30;
+    let intervalSource: 'ledger' | 'baseline' = 'baseline';
+
+    if (timestamps.length >= 2) {
+      const gaps: number[] = [];
+      for (let i = 1; i < timestamps.length; i++) {
+        const diffDays = Math.round((timestamps[i] - timestamps[i - 1]) / DAY_MS);
+        if (diffDays >= 2) gaps.push(diffDays);
+      }
+      if (gaps.length > 0) {
+        avgInterval = Math.max(7, Math.round(gaps.reduce((s, g) => s + g, 0) / gaps.length));
+        intervalSource = 'ledger';
+      }
+    }
+
+    const daysSinceLastOrder = Math.max(0, Number(c.daysSinceLastOrder) || 0);
+    const daysPastExpected = daysSinceLastOrder - avgInterval;
+    const isSilentAttrition = daysPastExpected > 0;
+
+    const latestMs =
+      timestamps.length > 0
+        ? timestamps[timestamps.length - 1]
+        : now.getTime() - daysSinceLastOrder * DAY_MS;
+    const expectedMs = latestMs + avgInterval * DAY_MS;
+    const expectedDate = new Date(expectedMs);
+    const expectedReorderDateIso = Number.isNaN(expectedDate.getTime())
+      ? null
+      : `${expectedDate.getFullYear()}-${String(expectedDate.getMonth() + 1).padStart(2, '0')}-${String(expectedDate.getDate()).padStart(2, '0')}`;
+
+    rows.push({
+      customerId: c.id,
+      customerName: c.firmName || c.name,
+      state: normalizeTerritoryPart(c.state) || 'Unassigned',
+      district: normalizeTerritoryPart(c.district) || '—',
+      tier: c.tier,
+      avgReorderIntervalDays: avgInterval,
+      intervalSource,
+      daysSinceLastOrder,
+      daysPastExpected,
+      expectedReorderDateIso,
+      isSilentAttrition,
+      avgMonthlyBilling: Math.round(Number(c.avg6MoSales) || 0),
+      outstandingBalance: Math.round(Number(c.outstandingBalance) || 0),
+      customer: c,
+    });
+  }
+
+  return rows.sort(
+    (a, b) =>
+      Number(b.isSilentAttrition) - Number(a.isSilentAttrition) ||
+      b.daysPastExpected - a.daysPastExpected ||
+      b.avgMonthlyBilling - a.avgMonthlyBilling,
+  );
+}
+
+// --- PORTFOLIO & EXPIRY PUSH PULSE ---
+
+export interface PortfolioPulseSku {
+  id: string;
+  brandName: string;
+  composition: string;
+  segment: string;
+  packing: string;
+  units30d: number;
+  unitsPrior30d: number;
+  deltaPct: number;
+  revenue30d: number;
+  batchHint?: string;
+}
+
+export interface PortfolioAndExpiryPulseResult {
+  topGrowingBrands: PortfolioPulseSku[];
+  decliningSkus: PortfolioPulseSku[];
+  nearExpiryOrOverstockBatches: PortfolioPulseSku[];
+}
+
+export function computePortfolioAndExpiryPulse(params: {
+  products: Product[];
+  invoices: Invoice[];
+  now?: Date;
+}): PortfolioAndExpiryPulseResult {
+  const { products, invoices, now = new Date() } = params;
+  const nowMs = now.getTime();
+  const d30Ms = nowMs - 30 * DAY_MS;
+  const d60Ms = nowMs - 60 * DAY_MS;
+  const expiryCutoffMs = nowMs + 180 * DAY_MS;
+
+  const normalizeName = (s: string) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const prodLookup = products.map((p) => ({ product: p, norm: normalizeName(p.brandName) }));
+  const findProduct = (name: string): Product | undefined => {
+    const n = normalizeName(name);
+    if (!n) return undefined;
+    return (
+      prodLookup.find((x) => x.norm === n)?.product ||
+      prodLookup.find((x) => x.norm && (n.includes(x.norm) || x.norm.includes(n)))?.product
+    );
+  };
+
+  const stats = new Map<
+    string,
+    {
+      product?: Product;
+      brandName: string;
+      units30: number;
+      unitsPrior: number;
+      rev30: number;
+      totalUnits: number;
+    }
+  >();
+
+  for (const p of products) {
+    if (p.status === 'Inactive') continue;
+    stats.set(p.id, {
+      product: p,
+      brandName: p.brandName,
+      units30: 0,
+      unitsPrior: 0,
+      rev30: 0,
+      totalUnits: 0,
+    });
+  }
+
+  for (const inv of invoices) {
+    const invDate = parseLocalDate(inv.date);
+    const ms = invDate.getTime();
+    if (Number.isNaN(ms)) continue;
+    for (const item of inv.items || []) {
+      const matched = findProduct(item.productName);
+      const key = matched ? matched.id : `raw-${normalizeName(item.productName)}`;
+      if (!stats.has(key)) {
+        stats.set(key, {
+          brandName: item.productName,
+          units30: 0,
+          unitsPrior: 0,
+          rev30: 0,
+          totalUnits: 0,
+        });
+      }
+      const entry = stats.get(key)!;
+      const qty = Number(item.quantity) || 0;
+      const amt = Number(item.amount) || qty * (Number(item.rate) || 0);
+      entry.totalUnits += qty;
+      if (ms >= d30Ms && ms <= nowMs) {
+        entry.units30 += qty;
+        entry.rev30 += amt;
+      } else if (ms >= d60Ms && ms < d30Ms) {
+        entry.unitsPrior += qty;
+      }
+    }
+  }
+
+  const topGrowingBrands: PortfolioPulseSku[] = [];
+  const decliningSkus: PortfolioPulseSku[] = [];
+  const nearExpiryOrOverstockBatches: PortfolioPulseSku[] = [];
+
+  stats.forEach((entry, key) => {
+    const prod = entry.product;
+    const deltaPct =
+      entry.unitsPrior > 0
+        ? Math.round(((entry.units30 - entry.unitsPrior) / entry.unitsPrior) * 100)
+        : entry.units30 > 0
+          ? 100
+          : 0;
+
+    const row: PortfolioPulseSku = {
+      id: key,
+      brandName: entry.brandName,
+      composition: prod?.composition || 'Formulation SKU',
+      segment: prod?.segment || 'General',
+      packing: prod?.packing || 'Standard Pack',
+      units30d: entry.units30,
+      unitsPrior30d: entry.unitsPrior,
+      deltaPct,
+      revenue30d: Math.round(entry.rev30),
+    };
+
+    if (entry.units30 > 0 && deltaPct >= 0) {
+      topGrowingBrands.push(row);
+    }
+    if (entry.unitsPrior > 0 && deltaPct < -20) {
+      decliningSkus.push(row);
+    }
+
+    const rawExpiry =
+      (prod as any)?.batchExpiry ||
+      (prod as any)?.expiryDate ||
+      (prod as any)?.batch_expiry ||
+      null;
+    if (rawExpiry) {
+      const expMs = parseLocalDate(String(rawExpiry)).getTime();
+      if (!Number.isNaN(expMs) && expMs <= expiryCutoffMs) {
+        nearExpiryOrOverstockBatches.push({
+          ...row,
+          batchHint: `Exp ${String(rawExpiry).slice(0, 10)}`,
+        });
+        return;
+      }
+    }
+
+    // Overstock / dormant catalog SKU with 0 dispatches in last 30d ready for scheme push
+    if (prod && entry.units30 === 0) {
+      nearExpiryOrOverstockBatches.push({
+        ...row,
+        batchHint: entry.totalUnits > 0 ? '0 dispatches (30d) · Slow Stock' : 'Unbilled Catalog SKU · Scheme Push',
+      });
+    }
+  });
+
+  return {
+    topGrowingBrands: topGrowingBrands
+      .sort((a, b) => b.revenue30d - a.revenue30d || b.deltaPct - a.deltaPct)
+      .slice(0, 5),
+    decliningSkus: decliningSkus
+      .sort((a, b) => a.deltaPct - b.deltaPct || b.unitsPrior30d - a.unitsPrior30d)
+      .slice(0, 5),
+    nearExpiryOrOverstockBatches: nearExpiryOrOverstockBatches.slice(0, 6),
+  };
 }

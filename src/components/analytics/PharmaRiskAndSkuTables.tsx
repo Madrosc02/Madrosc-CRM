@@ -9,6 +9,7 @@ import {
 } from '../../lib/analyticsHubEngine';
 import { formatINR } from '../../lib/currencyFormat';
 import type { Customer } from '../../types';
+import { useAnalyticsDrilldown } from './AnalyticsDrilldownContext';
 
 interface PharmaRiskAndSkuTablesProps {
   customers: Customer[];
@@ -16,6 +17,7 @@ interface PharmaRiskAndSkuTablesProps {
 
 const PharmaRiskAndSkuTables: React.FC<PharmaRiskAndSkuTablesProps> = ({ customers }) => {
   const navigate = useNavigate();
+  const drilldown = useAnalyticsDrilldown();
   const { invoices, allPayments, products } = useApp();
   const [showAllAging, setShowAllAging] = useState(false);
 
@@ -104,12 +106,18 @@ const PharmaRiskAndSkuTables: React.FC<PharmaRiskAndSkuTablesProps> = ({ custome
                         className="border-b border-slate-100 dark:border-slate-800/70 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
                       >
                         <td className="py-3 px-2.5">
-                          <div className="font-semibold text-slate-900 dark:text-slate-100">
-                            {row.customerName}
-                          </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {row.district}, {row.state}
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => drilldown?.openDrilldown({ kind: 'partner', customer: row.customer })}
+                            className="text-left group cursor-pointer"
+                          >
+                            <div className="font-semibold text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400">
+                              {row.customerName}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {row.district}, {row.state}
+                            </div>
+                          </button>
                         </td>
                         <td className="py-3 px-2.5 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
                           {formatINR(row.bucket0_15)}

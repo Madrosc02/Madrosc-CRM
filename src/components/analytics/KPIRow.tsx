@@ -1,14 +1,12 @@
 // components/analytics/KPIRow.tsx
-import React, { useState, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Phone } from 'lucide-react';
+import React, { useMemo } from 'react';
 import StatCard from './StatCard';
 import { useApp } from '../../contexts/AppContext';
 import Skeleton from '../ui/Skeleton';
 import { Customer } from '../../types';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { computeUnifiedPeriodMetrics } from '../../lib/analyticsHubEngine';
-import { formatINR, formatLakhs } from '../../lib/currencyFormat';
+import { formatLakhs } from '../../lib/currencyFormat';
+import { useAnalyticsDrilldown } from './AnalyticsDrilldownContext';
 
 const toLocalDateStr = (date: Date): string => {
     const y = date.getFullYear();
@@ -39,8 +37,7 @@ const KPIRow: React.FC<{ filteredCustomers?: Customer[] }> = ({ filteredCustomer
         setKpiFilter,
         historicalSnapshots,
     } = useApp();
-    const navigate = useNavigate();
-    const [detailsModal, setDetailsModal] = useState<'total' | 'pending' | 'sales' | 'outstanding' | null>(null);
+    const drilldown = useAnalyticsDrilldown();
     const customers = filteredCustomers ?? allCustomers;
 
     const unified = useMemo(
@@ -189,125 +186,73 @@ const KPIRow: React.FC<{ filteredCustomers?: Customer[] }> = ({ filteredCustomer
         );
     }
 
-    const getModalData = () => {
-        if (!detailsModal) return { title: '', list: [] };
-        switch (detailsModal) {
-            case 'total':
-                return { title: 'Total Clients', list: customers };
-            case 'pending':
-                return { title: 'Clients with Pending Orders', list: customers.filter(c => c.salesThisMonth === 0) };
-            case 'sales':
-                return { title: 'Clients with Sales This Month', list: customers.filter(c => c.salesThisMonth > 0) };
-            case 'outstanding':
-                return { title: 'Clients with Outstanding Balance', list: customers.filter(c => c.outstandingBalance > 0) };
-            default:
-                return { title: '', list: [] };
-        }
+    const openKpiDrawer = (key: 'total' | 'pending' | 'sales' | 'outstanding') => {
+        const meta =
+            key === 'total'
+                ? { title: 'Total Clients', list: customers }
+                : key === 'pending'
+                    ? { title: 'Clients with Pending Orders', list: customers.filter(c => c.salesThisMonth === 0) }
+                    : key === 'sales'
+                        ? { title: 'Clients with Sales This Month', list: customers.filter(c => c.salesThisMonth > 0) }
+                        : { title: 'Clients with Outstanding Balance', list: customers.filter(c => c.outstandingBalance > 0) };
+
+        drilldown?.openDrilldown({
+            kind: 'kpi',
+            kpiKey: key,
+            title: meta.title,
+            customers: meta.list,
+        });
     };
-    
-    const modalData = getModalData();
 
     return (
-        <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-                <StatCard
-                    icon="fa-users"
-                    label="Total Clients"
-                    value={kpis.totalCustomers}
-                    gradient="bg-gradient-to-br from-blue-500 to-blue-600"
-                    trend={trends.customers.trend}
-                    trendValue={`${trends.customers.growth >= 0 ? '+' : ''}${trends.customers.growth.toFixed(1)}%`}
-                    onClick={() => setKpiFilter('total')}
-                    onInfoClick={() => setDetailsModal('total')}
-                    sparklineData={generateSparkline('customers')}
-                />
-                <StatCard
-                    icon="fa-clock"
-                    label="Pending Orders"
-                    value={kpis.pendingOrders}
-                    gradient="bg-gradient-to-br from-emerald-500 to-teal-600"
-                    trend={trends.pending.trend}
-                    trendValue={`${trends.pending.change >= 0 ? '+' : ''}${trends.pending.change.toFixed(1)}%`}
-                    onClick={() => setKpiFilter('pending')}
-                    onInfoClick={() => setDetailsModal('pending')}
-                    sparklineData={generateSparkline('pending')}
-                />
-                <StatCard
-                    icon="fa-chart-line"
-                    label="Sales in Period"
-                    value={kpis.totalSales}
-                    formattedValueOverride={formatLakhs(kpis.totalSales)}
-                    gradient="bg-gradient-to-br from-violet-500 to-purple-600"
-                    trend={trends.sales.trend}
-                    trendValue={`${trends.sales.mom >= 0 ? '+' : ''}${trends.sales.mom.toFixed(1)}% MoM`}
-                    onClick={() => setKpiFilter('sales')}
-                    onInfoClick={() => setDetailsModal('sales')}
-                    sparklineData={generateSparkline('sales')}
-                />
-                <StatCard
-                    icon="fa-file-invoice-dollar"
-                    label="Outstanding"
-                    value={kpis.totalOutstanding}
-                    formattedValueOverride={formatLakhs(kpis.totalOutstanding)}
-                    gradient="bg-gradient-to-br from-rose-500 to-pink-600"
-                    trend={trends.outstanding.trend}
-                    trendValue={`${trends.outstanding.change >= 0 ? '+' : ''}${trends.outstanding.change.toFixed(1)}%`}
-                    onClick={() => setKpiFilter('outstanding')}
-                    onInfoClick={() => setDetailsModal('outstanding')}
-                    sparklineData={generateSparkline('outstanding')}
-                />
-            </div>
-            
-            <Dialog open={detailsModal !== null} onOpenChange={(open) => !open && setDetailsModal(null)}>
-                <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
-                    <DialogHeader>
-                        <DialogTitle>{modalData.title}</DialogTitle>
-                    </DialogHeader>
-                    <div className="mt-4">
-                        {modalData.list.length > 0 ? (
-                            <ul className="divide-y divide-slate-100">
-                                {modalData.list.map(c => (
-                                    <li key={c.id} className="py-3 flex items-center justify-between gap-3">
-                                        <div>
-                                            <p className="font-semibold text-slate-800 dark:text-slate-100 text-sm">{c.firmName || c.name}</p>
-                                            <p className="text-xs text-slate-500">{c.district}, {c.state}</p>
-                                        </div>
-                                        <div className="flex items-center gap-3">
-                                            <div className="text-right">
-                                                {detailsModal === 'outstanding' && (
-                                                    <span className="font-semibold text-red-600 text-sm tabular-nums">{formatINR(c.outstandingBalance || 0)}</span>
-                                                )}
-                                                {detailsModal === 'sales' && (
-                                                    <span className="font-semibold text-emerald-600 text-sm tabular-nums">{formatINR(c.salesThisMonth || 0)}</span>
-                                                )}
-                                                {detailsModal === 'pending' && (
-                                                    <span className="font-medium text-slate-500 text-xs text-right block max-w-[140px]">
-                                                        Last order {c.daysSinceLastOrder} days ago
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    setDetailsModal(null);
-                                                    navigate(`/call-mode?customerId=${encodeURIComponent(c.id)}`);
-                                                }}
-                                                className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300 cursor-pointer"
-                                            >
-                                                <Phone className="h-3 w-3" />
-                                                Call Mode
-                                            </button>
-                                        </div>
-                                    </li>
-                                ))}
-                            </ul>
-                        ) : (
-                            <p className="text-sm text-slate-500 py-4 text-center">No clients found for this category.</p>
-                        )}
-                    </div>
-                </DialogContent>
-            </Dialog>
-        </>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            <StatCard
+                icon="fa-users"
+                label="Total Clients"
+                value={kpis.totalCustomers}
+                gradient="bg-gradient-to-br from-blue-500 to-blue-600"
+                trend={trends.customers.trend}
+                trendValue={`${trends.customers.growth >= 0 ? '+' : ''}${trends.customers.growth.toFixed(1)}%`}
+                onClick={() => openKpiDrawer('total')}
+                onInfoClick={() => openKpiDrawer('total')}
+                sparklineData={generateSparkline('customers')}
+            />
+            <StatCard
+                icon="fa-clock"
+                label="Pending Orders"
+                value={kpis.pendingOrders}
+                gradient="bg-gradient-to-br from-emerald-500 to-teal-600"
+                trend={trends.pending.trend}
+                trendValue={`${trends.pending.change >= 0 ? '+' : ''}${trends.pending.change.toFixed(1)}%`}
+                onClick={() => openKpiDrawer('pending')}
+                onInfoClick={() => openKpiDrawer('pending')}
+                sparklineData={generateSparkline('pending')}
+            />
+            <StatCard
+                icon="fa-chart-line"
+                label="Sales in Period"
+                value={kpis.totalSales}
+                formattedValueOverride={formatLakhs(kpis.totalSales)}
+                gradient="bg-gradient-to-br from-violet-500 to-purple-600"
+                trend={trends.sales.trend}
+                trendValue={`${trends.sales.mom >= 0 ? '+' : ''}${trends.sales.mom.toFixed(1)}% MoM`}
+                onClick={() => openKpiDrawer('sales')}
+                onInfoClick={() => openKpiDrawer('sales')}
+                sparklineData={generateSparkline('sales')}
+            />
+            <StatCard
+                icon="fa-file-invoice-dollar"
+                label="Outstanding"
+                value={kpis.totalOutstanding}
+                formattedValueOverride={formatLakhs(kpis.totalOutstanding)}
+                gradient="bg-gradient-to-br from-rose-500 to-pink-600"
+                trend={trends.outstanding.trend}
+                trendValue={`${trends.outstanding.change >= 0 ? '+' : ''}${trends.outstanding.change.toFixed(1)}%`}
+                onClick={() => openKpiDrawer('outstanding')}
+                onInfoClick={() => openKpiDrawer('outstanding')}
+                sparklineData={generateSparkline('outstanding')}
+            />
+        </div>
     );
 };
 

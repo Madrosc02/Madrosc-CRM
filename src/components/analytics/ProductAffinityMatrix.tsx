@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Eye, EyeOff } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { scaleLinear } from 'd3-scale';
 import { Customer } from '../../types';
@@ -9,6 +9,19 @@ import {
     computeStateDivisionMatrix,
 } from '../../lib/analyticsHubEngine';
 import { formatINR } from '../../lib/currencyFormat';
+import { useAnalyticsDrilldown } from './AnalyticsDrilldownContext';
+
+const DIVISION_SHORT_LABELS: Record<string, string> = {
+    'Cardio-Diabetic': 'CARDIO-DIAB',
+    Antibiotics: 'ANTIBIOTICS',
+    Gastroenterology: 'GASTRO',
+    'Ortho-Neuro': 'ORTHO-NEURO',
+    Pediatrics: 'PEDIATRICS',
+    Dermatology: 'DERMA',
+    'Critical Care': 'CRITICAL',
+    Gynecology: 'GYNECOLOGY',
+    General: 'GENERAL',
+};
 
 interface ProductAffinityMatrixProps {
     filteredCustomers?: Customer[];
@@ -16,13 +29,15 @@ interface ProductAffinityMatrixProps {
 
 const ProductAffinityMatrix: React.FC<ProductAffinityMatrixProps> = ({ filteredCustomers }) => {
     const navigate = useNavigate();
+    const drilldown = useAnalyticsDrilldown();
     const { customers, invoices, allPayments, products, userSettings } = useApp();
     const activeCustomers = filteredCustomers ?? customers;
     const [viewMode, setViewMode] = useState<'state' | 'partner'>('state');
+    const [showZeroTerritories, setShowZeroTerritories] = useState(false);
 
-    const { matrixRows, divisions, maxVal } = useMemo(() => {
+    const { matrixRows, zeroCount, divisions, maxVal } = useMemo(() => {
         if (!activeCustomers || activeCustomers.length === 0) {
-            return { matrixRows: [], divisions: [], maxVal: 0 };
+            return { matrixRows: [], zeroCount: 0, divisions: [], maxVal: 0 };
         }
 
         const result = computeStateDivisionMatrix({
@@ -41,12 +56,18 @@ const ProductAffinityMatrix: React.FC<ProductAffinityMatrixProps> = ({ filteredC
             });
         });
 
+        const zeroRows = result.states.filter((r) => r.revenue <= 0).length;
+        const visibleRows = showZeroTerritories
+            ? result.states
+            : result.states.filter((r) => r.revenue > 0);
+
         return {
-            matrixRows: result.states,
+            matrixRows: visibleRows,
+            zeroCount: zeroRows,
             divisions: result.divisions,
             maxVal: maximum,
         };
-    }, [activeCustomers, invoices, allPayments, products, userSettings?.monthlyRevenueTarget]);
+    }, [activeCustomers, invoices, allPayments, products, userSettings?.monthlyRevenueTarget, showZeroTerritories]);
 
     const partnerCrossSell = useMemo(
         () =>
@@ -107,15 +128,30 @@ const ProductAffinityMatrix: React.FC<ProductAffinityMatrixProps> = ({ filteredC
                     </p>
                 </div>
 
-                <div className="flex items-center gap-2">
-                    <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-lg border border-slate-200/70 dark:border-slate-700">
+                <div className="flex flex-wrap items-center gap-2">
+                    {viewMode === 'state' && zeroCount > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => setShowZeroTerritories((prev) => !prev)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#141e33] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1b2845] transition-colors cursor-pointer"
+                        >
+                            {showZeroTerritories ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                            <span>
+                                {showZeroTerritories
+                                    ? 'Hide ₹0 Territories'
+                                    : `Show Unpenetrated Territories (₹0 · ${zeroCount})`}
+                            </span>
+                        </button>
+                    )}
+
+                    <div className="flex bg-slate-100 dark:bg-[#141e33] p-1 rounded-lg border border-slate-200/70 dark:border-slate-700">
                         <button
                             type="button"
                             onClick={() => setViewMode('state')}
                             className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all cursor-pointer ${
                                 viewMode === 'state'
-                                    ? 'bg-white dark:bg-slate-700 text-blue-700 dark:text-blue-300 shadow-xs'
-                                    : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                                    ? 'bg-white dark:bg-[#1b2845] text-blue-700 dark:text-blue-300 shadow-xs'
+                                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                             }`}
                         >
                             By State
@@ -125,8 +161,8 @@ const ProductAffinityMatrix: React.FC<ProductAffinityMatrixProps> = ({ filteredC
                             onClick={() => setViewMode('partner')}
                             className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all cursor-pointer ${
                                 viewMode === 'partner'
-                                    ? 'bg-white dark:bg-slate-700 text-blue-700 dark:text-blue-300 shadow-xs'
-                                    : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                                    ? 'bg-white dark:bg-[#1b2845] text-blue-700 dark:text-blue-300 shadow-xs'
+                                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                             }`}
                         >
                             By Franchise Partner
@@ -142,52 +178,67 @@ const ProductAffinityMatrix: React.FC<ProductAffinityMatrixProps> = ({ filteredC
                     </div>
                 ) : (
                     <>
-                        <div className="overflow-x-auto pb-3">
-                            <div className="inline-block min-w-full">
-                                <div
-                                    className="grid"
-                                    style={{ gridTemplateColumns: `160px repeat(${divisions.length}, minmax(120px, 1fr)) 140px` }}
-                                >
-                                    <div className="p-3 text-xs font-semibold text-slate-500 uppercase tracking-wider border-b border-slate-200 dark:border-slate-700">
-                                        State
-                                    </div>
-                                    {divisions.map(div => (
-                                        <div key={div} className="p-3 text-xs font-semibold text-slate-500 uppercase tracking-wider text-center border-b border-slate-200 dark:border-slate-700">
-                                            {div}
-                                        </div>
-                                    ))}
-                                    <div className="p-3 text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider text-right border-b border-slate-200 dark:border-slate-700">
-                                        State Total
-                                    </div>
-
-                                    {matrixRows.map(row => (
-                                        <React.Fragment key={row.state}>
-                                            <div className="p-3 text-sm font-medium text-slate-700 dark:text-slate-300 border-r border-b border-slate-200 dark:border-slate-700 flex items-center">
-                                                {row.state}
-                                            </div>
-                                            {divisions.map(div => {
-                                                const val = Math.round(row.divisions[div] || 0);
-                                                const bgColor = val > 0 ? colorScale(val) : 'transparent';
-                                                const textColor = maxVal > 0 && val > maxVal * 0.55 ? 'text-white' : 'text-slate-700 dark:text-slate-200';
-
-                                                return (
-                                                    <div key={`${row.state}-${div}`} className="p-1 border-b border-r border-slate-100 dark:border-slate-800/50">
-                                                        <div
-                                                            className={`w-full h-full min-h-[42px] rounded flex flex-col items-center justify-center transition-transform hover:scale-[1.02] cursor-default ${textColor}`}
-                                                            style={{ backgroundColor: bgColor }}
-                                                            title={`${row.state} — ${div}: ${formatINR(val)}`}
-                                                        >
-                                                            <span className="font-mono text-xs font-bold">{formatINR(val)}</span>
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })}
-                                            <div className="p-3 text-right font-mono text-sm font-bold text-slate-800 dark:text-slate-100 border-b border-slate-200 dark:border-slate-700 flex items-center justify-end bg-slate-50/70 dark:bg-slate-800/40">
-                                                {formatINR(row.revenue)}
-                                            </div>
-                                        </React.Fragment>
-                                    ))}
+                        <div className="w-full">
+                            <div
+                                className="grid w-full items-stretch"
+                                style={{ gridTemplateColumns: `minmax(125px, 1.25fr) repeat(${divisions.length}, minmax(0, 1fr)) minmax(105px, 1fr)` }}
+                            >
+                                <div className="px-2.5 py-3 text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider border-b border-slate-200 dark:border-slate-700 flex items-end">
+                                    State
                                 </div>
+                                {divisions.map(div => (
+                                    <div
+                                        key={div}
+                                        title={div}
+                                        className="px-2 py-3 text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide text-center border-b border-slate-200 dark:border-slate-700 leading-tight flex items-end justify-center"
+                                    >
+                                        {DIVISION_SHORT_LABELS[div] || div.toUpperCase()}
+                                    </div>
+                                ))}
+                                <div className="px-2.5 py-3 text-[11px] font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider text-right border-b border-slate-200 dark:border-slate-700 flex items-end justify-end">
+                                    Total
+                                </div>
+
+                                {matrixRows.map(row => (
+                                    <React.Fragment key={row.state}>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                drilldown?.openDrilldown({
+                                                    kind: 'state',
+                                                    stateName: row.state,
+                                                    customers: row.customers,
+                                                })
+                                            }
+                                            className="px-2.5 py-2.5 text-left text-xs font-semibold text-slate-800 dark:text-slate-200 border-r border-b border-slate-200 dark:border-slate-800 flex items-center hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer truncate"
+                                            title={`Inspect ${row.state} territory dossier`}
+                                        >
+                                            {row.state}
+                                        </button>
+                                        {divisions.map(div => {
+                                            const val = Math.round(row.divisions[div] || 0);
+                                            const bgColor = val > 0 ? colorScale(val) : 'transparent';
+                                            const textColor = maxVal > 0 && val > maxVal * 0.55 ? 'text-white' : 'text-slate-800 dark:text-slate-200';
+
+                                            return (
+                                                <div key={`${row.state}-${div}`} className="p-1 border-b border-r border-slate-100 dark:border-slate-800/60">
+                                                    <div
+                                                        className={`w-full h-full min-h-[40px] rounded flex items-center justify-center transition-transform hover:scale-[1.02] cursor-default px-1 ${val > 0 ? textColor : 'text-slate-400 dark:text-slate-600'}`}
+                                                        style={{ backgroundColor: bgColor }}
+                                                        title={`${row.state} — ${div}: ${val > 0 ? formatINR(val) : '₹0'}`}
+                                                    >
+                                                        <span className="font-mono text-[11px] font-semibold tabular-nums">
+                                                            {val > 0 ? formatINR(val) : '—'}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                        <div className="px-2.5 py-2.5 text-right font-mono text-xs font-bold text-slate-900 dark:text-slate-100 border-b border-slate-200 dark:border-slate-800 flex items-center justify-end bg-slate-50/70 dark:bg-[#141e33] tabular-nums">
+                                            {row.revenue > 0 ? formatINR(row.revenue) : '—'}
+                                        </div>
+                                    </React.Fragment>
+                                ))}
                             </div>
                         </div>
 
@@ -263,11 +314,11 @@ const ProductAffinityMatrix: React.FC<ProductAffinityMatrixProps> = ({ filteredC
                                                         </button>
                                                     ) : (
                                                         <div
-                                                            className={`w-full h-full min-h-[44px] rounded-md flex items-center justify-center font-mono text-xs font-semibold ${val > 0 ? textColor : 'text-slate-400 bg-slate-50/50 dark:bg-slate-800/30'}`}
+                                                            className={`w-full h-full min-h-[44px] rounded-md flex items-center justify-center font-mono text-xs font-semibold ${val > 0 ? textColor : 'text-slate-400 dark:text-slate-600 bg-slate-50/50 dark:bg-slate-800/30'}`}
                                                             style={bgColor ? { backgroundColor: bgColor } : undefined}
-                                                            title={`${row.customerName} — ${div}: ${formatINR(val)}`}
+                                                            title={`${row.customerName} — ${div}: ${val > 0 ? formatINR(val) : '₹0'}`}
                                                         >
-                                                            {formatINR(val)}
+                                                            {val > 0 ? formatINR(val) : '—'}
                                                         </div>
                                                     )}
                                                 </div>

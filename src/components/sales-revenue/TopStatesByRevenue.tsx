@@ -5,8 +5,10 @@ import { useApp } from '../../contexts/AppContext';
 import { computeStateDivisionMatrix } from '../../lib/analyticsHubEngine';
 import { formatINR } from '../../lib/currencyFormat';
 import type { Customer } from '../../types';
+import { useAnalyticsDrilldown } from '../analytics/AnalyticsDrilldownContext';
 
 export default function TopStatesByRevenue({ filteredCustomers }: { filteredCustomers?: Customer[] }) {
+  const drilldown = useAnalyticsDrilldown();
   const { customers: allCustomers, invoices, allPayments, products, userSettings } = useApp();
   const scopedCustomers = filteredCustomers ?? allCustomers;
 
@@ -29,6 +31,7 @@ export default function TopStatesByRevenue({ filteredCustomers }: { filteredCust
         revenueRaw: s.revenue,
         revenue: formatINR(s.revenue),
         percentage: pct,
+        customerList: s.customers,
       };
     });
 
@@ -55,7 +58,17 @@ export default function TopStatesByRevenue({ filteredCustomers }: { filteredCust
           <p className="text-sm text-muted-foreground text-center py-6">No state revenue data available.</p>
         ) : (
           statesData.map((state) => (
-            <div key={state.name} className="flex items-center gap-3">
+            <div
+              key={state.name}
+              onClick={() =>
+                drilldown?.openDrilldown({
+                  kind: 'state',
+                  stateName: state.name,
+                  customers: state.customerList,
+                })
+              }
+              className="flex items-center gap-3 p-1.5 -mx-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-[#141e33] cursor-pointer transition-colors"
+            >
               <span className="text-xs font-semibold text-muted-foreground w-6 text-center tabular-nums">
                 {state.rank}
               </span>

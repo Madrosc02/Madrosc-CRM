@@ -3,12 +3,14 @@ import { Customer } from '../../types';
 import { useApp } from '../../contexts/AppContext';
 import { computeStateDivisionMatrix } from '../../lib/analyticsHubEngine';
 import { formatINR } from '../../lib/currencyFormat';
+import { useAnalyticsDrilldown } from './AnalyticsDrilldownContext';
 
 interface StateLeaderboardProps {
     customers: Customer[];
 }
 
 const StateLeaderboard: React.FC<StateLeaderboardProps> = ({ customers }) => {
+    const drilldown = useAnalyticsDrilldown();
     const { invoices, allPayments, products, userSettings } = useApp();
     const [showAll, setShowAll] = useState(false);
 
@@ -30,6 +32,7 @@ const StateLeaderboard: React.FC<StateLeaderboardProps> = ({ customers }) => {
             activeCount: d.activeCount,
             growth: d.growthPct,
             percentOfMax: (d.revenue / maxRev) * 100,
+            customerList: d.customers,
         }));
     }, [customers, invoices, allPayments, products, userSettings?.monthlyRevenueTarget]);
 
@@ -55,7 +58,14 @@ const StateLeaderboard: React.FC<StateLeaderboardProps> = ({ customers }) => {
                 {stateData.map((data, index) => (
                     <div
                         key={data.state}
-                        className="relative p-4 rounded-xl border border-transparent hover:border-indigo-100 dark:hover:border-indigo-900/50 hover:shadow-md hover:bg-white dark:hover:bg-slate-800/80 transition-all duration-300 transform hover:-translate-y-0.5 cursor-default overflow-hidden group/item"
+                        onClick={() =>
+                            drilldown?.openDrilldown({
+                                kind: 'state',
+                                stateName: data.state,
+                                customers: data.customerList,
+                            })
+                        }
+                        className="relative p-4 rounded-xl border border-transparent hover:border-indigo-100 dark:hover:border-indigo-900/50 hover:shadow-md hover:bg-white dark:hover:bg-slate-800/80 transition-all duration-300 transform hover:-translate-y-0.5 cursor-pointer overflow-hidden group/item"
                     >
                         <div
                             className="absolute left-0 top-0 bottom-0 bg-slate-50 dark:bg-slate-800/30 -z-10 transition-all duration-1000 ease-out border-r border-slate-100 dark:border-slate-700/50"

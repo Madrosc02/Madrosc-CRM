@@ -73,11 +73,19 @@ const RevenueChart: React.FC<RevenueChartProps> = ({ data, filteredCustomers }) 
     }));
   }, [isDailyMode, dailySeries, data]);
 
+  const yAxisMax = useMemo(() => {
+    const maxVal = chartSeries.reduce(
+      (m, p) => Math.max(m, Number(p.actual) || 0, Number(p.target) || 0),
+      100000,
+    );
+    return Math.ceil((maxVal * 1.15) / 100000) * 100000;
+  }, [chartSeries]);
+
   const actualLabel = isDailyMode ? 'Cumulative Billed MTD' : 'Billed Revenue';
   const targetLabel = isDailyMode ? 'Seasonal Target Pacing' : 'Monthly Target';
 
   return (
-    <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs h-full flex flex-col">
+    <div className="bg-white dark:bg-[#0e1525] rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs h-full flex flex-col">
       <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
         <div>
           <div className="flex items-center gap-2">
@@ -141,17 +149,19 @@ const RevenueChart: React.FC<RevenueChartProps> = ({ data, filteredCustomers }) 
         ) : (
           <ResponsiveContainer width="100%" height={250}>
             {chartType === 'line' ? (
-              <LineChart data={chartSeries} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+              <LineChart data={chartSeries} margin={{ top: 18, right: 28, left: 4, bottom: 8 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                 <XAxis
                   dataKey="label"
                   stroke="#94a3b8"
                   style={{ fontSize: '11px' }}
-                  interval={isDailyMode ? 3 : 0}
+                  interval={isDailyMode ? 'preserveStartEnd' : 0}
+                  padding={{ left: 8, right: 18 }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <YAxis
+                  domain={[0, yAxisMax]}
                   stroke="#94a3b8"
                   style={{ fontSize: '11px' }}
                   tickFormatter={(v) => formatLakhsAxis(Number(v))}
@@ -188,17 +198,19 @@ const RevenueChart: React.FC<RevenueChartProps> = ({ data, filteredCustomers }) 
                 />
               </LineChart>
             ) : (
-              <BarChart data={chartSeries} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+              <BarChart data={chartSeries} margin={{ top: 18, right: 28, left: 4, bottom: 8 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                 <XAxis
                   dataKey="label"
                   stroke="#94a3b8"
                   style={{ fontSize: '11px' }}
-                  interval={isDailyMode ? 3 : 0}
+                  interval={isDailyMode ? 'preserveStartEnd' : 0}
+                  padding={{ left: 8, right: 18 }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <YAxis
+                  domain={[0, yAxisMax]}
                   stroke="#94a3b8"
                   style={{ fontSize: '11px' }}
                   tickFormatter={(v) => formatLakhsAxis(Number(v))}
