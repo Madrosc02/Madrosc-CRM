@@ -63,6 +63,11 @@ export default function CommercialHealthStrip({ filteredCustomers }: CommercialH
           <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
             CN / Expiry Returns: {formatINR(strip.creditNotesAndExpiryReturns)}
           </p>
+          {strip.creditNotesAndExpiryReturns === 0 && (
+            <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5">
+              (Synced from Marg ERP CN &amp; free-qty columns)
+            </p>
+          )}
         </div>
         <span className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200/80 dark:bg-[#141e33] dark:border-slate-700 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
           <Banknote className="w-4 h-4" />
@@ -119,6 +124,11 @@ export default function CommercialHealthStrip({ filteredCustomers }: CommercialH
           <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
             {formatINR(strip.freeGoodsValue)} free-goods / promo value
           </p>
+          {strip.freeGoodsValue === 0 && (
+            <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5">
+              (Synced from Marg ERP CN &amp; free-qty columns)
+            </p>
+          )}
         </div>
         <span className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-200/80 dark:bg-[#141e33] dark:border-slate-700 flex items-center justify-center text-amber-600 dark:text-amber-400 shrink-0">
           <Gift className="w-4 h-4" />

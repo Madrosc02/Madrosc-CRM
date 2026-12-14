@@ -13,10 +13,12 @@ import {
 import IntelligenceDrawer from './IntelligenceDrawer';
 import {
     buildStateFilterOptions,
+    indianStates,
     indianStatesAndDistricts,
     resolveMasterStateName,
     UNION_TERRITORIES,
 } from '../../data/indianStatesAndDistricts';
+import { PRIORITY_TARGET_STATES } from '../../lib/analyticsHubEngine';
 import { formatLakhs } from '../../lib/currencyFormat';
 
 // Lazy load heavy chart components
@@ -69,6 +71,12 @@ const AnalyticsPage: React.FC = () => {
     const [districtFilter, setDistrictFilter] = useState('all');
     const [barSearch, setBarSearch] = useState('');
     const [territoryInspectorState, setTerritoryInspectorState] = useState('Punjab');
+    const [coverageScopeMode, setCoverageScopeMode] = useState<'priority' | 'all36'>('priority');
+
+    const activeCoverageStates = useMemo(
+        () => (coverageScopeMode === 'all36' ? indianStates : PRIORITY_TARGET_STATES),
+        [coverageScopeMode]
+    );
 
     const setGlobalDateRange = (range: { start: string; end: string }) => {
         setAnalyticsFilters(prev => ({ ...prev, dateRange: range }));
@@ -186,9 +194,9 @@ const AnalyticsPage: React.FC = () => {
     }
     return (
         <AnalyticsDrilldownProvider onOpen={setDrilldownTarget}>
-        <div className="flex flex-col lg:flex-row gap-6 relative items-start w-full">
+        <div className="flex flex-col lg:flex-row gap-6 relative items-start w-full min-w-0 max-w-full overflow-x-clip">
             {/* Main Content Area (Left) */}
-            <div className="flex-1 w-full space-y-5 overflow-x-clip min-w-0 transition-all duration-300">
+            <div className="flex-1 w-full max-w-full space-y-5 overflow-x-clip min-w-0 transition-all duration-300">
                 {/* Header Row */}
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-1">
                     <div>
@@ -448,8 +456,16 @@ const AnalyticsPage: React.FC = () => {
                                         )}
                                     </div>
 
-                                    <TerritoryKPIRow customers={filteredAnalyticsCustomers} />
-                                    <MonopolyDistrictCoverage customers={filteredAnalyticsCustomers} />
+                                    <TerritoryKPIRow
+                                        customers={filteredAnalyticsCustomers}
+                                        targetStates={activeCoverageStates}
+                                        scopeMode={coverageScopeMode}
+                                    />
+                                    <MonopolyDistrictCoverage
+                                        customers={filteredAnalyticsCustomers}
+                                        scopeMode={coverageScopeMode}
+                                        onScopeModeChange={setCoverageScopeMode}
+                                    />
                                     <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
                                         <div className="h-full">
                                             <TerritoryHeatmap filteredCustomers={filteredAnalyticsCustomers} />

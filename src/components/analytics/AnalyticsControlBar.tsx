@@ -38,9 +38,9 @@ const AnalyticsControlBar: React.FC<AnalyticsControlBarProps> = ({
     onToggleInsights,
 }) => {
     return (
-        <div className="sticky top-14 z-40 bg-white dark:bg-[#0e1525] border border-slate-200 dark:border-slate-800 py-3 px-4 rounded-xl mb-5 shadow-sm flex flex-col xl:flex-row gap-3 items-stretch xl:items-center justify-between">
+        <div className="sticky top-14 z-40 w-full max-w-full min-w-0 overflow-x-hidden bg-white dark:bg-[#0e1525] border border-slate-200 dark:border-slate-800 py-3 px-4 rounded-xl mb-5 shadow-sm flex flex-col xl:flex-row xl:flex-wrap gap-3 items-stretch xl:items-center justify-between">
             {/* Filter Search */}
-            <div className="relative w-full xl:max-w-xs">
+            <div className="relative w-full min-w-0 xl:w-60 xl:shrink-0">
                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                     <i className="fas fa-search text-slate-400 text-xs"></i>
                 </div>
@@ -55,8 +55,8 @@ const AnalyticsControlBar: React.FC<AnalyticsControlBarProps> = ({
             </div>
 
             {/* Unified Global Filters */}
-            <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto xl:justify-end">
-                <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-[#141e33] border border-slate-200 dark:border-slate-700/80 rounded-lg px-2.5 py-1.5">
+            <div className="flex flex-wrap items-center gap-2 w-full min-w-0 xl:w-auto xl:flex-1 xl:justify-end">
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 max-w-full bg-slate-50 dark:bg-[#141e33] border border-slate-200 dark:border-slate-700/80 rounded-lg px-2.5 py-1.5">
                     <i className="far fa-calendar text-slate-400 text-xs"></i>
                     <input
                         type="date"

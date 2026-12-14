@@ -103,7 +103,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         onMobileClose={() => setIsMobileSidebarOpen(false)}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col app-canvas">
+      <div className={isAnalyticsRoute ? 'flex min-w-0 flex-1 flex-col app-canvas overflow-x-clip' : 'flex min-w-0 flex-1 flex-col app-canvas'}>
         <div className={isAnalyticsRoute ? 'sticky top-0 z-50 bg-card' : undefined}>
           <TopBar
             breadcrumbs={['Workspace', pageTitle]}
@@ -131,7 +131,13 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           />
         </div>
 
-        <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5 px-4 py-5 md:px-6 md:py-6">
+        <main
+          className={
+            isAnalyticsRoute
+              ? 'mx-auto flex w-full max-w-7xl min-w-0 flex-1 flex-col gap-5 px-4 py-5 md:px-6 md:py-6 overflow-x-clip'
+              : 'mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5 px-4 py-5 md:px-6 md:py-6'
+          }
+        >
           {children}
         </main>
       </div>

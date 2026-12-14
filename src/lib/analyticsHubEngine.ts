@@ -2111,12 +2111,18 @@ export function computeReorderCycleDrift(params: {
     const daysPastExpected = daysSinceLastOrder - avgInterval;
     const isSilentAttrition = daysPastExpected > 0;
 
-    const latestMs =
-      timestamps.length > 0
-        ? timestamps[timestamps.length - 1]
-        : now.getTime() - daysSinceLastOrder * DAY_MS;
-    const expectedMs = latestMs + avgInterval * DAY_MS;
-    const expectedDate = new Date(expectedMs);
+    // Derive Last Order Date from daysSinceLastOrder so Expected Date strictly equals
+    // (Last Order Date + Avg Interval Days) and matches the drift badge on every row.
+    const lastOrderDate = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() - daysSinceLastOrder,
+    );
+    const expectedDate = new Date(
+      lastOrderDate.getFullYear(),
+      lastOrderDate.getMonth(),
+      lastOrderDate.getDate() + avgInterval,
+    );
     const expectedReorderDateIso = Number.isNaN(expectedDate.getTime())
       ? null
       : `${expectedDate.getFullYear()}-${String(expectedDate.getMonth() + 1).padStart(2, '0')}-${String(expectedDate.getDate()).padStart(2, '0')}`;

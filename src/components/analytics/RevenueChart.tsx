@@ -25,6 +25,8 @@ interface RevenueChartProps {
   filteredCustomers?: Customer[];
 }
 
+const REVENUE_FIXED_TICKS = [0, 1_000_000, 2_000_000, 3_000_000, 4_000_000];
+
 const RevenueChart: React.FC<RevenueChartProps> = ({ data, filteredCustomers }) => {
   const [chartType, setChartType] = useState<'line' | 'bar'>('line');
   const { customers: allCustomers, sales, invoices, userSettings, analyticsFilters } = useApp();
@@ -73,12 +75,19 @@ const RevenueChart: React.FC<RevenueChartProps> = ({ data, filteredCustomers }) 
     }));
   }, [isDailyMode, dailySeries, data]);
 
-  const yAxisMax = useMemo(() => {
+  const { yAxisMax, yAxisTicks } = useMemo(() => {
     const maxVal = chartSeries.reduce(
       (m, p) => Math.max(m, Number(p.actual) || 0, Number(p.target) || 0),
-      100000,
+      0,
     );
-    return Math.ceil((maxVal * 1.15) / 100000) * 100000;
+    if (maxVal <= 4_000_000) {
+      return { yAxisMax: 4_000_000, yAxisTicks: REVENUE_FIXED_TICKS };
+    }
+    const step = Math.ceil(maxVal / 4 / 1_000_000) * 1_000_000;
+    return {
+      yAxisMax: step * 4,
+      yAxisTicks: [0, step, step * 2, step * 3, step * 4],
+    };
   }, [chartSeries]);
 
   const actualLabel = isDailyMode ? 'Cumulative Billed MTD' : 'Billed Revenue';
@@ -162,6 +171,7 @@ const RevenueChart: React.FC<RevenueChartProps> = ({ data, filteredCustomers }) 
                 />
                 <YAxis
                   domain={[0, yAxisMax]}
+                  ticks={yAxisTicks}
                   stroke="#94a3b8"
                   style={{ fontSize: '11px' }}
                   tickFormatter={(v) => formatLakhsAxis(Number(v))}
@@ -211,6 +221,7 @@ const RevenueChart: React.FC<RevenueChartProps> = ({ data, filteredCustomers }) 
                 />
                 <YAxis
                   domain={[0, yAxisMax]}
+                  ticks={yAxisTicks}
                   stroke="#94a3b8"
                   style={{ fontSize: '11px' }}
                   tickFormatter={(v) => formatLakhsAxis(Number(v))}

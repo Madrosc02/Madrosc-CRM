@@ -4,14 +4,21 @@ import { useApp } from '../../contexts/AppContext';
 import {
     computeMonopolyDistrictCoverage,
     computeStateDivisionMatrix,
+    PRIORITY_TARGET_STATES,
 } from '../../lib/analyticsHubEngine';
 import { formatLakhs } from '../../lib/currencyFormat';
 
 interface TerritoryKPIRowProps {
     customers: Customer[];
+    targetStates?: readonly string[];
+    scopeMode?: 'priority' | 'all36';
 }
 
-const TerritoryKPIRow: React.FC<TerritoryKPIRowProps> = ({ customers }) => {
+const TerritoryKPIRow: React.FC<TerritoryKPIRowProps> = ({
+    customers,
+    targetStates = PRIORITY_TARGET_STATES,
+    scopeMode = 'priority',
+}) => {
     const { invoices, allPayments, products, userSettings } = useApp();
 
     const kpis = useMemo(() => {
@@ -39,10 +46,26 @@ const TerritoryKPIRow: React.FC<TerritoryKPIRowProps> = ({ customers }) => {
             topGrowth = { state: '-', value: 0 };
         }
 
-        const coverage = computeMonopolyDistrictCoverage({ customers });
+        const coverage = computeMonopolyDistrictCoverage({ customers, targetStates });
+        const totalOccupiedDistricts = coverage.rows.reduce((sum, row) => sum + row.occupiedCount, 0);
+        const totalAddressableDistricts = coverage.rows.reduce((sum, row) => sum + row.totalDistricts, 0);
+        const totalVacantDistricts = Math.max(0, totalAddressableDistricts - totalOccupiedDistricts);
+        const overallCoveragePct =
+            totalAddressableDistricts > 0
+                ? Math.round((totalOccupiedDistricts / totalAddressableDistricts) * 1000) / 10
+                : 0;
 
-        return { topRevenue, topGrowth, coverage };
-    }, [customers, invoices, allPayments, products, userSettings?.monthlyRevenueTarget]);
+        return {
+            topRevenue,
+            topGrowth,
+            coverage: {
+                totalOccupiedDistricts,
+                totalAddressableDistricts,
+                totalVacantDistricts,
+                overallCoveragePct,
+            },
+        };
+    }, [customers, invoices, allPayments, products, userSettings?.monthlyRevenueTarget, targetStates]);
 
     return (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -94,7 +117,7 @@ const TerritoryKPIRow: React.FC<TerritoryKPIRowProps> = ({ customers }) => {
                             {kpis.coverage.totalOccupiedDistricts} / {kpis.coverage.totalAddressableDistricts} Occupied
                         </h3>
                         <div className="text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 border border-amber-200/80 dark:bg-amber-950/35 px-2 py-0.5 rounded-full inline-block tabular-nums">
-                            {kpis.coverage.totalVacantDistricts} Vacant Priority Districts ({kpis.coverage.overallCoveragePct}%)
+                            {kpis.coverage.totalVacantDistricts} Vacant {scopeMode === 'all36' ? 'Addressable' : 'Priority'} Districts ({kpis.coverage.overallCoveragePct}%)
                         </div>
                     </div>
                     <span className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-200/80 dark:bg-amber-950/40 flex items-center justify-center text-amber-600 dark:text-amber-400">

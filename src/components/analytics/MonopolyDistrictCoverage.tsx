@@ -9,10 +9,18 @@ import type { Customer } from '../../types';
 
 interface MonopolyDistrictCoverageProps {
   customers: Customer[];
+  scopeMode?: 'priority' | 'all36';
+  onScopeModeChange?: (mode: 'priority' | 'all36') => void;
 }
 
-const MonopolyDistrictCoverage: React.FC<MonopolyDistrictCoverageProps> = ({ customers }) => {
-  const [scopeMode, setScopeMode] = useState<'priority' | 'all36'>('priority');
+const MonopolyDistrictCoverage: React.FC<MonopolyDistrictCoverageProps> = ({
+  customers,
+  scopeMode: controlledScopeMode,
+  onScopeModeChange,
+}) => {
+  const [internalScopeMode, setInternalScopeMode] = useState<'priority' | 'all36'>('priority');
+  const scopeMode = controlledScopeMode ?? internalScopeMode;
+  const setScopeMode = onScopeModeChange ?? setInternalScopeMode;
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedState, setExpandedState] = useState<string | null>('Punjab');
 
@@ -64,7 +72,7 @@ const MonopolyDistrictCoverage: React.FC<MonopolyDistrictCoverageProps> = ({ cus
                   : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
-              Priority Target States (5)
+              Priority Target States ({PRIORITY_TARGET_STATES.length})
             </button>
             <button
               type="button"

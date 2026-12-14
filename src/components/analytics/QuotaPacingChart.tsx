@@ -21,6 +21,8 @@ interface QuotaPacingChartProps {
   filteredCustomers?: Customer[];
 }
 
+const QUOTA_FIXED_TICKS = [0, 2_000_000, 4_000_000, 6_000_000, 8_000_000];
+
 const QuotaPacingChart: React.FC<QuotaPacingChartProps> = ({ filteredCustomers }) => {
   const { customers: allCustomers, sales, invoices, userSettings, analyticsFilters } = useApp();
   const scopedCustomers = filteredCustomers ?? allCustomers;
@@ -43,12 +45,19 @@ const QuotaPacingChart: React.FC<QuotaPacingChartProps> = ({ filteredCustomers }
     });
   }, [allCustomers, scopedCustomers, sales, invoices, userSettings, analyticsFilters.dateRange]);
 
-  const yAxisMax = useMemo(() => {
+  const { yAxisMax, yAxisTicks } = useMemo(() => {
     const maxPoint = pacing.points.reduce(
       (m, p) => Math.max(m, p.actual ?? 0, p.projected ?? 0, p.target ?? 0),
-      pacing.monthlyTarget || 100000,
+      pacing.monthlyTarget || 0,
     );
-    return Math.ceil((maxPoint * 1.15) / 100000) * 100000;
+    if (maxPoint <= 8_000_000) {
+      return { yAxisMax: 8_000_000, yAxisTicks: QUOTA_FIXED_TICKS };
+    }
+    const step = Math.ceil(maxPoint / 4 / 2_000_000) * 2_000_000;
+    return {
+      yAxisMax: step * 4,
+      yAxisTicks: [0, step, step * 2, step * 3, step * 4],
+    };
   }, [pacing]);
 
   return (
@@ -107,6 +116,7 @@ const QuotaPacingChart: React.FC<QuotaPacingChartProps> = ({ filteredCustomers }
             />
             <YAxis
               domain={[0, yAxisMax]}
+              ticks={yAxisTicks}
               tick={{ fontSize: 10, fill: '#64748B' }}
               axisLine={false}
               tickLine={false}
