@@ -57,8 +57,8 @@ export function TopBar({
   onSignOut,
 }: TopBarProps) {
   return (
-    <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur">
-      <div className="flex h-14 items-center gap-3 px-4 md:px-6">
+    <header className="sticky top-0 z-30 w-full max-w-full overflow-x-hidden border-b border-border bg-card/95 backdrop-blur">
+      <div className="flex h-14 w-full max-w-full min-w-0 items-center gap-3 px-4 md:px-6">
         <button
           type="button"
           onClick={onMenuClick}
@@ -93,7 +93,7 @@ export function TopBar({
         </nav>
 
         <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-2">
-          <div role="search" className="relative w-full max-w-60">
+          <div role="search" className="relative min-w-0 flex-1 max-w-60">
             <label htmlFor="global-search" className="sr-only">
               Search accounts or products
             </label>

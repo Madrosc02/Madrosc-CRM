@@ -88,7 +88,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   );
 
   return (
-    <div className="flex min-h-dvh bg-background text-foreground font-sans">
+    <div className={isOverflowContainedRoute ? 'flex min-h-dvh w-full max-w-full overflow-x-clip bg-background text-foreground font-sans' : 'flex min-h-dvh bg-background text-foreground font-sans'}>
       <AppSidebar
         workspace={{
           appName: branding.appName,
@@ -104,8 +104,8 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         onMobileClose={() => setIsMobileSidebarOpen(false)}
       />
 
-      <div className={isOverflowContainedRoute ? 'flex min-w-0 flex-1 flex-col app-canvas overflow-x-clip' : 'flex min-w-0 flex-1 flex-col app-canvas'}>
-        <div className={isAnalyticsRoute ? 'sticky top-0 z-50 bg-card' : undefined}>
+      <div className={isOverflowContainedRoute ? 'flex min-w-0 w-full max-w-full flex-1 flex-col app-canvas overflow-x-clip' : 'flex min-w-0 flex-1 flex-col app-canvas'}>
+        <div className={isOverflowContainedRoute ? 'sticky top-0 z-50 w-full max-w-full min-w-0 bg-card' : undefined}>
           <TopBar
             breadcrumbs={['Workspace', pageTitle]}
             searchQuery={searchQuery}

@@ -260,8 +260,13 @@ export function isStructuredPartnerTag(tag: string): boolean {
   return STRUCTURED_TAG_PREFIX_RE.test(tag.trim())
 }
 
+const DUPLICATE_BADGE_TAG_RE =
+  /^(monopoly|non[\s-]?monopoly|dl\s*expiry|dl\s*renewal|dl\s*hold|compliance\s*hold)$/i
+
 export function getCustomerVisibleTags(tags?: string[]): string[] {
-  return (tags || []).filter((t) => t.trim() && !isStructuredPartnerTag(t))
+  return (tags || []).filter(
+    (t) => t.trim() && !isStructuredPartnerTag(t) && !DUPLICATE_BADGE_TAG_RE.test(t.trim()),
+  )
 }
 
 export function getSanctionedCreditLimit(customer: Customer): number {

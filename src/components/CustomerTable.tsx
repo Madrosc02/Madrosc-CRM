@@ -145,27 +145,27 @@ const CustomerRow: React.FC<{
                             {meta.gstin ? ` · GSTIN: ${meta.gstin}` : ''}
                         </p>
 
-                        {/* Compliance & Monopoly Indicators */}
-                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                        {/* Compliance & Monopoly Indicators (single compact line) */}
+                        <div className="flex items-center gap-1.5 mt-1.5 flex-nowrap overflow-hidden whitespace-nowrap">
                             {meta.monopolyStatus === 'Monopoly' ? (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200/80 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800/50">
+                                <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200/80 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800/50">
                                     <i className="fas fa-shield-alt text-[9px]" />
                                     Monopoly: {customer.district || customer.state}
                                 </span>
                             ) : (
-                                <span className="inline-flex items-center text-[10px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
+                                <span className="inline-flex shrink-0 items-center text-[10px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
                                     Non-Monopoly
                                 </span>
                             )}
 
-                            <span className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${dlBadgeStyle}`}>
+                            <span className={`inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${dlBadgeStyle}`}>
                                 {dlStatus.label}
                             </span>
 
-                            {visibleTags.slice(0, 3).map(tag => (
+                            {visibleTags.slice(0, 2).map(tag => (
                                 <span
                                     key={tag}
-                                    className="text-[10px] px-1.5 py-0.5 rounded-sm bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700"
+                                    className="text-[10px] px-1.5 py-0.5 rounded-sm bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700 truncate max-w-[110px]"
                                 >
                                     {tag}
                                 </span>
@@ -242,7 +242,7 @@ const CustomerRow: React.FC<{
                         type="button"
                         onClick={handleWhatsApp}
                         title="Quick WhatsApp Chat"
-                        className="inline-flex items-center justify-center p-1.5 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-900/50 transition-colors cursor-pointer"
+                        className="inline-flex items-center justify-center p-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:border-emerald-500/45 dark:bg-emerald-500/20 dark:text-emerald-300 dark:hover:bg-emerald-500/30 transition-colors cursor-pointer"
                     >
                         <MessageSquare className="w-3.5 h-3.5" />
                     </button>
@@ -803,7 +803,7 @@ const CustomerTable: React.FC = () => {
                 </button>
             </div>
 
-            <div className="overflow-x-auto pr-1 custom-scrollbar">
+            <div className="w-full max-w-full overflow-x-auto pr-1 custom-scrollbar">
                 <table className="w-full text-sm text-left text-slate-600 dark:text-slate-300">
                     <thead className="text-[11px] font-semibold tracking-wider uppercase bg-slate-50/90 dark:bg-slate-900/70 text-slate-500 dark:text-slate-400 border-y border-slate-200 dark:border-slate-800">
                         <tr>
