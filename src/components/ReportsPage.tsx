@@ -6,6 +6,7 @@ import {
     indianStatesAndDistricts,
     resolveMasterStateName,
 } from '../data/indianStatesAndDistricts';
+import MonthlySalesPaymentsMatrix from './reports/MonthlySalesPaymentsMatrix';
 
 const escapeCsv = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`;
 
@@ -166,7 +167,7 @@ const ReportsPage: React.FC = () => {
     ];
 
     return (
-        <div className="p-6 max-w-6xl mx-auto space-y-6">
+        <div className="p-6 max-w-[1600px] w-full min-w-0 mx-auto space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                     <h1 className="text-2xl font-bold text-slate-800 dark:text-white">Reports & Exports</h1>
@@ -247,6 +248,8 @@ const ReportsPage: React.FC = () => {
                     </div>
                 ))}
             </div>
+
+            <MonthlySalesPaymentsMatrix />
         </div>
     );
 };

@@ -1,7 +1,7 @@
 // contexts/AppContext.tsx
 import React, { createContext, useContext, ReactNode, useState, useEffect, useMemo, useCallback } from 'react';
 import { useCrmData } from '../hooks/useCrmData';
-import { Customer, Product } from '../types';
+import { Customer, MonopolyStatus, Product } from '../types';
 
 // The return type of useCrmData
 type CrmDataHook = ReturnType<typeof useCrmData>;
@@ -26,6 +26,19 @@ interface AnalyticsFilters {
     end: string;
   };
   selectedCustomer: string; // 'all' or customer ID
+}
+
+export interface AddCustomerInitialData {
+  state?: string;
+  district?: string;
+  monopolyStatus?: MonopolyStatus;
+}
+
+export type PartnerQuickModalKind = 'bill' | 'payment' | 'task' | 'whatsapp-ledger';
+
+export interface PartnerQuickModalState {
+  customer: Customer;
+  kind: PartnerQuickModalKind;
 }
 
 interface AddTaskInitialData {
@@ -55,8 +68,13 @@ interface AppContextType extends CrmDataHook {
   closeDetailModal: () => void;
 
   isAddCustomerModalOpen: boolean;
-  openAddCustomerModal: () => void;
+  addCustomerInitialData: AddCustomerInitialData | null;
+  openAddCustomerModal: (initialData?: AddCustomerInitialData | React.SyntheticEvent) => void;
   closeAddCustomerModal: () => void;
+
+  partnerQuickModal: PartnerQuickModalState | null;
+  openPartnerQuickModal: (customer: Customer, kind: PartnerQuickModalKind) => void;
+  closePartnerQuickModal: () => void;
 
   isAddProductModalOpen: boolean;
   editingProduct: Product | null;
@@ -124,6 +142,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [detailModalCustomer, setDetailModalCustomer] = useState<Customer | null>(null);
   const [detailModalInitialTab, setDetailModalInitialTab] = useState<string>('overview');
   const [isAddCustomerModalOpen, setIsAddCustomerModalOpen] = useState(false);
+  const [addCustomerInitialData, setAddCustomerInitialData] = useState<AddCustomerInitialData | null>(null);
+  const [partnerQuickModal, setPartnerQuickModal] = useState<PartnerQuickModalState | null>(null);
   const [isBulkImportModalOpen, setIsBulkImportModalOpen] = useState(false);
   const [isAddProductModalOpen, setIsAddProductModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -153,8 +173,26 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setDetailModalCustomer(null);
   }, []);
 
-  const openAddCustomerModal = useCallback(() => setIsAddCustomerModalOpen(true), []);
-  const closeAddCustomerModal = useCallback(() => setIsAddCustomerModalOpen(false), []);
+  const openAddCustomerModal = useCallback((initialData?: AddCustomerInitialData | React.SyntheticEvent) => {
+    const isInitialObj =
+      initialData &&
+      typeof initialData === 'object' &&
+      !('nativeEvent' in initialData) &&
+      ('state' in initialData || 'district' in initialData || 'monopolyStatus' in initialData);
+    setAddCustomerInitialData(isInitialObj ? (initialData as AddCustomerInitialData) : null);
+    setIsAddCustomerModalOpen(true);
+  }, []);
+  const closeAddCustomerModal = useCallback(() => {
+    setIsAddCustomerModalOpen(false);
+    setAddCustomerInitialData(null);
+  }, []);
+
+  const openPartnerQuickModal = useCallback((customer: Customer, kind: PartnerQuickModalKind) => {
+    setPartnerQuickModal({ customer, kind });
+  }, []);
+  const closePartnerQuickModal = useCallback(() => {
+    setPartnerQuickModal(null);
+  }, []);
 
   const openAddProductModal = useCallback(() => {
     setEditingProduct(null);
@@ -206,8 +244,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     openDetailModal,
     closeDetailModal,
     isAddCustomerModalOpen,
+    addCustomerInitialData,
     openAddCustomerModal,
     closeAddCustomerModal,
+    partnerQuickModal,
+    openPartnerQuickModal,
+    closePartnerQuickModal,
     isAddProductModalOpen,
     editingProduct,
     openAddProductModal,
@@ -235,7 +277,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }), [
     crmData, searchQuery, kpiFilter, isDetailModalOpen, detailModalCustomer,
     detailModalInitialTab, openDetailModal, closeDetailModal,
-    isAddCustomerModalOpen, openAddCustomerModal, closeAddCustomerModal,
+    isAddCustomerModalOpen, addCustomerInitialData, openAddCustomerModal, closeAddCustomerModal,
+    partnerQuickModal, openPartnerQuickModal, closePartnerQuickModal,
     isAddProductModalOpen, editingProduct, openAddProductModal, openEditProductModal, closeAddProductModal,
     isBulkImportProductsModalOpen, openBulkImportProductsModal, closeBulkImportProductsModal,
     isBulkImportModalOpen, openBulkImportModal, closeBulkImportModal,

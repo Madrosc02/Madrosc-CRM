@@ -3,8 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import {
     AlertTriangle,
     CheckCircle2,
+    CreditCard,
+    FilePlus2,
     FileText,
     Layers,
+    ListTodo,
     MapPin,
     MessageSquare,
     Pencil,
@@ -51,6 +54,7 @@ import {
     KEY_CROSS_SELL_DIVISIONS,
     mapToCrossSellDivision,
 } from '../lib/analyticsHubEngine';
+import { findMonopolyDistrictConflict } from '../lib/territoryIntelligence';
 import {
     formatActivityRemark,
     parseActivityRemark,
@@ -93,6 +97,7 @@ export const CustomerDetailDrawer: React.FC = () => {
         deleteCustomer,
         addRemark,
         addTask,
+        openPartnerQuickModal,
         customers,
         invoices,
         allPayments,
@@ -252,20 +257,16 @@ export const CustomerDetailDrawer: React.FC = () => {
     const monopolyConflictPartner = useMemo(() => {
         if (!customer) return null;
         const targetStatus = isEditMode ? editMonopoly : meta?.monopolyStatus;
-        const targetState = (isEditMode ? editState : customer.state || '').trim().toLowerCase();
-        const targetDistrict = (isEditMode ? editDistrict : customer.district || '').trim().toLowerCase();
-        if (targetStatus !== 'Monopoly' || !targetState || !targetDistrict) return null;
-
-        return (
-            customers.find(
-                other =>
-                    other.id !== customer.id &&
-                    other.tier !== 'Dead' &&
-                    other.monopolyStatus === 'Monopoly' &&
-                    (other.state || '').trim().toLowerCase() === targetState &&
-                    (other.district || '').trim().toLowerCase() === targetDistrict,
-            ) || null
-        );
+        const targetState = isEditMode ? editState : customer.state || '';
+        const targetDistrict = isEditMode ? editDistrict : customer.district || '';
+        const conflict = findMonopolyDistrictConflict({
+            customers,
+            targetState,
+            targetDistrict,
+            targetType: targetStatus,
+            excludeCustomerId: customer.id,
+        });
+        return conflict?.conflictCustomer || null;
     }, [customer, customers, isEditMode, editMonopoly, editState, editDistrict, meta?.monopolyStatus]);
 
     // Product Mix & Cross-Sell (Tab 3): therapeutic divisions bought vs ₹0 unpenetrated divisions
@@ -335,6 +336,13 @@ export const CustomerDetailDrawer: React.FC = () => {
         const trimmedGstin = editGstin.trim().toUpperCase();
         if (trimmedGstin && !isValidGstin(trimmedGstin)) {
             addToast('GSTIN must be a valid 15-character GST number.', 'error');
+            return;
+        }
+        if (monopolyConflictPartner && editMonopoly === 'Monopoly') {
+            addToast(
+                `Blocked: ${monopolyConflictPartner.firmName} already holds Monopoly rights in ${editDistrict}, ${editState}. Switch Territory Type to Non-Monopoly.`,
+                'error',
+            );
             return;
         }
 
@@ -563,8 +571,46 @@ export const CustomerDetailDrawer: React.FC = () => {
                         )}
                     </div>
 
+                    {/* Client Header Quick Action Strip: + Add Bill | + Record Payment | + Add Task | WA Ledger / LR */}
+                    {customer && (
+                        <div className="flex flex-wrap items-center gap-1.5 mt-3 pt-2.5 border-t border-slate-200/70 dark:border-slate-800/80">
+                            <button
+                                type="button"
+                                onClick={() => openPartnerQuickModal(customer, 'bill')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/80 dark:bg-blue-950/40 dark:hover:bg-blue-950/70 dark:text-blue-300 dark:border-blue-800/60 text-[11px] font-semibold cursor-pointer transition-colors"
+                            >
+                                <FilePlus2 className="w-3 h-3" />
+                                + Add Bill
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => openPartnerQuickModal(customer, 'payment')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/80 dark:bg-emerald-950/40 dark:hover:bg-emerald-950/70 dark:text-emerald-300 dark:border-emerald-800/60 text-[11px] font-semibold cursor-pointer transition-colors"
+                            >
+                                <CreditCard className="w-3 h-3" />
+                                + Record Payment
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => openPartnerQuickModal(customer, 'task')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 dark:bg-amber-950/40 dark:hover:bg-amber-950/70 dark:text-amber-300 dark:border-amber-800/60 text-[11px] font-semibold cursor-pointer transition-colors"
+                            >
+                                <ListTodo className="w-3 h-3" />
+                                + Add Task
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => openPartnerQuickModal(customer, 'whatsapp-ledger')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer transition-colors ml-auto"
+                            >
+                                <MessageSquare className="w-3 h-3" />
+                                WA Ledger / LR
+                            </button>
+                        </div>
+                    )}
+
                     {/* 4 Clean Dossier Tabs */}
-                    <div className="flex gap-1.5 mt-4 overflow-x-auto pb-1">
+                    <div className="flex gap-1.5 mt-3 overflow-x-auto pb-1">
                         {TABS.map(tab => (
                             <button
                                 key={tab.id}

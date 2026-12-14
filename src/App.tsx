@@ -24,6 +24,7 @@ const BulkImportModal = React.lazy(() => import('./components/BulkImportModal'))
 const AddProductDrawer = React.lazy(() => import('./components/products/AddProductDrawer'));
 const BulkImportProductsModal = React.lazy(() => import('./components/products/BulkImportProductsModal'));
 const AddTaskModal = React.lazy(() => import('./components/AddTaskModal'));
+const PartnerQuickActionModals = React.lazy(() => import('./components/customer/PartnerQuickActionModals'));
 const CommandPalette = React.lazy(() => import('./components/command/CommandPalette'));
 const CallMode = React.lazy(() => import('./components/CallMode'));
 
@@ -69,6 +70,7 @@ const AuthenticatedApp: React.FC = () => {
         isAddProductModalOpen,
         isBulkImportProductsModalOpen,
         isAddTaskModalOpen,
+        partnerQuickModal,
         openCommandPalette
     } = useApp();
 
@@ -108,6 +110,7 @@ const AuthenticatedApp: React.FC = () => {
                 {isAddProductModalOpen && <AddProductDrawer />}
                 {isBulkImportProductsModalOpen && <BulkImportProductsModal />}
                 {isAddTaskModalOpen && <AddTaskModal />}
+                {partnerQuickModal && <PartnerQuickActionModals />}
                 <CommandPalette />
             </Suspense>
         </Layout>

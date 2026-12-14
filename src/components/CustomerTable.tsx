@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Phone, MessageSquare, FileText, Search, Download, X, UserCheck, Award, Layers } from 'lucide-react';
+import { Phone, MessageSquare, FileText, Search, Download, X, UserCheck, Award, Layers, FilePlus2, CreditCard, ListTodo } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
 import TableSkeleton from './skeletons/TableSkeleton';
@@ -33,7 +33,7 @@ const CustomerRow: React.FC<{
     onToggleSelect: (id: string) => void;
 }> = ({ customer, isSelected, onToggleSelect }) => {
     const navigate = useNavigate();
-    const { openDetailModal, invoices, allPayments, products } = useApp();
+    const { openDetailModal, openPartnerQuickModal, invoices, allPayments, products } = useApp();
 
     const meta = useMemo(() => extractPartnerMeta(customer), [customer]);
     const dlStatus = useMemo(() => getCustomerDlStatus(customer), [customer]);
@@ -228,36 +228,67 @@ const CustomerRow: React.FC<{
                 {customer.daysSinceLastOrder ?? 0} days
             </td>
             <td className="p-3.5 text-right" onClick={(e) => e.stopPropagation()}>
-                <div className="inline-flex items-center justify-end gap-1.5">
-                    <button
-                        type="button"
-                        onClick={handleCallMode}
-                        title="Open in Call Mode"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                        <Phone className="w-3 h-3" />
-                        Call Mode
-                    </button>
-                    <button
-                        type="button"
-                        onClick={handleWhatsApp}
-                        title="Quick WhatsApp Chat"
-                        className="inline-flex items-center justify-center p-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:border-emerald-500/45 dark:bg-emerald-500/20 dark:text-emerald-300 dark:hover:bg-emerald-500/30 transition-colors cursor-pointer"
-                    >
-                        <MessageSquare className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                        type="button"
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            openDetailModal(customer, 'profile');
-                        }}
-                        title="Open 360° Partner Dossier"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                        <FileText className="w-3 h-3" />
-                        Dossier
-                    </button>
+                <div className="flex flex-col items-end gap-1.5">
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                            type="button"
+                            onClick={handleCallMode}
+                            title="Open in Call Mode"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                            <Phone className="w-3 h-3" />
+                            Call Mode
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleWhatsApp}
+                            title="Quick WhatsApp Chat"
+                            className="inline-flex items-center justify-center p-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:border-emerald-500/45 dark:bg-emerald-500/20 dark:text-emerald-300 dark:hover:bg-emerald-500/30 transition-colors cursor-pointer"
+                        >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                openDetailModal(customer, 'profile');
+                            }}
+                            title="Open 360° Partner Dossier"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                            <FileText className="w-3 h-3" />
+                            Dossier
+                        </button>
+                    </div>
+                    <div className="inline-flex items-center justify-end gap-1">
+                        <button
+                            type="button"
+                            onClick={() => openPartnerQuickModal(customer, 'bill')}
+                            title="+ Add Bill (Manual CRM Entry)"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-blue-200/80 dark:border-blue-800/60 bg-blue-50/70 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/60 text-[10px] font-semibold cursor-pointer whitespace-nowrap"
+                        >
+                            <FilePlus2 className="w-2.5 h-2.5" />
+                            + Bill
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => openPartnerQuickModal(customer, 'payment')}
+                            title="+ Record Payment (FIFO)"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 text-[10px] font-semibold cursor-pointer whitespace-nowrap"
+                        >
+                            <CreditCard className="w-2.5 h-2.5" />
+                            + Pay
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => openPartnerQuickModal(customer, 'task')}
+                            title="+ Add Follow-up Task"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-amber-200/80 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/60 text-[10px] font-semibold cursor-pointer whitespace-nowrap"
+                        >
+                            <ListTodo className="w-2.5 h-2.5" />
+                            + Task
+                        </button>
+                    </div>
                 </div>
             </td>
         </tr>

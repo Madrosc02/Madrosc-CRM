@@ -1,10 +1,12 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useApp, type KpiFilterType } from '../contexts/AppContext';
 import CustomerTable from './CustomerTable';
+import MonthlySalesPaymentsMatrix from './reports/MonthlySalesPaymentsMatrix';
 import FadeIn from './ui/FadeIn';
 import { formatLakhs } from '../lib/currencyFormat';
 
 const ClientsPage: React.FC = () => {
+    const [activeSubView, setActiveSubView] = useState<'directory' | 'fy-ledger'>('directory');
     const {
         customers,
         openAddCustomerModal,
@@ -56,6 +58,30 @@ const ClientsPage: React.FC = () => {
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    <div className="flex bg-slate-100 dark:bg-slate-800/90 p-1 rounded-lg border border-slate-200 dark:border-slate-700">
+                        <button
+                            type="button"
+                            onClick={() => setActiveSubView('directory')}
+                            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all cursor-pointer ${
+                                activeSubView === 'directory'
+                                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                            }`}
+                        >
+                            Directory
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveSubView('fy-ledger')}
+                            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all cursor-pointer ${
+                                activeSubView === 'fy-ledger'
+                                    ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                            }`}
+                        >
+                            Monthly FY Ledger
+                        </button>
+                    </div>
                     <button
                         type="button"
                         onClick={openBulkImportModal}
@@ -188,10 +214,16 @@ const ClientsPage: React.FC = () => {
                 </div>
             </FadeIn>
 
-            {/* Data Grid */}
-            <FadeIn className="w-full max-w-full min-w-0">
-                <CustomerTable />
-            </FadeIn>
+            {/* Directory or Monthly FY Ledger Sub-View */}
+            {activeSubView === 'directory' ? (
+                <FadeIn className="w-full max-w-full min-w-0">
+                    <CustomerTable />
+                </FadeIn>
+            ) : (
+                <FadeIn className="w-full max-w-full min-w-0">
+                    <MonthlySalesPaymentsMatrix defaultTab="party" />
+                </FadeIn>
+            )}
         </div>
     );
 };

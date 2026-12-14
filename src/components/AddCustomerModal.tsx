@@ -6,12 +6,13 @@ import { CustomerFormData } from '../types';
 import { indianStates, indianStatesAndDistricts } from '../data/indianStatesAndDistricts';
 import { extractOwnerTag, recommendOwnerForTerritory } from '../lib/pacingAndRouting';
 import { isValidGstin, upsertStructuredTag } from '../lib/partnerMetadata';
+import { findMonopolyDistrictConflict } from '../lib/territoryIntelligence';
 import Spinner from './ui/Spinner';
 
 const DEFAULT_EXECUTIVES = ['Sneha M.', 'Arjun V.', 'Rajesh K.'];
 
 const AddCustomerModal: React.FC = () => {
-    const { closeAddCustomerModal, addCustomer, customers } = useApp();
+    const { closeAddCustomerModal, addCustomer, customers, addCustomerInitialData } = useApp();
     const { addToast } = useToast();
     const [formData, setFormData] = useState<CustomerFormData>({
         firmName: '',
@@ -19,12 +20,14 @@ const AddCustomerModal: React.FC = () => {
         email: '',
         contact: '',
         alternateContact: '',
-        state: '',
-        district: '',
+        state: addCustomerInitialData?.state || '',
+        district: addCustomerInitialData?.district || '',
         tier: 'Bronze',
-        monopolyStatus: 'Non-Monopoly',
+        monopolyStatus: addCustomerInitialData?.monopolyStatus || 'Non-Monopoly',
     });
-    const [monopolyDistrict, setMonopolyDistrict] = useState('');
+    const [monopolyDistrict, setMonopolyDistrict] = useState(
+        addCustomerInitialData?.monopolyStatus === 'Monopoly' ? addCustomerInitialData?.district || '' : '',
+    );
     const [gstin, setGstin] = useState('');
     const [dl20bNo, setDl20bNo] = useState('');
     const [dl20bExpiry, setDl20bExpiry] = useState('');
@@ -36,7 +39,11 @@ const AddCustomerModal: React.FC = () => {
     const [ownerName, setOwnerName] = useState('');
     const [ownerManuallySet, setOwnerManuallySet] = useState(false);
     const [ownerError, setOwnerError] = useState('');
-    const [districts, setDistricts] = useState<string[]>([]);
+    const [districts, setDistricts] = useState<string[]>(() =>
+        addCustomerInitialData?.state && indianStatesAndDistricts[addCustomerInitialData.state]
+            ? indianStatesAndDistricts[addCustomerInitialData.state]
+            : [],
+    );
     const [errors, setErrors] = useState<Partial<Record<keyof CustomerFormData | 'gstin', string>>>({});
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [territoryWarning, setTerritoryWarning] = useState<string>('');
@@ -52,9 +59,16 @@ const AddCustomerModal: React.FC = () => {
 
     useEffect(() => {
         if (formData.state && indianStatesAndDistricts[formData.state]) {
-            setDistricts(indianStatesAndDistricts[formData.state]);
-            setFormData(prev => ({ ...prev, district: '' }));
-            setMonopolyDistrict('');
+            const list = indianStatesAndDistricts[formData.state];
+            setDistricts(list);
+            setFormData(prev => {
+                const keepsPrefill = prev.district && list.some(d => d.toLowerCase() === prev.district.toLowerCase());
+                return keepsPrefill ? prev : { ...prev, district: '' };
+            });
+            setMonopolyDistrict(prev => {
+                const keepsPrefill = prev && list.some(d => d.toLowerCase() === prev.toLowerCase());
+                return keepsPrefill ? prev : '';
+            });
             if (!ownerManuallySet) {
                 const suggested = recommendOwnerForTerritory(formData.state, customers, availableOwners);
                 if (suggested) {
@@ -75,20 +89,18 @@ const AddCustomerModal: React.FC = () => {
             ? monopolyDistrict || formData.district
             : '';
 
-    // Check for monopoly territory conflicts (must match both state AND district)
+    // Strict Validation Guard for monopoly territory conflicts (must match both state AND district)
     useEffect(() => {
         if (formData.monopolyStatus === 'Monopoly' && formData.state && effectiveMonopolyDistrict) {
-            const targetDist = effectiveMonopolyDistrict.trim().toLowerCase();
-            const existingMonopoly = customers.find(
-                c =>
-                    c.tier !== 'Dead' &&
-                    c.state === formData.state &&
-                    (c.district || '').trim().toLowerCase() === targetDist &&
-                    c.monopolyStatus === 'Monopoly',
-            );
-            if (existingMonopoly) {
+            const conflict = findMonopolyDistrictConflict({
+                customers,
+                targetState: formData.state,
+                targetDistrict: effectiveMonopolyDistrict,
+                targetType: 'Monopoly',
+            });
+            if (conflict) {
                 setTerritoryWarning(
-                    `Warning: ${existingMonopoly.firmName} already holds Monopoly rights in ${effectiveMonopolyDistrict}, ${formData.state}!`,
+                    `Blocked: ${conflict.conflictCustomer.firmName} already holds Monopoly rights in ${conflict.district}, ${conflict.state}. Select Non-Monopoly to assign a second partner.`,
                 );
             } else {
                 setTerritoryWarning('');
@@ -162,10 +174,8 @@ const AddCustomerModal: React.FC = () => {
         }
 
         if (territoryWarning) {
-            const confirmed = window.confirm(
-                `${territoryWarning}\n\nThis district is already occupied. Do you still want to assign Monopoly status?`,
-            );
-            if (!confirmed) return;
+            addToast(territoryWarning, 'error');
+            return;
         }
 
         setIsSubmitting(true);
@@ -242,9 +252,18 @@ const AddCustomerModal: React.FC = () => {
                 <form onSubmit={handleSubmit} noValidate>
                     <div className="p-6 space-y-4">
                         {territoryWarning && (
-                            <div className="p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-700 rounded-lg text-yellow-800 dark:text-yellow-200 text-sm">
-                                <i className="fas fa-exclamation-triangle mr-2"></i>
-                                {territoryWarning}
+                            <div className="p-3 bg-rose-50 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-700 rounded-lg text-rose-800 dark:text-rose-200 text-sm flex flex-wrap items-center justify-between gap-2">
+                                <span>
+                                    <i className="fas fa-ban mr-2"></i>
+                                    {territoryWarning}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => setFormData(prev => ({ ...prev, monopolyStatus: 'Non-Monopoly' }))}
+                                    className="px-2.5 py-1 rounded bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
+                                >
+                                    Switch to Non-Monopoly
+                                </button>
                             </div>
                         )}
 
@@ -482,7 +501,7 @@ const AddCustomerModal: React.FC = () => {
                         <button type="button" onClick={closeAddCustomerModal} className="btn-secondary cursor-pointer">
                             Cancel
                         </button>
-                        <button type="submit" disabled={isSubmitting} className="btn-primary flex items-center cursor-pointer">
+                        <button type="submit" disabled={isSubmitting || Boolean(territoryWarning)} className="btn-primary flex items-center cursor-pointer">
                             {isSubmitting && <Spinner className="mr-2 h-4 w-4" />}
                             {isSubmitting ? 'Adding...' : 'Add Franchise Client'}
                         </button>

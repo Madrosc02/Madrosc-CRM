@@ -59,7 +59,10 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const pageTitle = ROUTE_TITLES[location.pathname] || 'Dashboard';
   const isAnalyticsRoute = location.pathname === '/analytics';
   const isOverflowContainedRoute =
-    isAnalyticsRoute || location.pathname === '/clients' || location.pathname === '/products';
+    isAnalyticsRoute ||
+    location.pathname === '/clients' ||
+    location.pathname === '/products' ||
+    location.pathname === '/reports';
 
   const navSections: NavSection[] = useMemo(() => {
     const coreItems: NavSection['items'] = [

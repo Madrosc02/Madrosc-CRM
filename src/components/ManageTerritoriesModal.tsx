@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Customer, CustomerTerritory, MonopolyStatus } from '../types';
 import { indianStatesAndDistricts } from '../data/indianStatesAndDistricts';
 import { fetchTerritoriesForCustomer, addTerritory, deleteTerritory } from '../services/api';
+import { findMonopolyDistrictConflict } from '../lib/territoryIntelligence';
 import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
 import Spinner from './ui/Spinner';
@@ -45,24 +46,29 @@ const ManageTerritoriesModal: React.FC<ManageTerritoriesModalProps> = ({ custome
     useEffect(() => {
         if (newTerritory.monopolyStatus === 'Monopoly' && newTerritory.state && newTerritory.district) {
             const existingInTerritories = territories.find(
-                t => t.state === newTerritory.state && t.district === newTerritory.district && t.monopolyStatus === 'Monopoly'
+                t => t.state.toLowerCase() === newTerritory.state.toLowerCase() &&
+                     t.district.toLowerCase() === newTerritory.district.toLowerCase() &&
+                     t.monopolyStatus === 'Monopoly'
             );
-
-            const existingInOtherCustomers = allCustomers.find(
-                c => c.id !== customer.id && c.state === newTerritory.state && c.district === newTerritory.district && c.monopolyStatus === 'Monopoly'
-            );
+            const conflict = findMonopolyDistrictConflict({
+                customers: allCustomers,
+                targetState: newTerritory.state,
+                targetDistrict: newTerritory.district,
+                targetType: 'Monopoly',
+                excludeCustomerId: customer.id,
+            });
 
             if (existingInTerritories) {
-                setWarning(`⚠️ This customer already has monopoly in ${newTerritory.district}, ${newTerritory.state}!`);
-            } else if (existingInOtherCustomers) {
-                setWarning(`⚠️ ${existingInOtherCustomers.firmName} already has monopoly in ${newTerritory.district}, ${newTerritory.state}!`);
+                setWarning(`Blocked: ${customer.firmName} already has Monopoly rights in ${newTerritory.district}, ${newTerritory.state}.`);
+            } else if (conflict) {
+                setWarning(`Blocked: ${conflict.conflictCustomer.firmName} already holds Monopoly rights in ${conflict.district}, ${conflict.state}. Select Non-Monopoly to assign a second partner.`);
             } else {
                 setWarning('');
             }
         } else {
             setWarning('');
         }
-    }, [newTerritory.monopolyStatus, newTerritory.state, newTerritory.district, territories, allCustomers, customer.id]);
+    }, [newTerritory.monopolyStatus, newTerritory.state, newTerritory.district, territories, allCustomers, customer.id, customer.firmName]);
 
     const loadTerritories = async () => {
         if (isDemoMode || customer.id.startsWith('demo-')) {
@@ -96,7 +102,8 @@ const ManageTerritoriesModal: React.FC<ManageTerritoriesModalProps> = ({ custome
             return;
         }
 
-        if (warning && !window.confirm(`${warning}\n\nDo you still want to add this territory?`)) {
+        if (warning) {
+            addToast(warning, 'error');
             return;
         }
 
@@ -213,8 +220,15 @@ const ManageTerritoriesModal: React.FC<ManageTerritoriesModalProps> = ({ custome
                                 <h3 className="text-lg font-semibold mb-3 text-gray-900 dark:text-white">Add New Territory</h3>
 
                                 {warning && (
-                                    <div className="mb-4 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-700 rounded-lg text-yellow-800 dark:text-yellow-200 text-sm">
-                                        {warning}
+                                    <div className="mb-4 p-3 bg-rose-50 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-700 rounded-lg text-rose-800 dark:text-rose-200 text-sm flex items-center justify-between gap-2">
+                                        <span>{warning}</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setNewTerritory(prev => ({ ...prev, monopolyStatus: 'Non-Monopoly' }))}
+                                            className="shrink-0 px-2.5 py-1 rounded bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
+                                        >
+                                            Switch to Non-Monopoly
+                                        </button>
                                     </div>
                                 )}
 
@@ -260,8 +274,8 @@ const ManageTerritoriesModal: React.FC<ManageTerritoriesModalProps> = ({ custome
                                 </div>
                                 <button
                                     onClick={handleAddTerritory}
-                                    disabled={isAdding || !newTerritory.state || !newTerritory.district}
-                                    className="mt-4 w-full px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white font-medium rounded-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
+                                    disabled={isAdding || !newTerritory.state || !newTerritory.district || Boolean(warning)}
+                                    className="mt-4 w-full px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white font-medium rounded-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer"
                                 >
                                     {isAdding ? (
                                         <><Spinner size="sm" className="mr-2" /> Adding...</>

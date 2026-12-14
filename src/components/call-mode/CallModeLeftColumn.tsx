@@ -43,6 +43,7 @@ import {
     upsertStructuredTag,
 } from '../../lib/partnerMetadata';
 import { computePartnerTrajectory } from '../../lib/partnerTrajectory';
+import { parseTaskMetadata } from '../../lib/taskMetadata';
 import { buildWhatsAppUrl } from '../../utils';
 import { formatDisplayDate, formatINR, formatLakh } from '../crm-dashboard/format';
 import type {
@@ -87,6 +88,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
     customerInvoices,
     customerPayments,
     customerRemarks,
+    customerTasks,
     onOpenFullProfile,
     onOpenInvoiceScan,
     onQuickPitchDivision,
@@ -99,6 +101,8 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
         healthSummaries,
         paymentCommitments,
         updateCustomer,
+        toggleTaskComplete,
+        openPartnerQuickModal,
     } = useApp();
     const { addToast } = useToast();
     const dbHealth = healthSummaries[customer.id];
@@ -1682,6 +1686,70 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                         <p className="text-[11px] text-muted-foreground">
                             No active UTR payment commitment pending.
                         </p>
+                    )}
+                </div>
+
+                {/* Synced Follow-Up Tasks Queue */}
+                <div className="border-t border-border pt-3 space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            Open Partner Tasks ({customerTasks.filter((t) => !t.completed).length})
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => openPartnerQuickModal(customer, 'task')}
+                            className="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+                        >
+                            + Add Task
+                        </button>
+                    </div>
+                    {customerTasks.filter((t) => !t.completed).length === 0 ? (
+                        <p className="text-[11px] text-muted-foreground">No pending tasks scheduled.</p>
+                    ) : (
+                        <div className="space-y-1.5">
+                            {customerTasks
+                                .filter((t) => !t.completed)
+                                .slice(0, 4)
+                                .map((t) => {
+                                    const metaTask = parseTaskMetadata(t);
+                                    return (
+                                        <label
+                                            key={t.id}
+                                            className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-2.5 py-2 cursor-pointer hover:bg-muted/70 transition-colors"
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                checked={t.completed}
+                                                onChange={() => toggleTaskComplete(t.id)}
+                                                className="mt-0.5 h-3.5 w-3.5 rounded accent-primary cursor-pointer"
+                                            />
+                                            <div className="min-w-0 flex-1">
+                                                <div className="flex flex-wrap items-center gap-1 mb-0.5">
+                                                    <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[9px] font-bold">
+                                                        {metaTask.taskType}
+                                                    </span>
+                                                    <span
+                                                        className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${
+                                                            metaTask.priority === 'High'
+                                                                ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                                                                : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                                        }`}
+                                                    >
+                                                        {metaTask.priority}
+                                                    </span>
+                                                </div>
+                                                <p className="text-[11px] font-medium text-foreground leading-snug">
+                                                    {metaTask.title}
+                                                </p>
+                                                <p className="text-[10px] text-muted-foreground mt-0.5">
+                                                    Due {formatDisplayDate(t.dueDate.slice(0, 10))}
+                                                    {metaTask.assignedExecutive ? ` · ${metaTask.assignedExecutive}` : ''}
+                                                </p>
+                                            </div>
+                                        </label>
+                                    );
+                                })}
+                        </div>
                     )}
                 </div>
 

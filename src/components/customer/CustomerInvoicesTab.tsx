@@ -1,9 +1,26 @@
-import React, { useState, useEffect } from 'react';
-import { Customer, Invoice, Payment } from '../../types';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+    CheckCircle2,
+    DollarSign,
+    FileSpreadsheet,
+    FileText,
+    MessageSquare,
+    Plus,
+    RefreshCw,
+    Truck,
+    UploadCloud,
+} from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { useToast } from '../../contexts/ToastContext';
+import {
+    deduplicateImportedInvoices,
+    getInvoiceMeta,
+    loadAllInvoiceMetadata,
+} from '../../lib/billingMetaStore';
+import { formatINR } from '../../lib/currencyFormat';
 import { getInvoicePdfUrl } from '../../services/api';
-import { FileText, Plus, DollarSign, UploadCloud, RefreshCw } from 'lucide-react';
+import { parseCsvRows } from '../../utils';
+import { Customer, Invoice, Payment } from '../../types';
 import { InvoiceUploadModal } from '../call-mode/InvoiceUploadModal';
 import Spinner from '../ui/Spinner';
 
@@ -12,31 +29,28 @@ interface Props {
 }
 
 export const CustomerInvoicesTab: React.FC<Props> = ({ customer }) => {
-    const { getInvoicesForCustomer, getPaymentsForCustomer, addPaymentRecord, addInvoice } = useApp();
+    const {
+        getInvoicesForCustomer,
+        getPaymentsForCustomer,
+        openPartnerQuickModal,
+        addInvoice,
+        invoices: contextInvoices,
+        allPayments: contextPayments,
+    } = useApp();
     const { addToast } = useToast();
-    
+
     const [invoices, setInvoices] = useState<Invoice[]>([]);
     const [payments, setPayments] = useState<Payment[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
-    
-    // Add Manual Bill State
-    const [isAddBillOpen, setIsAddBillOpen] = useState(false);
-    const [billAmount, setBillAmount] = useState('');
-    const [billDate, setBillDate] = useState(new Date().toISOString().split('T')[0]);
-    
-    // Add Payment State
-    const [isAddPaymentOpen, setIsAddPaymentOpen] = useState(false);
-    const [paymentAmount, setPaymentAmount] = useState('');
-    const [paymentMode, setPaymentMode] = useState('Cash');
-    const [paymentDate, setPaymentDate] = useState(new Date().toISOString().split('T')[0]);
+    const margCsvInputRef = useRef<HTMLInputElement>(null);
 
     const fetchData = async () => {
         setIsLoading(true);
         try {
             const [invs, payms] = await Promise.all([
                 getInvoicesForCustomer(customer.id),
-                getPaymentsForCustomer(customer.id)
+                getPaymentsForCustomer(customer.id),
             ]);
             setInvoices(invs);
             setPayments(payms);
@@ -50,94 +64,181 @@ export const CustomerInvoicesTab: React.FC<Props> = ({ customer }) => {
     useEffect(() => {
         fetchData();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [customer.id]);
+    }, [customer.id, contextInvoices.length, contextPayments.length]);
 
-    const handleAddPayment = async (e: React.FormEvent) => {
-        e.preventDefault();
-        const amt = Number(paymentAmount);
-        if (!Number.isFinite(amt) || amt <= 0) {
-            addToast("Please enter a valid positive payment amount.", "error");
-            return;
-        }
-        try {
-            await addPaymentRecord({
-                customerId: customer.id,
-                amount: amt,
-                paymentMode,
-                date: paymentDate
-            });
-            addToast("Payment recorded successfully", "success");
-            setPaymentAmount('');
-            setIsAddPaymentOpen(false);
-            fetchData(); // refresh list
-        } catch (e) {
-            addToast("Failed to record payment", "error");
-        }
-    };
+    // Compute per-invoice FIFO settlement status
+    const invoiceSettlementMap = useMemo(() => {
+        const sortedInvAsc = [...invoices].sort(
+            (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+        );
+        const totalPaidPool = payments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+        let remainingPay = totalPaidPool;
+        const map = new Map<string, { paid: number; remaining: number; status: 'Settled' | 'Partial' | 'Unpaid' }>();
 
-    const handleAddBill = async (e: React.FormEvent) => {
-        e.preventDefault();
-        const amt = Number(billAmount);
-        if (!Number.isFinite(amt) || amt <= 0) {
-            addToast("Please enter a valid positive bill amount.", "error");
-            return;
+        for (const inv of sortedInvAsc) {
+            const total = Number(inv.totalAmount) || 0;
+            const applied = Math.min(total, remainingPay);
+            remainingPay = Math.max(0, remainingPay - applied);
+            const remaining = Math.max(0, total - applied);
+            const status: 'Settled' | 'Partial' | 'Unpaid' =
+                remaining <= 0.01 ? 'Settled' : applied > 0 ? 'Partial' : 'Unpaid';
+            map.set(inv.id, { paid: Math.round(applied), remaining: Math.round(remaining), status });
         }
-        try {
-            await addInvoice({
-                customerId: customer.id,
-                invoiceNo: `MANUAL-${Date.now().toString().slice(-4)}`,
-                totalAmount: amt,
-                date: billDate,
-                items: []
-            });
-            addToast("Manual bill recorded successfully", "success");
-            setBillAmount('');
-            setIsAddBillOpen(false);
-            fetchData(); // refresh list
-        } catch (e) {
-            addToast("Failed to record manual bill", "error");
-        }
-    };
+        return map;
+    }, [invoices, payments]);
+
+    const invoiceMetaMap = useMemo(() => loadAllInvoiceMetadata(), [invoices.length]);
 
     const handleOpenPdf = async (pdfUrlOrPath: string) => {
         try {
             const url = await getInvoicePdfUrl(pdfUrlOrPath);
             window.open(url, '_blank', 'noopener,noreferrer');
         } catch {
-            addToast("Failed to open invoice PDF.", "error");
+            addToast('Failed to open invoice PDF.', 'error');
         }
     };
 
+    const handleMargCsvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+            const text = await file.text();
+            const rows = parseCsvRows(text);
+            if (rows.length <= 1) {
+                addToast('CSV file contains no invoice rows.', 'info');
+                return;
+            }
+            const headers = rows[0].map((h) => h.trim().toLowerCase().replace(/[\s_-]+/g, ''));
+            const parsedIncoming: Array<Omit<Invoice, 'id' | 'createdAt'>> = [];
+
+            for (let i = 1; i < rows.length; i++) {
+                const vals = rows[i];
+                if (vals.every((v) => !v.trim())) continue;
+                const map: Record<string, string> = {};
+                headers.forEach((h, idx) => {
+                    map[h] = vals[idx]?.trim() || '';
+                });
+                const invoiceNo = map.invoiceno || map.invoicenumber || map.billno || map.voucherno || '';
+                const totalAmount = Number(map.totalamount || map.amount || map.netamount || 0);
+                const date = map.date || map.billdate || new Date().toISOString().slice(0, 10);
+                if (!invoiceNo || totalAmount <= 0) continue;
+
+                parsedIncoming.push({
+                    customerId: customer.id,
+                    invoiceNo,
+                    date,
+                    totalAmount,
+                    taxableAmount: Number(map.taxableamount || 0) || undefined,
+                    gstAmount: Number(map.gstamount || 0) || undefined,
+                    creditDays: Number(map.creditdays || 30) || 30,
+                    dueDate: map.duedate || undefined,
+                    division: map.division || map.therapeuticdivision || undefined,
+                    transportLr: map.transportlr || map.lrno || map.lr || undefined,
+                    sourceTag: 'Marg ERP Import',
+                    items: [],
+                });
+            }
+
+            if (parsedIncoming.length === 0) {
+                addToast('No valid invoice rows found (expected invoiceNo, date, totalAmount).', 'error');
+                return;
+            }
+
+            const { uniqueRows, skippedDuplicates } = deduplicateImportedInvoices(
+                [...invoices, ...contextInvoices],
+                parsedIncoming,
+            );
+
+            for (const row of uniqueRows) {
+                await addInvoice(row);
+            }
+
+            addToast(
+                `Marg ERP Import: ${uniqueRows.length} imported${skippedDuplicates.length > 0 ? `, ${skippedDuplicates.length} duplicate Invoice #(s) deduplicated` : ''}.`,
+                uniqueRows.length > 0 ? 'success' : 'info',
+            );
+            await fetchData();
+        } catch (err: any) {
+            addToast(err?.message || 'Failed to import Marg ERP CSV.', 'error');
+        } finally {
+            if (margCsvInputRef.current) margCsvInputRef.current.value = '';
+        }
+    };
+
+    const timelineItems = useMemo(
+        () =>
+            [
+                ...invoices.map((i) => ({ ...i, itemType: 'invoice' as const })),
+                ...payments.map((p) => ({ ...p, itemType: 'payment' as const })),
+            ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
+        [invoices, payments],
+    );
+
     return (
         <div className="space-y-6 pb-20">
-            <div className="grid grid-cols-2 gap-4">
-                <div className="bg-red-50 dark:bg-red-900/20 p-4 rounded-xl border border-red-100 dark:border-red-900/30">
-                    <p className="text-sm text-red-600 dark:text-red-400 font-medium">Total Outstanding</p>
-                    <p className="text-2xl font-bold text-red-700 dark:text-red-300">₹{(customer.outstandingBalance ?? 0).toLocaleString()}</p>
-                </div>
-                <div className="flex flex-col gap-2">
-                    <button 
-                        onClick={() => { setIsAddPaymentOpen(true); setIsAddBillOpen(false); }}
-                        className="w-full flex-1 flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-colors text-sm font-semibold shadow-sm"
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="bg-red-50 dark:bg-red-900/20 p-4 rounded-xl border border-red-100 dark:border-red-900/30 flex flex-col justify-between">
+                    <div>
+                        <p className="text-xs text-red-600 dark:text-red-400 font-semibold uppercase tracking-wider">
+                            Total Net Outstanding
+                        </p>
+                        <p className="text-2xl font-bold font-mono text-red-700 dark:text-red-300 mt-1 tabular-nums">
+                            {formatINR(customer.outstandingBalance ?? 0)}
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => openPartnerQuickModal(customer, 'whatsapp-ledger')}
+                        className="mt-3 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer transition-colors"
                     >
-                        <DollarSign className="w-4 h-4" /> Receive Payment
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        WhatsApp Ledger / LR Reminder
                     </button>
-                    <div className="flex gap-2">
-                        <button 
-                            onClick={() => { setIsAddBillOpen(true); setIsAddPaymentOpen(false); }}
-                            className="flex-1 flex items-center justify-center gap-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors text-xs font-semibold py-2 shadow-sm"
+                </div>
+
+                <div className="flex flex-col gap-2">
+                    <button
+                        type="button"
+                        onClick={() => openPartnerQuickModal(customer, 'payment')}
+                        className="w-full flex-1 flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-colors text-sm font-semibold shadow-sm py-2.5 cursor-pointer"
+                    >
+                        <DollarSign className="w-4 h-4" /> + Record Payment (FIFO)
+                    </button>
+                    <div className="flex flex-wrap gap-2">
+                        <button
+                            type="button"
+                            onClick={() => openPartnerQuickModal(customer, 'bill')}
+                            className="flex-1 flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors text-xs font-semibold py-2 px-2.5 shadow-sm cursor-pointer"
                         >
-                            <Plus className="w-4 h-4" /> Manual Bill
+                            <Plus className="w-3.5 h-3.5" /> + Add Bill
                         </button>
-                        <button 
+                        <button
+                            type="button"
                             onClick={() => setIsUploadModalOpen(true)}
-                            className="flex-1 flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors text-xs font-semibold py-2 shadow-sm"
+                            className="flex-1 flex items-center justify-center gap-1.5 bg-slate-700 hover:bg-slate-800 text-white rounded-lg transition-colors text-xs font-semibold py-2 px-2.5 shadow-sm cursor-pointer"
                         >
-                            <UploadCloud className="w-4 h-4" /> PDF Invoice
+                            <UploadCloud className="w-3.5 h-3.5" /> PDF Bill
                         </button>
-                        <button 
+                        <button
+                            type="button"
+                            onClick={() => margCsvInputRef.current?.click()}
+                            title="Import Marg ERP CSV (deduplicates Manual CRM Entry by Invoice #)"
+                            className="flex-1 flex items-center justify-center gap-1.5 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg transition-colors text-xs font-semibold py-2 px-2.5 cursor-pointer"
+                        >
+                            <FileSpreadsheet className="w-3.5 h-3.5" /> Marg CSV
+                        </button>
+                        <input
+                            ref={margCsvInputRef}
+                            type="file"
+                            accept=".csv"
+                            className="hidden"
+                            onChange={handleMargCsvUpload}
+                        />
+                        <button
+                            type="button"
                             onClick={fetchData}
-                            className="p-2 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-500"
+                            className="p-2 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+                            title="Refresh ledger"
                         >
                             <RefreshCw className="w-4 h-4" />
                         </button>
@@ -145,148 +246,131 @@ export const CustomerInvoicesTab: React.FC<Props> = ({ customer }) => {
                 </div>
             </div>
 
-            {isAddBillOpen && (
-                <form onSubmit={handleAddBill} className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl animate-in fade-in slide-in-from-top-2">
-                    <h4 className="font-semibold text-slate-800 dark:text-slate-200 mb-4">Add Manual Outstanding Bill</h4>
-                    <div className="grid grid-cols-2 gap-4 mb-4">
-                        <div>
-                            <label className="block text-xs font-medium text-slate-500 mb-1">Amount (₹)</label>
-                            <input 
-                                type="number" 
-                                required
-                                value={billAmount}
-                                onChange={e => setBillAmount(e.target.value)}
-                                className="w-full p-2 border border-slate-200 rounded-md dark:bg-slate-800 dark:border-slate-700" 
-                            />
-                        </div>
-                        <div>
-                            <label className="block text-xs font-medium text-slate-500 mb-1">Date</label>
-                            <input 
-                                type="date" 
-                                required
-                                value={billDate}
-                                onChange={e => setBillDate(e.target.value)}
-                                className="w-full p-2 border border-slate-200 rounded-md dark:bg-slate-800 dark:border-slate-700" 
-                            />
-                        </div>
-                    </div>
-                    <div className="flex justify-end gap-2">
-                        <button type="button" onClick={() => setIsAddBillOpen(false)} className="px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-200 rounded-md">Cancel</button>
-                        <button type="submit" className="px-3 py-1.5 text-sm bg-red-600 text-white hover:bg-red-700 rounded-md">Save Outstanding</button>
-                    </div>
-                </form>
-            )}
-
-            {isAddPaymentOpen && (
-                <form onSubmit={handleAddPayment} className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl animate-in fade-in slide-in-from-top-2">
-                    <h4 className="font-semibold text-slate-800 dark:text-slate-200 mb-4">Record Payment Received</h4>
-                    <div className="grid grid-cols-2 gap-4 mb-4">
-                        <div>
-                            <label className="block text-xs font-medium text-slate-500 mb-1">Amount (₹)</label>
-                            <input 
-                                type="number" 
-                                required
-                                value={paymentAmount}
-                                onChange={e => setPaymentAmount(e.target.value)}
-                                className="w-full p-2 border border-slate-200 rounded-md dark:bg-slate-800 dark:border-slate-700" 
-                            />
-                        </div>
-                        <div>
-                            <label className="block text-xs font-medium text-slate-500 mb-1">Mode</label>
-                            <select 
-                                value={paymentMode}
-                                onChange={e => setPaymentMode(e.target.value)}
-                                className="w-full p-2 border border-slate-200 rounded-md dark:bg-slate-800 dark:border-slate-700"
-                            >
-                                <option>Cash</option>
-                                <option>UPI</option>
-                                <option>Bank Transfer</option>
-                                <option>Cheque</option>
-                            </select>
-                        </div>
-                        <div className="col-span-2">
-                            <label className="block text-xs font-medium text-slate-500 mb-1">Date</label>
-                            <input 
-                                type="date" 
-                                required
-                                value={paymentDate}
-                                onChange={e => setPaymentDate(e.target.value)}
-                                className="w-full p-2 border border-slate-200 rounded-md dark:bg-slate-800 dark:border-slate-700" 
-                            />
-                        </div>
-                    </div>
-                    <div className="flex justify-end gap-2">
-                        <button type="button" onClick={() => setIsAddPaymentOpen(false)} className="px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-200 rounded-md">Cancel</button>
-                        <button type="submit" className="px-3 py-1.5 text-sm bg-emerald-600 text-white hover:bg-emerald-700 rounded-md">Save Payment</button>
-                    </div>
-                </form>
-            )}
-
             {isLoading ? (
-                <div className="flex justify-center p-8"><Spinner /></div>
+                <div className="flex justify-center p-8">
+                    <Spinner />
+                </div>
             ) : (
                 <div className="space-y-4">
                     <h3 className="font-semibold text-lg text-slate-800 dark:text-slate-200 flex items-center gap-2">
                         <FileText className="w-5 h-5 text-blue-500" />
-                        Billing & Payment History
+                        Billing &amp; Payment History
                     </h3>
-                    
-                    <div className="relative border-l-2 border-slate-200 dark:border-slate-700 ml-3 space-y-6">
-                        {/* Combine and sort Invoices and Payments */}
-                        {[...invoices.map(i => ({...i, type: 'invoice'})), ...payments.map(p => ({...p, type: 'payment'}))]
-                            .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-                            .map((item, idx) => (
-                                <div key={idx} className="relative pl-6">
-                                    <div className={`absolute -left-[9px] top-1 w-4 h-4 rounded-full border-2 border-white dark:border-slate-950 ${item.type === 'invoice' ? 'bg-red-500' : 'bg-emerald-500'}`} />
-                                    <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-4 shadow-sm">
-                                        {item.type === 'invoice' ? (
-                                            <>
-                                                <div className="flex justify-between items-start mb-2">
-                                                    <div>
-                                                        <span className="bg-red-100 text-red-700 text-xs font-bold px-2 py-0.5 rounded uppercase">Billed</span>
-                                                        <h4 className="font-semibold text-slate-800 dark:text-slate-200 mt-1">Invoice #{(item as any).invoiceNo}</h4>
+
+                    <div className="relative border-l-2 border-slate-200 dark:border-slate-700 ml-3 space-y-5">
+                        {timelineItems.map((item) => {
+                            if (item.itemType === 'invoice') {
+                                const invMeta = getInvoiceMeta(item, invoiceMetaMap);
+                                const settlement = invoiceSettlementMap.get(item.id);
+                                return (
+                                    <div key={`inv-${item.id}`} className="relative pl-6">
+                                        <div className="absolute -left-[9px] top-1 w-4 h-4 rounded-full border-2 border-white dark:border-slate-950 bg-blue-500" />
+                                        <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-4 shadow-sm space-y-2">
+                                            <div className="flex flex-wrap justify-between items-start gap-2">
+                                                <div>
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        <span className="bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 text-[10px] font-bold px-2 py-0.5 rounded uppercase">
+                                                            {invMeta?.sourceTag || 'Billed'}
+                                                        </span>
+                                                        {settlement && (
+                                                            <span
+                                                                className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded ${
+                                                                    settlement.status === 'Settled'
+                                                                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                                                        : settlement.status === 'Partial'
+                                                                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                                                          : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                                                                }`}
+                                                            >
+                                                                {settlement.status === 'Settled' && <CheckCircle2 className="w-2.5 h-2.5" />}
+                                                                {settlement.status === 'Settled'
+                                                                    ? 'FIFO Settled'
+                                                                    : settlement.status === 'Partial'
+                                                                      ? `Partial · ${formatINR(settlement.remaining)} due`
+                                                                      : `Unpaid · ${formatINR(settlement.remaining)} due`}
+                                                            </span>
+                                                        )}
                                                     </div>
-                                                    <p className="font-bold text-red-600">₹{((item as any).totalAmount ?? 0).toLocaleString()}</p>
+                                                    <h4 className="font-semibold font-mono text-slate-800 dark:text-slate-200 mt-1">
+                                                        Invoice #{item.invoiceNo}
+                                                    </h4>
                                                 </div>
-                                                <p className="text-sm text-slate-500 mb-3">{new Date(item.date).toLocaleDateString()}</p>
-                                                {(item as any).pdfUrl && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleOpenPdf((item as any).pdfUrl)}
-                                                        className="text-blue-500 hover:underline text-sm inline-flex items-center gap-1"
-                                                    >
-                                                        <FileText className="w-4 h-4" /> View PDF
-                                                    </button>
+                                                <p className="font-bold font-mono text-slate-900 dark:text-white tabular-nums">
+                                                    {formatINR(item.totalAmount ?? 0)}
+                                                </p>
+                                            </div>
+
+                                            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+                                                <span>Bill Date: {new Date(item.date).toLocaleDateString('en-IN')}</span>
+                                                {invMeta?.dueDate && (
+                                                    <span>Due: {invMeta.dueDate} ({invMeta.creditDays || 30}d)</span>
                                                 )}
-                                            </>
-                                        ) : (
-                                            <>
-                                                <div className="flex justify-between items-start mb-2">
-                                                    <div>
-                                                        <span className="bg-emerald-100 text-emerald-700 text-xs font-bold px-2 py-0.5 rounded uppercase">Payment Received</span>
-                                                        <h4 className="font-semibold text-slate-800 dark:text-slate-200 mt-1">Via {(item as any).paymentMode}</h4>
-                                                    </div>
-                                                    <p className="font-bold text-emerald-600">₹{((item as any).amount ?? 0).toLocaleString()}</p>
-                                                </div>
-                                                <p className="text-sm text-slate-500">{new Date(item.date).toLocaleDateString()}</p>
-                                            </>
-                                        )}
+                                                {invMeta?.division && (
+                                                    <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 font-medium">
+                                                        {invMeta.division}
+                                                    </span>
+                                                )}
+                                                {invMeta?.transportLr && (
+                                                    <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 font-medium">
+                                                        <Truck className="w-3 h-3" /> LR: {invMeta.transportLr}
+                                                    </span>
+                                                )}
+                                            </div>
+
+                                            {item.pdfUrl && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleOpenPdf(item.pdfUrl!)}
+                                                    className="text-blue-500 hover:underline text-xs inline-flex items-center gap-1 cursor-pointer"
+                                                >
+                                                    <FileText className="w-3.5 h-3.5" /> View PDF
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                );
+                            }
+
+                            return (
+                                <div key={`pay-${item.id}`} className="relative pl-6">
+                                    <div className="absolute -left-[9px] top-1 w-4 h-4 rounded-full border-2 border-white dark:border-slate-950 bg-emerald-500" />
+                                    <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-4 shadow-sm">
+                                        <div className="flex justify-between items-start mb-1.5">
+                                            <div>
+                                                <span className="bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 text-[10px] font-bold px-2 py-0.5 rounded uppercase">
+                                                    Payment Received
+                                                </span>
+                                                <h4 className="font-semibold text-slate-800 dark:text-slate-200 mt-1">
+                                                    Via {item.paymentMode}
+                                                </h4>
+                                            </div>
+                                            <p className="font-bold font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
+                                                {formatINR(item.amount ?? 0)}
+                                            </p>
+                                        </div>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                                            {new Date(item.date).toLocaleDateString('en-IN')}
+                                            {item.referenceNo ? ` · Ref: ${item.referenceNo}` : ''}
+                                        </p>
                                     </div>
                                 </div>
-                            ))
-                        }
-                        
+                            );
+                        })}
+
                         {invoices.length === 0 && payments.length === 0 && (
                             <p className="text-slate-500 text-sm italic pl-6">No billing history found.</p>
                         )}
                     </div>
                 </div>
             )}
-            
-            <InvoiceUploadModal 
-                isOpen={isUploadModalOpen} 
-                onClose={() => { setIsUploadModalOpen(false); fetchData(); }} 
-                customerId={customer.id} 
+
+            <InvoiceUploadModal
+                isOpen={isUploadModalOpen}
+                onClose={() => {
+                    setIsUploadModalOpen(false);
+                    fetchData();
+                }}
+                customerId={customer.id}
             />
         </div>
     );

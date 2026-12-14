@@ -5,8 +5,10 @@ import * as api from '../services/api';
 import { createDemoDataset } from '../data/mockData';
 import { DEFAULT_MESSAGE_TEMPLATES, extractRemarkIntentLocally } from '../lib/templateEngine';
 import { formatActivityRemark } from '../lib/activityTelemetry';
+import { findMonopolyDistrictConflict } from '../lib/territoryIntelligence';
+import { isDuplicateInvoiceNo, saveInvoiceMeta } from '../lib/billingMetaStore';
 import {
-  Customer, Task, CustomerFormData, CustomerTier, Sale, Remark, UserSettings, HistoricalSnapshot,
+  Customer, Task, CustomerFormData, CustomerTerritory, CustomerTier, Sale, Remark, UserSettings, HistoricalSnapshot,
   Product, ProductFormData, Goal, Milestone, CustomerHealthSummary, MessageTemplate, Quote,
   QuoteItem, QuoteStatus, PaymentCommitment
 } from '../types';
@@ -181,11 +183,25 @@ export const useCrmData = () => {
         console.log('📊 Loading CRM data for user:', user?.email);
 
         // Load critical UI data first, with retry logic
-        const [customersData, tasksData, productsData] = await Promise.all([
+        const [customersData, tasksData, productsData, territoriesData] = await Promise.all([
           withRetry(() => api.fetchCustomers(), 3, 500),
           withRetry(() => api.fetchTasks(), 3, 500),
           withRetry(() => api.fetchProducts(), 3, 500),
+          api.fetchAllTerritories().catch(() => [] as CustomerTerritory[]),
         ]);
+
+        const territoriesByCustomer = new Map<string, CustomerTerritory[]>();
+        territoriesData.forEach((t) => {
+          if (!t.customerId) return;
+          const arr = territoriesByCustomer.get(t.customerId) || [];
+          arr.push(t);
+          territoriesByCustomer.set(t.customerId, arr);
+        });
+
+        const customersWithTerritories = customersData.map((c) => {
+          const extra = territoriesByCustomer.get(c.id);
+          return extra && extra.length > 0 ? { ...c, territories: extra } : c;
+        });
 
         if (requestIdRef.current !== requestId) return;
 
@@ -201,7 +217,7 @@ export const useCrmData = () => {
         if (requestIdRef.current !== requestId) return;
 
         loadedForUserRef.current = userId;
-        setCustomers(customersData);
+        setCustomers(customersWithTerritories);
         setProducts(productsData);
         setTasks(tasksData.sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()));
         setUserSettings(settingsData);
@@ -329,6 +345,18 @@ export const useCrmData = () => {
   // --- MUTATION FUNCTIONS ---
 
   const addCustomer = useCallback(async (formData: CustomerFormData) => {
+    const conflict = findMonopolyDistrictConflict({
+      customers,
+      targetState: formData.state,
+      targetDistrict: formData.district,
+      targetType: formData.monopolyStatus,
+    });
+    if (conflict) {
+      throw new Error(
+        `Monopoly conflict: ${conflict.conflictCustomer.firmName || conflict.conflictCustomer.name} already holds Monopoly rights in ${conflict.district}, ${conflict.state}. Choose Non-Monopoly instead.`,
+      );
+    }
+
     if (isDemoMode) {
       const newCustomer: Customer = {
         id: `demo-c-${Date.now()}`,
@@ -380,9 +408,27 @@ export const useCrmData = () => {
       console.error("Error adding customer:", error);
       throw error;
     }
-  }, [isDemoMode]);
+  }, [isDemoMode, customers]);
 
   const updateCustomer = useCallback(async (customerId: string, updateData: Partial<CustomerFormData>) => {
+    const existing = customers.find(c => c.id === customerId);
+    const nextState = updateData.state ?? existing?.state ?? '';
+    const nextDistrict = updateData.district ?? existing?.district ?? '';
+    const nextType = updateData.monopolyStatus ?? existing?.monopolyStatus ?? 'Non-Monopoly';
+
+    const conflict = findMonopolyDistrictConflict({
+      customers,
+      targetState: nextState,
+      targetDistrict: nextDistrict,
+      targetType: nextType,
+      excludeCustomerId: customerId,
+    });
+    if (conflict) {
+      throw new Error(
+        `Monopoly conflict: ${conflict.conflictCustomer.firmName || conflict.conflictCustomer.name} already holds Monopoly rights in ${conflict.district}, ${conflict.state}. Choose Non-Monopoly instead.`,
+      );
+    }
+
     if (isDemoMode) {
       let updated: Customer | undefined;
       setCustomers(prev => prev.map(c => {
@@ -400,13 +446,68 @@ export const useCrmData = () => {
     }
     try {
       const updatedCustomer = await api.updateCustomer(customerId, updateData);
-      setCustomers(prev => prev.map(c => c.id === customerId ? updatedCustomer : c));
+      setCustomers(prev => prev.map(c => c.id === customerId ? { ...updatedCustomer, territories: c.territories } : c));
       return updatedCustomer;
     } catch (error) {
       console.error("Error updating customer:", error);
       throw error;
     }
-  }, [isDemoMode]);
+  }, [isDemoMode, customers]);
+
+  const assignTerritoryToCustomer = useCallback(async (
+    customerId: string,
+    territory: Omit<CustomerTerritory, 'id' | 'customerId' | 'createdAt' | 'updatedAt'>,
+  ) => {
+    const conflict = findMonopolyDistrictConflict({
+      customers,
+      targetState: territory.state,
+      targetDistrict: territory.district,
+      targetType: territory.monopolyStatus,
+      excludeCustomerId: customerId,
+    });
+    if (conflict) {
+      throw new Error(
+        `Monopoly conflict: ${conflict.conflictCustomer.firmName || conflict.conflictCustomer.name} already holds Monopoly rights in ${conflict.district}, ${conflict.state}. Assign Non-Monopoly instead.`,
+      );
+    }
+
+    if (isDemoMode || customerId.startsWith('demo-')) {
+      const created: CustomerTerritory = {
+        id: `demo-terr-${Date.now()}`,
+        customerId,
+        ...territory,
+        createdAt: new Date().toISOString(),
+      };
+      setCustomers(prev => prev.map(c => {
+        if (c.id !== customerId) return c;
+        const existingTerrs = c.territories || [{
+          id: `demo-primary-${c.id}`,
+          customerId: c.id,
+          state: c.state,
+          district: c.district,
+          monopolyStatus: c.monopolyStatus,
+        }];
+        const isFirstVacantAssign = !c.district || /^unknown$/i.test(c.district);
+        return {
+          ...c,
+          state: isFirstVacantAssign ? territory.state : c.state,
+          district: isFirstVacantAssign ? territory.district : c.district,
+          monopolyStatus: isFirstVacantAssign ? territory.monopolyStatus : c.monopolyStatus,
+          territories: [...existingTerrs, created],
+          lastUpdated: new Date().toISOString(),
+        };
+      }));
+      return created;
+    }
+
+    const created = await api.addTerritory(customerId, territory);
+    setCustomers(prev => prev.map(c => {
+      if (c.id !== customerId) return c;
+      const nextTerrs = [...(c.territories || []), created];
+      return { ...c, territories: nextTerrs };
+    }));
+    return created;
+  }, [isDemoMode, customers]);
 
   const deleteCustomer = useCallback(async (customerId: string) => {
     if (isDemoMode) {
@@ -964,8 +1065,31 @@ export const useCrmData = () => {
   }, [isDemoMode]);
 
   const addInvoice = useCallback(async (invoice: any) => {
+    if (invoice?.invoiceNo && invoice?.customerId) {
+      const dup = isDuplicateInvoiceNo(invoices, invoice.customerId, invoice.invoiceNo);
+      if (dup) {
+        throw new Error(`Duplicate Invoice # "${invoice.invoiceNo}" already exists for this partner (${dup.invoiceNo}).`);
+      }
+    }
+
+    const persistMeta = (inv: any) => {
+      if (!inv?.invoiceNo || !inv?.customerId) return;
+      saveInvoiceMeta({
+        customerId: inv.customerId,
+        invoiceNo: inv.invoiceNo,
+        taxableAmount: inv.taxableAmount,
+        gstAmount: inv.gstAmount,
+        creditDays: inv.creditDays,
+        dueDate: inv.dueDate,
+        division: inv.division,
+        transportLr: inv.transportLr,
+        sourceTag: inv.sourceTag || 'Manual CRM Entry',
+      });
+    };
+
     if (isDemoMode) {
       const newInvoice = { ...invoice, id: `demo-inv-${Date.now()}`, createdAt: new Date().toISOString() };
+      persistMeta(newInvoice);
       setInvoices(prev => [newInvoice, ...prev]);
       const amt = Number(invoice.totalAmount) || 0;
       setCustomers(prev => prev.map(c => c.id === invoice.customerId ? {
@@ -979,12 +1103,13 @@ export const useCrmData = () => {
     }
     try {
       const newInvoice = await api.addInvoiceRecord(invoice);
+      persistMeta(newInvoice);
       setInvoices(prev => [newInvoice, ...prev]);
 
       // Refetch customer to reflect new balance
       const updatedCustomer = await api.fetchCustomerById(invoice.customerId);
       if (updatedCustomer) {
-        setCustomers(prev => prev.map(c => c.id === invoice.customerId ? updatedCustomer : c));
+        setCustomers(prev => prev.map(c => c.id === invoice.customerId ? { ...updatedCustomer, territories: c.territories } : c));
       }
       await refreshCustomerRemarks(invoice.customerId);
 
@@ -993,7 +1118,7 @@ export const useCrmData = () => {
       console.error("Error adding invoice:", error);
       throw error;
     }
-  }, [isDemoMode, refreshCustomerRemarks]);
+  }, [isDemoMode, invoices, refreshCustomerRemarks]);
 
   const addPaymentRecord = useCallback(async (payment: any) => {
     if (isDemoMode) {
@@ -1236,6 +1361,7 @@ export const useCrmData = () => {
     bulkAddProducts,
     addCustomer,
     updateCustomer,
+    assignTerritoryToCustomer,
     deleteCustomer,
     deleteAllCustomers,
     bulkAddCustomers,
@@ -1274,7 +1400,7 @@ export const useCrmData = () => {
     invoices, allPayments, healthSummaries, messageTemplates, quotes, paymentCommitments,
     userSettings, historicalSnapshots, filteredCustomers, searchTerm,
     filters, setFilter, retryLoadData, addProduct, updateProduct, deleteProduct,
-    bulkAddProducts, addCustomer, updateCustomer, deleteCustomer, deleteAllCustomers,
+    bulkAddProducts, addCustomer, updateCustomer, assignTerritoryToCustomer, deleteCustomer, deleteAllCustomers,
     bulkAddCustomers, addSale, addRemark, addPayment, addBill, addTask, addInvoice,
     toggleTaskComplete, updateSettings, createSnapshot, updateCustomerTags,
     addPaymentRecord, sendTemplateMessage, saveQuote, updateQuoteStatus, parseRemarkAndExtract,

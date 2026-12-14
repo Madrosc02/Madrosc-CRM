@@ -104,6 +104,16 @@ export interface Remark {
   sentiment?: 'Positive' | 'Neutral' | 'Negative' | 'Mixed';
 }
 
+export type TaskType =
+  | 'Payment Collection'
+  | 'Repeat Order Call'
+  | 'Sample/Visual Aid Dispatch'
+  | 'DL 20B/21B Renewal'
+  | 'Monopoly Target Review'
+  | 'General Follow-Up';
+
+export type TaskPriority = 'High' | 'Medium' | 'Low';
+
 export interface Task {
   id: string;
   customerId: string;
@@ -111,6 +121,9 @@ export interface Task {
   task: string;
   dueDate: string; // ISO string
   completed: boolean;
+  taskType?: TaskType;
+  priority?: TaskPriority;
+  assignedExecutive?: string;
 }
 
 export interface Goal {
@@ -197,12 +210,21 @@ export interface InvoiceItem {
   amount: number;
 }
 
+export type InvoiceSourceTag = 'Manual CRM Entry' | 'Marg ERP Import' | 'PDF Scan';
+
 export interface Invoice {
   id: string;
   customerId: string;
   invoiceNo: string;
   date: string; // ISO string
   totalAmount: number;
+  taxableAmount?: number;
+  gstAmount?: number;
+  creditDays?: number;
+  dueDate?: string;
+  division?: string;
+  transportLr?: string;
+  sourceTag?: InvoiceSourceTag;
   pdfUrl?: string;
   items: InvoiceItem[];
   createdAt?: string;

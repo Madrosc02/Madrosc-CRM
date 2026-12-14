@@ -1,4 +1,5 @@
-import React, { useMemo, useState, lazy, Suspense } from 'react';
+import React, { useMemo, useState, useEffect, lazy, Suspense } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import KPIRow from './KPIRow';
 import { useApp } from '../../contexts/AppContext';
 import DashboardSkeleton from '../skeletons/DashboardSkeleton';
@@ -32,6 +33,8 @@ const SmartAlerts = lazy(() => import('./SmartAlerts'));
 const TerritoryHeatmap = lazy(() => import('./TerritoryHeatmap'));
 const StateLeaderboard = lazy(() => import('./StateLeaderboard'));
 const TerritoryMatrix = lazy(() => import('./TerritoryMatrix'));
+const TerritoryCommandBlock = lazy(() => import('../territory/TerritoryCommandBlock'));
+const MonthlySalesPaymentsMatrix = lazy(() => import('../reports/MonthlySalesPaymentsMatrix'));
 const TerritoryKPIRow = lazy(() => import('./TerritoryKPIRow'));
 const MonopolyDistrictCoverage = lazy(() => import('./MonopolyDistrictCoverage'));
 const PharmaRiskAndSkuTables = lazy(() => import('./PharmaRiskAndSkuTables'));
@@ -59,9 +62,22 @@ const TierDistributionChart = lazy(() => import('./TierDistributionChart'));
 const ChartFallback = () => <div className="h-64 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex items-center justify-center"><div className="animate-pulse flex flex-col items-center"><div className="w-8 h-8 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mb-4"></div><div className="h-4 bg-slate-200 dark:bg-slate-700 rounded w-24"></div></div></div>;
 
 const AnalyticsPage: React.FC = () => {
+    const [searchParams] = useSearchParams();
     const { loading, analyticsFilters, setAnalyticsFilters, customers, invoices } = useApp();
-    const [activeTab, setActiveTab] = useState('overview');
+    const initialTab = searchParams.get('tab');
+    const [activeTab, setActiveTab] = useState(
+        initialTab && ['overview', 'sales', 'customers', 'territory'].includes(initialTab)
+            ? initialTab
+            : 'overview',
+    );
     const [salesSubTab, setSalesSubTab] = useState('performance');
+
+    useEffect(() => {
+        const paramTab = searchParams.get('tab');
+        if (paramTab && ['overview', 'sales', 'customers', 'territory'].includes(paramTab)) {
+            setActiveTab(paramTab);
+        }
+    }, [searchParams]);
     const [customersSubTab, setCustomersSubTab] = useState('risk');
     const [isSidebarOpen, setIsSidebarOpen] = useState(false);
     const [drilldownTarget, setDrilldownTarget] = useState<IntelligenceDrilldownTarget | null>(null);
@@ -266,14 +282,18 @@ const AnalyticsPage: React.FC = () => {
                             {/* SALES TAB */}
                             {activeTab === 'sales' && (
                                 <FadeIn className="space-y-6">
-                                    <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-lg w-fit mb-4">
-                                        {(['performance', 'receivables', 'products_regions'] as const).map(tab => (
+                                    <div className="flex flex-wrap bg-slate-100 dark:bg-slate-800 p-1 rounded-lg w-fit mb-4 gap-1">
+                                        {(['performance', 'receivables', 'products_regions', 'fy_ledger'] as const).map(tab => (
                                             <button
                                                 key={tab}
                                                 onClick={() => setSalesSubTab(tab)}
-                                                className={`px-4 py-2 text-sm font-medium rounded-md transition-all ${salesSubTab === tab ? 'bg-white dark:bg-slate-700 shadow-sm text-indigo-600 dark:text-indigo-400' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}
+                                                className={`px-4 py-2 text-sm font-medium rounded-md transition-all cursor-pointer ${salesSubTab === tab ? 'bg-white dark:bg-slate-700 shadow-sm text-indigo-600 dark:text-indigo-400' : 'text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'}`}
                                             >
-                                                {tab === 'products_regions' ? 'Products & Regions' : tab.charAt(0).toUpperCase() + tab.slice(1)}
+                                                {tab === 'products_regions'
+                                                    ? 'Products & Regions'
+                                                    : tab === 'fy_ledger'
+                                                      ? 'Monthly FY Ledger'
+                                                      : tab.charAt(0).toUpperCase() + tab.slice(1)}
                                             </button>
                                         ))}
                                     </div>
@@ -322,6 +342,12 @@ const AnalyticsPage: React.FC = () => {
                                             </div>
                                         </div>
                                     )}
+
+                                    {salesSubTab === 'fy_ledger' && (
+                                        <div className="space-y-6">
+                                            <MonthlySalesPaymentsMatrix defaultTab="party" />
+                                        </div>
+                                    )}
                                 </FadeIn>
                             )}
 
@@ -368,6 +394,8 @@ const AnalyticsPage: React.FC = () => {
                             {/* TERRITORY TAB */}
                             {activeTab === 'territory' && (
                                 <FadeIn className="space-y-6">
+                                    <TerritoryCommandBlock customers={filteredAnalyticsCustomers} />
+
                                     {/* Dedicated All-36 State / UT Quick Inspector */}
                                     <div className="bg-white dark:bg-[#0e1525] rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs">
                                         <div className="flex flex-wrap items-center justify-between gap-4">

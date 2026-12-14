@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Task } from '../../types';
 import { useApp } from '../../contexts/AppContext';
 import { useToast } from '../../contexts/ToastContext';
+import { parseTaskMetadata } from '../../lib/taskMetadata';
 
 const inputStyle = "block w-full px-3 py-2 rounded-md bg-card-bg-light dark:bg-card-bg-dark border border-border-light dark:border-border-dark text-text-primary-light dark:text-text-primary-dark transition-colors shadow-sm focus:outline-none focus:border-primary-light dark:focus:border-primary-dark focus:ring-2 focus:ring-primary-light/30 dark:focus:ring-primary-dark/30";
 const btnPrimary = "px-4 py-2 font-medium text-white bg-primary-light dark:bg-primary-dark rounded-md transition-colors hover:bg-primary-hover-light dark:hover:bg-primary-hover-dark disabled:opacity-60 disabled:cursor-not-allowed";
@@ -65,15 +66,31 @@ export const CustomerTasks: React.FC<{ customerId: string; customerName?: string
                 <button onClick={handleAddTask} disabled={isSubmitting} className={btnPrimary}>{isSubmitting ? 'Adding...' : 'Add'}</button>
             </div>
             <ul className="space-y-2">
-                {tasks.map(task => (
-                    <li key={task.id} className="flex items-center p-2 bg-gray-50 dark:bg-white/5 rounded-md">
-                        <input type="checkbox" checked={task.completed} onChange={() => handleToggleComplete(task.id)} className="h-5 w-5 mr-3" />
-                        <div className="flex-grow">
-                            <p className={task.completed ? 'line-through text-[var(--text-secondary-light)] dark:text-[var(--text-secondary-dark)]' : ''}>{task.task}</p>
-                            <p className="text-xs text-[var(--text-secondary-light)] dark:text-[var(--text-secondary-dark)]">Due: {new Date(task.dueDate).toLocaleString()}</p>
-                        </div>
-                    </li>
-                ))}
+                {tasks.map(task => {
+                    const parsed = parseTaskMetadata(task);
+                    return (
+                        <li key={task.id} className="flex items-start p-2.5 bg-gray-50 dark:bg-white/5 rounded-lg border border-slate-200/70 dark:border-slate-800">
+                            <input type="checkbox" checked={task.completed} onChange={() => handleToggleComplete(task.id)} className="h-4 w-4 mr-3 mt-1 cursor-pointer" />
+                            <div className="flex-grow min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[10px] font-bold">
+                                        {parsed.taskType}
+                                    </span>
+                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${parsed.priority === 'High' ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300' : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300'}`}>
+                                        {parsed.priority}
+                                    </span>
+                                    {parsed.assignedExecutive && (
+                                        <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
+                                            · {parsed.assignedExecutive}
+                                        </span>
+                                    )}
+                                </div>
+                                <p className={task.completed ? 'line-through text-[var(--text-secondary-light)] dark:text-[var(--text-secondary-dark)] text-xs' : 'text-xs font-medium'}>{parsed.title}</p>
+                                <p className="text-[11px] text-[var(--text-secondary-light)] dark:text-[var(--text-secondary-dark)]">Due: {new Date(task.dueDate).toLocaleString('en-IN')}</p>
+                            </div>
+                        </li>
+                    );
+                })}
             </ul>
         </div>
     )

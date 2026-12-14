@@ -23,6 +23,7 @@ import { ReceivablesAgingCard } from './crm-dashboard/receivables-aging-card';
 import { SalesTargetCard } from './crm-dashboard/sales-target-card';
 import { SalesTrendCard } from './crm-dashboard/sales-trend-card';
 import { type MatrixViewMode, TerritoryCard } from './crm-dashboard/territory-card';
+import { TerritoryCommandSummaryCard } from './territory/TerritoryCommandSummaryCard';
 import {
   computeBilledSalesSparkline,
   computeDivisionRevenueMix,
@@ -35,6 +36,7 @@ import {
   recommendOwnerForTerritory,
 } from '../lib/pacingAndRouting';
 import { parseActivityRemark } from '../lib/activityTelemetry';
+import { parseTaskMetadata } from '../lib/taskMetadata';
 import {
   buildPartnerComparisonProfile,
   computePartnerTrajectory,
@@ -1074,6 +1076,35 @@ const Dashboard: React.FC = () => {
       });
     }
 
+    // Sync open CRM Tasks created from "+ Add Task" directly into Dashboard Action Queue
+    const sortedOpenTasks = [...tasks]
+      .filter((t) => !t.completed && scopedCustomerIds.has(t.customerId))
+      .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
+
+    for (const openTask of sortedOpenTasks) {
+      const partner = allPartners.find((p) => p.id === openTask.customerId);
+      if (!partner) continue;
+      const parsed = parseTaskMetadata(openTask);
+      const isHigh = parsed.priority === 'High' || getOverdueFollowUpDays(openTask.dueDate) > 0;
+      items.push({
+        id: `task-${openTask.id}`,
+        partnerId: partner.id,
+        category: parsed.taskType,
+        title: `${parsed.taskType}: ${partner.name}`,
+        detail: parsed.title,
+        owner: parsed.assignedExecutive || partner.owner,
+        dueDate: openTask.dueDate,
+        actionType:
+          parsed.taskType === 'Payment Collection'
+            ? 'open-overdue-invoices'
+            : 'schedule-follow-up',
+        actionLabel:
+          parsed.taskType === 'Payment Collection' ? 'Open overdue invoices' : 'Log follow-up',
+        tone: isHigh ? 'critical' : 'warning',
+        badgeLabel: `${parsed.priority} Task`,
+      });
+    }
+
     return items.sort((a, b) => {
       const aBreach = getOverdueFollowUpDays(a.dueDate) > 0 ? 1 : 0;
       const bBreach = getOverdueFollowUpDays(b.dueDate) > 0 ? 1 : 0;
@@ -1972,6 +2003,8 @@ const Dashboard: React.FC = () => {
             }}
             onRangeChange={setTrendRange}
           />
+
+          <TerritoryCommandSummaryCard customers={scopedCustomers} />
 
           <TerritoryCard
             territories={territories}

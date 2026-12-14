@@ -664,6 +664,21 @@ const mapTerritory = (data: any): CustomerTerritory => ({
     updatedAt: data.updated_at,
 });
 
+export const fetchAllTerritories = async (): Promise<CustomerTerritory[]> => {
+    try {
+        await ensureAuthenticatedSession();
+        const { data, error } = await supabase
+            .from('customer_territories')
+            .select('*')
+            .order('created_at', { ascending: true });
+
+        if (error) return [];
+        return (data || []).map(mapTerritory);
+    } catch {
+        return [];
+    }
+};
+
 export const fetchTerritoriesForCustomer = async (customerId: string): Promise<CustomerTerritory[]> => {
     const { data, error } = await supabase
         .from('customer_territories')
@@ -675,7 +690,73 @@ export const fetchTerritoriesForCustomer = async (customerId: string): Promise<C
     return (data || []).map(mapTerritory);
 };
 
+async function assertNoMonopolyConflictInDb(
+    customerId: string,
+    state: string,
+    district: string,
+    monopolyStatus: string,
+    excludeTerritoryId?: string,
+): Promise<void> {
+    if (monopolyStatus !== 'Monopoly') return;
+    const normState = state.trim().toLowerCase();
+    const normDist = district.trim().toLowerCase();
+    if (!normState || !normDist) return;
+
+    const [{ data: existingTerr }, { data: existingCust }] = await Promise.all([
+        supabase
+            .from('customer_territories')
+            .select('id, customer_id, state, district, monopoly_status'),
+        supabase
+            .from('customers')
+            .select('id, firm_name, name, state, district, monopoly_status, tier'),
+    ]);
+
+    const deadIds = new Set(
+        (existingCust || []).filter((c: any) => c.tier === 'Dead').map((c: any) => c.id),
+    );
+    const nameById = new Map<string, string>(
+        (existingCust || []).map((c: any) => [c.id, c.firm_name || c.name || 'Existing partner']),
+    );
+
+    const terrConflict = (existingTerr || []).find(
+        (t: any) =>
+            t.id !== excludeTerritoryId &&
+            t.customer_id !== customerId &&
+            !deadIds.has(t.customer_id) &&
+            t.monopoly_status === 'Monopoly' &&
+            (t.state || '').trim().toLowerCase() === normState &&
+            (t.district || '').trim().toLowerCase() === normDist,
+    );
+    if (terrConflict) {
+        const ownerName = nameById.get(terrConflict.customer_id) || 'Another partner';
+        throw new Error(
+            `Monopoly conflict: ${ownerName} already holds Monopoly rights in ${district}, ${state}. Use Non-Monopoly instead.`,
+        );
+    }
+
+    const custConflict = (existingCust || []).find(
+        (c: any) =>
+            c.id !== customerId &&
+            c.tier !== 'Dead' &&
+            c.monopoly_status === 'Monopoly' &&
+            (c.state || '').trim().toLowerCase() === normState &&
+            (c.district || '').trim().toLowerCase() === normDist,
+    );
+    if (custConflict) {
+        throw new Error(
+            `Monopoly conflict: ${custConflict.firm_name || custConflict.name} already holds Monopoly rights in ${district}, ${state}. Use Non-Monopoly instead.`,
+        );
+    }
+}
+
 export const addTerritory = async (customerId: string, territory: Omit<CustomerTerritory, 'id' | 'customerId' | 'createdAt' | 'updatedAt'>): Promise<CustomerTerritory> => {
+    await assertNoMonopolyConflictInDb(
+        customerId,
+        territory.state,
+        territory.district,
+        territory.monopolyStatus,
+    );
+
     const { data, error } = await supabase
         .from('customer_territories')
         .insert([{
@@ -696,6 +777,23 @@ export const updateTerritory = async (territoryId: string, updates: Partial<Omit
     if (updates.state !== undefined) dbUpdates.state = updates.state;
     if (updates.district !== undefined) dbUpdates.district = updates.district;
     if (updates.monopolyStatus !== undefined) dbUpdates.monopoly_status = updates.monopolyStatus;
+
+    if (updates.monopolyStatus === 'Monopoly' || updates.state || updates.district) {
+        const { data: currentRow } = await supabase
+            .from('customer_territories')
+            .select('customer_id, state, district, monopoly_status')
+            .eq('id', territoryId)
+            .single();
+        if (currentRow) {
+            await assertNoMonopolyConflictInDb(
+                currentRow.customer_id,
+                updates.state ?? currentRow.state,
+                updates.district ?? currentRow.district,
+                updates.monopolyStatus ?? currentRow.monopoly_status,
+                territoryId,
+            );
+        }
+    }
 
     const { data, error } = await supabase
         .from('customer_territories')
@@ -861,13 +959,26 @@ const mapInvoice = (dbData: any): Invoice => ({
     invoiceNo: dbData.invoice_no,
     date: dbData.date,
     totalAmount: Number(dbData.total_amount) || 0,
+    taxableAmount: dbData.taxable_amount !== undefined && dbData.taxable_amount !== null ? Number(dbData.taxable_amount) : undefined,
+    gstAmount: dbData.gst_amount !== undefined && dbData.gst_amount !== null ? Number(dbData.gst_amount) : undefined,
+    creditDays: dbData.credit_days !== undefined && dbData.credit_days !== null ? Number(dbData.credit_days) : undefined,
+    dueDate: dbData.due_date || undefined,
+    division: dbData.division || undefined,
+    transportLr: dbData.transport_lr || undefined,
+    sourceTag: dbData.source_tag || undefined,
     pdfUrl: dbData.pdf_url,
     items: [],
     createdAt: dbData.created_at
 });
 
 export const addInvoiceRecord = async (invoice: Omit<Invoice, 'id' | 'createdAt'>): Promise<Invoice> => {
-    const remarkText = `📄 Invoice ${invoice.invoiceNo} generated for ₹${invoice.totalAmount.toLocaleString('en-IN')}`;
+    const metaSuffix = [
+        invoice.division ? `Div: ${invoice.division}` : null,
+        invoice.transportLr ? `LR: ${invoice.transportLr}` : null,
+        invoice.dueDate ? `Due: ${invoice.dueDate}` : null,
+        invoice.sourceTag ? `[${invoice.sourceTag}]` : null,
+    ].filter(Boolean).join(' · ');
+    const remarkText = `📄 Invoice ${invoice.invoiceNo} generated for ₹${invoice.totalAmount.toLocaleString('en-IN')}${metaSuffix ? ` (${metaSuffix})` : ''}`;
     const itemsJson = invoice.items?.map(item => ({
         product_name: item.productName,
         pack: item.pack,
@@ -888,6 +999,34 @@ export const addInvoiceRecord = async (invoice: Omit<Invoice, 'id' | 'createdAt'
 
     if (invError) throw invError;
 
+    // Persist optional extended billing columns gracefully when migration is applied
+    if (
+        invoice.taxableAmount !== undefined ||
+        invoice.gstAmount !== undefined ||
+        invoice.creditDays !== undefined ||
+        invoice.dueDate ||
+        invoice.division ||
+        invoice.transportLr ||
+        invoice.sourceTag
+    ) {
+        const extPatch: Record<string, any> = {};
+        if (invoice.taxableAmount !== undefined) extPatch.taxable_amount = invoice.taxableAmount;
+        if (invoice.gstAmount !== undefined) extPatch.gst_amount = invoice.gstAmount;
+        if (invoice.creditDays !== undefined) extPatch.credit_days = invoice.creditDays;
+        if (invoice.dueDate) extPatch.due_date = invoice.dueDate;
+        if (invoice.division) extPatch.division = invoice.division;
+        if (invoice.transportLr) extPatch.transport_lr = invoice.transportLr;
+        if (invoice.sourceTag) extPatch.source_tag = invoice.sourceTag;
+
+        const { error: patchErr } = await supabase
+            .from('invoices')
+            .update(extPatch)
+            .eq('id', invoiceId);
+        if (patchErr && !/column|schema cache|PGRST204|42703/i.test(patchErr.message || '')) {
+            console.warn('Extended invoice metadata update warning:', patchErr.message);
+        }
+    }
+
     const { data: invData, error: fetchError } = await supabase
         .from('invoices')
         .select('*, invoice_items(*)')
@@ -898,6 +1037,13 @@ export const addInvoiceRecord = async (invoice: Omit<Invoice, 'id' | 'createdAt'
 
     const mapped = mapInvoice(invData);
     mapped.items = (invData.invoice_items || []).map(mapInvoiceItem);
+    mapped.taxableAmount = mapped.taxableAmount ?? invoice.taxableAmount;
+    mapped.gstAmount = mapped.gstAmount ?? invoice.gstAmount;
+    mapped.creditDays = mapped.creditDays ?? invoice.creditDays;
+    mapped.dueDate = mapped.dueDate ?? invoice.dueDate;
+    mapped.division = mapped.division ?? invoice.division;
+    mapped.transportLr = mapped.transportLr ?? invoice.transportLr;
+    mapped.sourceTag = mapped.sourceTag ?? invoice.sourceTag;
     return mapped;
 };
 
