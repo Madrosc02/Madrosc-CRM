@@ -62,6 +62,7 @@ const CallMode: React.FC = () => {
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const requestedCustomerId = searchParams.get('customerId');
+    const requestedPitchSkus = searchParams.get('pitchSkus');
 
     const [currentIndex, setCurrentIndex] = useState(0);
     const [isAnimating, setIsAnimating] = useState(false);
@@ -133,6 +134,19 @@ const CallMode: React.FC = () => {
             }
         }
     }, [requestedCustomerId, filteredCustomers]);
+
+    useEffect(() => {
+        if (!requestedPitchSkus || products.length === 0) return;
+        const ids = requestedPitchSkus.split(',').map((s) => s.trim()).filter(Boolean);
+        if (ids.length === 0) return;
+        const brands = ids
+            .map((id) => products.find((p) => p.id === id)?.brandName)
+            .filter(Boolean);
+        if (brands.length > 0) {
+            setRemarkText(`Therapeutic Combo Cross-Sell Pitch (${brands.join(' + ')}): `);
+            addToast(`Combo Basket queued: ${brands.join(' + ')}`, 'info');
+        }
+    }, [requestedPitchSkus, products, addToast]);
 
     useEffect(() => {
         if (filteredCustomers.length > 0 && currentIndex >= filteredCustomers.length) {

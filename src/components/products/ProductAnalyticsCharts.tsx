@@ -19,10 +19,29 @@ import {
 import { TrendingUp, AlertTriangle, BarChart2 } from 'lucide-react';
 import { formatINR } from '../../lib/currencyFormat';
 
+export type ProfitabilityQuadrant = 'star' | 'builder' | 'cow' | 'review';
+
+export function getProductQuadrant(
+  monthlySale: number,
+  marginPct: number,
+  volumeThreshold: number,
+  marginThreshold: number,
+): ProfitabilityQuadrant {
+  const isHighVol = monthlySale >= volumeThreshold;
+  const isHighMargin = marginPct >= marginThreshold;
+  if (isHighVol && isHighMargin) return 'star';
+  if (!isHighVol && isHighMargin) return 'builder';
+  if (isHighVol && !isHighMargin) return 'cow';
+  return 'review';
+}
+
 interface Props {
   products: Product[];
   metricsMap: Map<string, ProductMetrics>;
   onSelectProduct?: (product: Product) => void;
+  activeQuadrant?: ProfitabilityQuadrant | null;
+  onSelectQuadrant?: (quadrant: ProfitabilityQuadrant | null) => void;
+  thresholds?: { volumeThreshold: number; marginThreshold: number };
 }
 
 type PerformerMetric = 'revenue' | 'profit' | 'units';
@@ -33,6 +52,9 @@ export const ProductAnalyticsDashboard: React.FC<Props> = ({
   products,
   metricsMap,
   onSelectProduct,
+  activeQuadrant = null,
+  onSelectQuadrant,
+  thresholds: externalThresholds,
 }) => {
   const [performerMetric, setPerformerMetric] = useState<PerformerMetric>('revenue');
 
@@ -76,15 +98,43 @@ export const ProductAnalyticsDashboard: React.FC<Props> = ({
     const avgM = margins.reduce((s, v) => s + v, 0) / margins.length;
     const mThresh = Math.round(Math.min(50, Math.max(30, avgM)));
 
+    const computedVol = Math.max(10, volMid);
+    const computedMargin = mThresh;
+
     return {
-      volumeThreshold: Math.max(10, volMid),
-      marginThreshold: mThresh,
+      volumeThreshold: externalThresholds?.volumeThreshold ?? computedVol,
+      marginThreshold: externalThresholds?.marginThreshold ?? computedMargin,
       yDomain: [
         Math.max(0, Math.floor((minM - 6) / 5) * 5),
         Math.min(75, Math.ceil((maxM + 6) / 5) * 5),
       ] as [number, number],
     };
+  }, [scatterData, externalThresholds]);
+
+  // Top 8 key bubbles get clean direct brand callout labels beside the bubble
+  const labeledBubbleNames = useMemo(() => {
+    const top = [...scatterData]
+      .sort((a, b) => b.revenue - a.revenue)
+      .slice(0, 8)
+      .map(d => d.name);
+    return new Set(top);
   }, [scatterData]);
+
+  const renderBubbleBrandLabel = (props: any) => {
+    const { x, y, value } = props;
+    if (!value || !labeledBubbleNames.has(value)) return null;
+    const shortLabel = String(value).length > 14 ? `${String(value).slice(0, 13)}…` : String(value);
+    return (
+      <text
+        x={(Number(x) || 0) + 9}
+        y={(Number(y) || 0) + 3}
+        className="fill-slate-700 dark:fill-slate-200 text-[10px] font-semibold pointer-events-none select-none"
+        textAnchor="start"
+      >
+        {shortLabel}
+      </text>
+    );
+  };
 
   // 2. Top Performers Horizontal Bar Chart (with Revenue / Net Profit / Units Sold toggle)
   const topPerformers = useMemo(() => {
@@ -209,16 +259,16 @@ export const ProductAnalyticsDashboard: React.FC<Props> = ({
       )}
 
       {/* Charts Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 min-w-0">
         {/* 4-Quadrant Bubble Chart */}
-        <div className="bg-white dark:bg-[#0e1525] p-6 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+        <div className="min-w-0 bg-white dark:bg-[#0e1525] p-6 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
           <div className="flex flex-wrap items-start justify-between gap-2 mb-4">
             <div>
               <h3 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">
                 Profitability Matrix
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Monthly Unit Volume (X) vs. Net Margin % (Y) · Bubble size = Revenue
+                Monthly Volume (X) vs. Net Margin % (Y) · Click any quadrant badge to filter SKUs
               </p>
             </div>
             <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-100 dark:bg-[#141e33] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 tabular-nums">
@@ -227,29 +277,81 @@ export const ProductAnalyticsDashboard: React.FC<Props> = ({
           </div>
 
           {scatterData.length > 0 ? (
-            <div className="h-[320px] w-full relative">
-              {/* 4-Quadrant Corner Labels */}
-              <div className="pointer-events-none absolute inset-x-10 top-1 bottom-7 z-10 flex flex-col justify-between text-[10px] font-bold uppercase tracking-wider">
-                <div className="flex justify-between">
-                  <span className="px-2 py-0.5 rounded bg-indigo-50/90 text-indigo-700 border border-indigo-200/70 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800/50">
-                    Margin Builders
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-emerald-50/90 text-emerald-700 border border-emerald-200/70 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/50">
-                    Portfolio Stars
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="px-2 py-0.5 rounded bg-rose-50/90 text-rose-700 border border-rose-200/70 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800/50">
-                    Review / Phase-Out
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-amber-50/90 text-amber-800 border border-amber-200/70 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/50">
-                    Volume Cash Cows
-                  </span>
-                </div>
-              </div>
+            <div className="h-[330px] w-full relative">
+              {(() => {
+                // Position bottom quadrant labels inside the upper-left/upper-right corners of their bottom quadrants,
+                // strictly below the horizontal marginThreshold line and well clear of bottom X-axis tick numbers (200, 600).
+                const plotHeight = 274; // 330 - 28 (top) - 28 (bottom)
+                const threshPx =
+                  28 + ((yDomain[1] - marginThreshold) / Math.max(1, yDomain[1] - yDomain[0])) * plotHeight;
+                const bottomUpperCornerTopPx = Math.min(235, Math.max(118, Math.round(threshPx) + 8));
+
+                const toggleQuad = (q: ProfitabilityQuadrant) => {
+                  onSelectQuadrant?.(activeQuadrant === q ? null : q);
+                };
+
+                return (
+                  <>
+                    {/* Top Quadrants (Upper corners) */}
+                    <div className="pointer-events-none absolute left-11 right-5 top-1.5 z-10 flex justify-between text-[10px] font-bold uppercase tracking-wider">
+                      <button
+                        type="button"
+                        onClick={() => toggleQuad('builder')}
+                        className={`pointer-events-auto px-2 py-0.5 rounded border transition-all cursor-pointer ${
+                          activeQuadrant === 'builder'
+                            ? 'bg-indigo-600 text-white border-indigo-600 ring-2 ring-indigo-400/50'
+                            : 'bg-indigo-50/95 text-indigo-700 border-indigo-200/80 dark:bg-indigo-950/80 dark:text-indigo-300 dark:border-indigo-700/60 hover:border-indigo-400'
+                        }`}
+                      >
+                        Margin Builders
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleQuad('star')}
+                        className={`pointer-events-auto px-2 py-0.5 rounded border transition-all cursor-pointer ${
+                          activeQuadrant === 'star'
+                            ? 'bg-emerald-600 text-white border-emerald-600 ring-2 ring-emerald-400/50'
+                            : 'bg-emerald-50/95 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-700/60 hover:border-emerald-400'
+                        }`}
+                      >
+                        Portfolio Stars
+                      </button>
+                    </div>
+
+                    {/* Bottom Quadrants (Positioned inside upper-left / upper-right corners of bottom quadrants, clear of X-axis ticks) */}
+                    <div
+                      style={{ top: `${bottomUpperCornerTopPx}px` }}
+                      className="pointer-events-none absolute left-11 right-5 z-10 flex justify-between text-[10px] font-bold uppercase tracking-wider"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleQuad('review')}
+                        className={`pointer-events-auto px-2 py-0.5 rounded border transition-all cursor-pointer ${
+                          activeQuadrant === 'review'
+                            ? 'bg-rose-600 text-white border-rose-600 ring-2 ring-rose-400/50'
+                            : 'bg-rose-50/95 text-rose-700 border-rose-200/80 dark:bg-rose-950/80 dark:text-rose-300 dark:border-rose-700/60 hover:border-rose-400'
+                        }`}
+                      >
+                        REVIEW / PHASE-OUT
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleQuad('cow')}
+                        className={`pointer-events-auto px-2 py-0.5 rounded border transition-all cursor-pointer ${
+                          activeQuadrant === 'cow'
+                            ? 'bg-amber-600 text-white border-amber-600 ring-2 ring-amber-400/50'
+                            : 'bg-amber-50/95 text-amber-800 border-amber-200/80 dark:bg-amber-950/80 dark:text-amber-300 dark:border-amber-700/60 hover:border-amber-400'
+                        }`}
+                      >
+                        VOLUME CASH COWS
+                      </button>
+                    </div>
+                  </>
+                );
+              })()}
 
               <ResponsiveContainer width="100%" height="100%">
-                <ScatterChart margin={{ top: 26, right: 24, bottom: 18, left: -12 }}>
+                <ScatterChart margin={{ top: 28, right: 28, bottom: 28, left: -10 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.22)" />
                   <XAxis
                     type="number"
@@ -258,7 +360,7 @@ export const ProductAnalyticsDashboard: React.FC<Props> = ({
                     tick={{ fontSize: 11, fill: '#94a3b8' }}
                     axisLine={false}
                     tickLine={false}
-                    tickMargin={8}
+                    tickMargin={10}
                   />
                   <YAxis
                     type="number"
@@ -299,26 +401,32 @@ export const ProductAnalyticsDashboard: React.FC<Props> = ({
                     className="cursor-pointer"
                   >
                     {scatterData.map((entry, index) => {
-                      const isStar = entry.monthlySale >= volumeThreshold && entry.margin >= marginThreshold;
-                      const isBuilder = entry.monthlySale < volumeThreshold && entry.margin >= marginThreshold;
-                      const isCow = entry.monthlySale >= volumeThreshold && entry.margin < marginThreshold;
-                      const color = isStar
-                        ? '#10B981'
-                        : isBuilder
-                          ? '#6366F1'
-                          : isCow
-                            ? '#F59E0B'
-                            : '#F43F5E';
+                      const q = getProductQuadrant(
+                        entry.monthlySale,
+                        entry.margin,
+                        volumeThreshold,
+                        marginThreshold,
+                      );
+                      const color =
+                        q === 'star'
+                          ? '#10B981'
+                          : q === 'builder'
+                            ? '#6366F1'
+                            : q === 'cow'
+                              ? '#F59E0B'
+                              : '#F43F5E';
+                      const dimmed = Boolean(activeQuadrant && activeQuadrant !== q);
                       return (
                         <Cell
                           key={`cell-${index}`}
                           fill={color}
-                          fillOpacity={0.78}
+                          fillOpacity={dimmed ? 0.2 : 0.8}
                           stroke={color}
-                          strokeWidth={2}
+                          strokeWidth={dimmed ? 1 : 2}
                         />
                       );
                     })}
+                    <LabelList dataKey="name" content={renderBubbleBrandLabel} />
                   </Scatter>
                 </ScatterChart>
               </ResponsiveContainer>
@@ -337,7 +445,7 @@ export const ProductAnalyticsDashboard: React.FC<Props> = ({
         </div>
 
         {/* Top Performers Horizontal Bar Chart with Toggle */}
-        <div className="bg-white dark:bg-[#0e1525] p-6 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
+        <div className="min-w-0 bg-white dark:bg-[#0e1525] p-6 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
           <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
             <div>
               <h3 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">

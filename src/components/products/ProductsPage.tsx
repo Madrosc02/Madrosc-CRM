@@ -21,8 +21,13 @@ import {
 import { useApp } from '../../contexts/AppContext';
 import { useToast } from '../../contexts/ToastContext';
 import { calculateProductMetrics } from '../../utils/productAnalytics';
-import { ProductAnalyticsDashboard } from './ProductAnalyticsCharts';
+import {
+  getProductQuadrant,
+  ProductAnalyticsDashboard,
+  type ProfitabilityQuadrant,
+} from './ProductAnalyticsCharts';
 import { SkuDossierDrawer } from './SkuDossierDrawer';
+import { PriceListExporterModal } from './PriceListExporterModal';
 import { formatINR, formatLakhs } from '../../lib/currencyFormat';
 import {
   saveBulkPcdOverrides,
@@ -53,6 +58,13 @@ const STOCK_STATUS_OPTIONS: Array<'All' | StockExpiryStatus> = [
 const PERF_CATEGORY_OPTIONS = ['All', 'Top Selling', 'Slow Moving', 'Declining'] as const;
 const SCHEME_PRESETS = ['10+1', '10+2', '5+1', 'Net Rate'] as const;
 
+const QUADRANT_LABELS: Record<ProfitabilityQuadrant, string> = {
+  star: 'Portfolio Stars',
+  builder: 'Margin Builders',
+  cow: 'Volume Cash Cows',
+  review: 'Review / Phase-Out',
+};
+
 const ProductsPage: React.FC = () => {
   const {
     products,
@@ -72,9 +84,12 @@ const ProductsPage: React.FC = () => {
   const [stockFilter, setStockFilter] = useState<'All' | StockExpiryStatus>('All');
   const [perfFilter, setPerfFilter] = useState<string>('All');
   const [kpiStripFilter, setKpiStripFilter] = useState<KpiStripFilter>('all');
+  const [quadrantFilter, setQuadrantFilter] = useState<ProfitabilityQuadrant | null>(null);
+  const [reorderIndentOnly, setReorderIndentOnly] = useState<boolean>(false);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isSchemePopoverOpen, setIsSchemePopoverOpen] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [overridesVersion, setOverridesVersion] = useState(0);
   const [dossierProduct, setDossierProduct] = useState<Product | null>(null);
 
@@ -95,9 +110,32 @@ const ProductsPage: React.FC = () => {
     return calculateProductMetrics(products, invoices || [], customers || [], dateRange);
   }, [products, invoices, customers, dateRange, overridesVersion]);
 
-  const activePartnersTotal = useMemo(
-    () => customers.filter(c => c.tier !== 'Dead').length,
-    [customers],
+  // Exact total CRM partner count (e.g. 12 Partners)
+  const totalPartnersCount = customers.length;
+
+  // Shared thresholds for Profitability Matrix quadrant filtering
+  const matrixThresholds = useMemo(() => {
+    const pts = products
+      .map(p => metricsMap.get(p.id))
+      .filter((m): m is NonNullable<typeof m> => Boolean(m && (m.averageMonthlySale > 0 || m.totalRevenue > 0)));
+    if (pts.length === 0) return { volumeThreshold: 50, marginThreshold: 40 };
+    const sortedVol = pts.map(m => Math.round(m.averageMonthlySale)).sort((a, b) => a - b);
+    const mid = Math.floor(sortedVol.length / 2);
+    const volMid =
+      sortedVol.length % 2 === 0
+        ? Math.round((sortedVol[mid - 1] + sortedVol[mid]) / 2)
+        : sortedVol[mid];
+    const avgMargin = pts.reduce((s, m) => s + m.averageMarginPercent, 0) / pts.length;
+    return {
+      volumeThreshold: Math.max(10, volMid),
+      marginThreshold: Math.round(Math.min(50, Math.max(30, avgMargin))),
+    };
+  }, [products, metricsMap]);
+
+  const reorderIndentCount = useMemo(
+    () =>
+      products.filter(p => metricsMap.get(p.id)?.economics.needsReorderIndent).length,
+    [products, metricsMap],
   );
 
   // Unified 5-Card Executive KPI Strip calculations
@@ -188,10 +226,32 @@ const ProductsPage: React.FC = () => {
         return false;
       }
       if (kpiStripFilter === 'low-stock' && !m.economics.isLowStock) return false;
+      if (reorderIndentOnly && !m.economics.needsReorderIndent) return false;
+      if (quadrantFilter) {
+        const qMatch = getProductQuadrant(
+          Math.round(m.averageMonthlySale),
+          m.averageMarginPercent,
+          matrixThresholds.volumeThreshold,
+          matrixThresholds.marginThreshold,
+        );
+        if (qMatch !== quadrantFilter) return false;
+      }
 
       return true;
     });
-  }, [products, metricsMap, searchTerm, segmentFilter, dosageFilter, stockFilter, perfFilter, kpiStripFilter]);
+  }, [
+    products,
+    metricsMap,
+    searchTerm,
+    segmentFilter,
+    dosageFilter,
+    stockFilter,
+    perfFilter,
+    kpiStripFilter,
+    reorderIndentOnly,
+    quadrantFilter,
+    matrixThresholds,
+  ]);
 
   const handleToggleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.checked) {
@@ -219,77 +279,15 @@ const ProductsPage: React.FC = () => {
     addToast(`Applied "${schemeLabel}" trade scheme to ${ids.length} SKU(s).`, 'success');
   };
 
-  const handleExportPriceListCsv = () => {
-    const targets =
-      selectedIds.size > 0
-        ? filteredProducts.filter(p => selectedIds.has(p.id))
-        : filteredProducts;
-
-    const headers = [
-      'Brand Name',
-      'Generic Salt / Composition',
-      'Therapeutic Segment',
-      'Dosage Form',
-      'Pack Size',
-      'HSN Code',
-      'GST %',
-      'MRP (INR)',
-      'PTR (INR)',
-      'PTS (INR)',
-      'Net PCD Rate (INR)',
-      'Trade Scheme',
-      'Landing Cost (INR)',
-      'Net Margin %',
-      'Available Boxes',
-      'Days of Cover',
-      'Nearest Expiry',
-      'Partner Penetration',
-      'Monthly Velocity',
-    ];
-
-    const rows = targets.map(p => {
-      const m = metricsMap.get(p.id)!;
-      const e = m.economics;
-      const nearestExp = e.batches[0]?.expiryDate || '';
-      return [
-        `"${(p.brandName || '').replace(/"/g, '""')}"`,
-        `"${(p.composition || '').replace(/"/g, '""')}"`,
-        `"${(p.segment || 'General').replace(/"/g, '""')}"`,
-        `"${e.dosageForm}"`,
-        `"${(p.packing || '').replace(/"/g, '""')}"`,
-        `"${p.hsnCode || ''}"`,
-        e.gstPercentage,
-        e.mrp,
-        e.ptr,
-        e.pts,
-        e.netPcdRate,
-        `"${e.schemeLabel}"`,
-        e.landingCost,
-        m.averageMarginPercent.toFixed(1),
-        e.availableBoxes,
-        e.daysOfCover,
-        `"${nearestExp}"`,
-        `"${m.buyers.length}/${activePartnersTotal}"`,
-        Math.round(m.averageMonthlySale),
-      ].join(',');
-    });
-
-    const csv = [headers.join(','), ...rows].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `madrosc_pcd_price_list_${new Date().toISOString().split('T')[0]}.csv`;
-    link.click();
-    addToast(`Exported ${targets.length} SKU(s) to PCD Price List CSV.`, 'success');
-  };
-
   const hasActiveFilters =
     Boolean(searchTerm.trim()) ||
     segmentFilter !== 'All' ||
     dosageFilter !== 'All' ||
     stockFilter !== 'All' ||
     perfFilter !== 'All' ||
-    kpiStripFilter !== 'all';
+    kpiStripFilter !== 'all' ||
+    reorderIndentOnly ||
+    Boolean(quadrantFilter);
 
   const clearAllFilters = () => {
     setSearchTerm('');
@@ -298,12 +296,14 @@ const ProductsPage: React.FC = () => {
     setStockFilter('All');
     setPerfFilter('All');
     setKpiStripFilter('all');
+    setReorderIndentOnly(false);
+    setQuadrantFilter(null);
   };
 
   const activeDossierMetrics = dossierProduct ? metricsMap.get(dossierProduct.id) || null : null;
 
   return (
-    <div className="w-full max-w-full min-w-0 overflow-x-clip space-y-6">
+    <div className="w-full max-w-full min-w-0 overflow-x-hidden space-y-6">
       {/* Header */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div className="min-w-0">
@@ -311,14 +311,14 @@ const ProductsPage: React.FC = () => {
             Product Catalog
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            PCD Pharmaceutical unit economics, trade schemes, Marg ERP batch inventory &amp; SKU penetration
+            PCD Pharmaceutical unit economics, 90-day procurement reorder, FEFO batches &amp; SKU penetration
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
-            onClick={handleExportPriceListCsv}
+            onClick={() => setIsExportModalOpen(true)}
             className="inline-flex items-center gap-2 px-3.5 py-2 bg-white dark:bg-[#0e1525] border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg hover:bg-slate-50 dark:hover:bg-[#141e33] transition-colors text-xs font-semibold shadow-xs cursor-pointer"
           >
             <Download className="w-4 h-4 text-slate-400" />
@@ -470,32 +470,66 @@ const ProductsPage: React.FC = () => {
           products={products}
           metricsMap={metricsMap}
           onSelectProduct={setDossierProduct}
+          activeQuadrant={quadrantFilter}
+          onSelectQuadrant={setQuadrantFilter}
+          thresholds={matrixThresholds}
         />
       </div>
 
       {/* Main Product Catalog Table Card */}
-      <div className="bg-white dark:bg-[#0e1525] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
+      <div className="min-w-0 bg-white dark:bg-[#0e1525] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
         {/* Multi-Filter Bar */}
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#141e33]/65 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                PCD Pharma SKU Master ({filteredProducts.length})
-              </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  PCD Pharma SKU Master (
+                  {filteredProducts.length === products.length
+                    ? products.length
+                    : `${filteredProducts.length} of ${products.length}`}
+                  )
+                </h3>
+                {quadrantFilter && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300">
+                    Quadrant: {QUADRANT_LABELS[quadrantFilter]}
+                    <button
+                      type="button"
+                      onClick={() => setQuadrantFilter(null)}
+                      className="ml-0.5 hover:text-rose-600 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Click any SKU row or &ldquo;360° SKU Dossier&rdquo; to inspect buying partners, white-space, state demand &amp; batch margins
+                Click any SKU row or &ldquo;360° SKU Dossier&rdquo; to inspect FEFO batches, Scheme Simulator &amp; Combo Basket
               </p>
             </div>
-            {hasActiveFilters && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={clearAllFilters}
-                className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                onClick={() => setReorderIndentOnly(prev => !prev)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer tabular-nums ${
+                  reorderIndentOnly
+                    ? 'bg-rose-600 border-rose-600 text-white shadow-xs'
+                    : 'bg-white dark:bg-[#0e1525] border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30'
+                }`}
               >
-                <X className="w-3.5 h-3.5" />
-                Clear Filters
+                90-Day Reorder Indent ({reorderIndentCount})
               </button>
-            )}
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Clear Filters
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -701,23 +735,33 @@ const ProductsPage: React.FC = () => {
                             ? 'text-rose-600 dark:text-rose-400'
                             : 'text-slate-500 dark:text-slate-400'
                         }`}>
-                          {econ.daysOfCover}d cover
+                          {econ.daysOfCover}d cover · ROP {econ.reorderPointBoxes}
                         </div>
-                        {econ.isNearExpiry && (
-                          <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/50 whitespace-nowrap">
-                            Near Expiry (&lt;6m)
-                          </span>
-                        )}
-                        {econ.isLowStock && (
-                          <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200/80 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800/50 whitespace-nowrap">
-                            Low Stock (&lt;15d)
-                          </span>
-                        )}
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {econ.needsReorderIndent && (
+                            <span
+                              title={`90-Day Indent: ${econ.indent90DayQty} boxes from ${econ.vendorName}`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200/80 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800/50 whitespace-nowrap"
+                            >
+                              Reorder Alert / 90d ({econ.indent90DayQty})
+                            </span>
+                          )}
+                          {econ.isNearExpiry && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/50 whitespace-nowrap">
+                              Near Expiry (&lt;6m)
+                            </span>
+                          )}
+                          {econ.isLowStock && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200/80 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800/50 whitespace-nowrap">
+                              Low Stock (&lt;15d)
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="py-3.5 px-3">
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 tabular-nums">
-                          {m.buyers.length} / {activePartnersTotal} Partners
+                          {m.buyers.length} / {totalPartnersCount} Partners
                         </span>
                         <div className="flex items-center gap-1.5 mt-1 text-[11px] text-slate-600 dark:text-slate-300 font-mono tabular-nums">
                           <span>{Math.round(m.averageMonthlySale).toLocaleString('en-IN')} units/mo</span>
@@ -844,11 +888,11 @@ const ProductsPage: React.FC = () => {
 
             <button
               type="button"
-              onClick={handleExportPriceListCsv}
+              onClick={() => setIsExportModalOpen(true)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              Export PCD Price List CSV
+              Export Price List / Rate Card
             </button>
           </div>
         </div>
@@ -864,6 +908,15 @@ const ProductsPage: React.FC = () => {
         products={products}
         onClose={() => setDossierProduct(null)}
         onEdit={(p) => openEditProductModal(p)}
+      />
+
+      {/* Upgrade Export Price List Modal (Segment/Scheme/Confidential/WhatsApp Rate Card) */}
+      <PriceListExporterModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        products={products}
+        metricsMap={metricsMap}
+        preselectedIds={selectedIds}
       />
     </div>
   );

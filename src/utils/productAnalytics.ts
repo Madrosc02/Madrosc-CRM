@@ -144,8 +144,9 @@ export function calculateProductMetrics(
       const baseEcon = baseEconMap.get(pid)!;
 
       const qty = Math.max(0, Number(item.quantity) || 0);
-      const amount = Math.max(0, Number(item.amount) || qty * (Number(item.rate) || 0));
-      const effectiveItemRate = Number(item.rate) > 0 ? Number(item.rate) : baseEcon.netPcdRate;
+      const ptsNetRate = baseEcon.netPcdRate > 0 ? baseEcon.netPcdRate : Math.max(0, Number(item.rate) || 0);
+      const amount = Math.round(qty * ptsNetRate);
+      const effectiveItemRate = ptsNetRate;
 
       metrics.totalSoldQty += qty;
       metrics.totalRevenue += amount;
@@ -266,9 +267,47 @@ export function calculateProductMetrics(
 
     metrics.averageMonthlySale = metrics.totalSoldQty / Math.max(1, monthsActive);
 
-    // Recompute unit economics using actual monthly velocity for accurate Days of Cover
+    // Recompute unit economics using actual monthly velocity for accurate Days of Cover & Reorder Point
     if (product) {
       metrics.economics = getPcdUnitEconomics(product, metrics.averageMonthlySale, overridesMap);
+    }
+
+    // Standardize SKU Revenue strictly from (Units Sold × PTS/Net Rate) across KPIs, Charts & Buyers
+    const ptsNetRate = metrics.economics.netPcdRate;
+    metrics.totalRevenue = Math.round(metrics.totalSoldQty * ptsNetRate);
+    metrics.totalNetProfit =
+      metrics.totalSoldQty > 0
+        ? Math.round(
+            metrics.totalSoldQty *
+              (metrics.economics.effectiveNetRealization - metrics.economics.landingCost),
+          )
+        : 0;
+    metrics.averageMarginPercent = metrics.economics.netMarginPercent;
+    if (metrics.buyers.length > 0) {
+      metrics.buyers = metrics.buyers
+        .map(b => ({
+          ...b,
+          revenue: Math.round(b.quantity * ptsNetRate),
+          averageMargin: metrics.economics.netMarginPercent,
+        }))
+        .sort((a, b) => b.revenue - a.revenue || b.quantity - a.quantity);
+
+      const stateAgg = new Map<string, { quantity: number; revenue: number; partners: Set<string> }>();
+      for (const b of metrics.buyers) {
+        const entry = stateAgg.get(b.state) || { quantity: 0, revenue: 0, partners: new Set<string>() };
+        entry.quantity += b.quantity;
+        entry.revenue += b.revenue;
+        entry.partners.add(b.customerId);
+        stateAgg.set(b.state, entry);
+      }
+      metrics.stateBreakdown = Array.from(stateAgg.entries())
+        .map(([state, v]) => ({
+          state,
+          quantity: v.quantity,
+          revenue: Math.round(v.revenue),
+          partnerCount: v.partners.size,
+        }))
+        .sort((a, b) => b.revenue - a.revenue);
     }
 
     const recent = recentSales[pid] || 0;

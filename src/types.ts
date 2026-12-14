@@ -59,6 +59,8 @@ export interface Customer {
   tags?: string[]; // Custom labels
 }
 
+export type PackagingArtworkStatus = 'Market Ready' | 'Artwork Approval' | 'Under Printing';
+
 export interface Product {
   id: string;
   brandName: string;
@@ -70,6 +72,11 @@ export interface Product {
   hsnCode?: string;
   gstPercentage?: number;
   manufacturer?: string;
+  vendorName?: string;
+  batchMoq?: number;
+  leadTimeDays?: number;
+  safetyStockDays?: number;
+  artworkStatus?: PackagingArtworkStatus;
   status: 'Active' | 'Inactive';
   createdAt?: string;
   updatedAt?: string;
@@ -85,6 +92,11 @@ export interface ProductFormData {
   hsnCode?: string;
   gstPercentage?: number;
   manufacturer?: string;
+  vendorName?: string;
+  batchMoq?: number;
+  leadTimeDays?: number;
+  safetyStockDays?: number;
+  artworkStatus?: PackagingArtworkStatus;
   status: 'Active' | 'Inactive';
 }
 

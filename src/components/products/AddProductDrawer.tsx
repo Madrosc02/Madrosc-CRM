@@ -2,8 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../contexts/AppContext';
 import { useToast } from '../../contexts/ToastContext';
 import { determineProductSegment } from '../../utils/productAI';
-import { ProductFormData } from '../../types';
-import { Bot, Calculator, X } from 'lucide-react';
+import { ProductFormData, type PackagingArtworkStatus } from '../../types';
+import { Bot, Calculator, PackageCheck, X } from 'lucide-react';
 import { formatINR } from '../../lib/currencyFormat';
 import {
   computePcdPricingBreakdown,
@@ -35,6 +35,11 @@ const DOSAGE_FORMS: DosageForm[] = [
 ];
 
 const SCHEME_PRESETS = ['10+1', '10+2', '5+1', 'Net Rate'];
+const ARTWORK_STATUS_OPTIONS: PackagingArtworkStatus[] = [
+  'Market Ready',
+  'Artwork Approval',
+  'Under Printing',
+];
 
 const AddProductDrawer: React.FC = () => {
   const { isAddProductModalOpen, editingProduct, closeAddProductModal, addProduct, updateProduct } = useApp();
@@ -50,6 +55,11 @@ const AddProductDrawer: React.FC = () => {
   const [stockBoxes, setStockBoxes] = useState<number>(250);
   const [batchNo, setBatchNo] = useState<string>('');
   const [expiryDate, setExpiryDate] = useState<string>('');
+  const [vendorName, setVendorName] = useState<string>('SJS Pharma Pvt. Ltd. (Baddi)');
+  const [batchMoq, setBatchMoq] = useState<number>(250);
+  const [leadTimeDays, setLeadTimeDays] = useState<number>(25);
+  const [safetyStockDays, setSafetyStockDays] = useState<number>(15);
+  const [artworkStatus, setArtworkStatus] = useState<PackagingArtworkStatus>('Market Ready');
   const [autoSyncFromMrp, setAutoSyncFromMrp] = useState<boolean>(true);
 
   const [isSegmentManuallyEdited, setIsSegmentManuallyEdited] = useState(false);
@@ -80,6 +90,11 @@ const AddProductDrawer: React.FC = () => {
       setStockBoxes(econ.availableBoxes);
       setBatchNo(econ.batches[0]?.batchNo || '');
       setExpiryDate(econ.batches[0]?.expiryDate || '');
+      setVendorName(econ.vendorName);
+      setBatchMoq(econ.batchMoq);
+      setLeadTimeDays(econ.leadTimeDays);
+      setSafetyStockDays(econ.safetyStockDays);
+      setArtworkStatus(econ.artworkStatus);
       setAutoSyncFromMrp(false);
       setIsSegmentManuallyEdited(Boolean(editingProduct.segment));
     } else {
@@ -95,6 +110,11 @@ const AddProductDrawer: React.FC = () => {
       setStockBoxes(250);
       setBatchNo('');
       setExpiryDate('');
+      setVendorName('SJS Pharma Pvt. Ltd. (Baddi)');
+      setBatchMoq(250);
+      setLeadTimeDays(25);
+      setSafetyStockDays(15);
+      setArtworkStatus('Market Ready');
       setAutoSyncFromMrp(true);
       setIsSegmentManuallyEdited(false);
     }
@@ -155,6 +175,12 @@ const AddProductDrawer: React.FC = () => {
     try {
       const payload: ProductFormData = {
         ...formData,
+        manufacturer: vendorName.trim() || formData.manufacturer,
+        vendorName: vendorName.trim() || undefined,
+        batchMoq: Math.max(50, Math.round(batchMoq)),
+        leadTimeDays: Math.max(7, Math.round(leadTimeDays)),
+        safetyStockDays: Math.max(5, Math.round(safetyStockDays)),
+        artworkStatus,
         purchaseRate: netPcdRate,
       };
       const saved = editingProduct
@@ -172,6 +198,11 @@ const AddProductDrawer: React.FC = () => {
         stockBoxes: Math.max(0, Math.round(stockBoxes)),
         batchNo: batchNo.trim() || undefined,
         expiryDate: expiryDate || undefined,
+        vendorName: vendorName.trim() || undefined,
+        batchMoq: Math.max(50, Math.round(batchMoq)),
+        leadTimeDays: Math.max(7, Math.round(leadTimeDays)),
+        safetyStockDays: Math.max(5, Math.round(safetyStockDays)),
+        artworkStatus,
       });
       window.dispatchEvent(new Event('pcd-product-overrides-updated'));
 
@@ -527,19 +558,94 @@ const AddProductDrawer: React.FC = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Manufacturer
-                </label>
-                <input
-                  type="text"
-                  value={formData.manufacturer}
-                  onChange={e => setFormData({ ...formData, manufacturer: e.target.value })}
-                  className={inputCls}
-                  placeholder="e.g. SJS Pharma"
-                />
+            {/* 90-Day Procurement & Packaging Status */}
+            <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#141e33]/75 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                  <PackageCheck className="w-4 h-4 text-emerald-500" />
+                  Procurement, 90-Day Reorder &amp; Artwork
+                </h3>
+                <span className="text-[10px] font-mono font-semibold text-slate-500 dark:text-slate-400">
+                  ROP = (Velocity × {leadTimeDays}d) + {safetyStockDays}d Safety
+                </span>
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Contract Manufacturer / Vendor Name
+                  </label>
+                  <input
+                    type="text"
+                    value={vendorName}
+                    onChange={e => {
+                      setVendorName(e.target.value);
+                      setFormData({ ...formData, manufacturer: e.target.value });
+                    }}
+                    placeholder="e.g. SJS Pharma Pvt. Ltd."
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Packaging / Artwork Status
+                  </label>
+                  <select
+                    value={artworkStatus}
+                    onChange={e => setArtworkStatus(e.target.value as PackagingArtworkStatus)}
+                    className={inputCls}
+                  >
+                    {ARTWORK_STATUS_OPTIONS.map(st => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Batch MOQ (boxes)
+                  </label>
+                  <input
+                    type="number"
+                    min={50}
+                    step={50}
+                    value={batchMoq}
+                    onChange={e => setBatchMoq(Math.max(50, parseInt(e.target.value, 10) || 50))}
+                    className={`${inputCls} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Lead Time (days)
+                  </label>
+                  <input
+                    type="number"
+                    min={7}
+                    value={leadTimeDays}
+                    onChange={e => setLeadTimeDays(Math.max(7, parseInt(e.target.value, 10) || 7))}
+                    className={`${inputCls} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Safety Stock (days)
+                  </label>
+                  <input
+                    type="number"
+                    min={5}
+                    value={safetyStockDays}
+                    onChange={e => setSafetyStockDays(Math.max(5, parseInt(e.target.value, 10) || 5))}
+                    className={`${inputCls} font-mono`}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Status
@@ -552,6 +658,18 @@ const AddProductDrawer: React.FC = () => {
                   <option value="Active">Active</option>
                   <option value="Inactive">Inactive</option>
                 </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Manufacturer Short Tag
+                </label>
+                <input
+                  type="text"
+                  value={formData.manufacturer}
+                  onChange={e => setFormData({ ...formData, manufacturer: e.target.value })}
+                  className={inputCls}
+                  placeholder="e.g. SJS Pharma"
+                />
               </div>
             </div>
           </form>

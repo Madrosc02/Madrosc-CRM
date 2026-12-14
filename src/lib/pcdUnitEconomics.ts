@@ -1,4 +1,4 @@
-import type { Product } from '../types';
+import type { PackagingArtworkStatus, Product } from '../types';
 
 export type DosageForm =
   | 'Tablets'
@@ -15,6 +15,8 @@ export interface ProductBatchInfo {
   mfgDate: string;
   expiryDate: string;
   daysToExpiry: number;
+  totalShelfLifeDays: number;
+  remainingShelfLifePct: number;
   boxesAvailable: number;
 }
 
@@ -29,6 +31,11 @@ export interface PcdProductOverride {
   stockBoxes?: number;
   batchNo?: string;
   expiryDate?: string;
+  vendorName?: string;
+  batchMoq?: number;
+  leadTimeDays?: number;
+  safetyStockDays?: number;
+  artworkStatus?: PackagingArtworkStatus;
 }
 
 export interface PcdUnitEconomics {
@@ -48,12 +55,23 @@ export interface PcdUnitEconomics {
   netMarginAmount: number;
   netMarginPercent: number;
   availableBoxes: number;
+  dailyVelocity: number;
   daysOfCover: number;
   nearestExpiryDays: number;
   isNearExpiry: boolean;
   isLowStock: boolean;
   stockStatus: StockExpiryStatus;
-  batches: ProductBatchInfo[];
+  batches: ProductBatchInfo[]; // Sorted FEFO (First-Expiry, First-Out)
+  // Procurement & 90-Day Reorder Engine
+  vendorName: string;
+  batchMoq: number;
+  leadTimeDays: number;
+  safetyStockDays: number;
+  safetyStockBoxes: number;
+  reorderPointBoxes: number;
+  needsReorderIndent: boolean;
+  indent90DayQty: number;
+  artworkStatus: PackagingArtworkStatus;
 }
 
 const OVERRIDES_STORAGE_KEY = 'madrosc_pcd_product_overrides_v1';
@@ -122,6 +140,10 @@ export function inferDosageForm(product: Pick<Product, 'packing' | 'composition'
 export function parseSchemeDilutionPct(schemeLabel?: string | null): number {
   const s = (schemeLabel || '').trim();
   if (!s || /net/i.test(s)) return 0;
+  const pctMatch = /^(\d+(?:\.\d+)?)\s*%/.exec(s);
+  if (pctMatch) {
+    return Math.min(90, Math.max(0, Math.round(Number(pctMatch[1]) * 10) / 10));
+  }
   const match = /(\d+(?:\.\d+)?)\s*\+\s*(\d+(?:\.\d+)?)/.exec(s);
   if (!match) return 0;
   const paid = Number(match[1]);
@@ -193,7 +215,80 @@ export function computePcdPricingBreakdown(params: {
   };
 }
 
+export type MarginGuardrailTier = 'rep-approved' | 'manager-approval' | 'floor-locked';
+
+export function simulateDealDeskScheme(params: {
+  netPcdRate: number;
+  landingCost: number;
+  schemePreset: 'Net Rate' | '10+1' | '10+2' | '5+1' | 'Custom';
+  customDiscountPct?: number;
+}) {
+  const netPcdRate = Math.max(0, Number(params.netPcdRate) || 0);
+  const landingCost = Math.max(0, Number(params.landingCost) || 0);
+  const dilutionPct =
+    params.schemePreset === 'Custom'
+      ? Math.min(80, Math.max(0, Number(params.customDiscountPct) || 0))
+      : parseSchemeDilutionPct(params.schemePreset);
+
+  const effectiveNetRate = Math.round(netPcdRate * (1 - dilutionPct / 100) * 100) / 100;
+  const netMarginAmount = Math.round((effectiveNetRate - landingCost) * 100) / 100;
+  const netMarginPercent =
+    effectiveNetRate > 0 ? Math.round((netMarginAmount / effectiveNetRate) * 1000) / 10 : 0;
+
+  let guardrailTier: MarginGuardrailTier = 'rep-approved';
+  let guardrailLabel = 'Rep Approved (>30%)';
+  if (netMarginPercent < 20) {
+    guardrailTier = 'floor-locked';
+    guardrailLabel = 'Floor Locked (<20% Min Margin)';
+  } else if (netMarginPercent <= 30) {
+    guardrailTier = 'manager-approval';
+    guardrailLabel = 'Manager Approval Required (20–30%)';
+  }
+
+  return {
+    schemeLabel: params.schemePreset === 'Custom' ? `${dilutionPct.toFixed(1)}% Off` : params.schemePreset,
+    dilutionPct,
+    effectiveNetRate,
+    netMarginAmount,
+    netMarginPercent,
+    guardrailTier,
+    guardrailLabel,
+  };
+}
+
 const DEFAULT_SCHEMES = ['10+1', '10+2', '10+1', 'Net Rate', '5+1', '10+2', '10+1', '10+2'] as const;
+const DEFAULT_VENDORS = [
+  'SJS Pharma Pvt. Ltd. (Baddi)',
+  'Biogenetic Formulations (Baddi)',
+  'Akums Drugs & Pharma (Haridwar)',
+  'Scot Derma Formulations (Panchkula)',
+  'tirupati Lifesciences (Paonta Sahib)',
+] as const;
+const ARTWORK_CYCLE: PackagingArtworkStatus[] = [
+  'Market Ready',
+  'Market Ready',
+  'Market Ready',
+  'Artwork Approval',
+  'Under Printing',
+];
+
+function computeShelfLifePct(mfgDate: string, expiryDate: string, daysToExpiry: number): {
+  totalShelfLifeDays: number;
+  remainingShelfLifePct: number;
+} {
+  const mfgMs = new Date(`${mfgDate.slice(0, 10)}T00:00:00`).getTime();
+  const expMs = new Date(`${expiryDate.slice(0, 10)}T00:00:00`).getTime();
+  const rawTotal =
+    !Number.isNaN(mfgMs) && !Number.isNaN(expMs) && expMs > mfgMs
+      ? Math.round((expMs - mfgMs) / (1000 * 60 * 60 * 24))
+      : 730;
+  const totalShelfLifeDays = Math.max(180, rawTotal);
+  const remainingShelfLifePct = Math.max(
+    0,
+    Math.min(100, Math.round((Math.max(0, daysToExpiry) / totalShelfLifeDays) * 100)),
+  );
+  return { totalShelfLifeDays, remainingShelfLifePct };
+}
 
 export function getPcdUnitEconomics(
   product: Product,
@@ -212,8 +307,6 @@ export function getPcdUnitEconomics(
 
   // Determine PTR, PTS, Net PCD Rate, and Landing Cost (COGS)
   const rawRate = Number(product.purchaseRate) || 0;
-  // In Madrosc CRM, purchaseRate on demo/live records is typically the billing/PCD rate (~45%-65% of MRP),
-  // whereas if someone entered true factory COGS (<35% of MRP), infer billing PTR/Net PCD cleanly.
   const rateLooksLikeCogs = rawRate > 0 && rawRate < mrp * 0.35;
 
   const defaultPtr =
@@ -238,8 +331,7 @@ export function getPcdUnitEconomics(
   const dilution = parseSchemeDilutionPct(schemeLabel);
   const estNetRealization = netPcdRate * (1 - dilution / 100);
 
-  // Realistic PCD Landing Cost (leaves 28%–52% Net Margin)
-  const cogsRatio = 0.5 + (seed % 18) * 0.01; // 0.50 .. 0.67 of effective realization -> 33%..50% net margin
+  const cogsRatio = 0.5 + (seed % 18) * 0.01;
   const defaultLandingCost = rateLooksLikeCogs
     ? rawRate
     : Math.round(estNetRealization * cogsRatio * 100) / 100;
@@ -256,19 +348,19 @@ export function getPcdUnitEconomics(
     schemeLabel,
   });
 
-  // Deterministic Marg ERP Batch, Stock & Expiry (overrideable via Add/Edit drawer)
-  const dailyVelocity = avgMonthlyUnits > 0 ? avgMonthlyUnits / 30 : 2 + (seed % 8);
+  // Deterministic Marg ERP Batch, Stock & FEFO Multi-Batch Inventory
+  const dailyVelocity = avgMonthlyUnits > 0 ? Math.round((avgMonthlyUnits / 30) * 10) / 10 : 2 + (seed % 8);
   const isDemoLowStock = product.id === 'demo-p1' || product.id === 'demo-p4' || seed % 7 === 0;
   const isDemoNearExpiry = product.id === 'demo-p5' || product.id === 'demo-p7' || seed % 6 === 2;
 
   const defaultBoxes = isDemoLowStock
-    ? Math.max(18, Math.round(dailyVelocity * (7 + (seed % 6)))) // 7-12 days cover (<15d)
+    ? Math.max(18, Math.round(dailyVelocity * (7 + (seed % 6))))
     : Math.max(120, Math.round(dailyVelocity * (28 + (seed % 40))));
 
   const availableBoxes =
     ov.stockBoxes !== undefined && ov.stockBoxes >= 0 ? Math.round(ov.stockBoxes) : defaultBoxes;
 
-  let primaryExpiryDays = isDemoNearExpiry ? 115 + (seed % 50) : 320 + (seed % 360);
+  let primaryExpiryDays = isDemoNearExpiry ? 115 + (seed % 50) : 290 + (seed % 260);
   let primaryExpiryDate = addDaysIso(now, primaryExpiryDays);
   if (ov.expiryDate) {
     const parsed = new Date(`${ov.expiryDate.slice(0, 10)}T00:00:00`);
@@ -282,28 +374,60 @@ export function getPcdUnitEconomics(
   const batchPrefix = (product.brandName || 'MDR').replace(/[^A-Z0-9]/gi, '').slice(0, 4).toUpperCase() || 'MDR';
   const primaryBatchNo = ov.batchNo?.trim() || `${batchPrefix}-${2600 + (seed % 900)}`;
 
-  const primaryBoxes = availableBoxes > 40 ? Math.round(availableBoxes * 0.65) : availableBoxes;
-  const reserveBoxes = Math.max(0, availableBoxes - primaryBoxes);
-
-  const batches: ProductBatchInfo[] = [
-    {
+  // Distribute into up to 3 multi-batches sorted strictly FEFO (earliest expiry first)
+  const rawBatches: Array<{ batchNo: string; mfgDate: string; expiryDate: string; daysToExpiry: number; boxesAvailable: number }> = [];
+  if (availableBoxes <= 40) {
+    rawBatches.push({
       batchNo: primaryBatchNo,
-      mfgDate: addDaysIso(now, -(180 + (seed % 90))),
+      mfgDate: addDaysIso(now, -(730 - primaryExpiryDays)),
       expiryDate: primaryExpiryDate,
       daysToExpiry: primaryExpiryDays,
-      boxesAvailable: primaryBoxes,
-    },
-  ];
-  if (reserveBoxes > 0) {
-    const reserveExpiryDays = Math.max(primaryExpiryDays + 180, 420 + (seed % 180));
-    batches.push({
-      batchNo: `${batchPrefix}-${2600 + ((seed + 37) % 900)}`,
-      mfgDate: addDaysIso(now, -(45 + (seed % 45))),
-      expiryDate: addDaysIso(now, reserveExpiryDays),
-      daysToExpiry: reserveExpiryDays,
-      boxesAvailable: reserveBoxes,
+      boxesAvailable: availableBoxes,
     });
+  } else {
+    const b1Boxes = Math.round(availableBoxes * 0.45);
+    const b2Boxes = Math.round(availableBoxes * 0.35);
+    const b3Boxes = Math.max(0, availableBoxes - b1Boxes - b2Boxes);
+
+    rawBatches.push({
+      batchNo: primaryBatchNo,
+      mfgDate: addDaysIso(now, -(730 - primaryExpiryDays)),
+      expiryDate: primaryExpiryDate,
+      daysToExpiry: primaryExpiryDays,
+      boxesAvailable: b1Boxes,
+    });
+
+    const b2Days = Math.max(primaryExpiryDays + 140, 410 + (seed % 150));
+    rawBatches.push({
+      batchNo: `${batchPrefix}-${2600 + ((seed + 37) % 900)}`,
+      mfgDate: addDaysIso(now, -(730 - b2Days)),
+      expiryDate: addDaysIso(now, b2Days),
+      daysToExpiry: b2Days,
+      boxesAvailable: b2Boxes,
+    });
+
+    if (b3Boxes > 0) {
+      const b3Days = Math.max(b2Days + 160, 590 + (seed % 120));
+      rawBatches.push({
+        batchNo: `${batchPrefix}-${2600 + ((seed + 83) % 900)}`,
+        mfgDate: addDaysIso(now, -(730 - b3Days)),
+        expiryDate: addDaysIso(now, b3Days),
+        daysToExpiry: b3Days,
+        boxesAvailable: b3Boxes,
+      });
+    }
   }
+
+  const batches: ProductBatchInfo[] = rawBatches
+    .map((b) => {
+      const life = computeShelfLifePct(b.mfgDate, b.expiryDate, b.daysToExpiry);
+      return {
+        ...b,
+        totalShelfLifeDays: life.totalShelfLifeDays,
+        remainingShelfLifePct: life.remainingShelfLifePct,
+      };
+    })
+    .sort((a, b) => a.daysToExpiry - b.daysToExpiry);
 
   const daysOfCover = dailyVelocity > 0 ? Math.max(1, Math.round(availableBoxes / dailyVelocity)) : 90;
   const nearestExpiryDays = Math.min(...batches.map(b => b.daysToExpiry));
@@ -315,15 +439,121 @@ export function getPcdUnitEconomics(
       ? 'Near-Expiry Push'
       : 'In Stock';
 
+  // 90-Day Procurement Reorder Engine
+  const vendorName =
+    ov.vendorName?.trim() ||
+    product.vendorName?.trim() ||
+    product.manufacturer?.trim() ||
+    DEFAULT_VENDORS[seed % DEFAULT_VENDORS.length];
+  const batchMoq = Math.max(
+    50,
+    Math.round(ov.batchMoq ?? product.batchMoq ?? (dosageForm === 'Injectables' ? 100 : 250)),
+  );
+  const leadTimeDays = Math.max(
+    7,
+    Math.round(ov.leadTimeDays ?? product.leadTimeDays ?? (20 + (seed % 20))),
+  );
+  const safetyStockDays = Math.max(
+    5,
+    Math.round(ov.safetyStockDays ?? product.safetyStockDays ?? 15),
+  );
+  const safetyStockBoxes = Math.max(10, Math.round(dailyVelocity * safetyStockDays));
+  const reorderPointBoxes = Math.round(dailyVelocity * leadTimeDays + safetyStockBoxes);
+  const needsReorderIndent = availableBoxes <= Math.round(reorderPointBoxes * 1.1);
+  const ninetyDayDemandGap = Math.max(batchMoq, Math.round(dailyVelocity * 90 - availableBoxes));
+  const indent90DayQty = Math.ceil(ninetyDayDemandGap / batchMoq) * batchMoq;
+  const artworkStatus: PackagingArtworkStatus =
+    ov.artworkStatus || product.artworkStatus || ARTWORK_CYCLE[seed % ARTWORK_CYCLE.length];
+
   return {
     dosageForm,
     ...pricing,
     availableBoxes,
+    dailyVelocity,
     daysOfCover,
     nearestExpiryDays,
     isNearExpiry,
     isLowStock,
     stockStatus,
     batches,
+    vendorName,
+    batchMoq,
+    leadTimeDays,
+    safetyStockDays,
+    safetyStockBoxes,
+    reorderPointBoxes,
+    needsReorderIndent,
+    indent90DayQty,
+    artworkStatus,
+  };
+}
+
+/**
+ * Finds the best complementary Therapeutic Combo pairing SKU from the catalog
+ * (e.g., Antibiotic -> Gastro PPI, Cardio-Diabetic -> Multivitamin/Neuro, Ortho -> Gastro/Calcium).
+ */
+export function getTherapeuticComboPairing(
+  primary: Product,
+  allProducts: Product[],
+): { pairedProduct: Product; rationale: string } | null {
+  const candidates = allProducts.filter((p) => p.id !== primary.id && p.status !== 'Inactive');
+  if (candidates.length === 0) return null;
+
+  const pText = `${primary.brandName} ${primary.composition} ${primary.segment || ''}`.toLowerCase();
+
+  const findMatch = (keywords: string[]) =>
+    candidates.find((c) => {
+      const txt = `${c.brandName} ${c.composition} ${c.segment || ''}`.toLowerCase();
+      return keywords.some((kw) => txt.includes(kw));
+    });
+
+  if (pText.includes('cef') || pText.includes('antibio') || pText.includes('azith') || pText.includes('amox')) {
+    const gastro = findMatch(['panmad', 'pantoprazole', 'rabeprazole', 'dsr', 'gastro', 'omeprazole']);
+    if (gastro) {
+      return {
+        pairedProduct: gastro,
+        rationale: 'Classic Rx Co-Prescription: Antibiotic + PPI/Gastro protective combo',
+      };
+    }
+  }
+
+  if (pText.includes('pan') || pText.includes('gastro') || pText.includes('rab')) {
+    const abx = findMatch(['madro-cef', 'cefixime', 'antibio', 'amox', 'ortho', 'diclo', 'aceclo']);
+    if (abx) {
+      return {
+        pairedProduct: abx,
+        rationale: 'High-Attach Rx Bundle: Gastro-protection paired with Antibiotic / Analgesic line',
+      };
+    }
+  }
+
+  if (pText.includes('ortho') || pText.includes('pain') || pText.includes('aceclo') || pText.includes('neuro')) {
+    const companion = findMatch(['calcium', 'd3', 'methylcobalamin', 'pregabalin', 'pan', 'gastro']);
+    if (companion) {
+      return {
+        pairedProduct: companion,
+        rationale: 'Ortho-Neuro Prescription Basket: Co-dispensed supplement / PPI companion',
+      };
+    }
+  }
+
+  if (pText.includes('cardio') || pText.includes('diab') || pText.includes('telmi') || pText.includes('metform')) {
+    const companion = findMatch(['rosuva', 'atorva', 'nutra', 'multivitamin', 'cardio', 'diab']);
+    if (companion) {
+      return {
+        pairedProduct: companion,
+        rationale: 'Chronic Therapy Refill Combo: High repeat compliance & monthly box velocity',
+      };
+    }
+  }
+
+  // Fallback: different therapeutic segment top candidate
+  const crossSeg = candidates.find(
+    (c) => (c.segment || '').toLowerCase() !== (primary.segment || '').toLowerCase(),
+  );
+  const chosen = crossSeg || candidates[0];
+  return {
+    pairedProduct: chosen,
+    rationale: `Cross-Division Basket: Pair ${primary.segment || 'Primary'} with ${chosen.segment || 'Complement'} SKU`,
   };
 }
