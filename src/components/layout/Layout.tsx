@@ -58,7 +58,8 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const username = user?.email?.split('@')[0] || 'User';
   const pageTitle = ROUTE_TITLES[location.pathname] || 'Dashboard';
   const isAnalyticsRoute = location.pathname === '/analytics';
-  const isOverflowContainedRoute = isAnalyticsRoute || location.pathname === '/clients';
+  const isOverflowContainedRoute =
+    isAnalyticsRoute || location.pathname === '/clients' || location.pathname === '/products';
 
   const navSections: NavSection[] = useMemo(() => {
     const coreItems: NavSection['items'] = [

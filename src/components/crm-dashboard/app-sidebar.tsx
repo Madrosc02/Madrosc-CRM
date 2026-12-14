@@ -91,7 +91,7 @@ export function AppSidebar({
         <nav className="flex flex-1 flex-col gap-6 overflow-y-auto px-3 py-2">
           {sections.map((section) => (
             <div key={section.id} className="flex flex-col gap-1">
-              <h2 className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-sidebar-muted">
+              <h2 className="font-sans px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-sidebar-muted">
                 {section.label}
               </h2>
               <ul className="flex flex-col gap-0.5">

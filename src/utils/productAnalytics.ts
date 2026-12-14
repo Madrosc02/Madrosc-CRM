@@ -1,26 +1,40 @@
 import { Product, Invoice, Customer } from '../types';
+import { getPcdUnitEconomics, loadPcdProductOverrides, type PcdUnitEconomics } from '../lib/pcdUnitEconomics';
+import { resolveMasterStateName } from '../data/indianStatesAndDistricts';
 
 export interface BuyerInfo {
   customerId: string;
   customerName: string;
+  state: string;
+  district: string;
   quantity: number;
   revenue: number;
   averageMargin: number;
   lastPurchaseDate: string;
 }
 
+export interface StateDemandRow {
+  state: string;
+  quantity: number;
+  revenue: number;
+  partnerCount: number;
+}
+
 export interface ProductMetrics {
   productId: string;
   totalSoldQty: number;
   totalRevenue: number;
-  averageMarginPercent: number | null; // null if never sold
+  totalNetProfit: number;
+  averageMarginPercent: number;
   averageMonthlySale: number;
   trend: 'up' | 'down' | 'flat';
   trendPercentage: number;
   category: 'Top Selling' | 'Slow Moving' | 'Declining' | 'Stable' | 'Untapped';
-  priceAnomalies: number; // Count of times sold below PTR
+  priceAnomalies: number;
   lastSoldDate: string | null;
   buyers: BuyerInfo[];
+  stateBreakdown: StateDemandRow[];
+  economics: PcdUnitEconomics;
 }
 
 const normalizeName = (name: string) => (name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -34,135 +48,153 @@ const parseLocalDate = (dateStr: string): Date => {
 };
 
 export function calculateProductMetrics(
-  products: Product[], 
-  invoices: Invoice[], 
+  products: Product[],
+  invoices: Invoice[],
   customers: Customer[],
-  dateRange?: { start: string; end: string }
+  dateRange?: { start: string; end: string },
 ): Map<string, ProductMetrics> {
   const metricsMap = new Map<string, ProductMetrics>();
-  
-  // Initialize metrics for all products
+  const overridesMap = loadPcdProductOverrides();
+  const baseEconMap = new Map<string, PcdUnitEconomics>();
+
   products.forEach(p => {
+    const econ = getPcdUnitEconomics(p, 0, overridesMap);
+    baseEconMap.set(p.id, econ);
     metricsMap.set(p.id, {
       productId: p.id,
       totalSoldQty: 0,
       totalRevenue: 0,
-      averageMarginPercent: null,
+      totalNetProfit: 0,
+      averageMarginPercent: econ.netMarginPercent,
       averageMonthlySale: 0,
       trend: 'flat',
       trendPercentage: 0,
       category: 'Untapped',
       priceAnomalies: 0,
       lastSoldDate: null,
-      buyers: []
+      buyers: [],
+      stateBreakdown: [],
+      economics: econ,
     });
   });
 
-  // Filter invoices by date range if provided
   const parsedEnd = dateRange?.end ? parseLocalDate(dateRange.end) : null;
   const parsedStart = dateRange?.start ? parseLocalDate(dateRange.start) : null;
 
-  const filteredInvoices = dateRange && parsedStart && parsedEnd && !Number.isNaN(parsedStart.getTime()) && !Number.isNaN(parsedEnd.getTime())
-    ? invoices.filter(inv => {
-        const d = parseLocalDate(inv.date);
-        if (Number.isNaN(d.getTime())) return false;
-        const start = new Date(parsedStart);
-        start.setHours(0, 0, 0, 0);
-        const end = new Date(parsedEnd);
-        end.setHours(23, 59, 59, 999);
-        return d >= start && d <= end;
-      })
-    : invoices;
+  const filteredInvoices =
+    dateRange &&
+    parsedStart &&
+    parsedEnd &&
+    !Number.isNaN(parsedStart.getTime()) &&
+    !Number.isNaN(parsedEnd.getTime())
+      ? invoices.filter(inv => {
+          const d = parseLocalDate(inv.date);
+          if (Number.isNaN(d.getTime())) return false;
+          const start = new Date(parsedStart);
+          start.setHours(0, 0, 0, 0);
+          const end = new Date(parsedEnd);
+          end.setHours(23, 59, 59, 999);
+          return d >= start && d <= end;
+        })
+      : invoices;
 
-  const anchorDate = parsedEnd && !Number.isNaN(parsedEnd.getTime())
-    ? new Date(parsedEnd.getFullYear(), parsedEnd.getMonth(), parsedEnd.getDate(), 23, 59, 59, 999)
-    : new Date();
+  const anchorDate =
+    parsedEnd && !Number.isNaN(parsedEnd.getTime())
+      ? new Date(parsedEnd.getFullYear(), parsedEnd.getMonth(), parsedEnd.getDate(), 23, 59, 59, 999)
+      : new Date();
   const thirtyDaysAgo = new Date(anchorDate.getTime() - 30 * 24 * 60 * 60 * 1000);
   const sixtyDaysAgo = new Date(anchorDate.getTime() - 60 * 24 * 60 * 60 * 1000);
 
-  // Temporary structures for calculations
-  const productMargins: { [id: string]: number[] } = {};
-  const recentSales: { [id: string]: number } = {}; // 0-30 days
-  const previousSales: { [id: string]: number } = {}; // 30-60 days
-  
-  // Buyer tracking: productId -> customerId -> BuyerInfo
-  const buyerTracking: { [pid: string]: { [cid: string]: { qty: number, rev: number, margins: number[], lastDate: string } } } = {};
+  const productMargins: Record<string, number[]> = {};
+  const productProfits: Record<string, number> = {};
+  const recentSales: Record<string, number> = {};
+  const previousSales: Record<string, number> = {};
 
-  // Helper to find matching product
+  const buyerTracking: Record<
+    string,
+    Record<string, { qty: number; rev: number; margins: number[]; lastDate: string }>
+  > = {};
+
   const productLookup = products.map(p => ({
     ...p,
-    normalizedName: normalizeName(p.brandName)
+    normalizedName: normalizeName(p.brandName),
   }));
 
   const findProduct = (invoiceItemName: string) => {
     const norm = normalizeName(invoiceItemName);
     if (!norm) return undefined;
-    // Exact match first
     let match = productLookup.find(p => p.normalizedName && p.normalizedName === norm);
     if (match) return match;
-    // Includes match
-    match = productLookup.find(p => p.normalizedName && (norm.includes(p.normalizedName) || p.normalizedName.includes(norm)));
+    match = productLookup.find(
+      p => p.normalizedName && (norm.includes(p.normalizedName) || p.normalizedName.includes(norm)),
+    );
     return match;
   };
 
-  // Process all filtered invoices
   filteredInvoices.forEach(invoice => {
     const invDate = parseLocalDate(invoice.date);
     if (Number.isNaN(invDate.getTime())) return;
 
     (invoice.items || []).forEach(item => {
       const product = findProduct(item.productName);
-      if (!product) return; // Unmatched product
-      
+      if (!product) return;
+
       const pid = product.id;
       const metrics = metricsMap.get(pid)!;
-      
-      // Update totals
-      metrics.totalSoldQty += item.quantity;
-      metrics.totalRevenue += item.amount;
-      
-      // Update last sold date
+      const baseEcon = baseEconMap.get(pid)!;
+
+      const qty = Math.max(0, Number(item.quantity) || 0);
+      const amount = Math.max(0, Number(item.amount) || qty * (Number(item.rate) || 0));
+      const effectiveItemRate = Number(item.rate) > 0 ? Number(item.rate) : baseEcon.netPcdRate;
+
+      metrics.totalSoldQty += qty;
+      metrics.totalRevenue += amount;
+
       if (!metrics.lastSoldDate || new Date(metrics.lastSoldDate) < invDate) {
         metrics.lastSoldDate = invoice.date;
       }
 
-      // Check for price anomaly (Sold below Purchase Rate)
-      if (item.rate < product.purchaseRate) {
+      // Check anomaly against Landing Cost (COGS)
+      if (effectiveItemRate < baseEcon.landingCost) {
         metrics.priceAnomalies += 1;
       }
 
-      // Calculate margin strictly on GST rate vs Cost
-      let margin = 0;
-      if (item.rate > 0 && product.purchaseRate > 0) {
-        margin = ((item.rate - product.purchaseRate) / item.rate) * 100;
-        if (!productMargins[pid]) productMargins[pid] = [];
-        productMargins[pid].push(margin);
+      // Net realization after trade scheme dilution vs Landing Cost (COGS)
+      const realizedUnit = effectiveItemRate * (1 - baseEcon.schemeDilutionPct / 100);
+      let margin = baseEcon.netMarginPercent;
+      if (realizedUnit > 0 && baseEcon.landingCost > 0) {
+        margin = ((realizedUnit - baseEcon.landingCost) / realizedUnit) * 100;
       }
+      if (!productMargins[pid]) productMargins[pid] = [];
+      productMargins[pid].push(margin);
+      productProfits[pid] = (productProfits[pid] || 0) + (realizedUnit - baseEcon.landingCost) * qty;
 
-      // Track buyer
       if (!buyerTracking[pid]) buyerTracking[pid] = {};
       if (!buyerTracking[pid][invoice.customerId]) {
-        buyerTracking[pid][invoice.customerId] = { qty: 0, rev: 0, margins: [], lastDate: invoice.date };
+        buyerTracking[pid][invoice.customerId] = {
+          qty: 0,
+          rev: 0,
+          margins: [],
+          lastDate: invoice.date,
+        };
       }
-      
+
       const bTracker = buyerTracking[pid][invoice.customerId];
-      bTracker.qty += item.quantity;
-      bTracker.rev += item.amount;
-      if (margin !== 0) bTracker.margins.push(margin);
+      bTracker.qty += qty;
+      bTracker.rev += amount;
+      bTracker.margins.push(margin);
       if (new Date(invoice.date) > new Date(bTracker.lastDate)) {
         bTracker.lastDate = invoice.date;
       }
 
-      // Trends
       if (invDate >= thirtyDaysAgo) {
-        recentSales[pid] = (recentSales[pid] || 0) + item.quantity;
+        recentSales[pid] = (recentSales[pid] || 0) + qty;
       } else if (invDate >= sixtyDaysAgo && invDate < thirtyDaysAgo) {
-        previousSales[pid] = (previousSales[pid] || 0) + item.quantity;
+        previousSales[pid] = (previousSales[pid] || 0) + qty;
       }
     });
   });
 
-  // Determine earliest invoice date to calculate monthly average accurately
   const earliestDate = filteredInvoices.reduce((min, inv) => {
     const d = parseLocalDate(inv.date);
     return !Number.isNaN(d.getTime()) && d < min ? d : min;
@@ -171,41 +203,77 @@ export function calculateProductMetrics(
   const daysActive = Math.max(1, (anchorDate.getTime() - earliestDate.getTime()) / (1000 * 60 * 60 * 24));
   const monthsActive = daysActive / 30;
 
-  // Finalize metrics
+  const productById = new Map(products.map(p => [p.id, p]));
+  const customerById = new Map(customers.map(c => [c.id, c]));
+
   metricsMap.forEach((metrics, pid) => {
-    // Average Margin (Strict)
+    const product = productById.get(pid);
+    const baseEcon = baseEconMap.get(pid)!;
+
     const margins = productMargins[pid];
     if (margins && margins.length > 0) {
-      metrics.averageMarginPercent = margins.reduce((a, b) => a + b, 0) / margins.length;
+      metrics.averageMarginPercent =
+        Math.round((margins.reduce((a, b) => a + b, 0) / margins.length) * 10) / 10;
     } else {
-      metrics.averageMarginPercent = null; // Removed MRP fallback
+      metrics.averageMarginPercent = baseEcon.netMarginPercent;
     }
 
-    // Assign buyers list
+    metrics.totalNetProfit =
+      metrics.totalSoldQty > 0
+        ? Math.round(productProfits[pid] || 0)
+        : 0;
+
     if (buyerTracking[pid]) {
       const pidBuyers = buyerTracking[pid];
-      metrics.buyers = Object.keys(pidBuyers).map(cid => {
-        const b = pidBuyers[cid];
-        const cust = customers.find(c => c.id === cid);
-        const avgMargin = b.margins.length > 0 ? b.margins.reduce((x, y) => x + y, 0) / b.margins.length : 0;
-        return {
-          customerId: cid,
-          customerName: cust ? cust.firmName : 'Unknown Client',
-          quantity: b.qty,
-          revenue: b.rev,
-          averageMargin: avgMargin,
-          lastPurchaseDate: b.lastDate
-        };
-      }).sort((a, b) => b.quantity - a.quantity);
+      metrics.buyers = Object.keys(pidBuyers)
+        .map(cid => {
+          const b = pidBuyers[cid];
+          const cust = customerById.get(cid);
+          const avgMargin =
+            b.margins.length > 0
+              ? b.margins.reduce((x, y) => x + y, 0) / b.margins.length
+              : metrics.averageMarginPercent;
+          return {
+            customerId: cid,
+            customerName: cust ? cust.firmName : 'Unknown Partner',
+            state: resolveMasterStateName(cust?.state) || cust?.state || 'Unassigned',
+            district: cust?.district || '—',
+            quantity: b.qty,
+            revenue: b.rev,
+            averageMargin: avgMargin,
+            lastPurchaseDate: b.lastDate,
+          };
+        })
+        .sort((a, b) => b.revenue - a.revenue || b.quantity - a.quantity);
+
+      const stateAgg = new Map<string, { quantity: number; revenue: number; partners: Set<string> }>();
+      for (const b of metrics.buyers) {
+        const entry = stateAgg.get(b.state) || { quantity: 0, revenue: 0, partners: new Set<string>() };
+        entry.quantity += b.quantity;
+        entry.revenue += b.revenue;
+        entry.partners.add(b.customerId);
+        stateAgg.set(b.state, entry);
+      }
+      metrics.stateBreakdown = Array.from(stateAgg.entries())
+        .map(([state, v]) => ({
+          state,
+          quantity: v.quantity,
+          revenue: Math.round(v.revenue),
+          partnerCount: v.partners.size,
+        }))
+        .sort((a, b) => b.revenue - a.revenue);
     }
 
-    // Monthly Average
     metrics.averageMonthlySale = metrics.totalSoldQty / Math.max(1, monthsActive);
 
-    // Trend Calculation
+    // Recompute unit economics using actual monthly velocity for accurate Days of Cover
+    if (product) {
+      metrics.economics = getPcdUnitEconomics(product, metrics.averageMonthlySale, overridesMap);
+    }
+
     const recent = recentSales[pid] || 0;
     const previous = previousSales[pid] || 0;
-    
+
     if (previous === 0 && recent > 0) {
       metrics.trend = 'up';
       metrics.trendPercentage = 100;
@@ -220,10 +288,11 @@ export function calculateProductMetrics(
       else metrics.trend = 'flat';
     }
 
-    // Categorization
     if (metrics.totalSoldQty === 0) {
       metrics.category = 'Untapped';
-    } else if (metrics.averageMonthlySale > 50 && metrics.trend !== 'down') { // Assuming >50 units/mo is Top Selling
+    } else if (metrics.trendPercentage < -20) {
+      metrics.category = 'Declining';
+    } else if (metrics.averageMonthlySale > 50 && metrics.trend !== 'down') {
       metrics.category = 'Top Selling';
     } else if (metrics.trend === 'down' && metrics.totalSoldQty > 0) {
       metrics.category = 'Declining';
