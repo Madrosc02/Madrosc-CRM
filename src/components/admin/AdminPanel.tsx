@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { supabaseSecondary } from '../../lib/supabase-secondary';
 import { useAuth } from '../../contexts/AuthContext';
+import { useApp } from '../../contexts/AppContext';
 import Spinner from '../ui/Spinner';
 
 interface UserRoleData {
@@ -16,6 +17,7 @@ interface UserRoleData {
 
 const AdminPanel: React.FC = () => {
     const { userRole, user: currentUser } = useAuth();
+    const { customers, deleteAllCustomers } = useApp();
     const [users, setUsers] = useState<UserRoleData[]>([]);
     const [loading, setLoading] = useState(true);
     const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -178,6 +180,42 @@ const AdminPanel: React.FC = () => {
             setPasswordMsg({ type: 'error', text: err.message || 'Failed to update password.' });
         } finally {
             setIsChangingPassword(false);
+        }
+    };
+
+    // Danger Zone Bulk Delete State
+    const [deleteConfirmText, setDeleteConfirmText] = useState('');
+    const [deleteAckChecked, setDeleteAckChecked] = useState(false);
+    const [isDeletingAllClients, setIsDeletingAllClients] = useState(false);
+    const [deleteAllMsg, setDeleteAllMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+    const handleDeleteAllClients = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setDeleteAllMsg(null);
+        if (deleteConfirmText.trim() !== 'DELETE ALL CLIENTS' || !deleteAckChecked) {
+            setDeleteAllMsg({
+                type: 'error',
+                text: 'Check the acknowledgment box and type DELETE ALL CLIENTS exactly to proceed.',
+            });
+            return;
+        }
+        if (
+            !window.confirm(
+                `FINAL CONFIRMATION: Permanently delete all ${customers.length} franchise client records? This cannot be undone.`,
+            )
+        ) {
+            return;
+        }
+        setIsDeletingAllClients(true);
+        try {
+            await deleteAllCustomers();
+            setDeleteConfirmText('');
+            setDeleteAckChecked(false);
+            setDeleteAllMsg({ type: 'success', text: 'All franchise client records have been deleted.' });
+        } catch (err: any) {
+            setDeleteAllMsg({ type: 'error', text: err?.message || 'Failed to delete client records.' });
+        } finally {
+            setIsDeletingAllClients(false);
         }
     };
 
@@ -411,6 +449,60 @@ const AdminPanel: React.FC = () => {
                         </div>
                     </form>
                 </div>
+            </div>
+
+            {/* Danger Zone: Relocated Bulk Client Deletion */}
+            <div className="bg-white dark:bg-[#161b22] border border-red-200 dark:border-red-900/50 rounded-xl overflow-hidden shadow-sm mt-8">
+                <div className="px-6 py-4 border-b border-red-200 dark:border-red-900/50 bg-red-50/70 dark:bg-red-950/30">
+                    <h3 className="text-lg font-bold text-red-700 dark:text-red-400 flex items-center gap-2">
+                        <i className="fas fa-exclamation-triangle"></i>
+                        Danger Zone: Bulk Client Data Management
+                    </h3>
+                    <p className="text-sm text-red-600/80 dark:text-red-300/80 mt-1">
+                        Destructive bulk deletion is restricted to Administrators. Currently managing {customers.length} client records.
+                    </p>
+                </div>
+                <form onSubmit={handleDeleteAllClients} className="p-6 max-w-xl space-y-4">
+                    {deleteAllMsg && (
+                        <div className={`p-3 rounded-lg text-sm border ${
+                            deleteAllMsg.type === 'success'
+                                ? 'bg-green-50 text-green-700 border-green-200 dark:bg-green-900/30 dark:text-green-400 dark:border-green-800'
+                                : 'bg-red-50 text-red-700 border-red-200 dark:bg-red-900/30 dark:text-red-400 dark:border-red-800'
+                        }`}>
+                            {deleteAllMsg.text}
+                        </div>
+                    )}
+                    <label className="flex items-start gap-2.5 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
+                        <input
+                            type="checkbox"
+                            checked={deleteAckChecked}
+                            onChange={(e) => setDeleteAckChecked(e.target.checked)}
+                            className="mt-0.5 w-4 h-4 rounded border-red-300 text-red-600 focus:ring-red-500"
+                        />
+                        <span>
+                            I understand this will permanently purge all franchise client records, associated tasks, remarks, and ledgers in the active workspace.
+                        </span>
+                    </label>
+                    <div>
+                        <label className="block text-xs font-semibold uppercase tracking-wider text-gray-600 dark:text-gray-400 mb-1">
+                            Type <code className="px-1.5 py-0.5 rounded bg-red-100 dark:bg-red-950 text-red-700 dark:text-red-300">DELETE ALL CLIENTS</code> to confirm
+                        </label>
+                        <input
+                            type="text"
+                            value={deleteConfirmText}
+                            onChange={(e) => setDeleteConfirmText(e.target.value)}
+                            placeholder="DELETE ALL CLIENTS"
+                            className="w-full px-3 py-2 border border-red-200 dark:border-red-900/60 rounded-md focus:outline-none focus:ring-2 focus:ring-red-500 bg-white dark:bg-[#0d1117] text-gray-900 dark:text-white text-sm"
+                        />
+                    </div>
+                    <button
+                        type="submit"
+                        disabled={isDeletingAllClients || !deleteAckChecked || deleteConfirmText.trim() !== 'DELETE ALL CLIENTS'}
+                        className="px-4 py-2 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-45 disabled:cursor-not-allowed rounded-md transition-colors inline-flex items-center gap-2 cursor-pointer"
+                    >
+                        {isDeletingAllClients ? <><Spinner className="w-4 h-4" /> Deleting...</> : <><i className="fas fa-trash-alt"></i> Delete All Clients ({customers.length})</>}
+                    </button>
+                </form>
             </div>
 
             {/* Add User Modal */}

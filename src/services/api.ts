@@ -169,25 +169,49 @@ export const fetchCustomerById = async (id: string): Promise<Customer | undefine
 };
 
 export const addCustomer = async (formData: CustomerFormData): Promise<Customer> => {
+    const baseRow = {
+        name: formData.firmName, // Keep for backward compatibility
+        firm_name: formData.firmName,
+        person_name: formData.personName,
+        email: formData.email,
+        contact: formData.contact,
+        alternate_contact: formData.alternateContact,
+        tier: formData.tier,
+        monopoly_status: formData.monopolyStatus,
+        state: formData.state,
+        district: formData.district,
+        tags: formData.tags || [],
+        avatar: `https://i.pravatar.cc/150?u=${Date.now()}`, // Temporary avatar logic
+        last_updated: new Date().toISOString()
+    };
+
+    const extendedRow: any = { ...baseRow };
+    if (formData.city !== undefined) extendedRow.city = formData.city || null;
+    if (formData.pincode !== undefined) extendedRow.pincode = formData.pincode || null;
+    if (formData.gstin !== undefined) extendedRow.gstin = formData.gstin || null;
+    if (formData.dlExpiryDate !== undefined) extendedRow.dl_expiry_date = formData.dlExpiryDate || null;
+    if (formData.dl20bExpiry !== undefined) extendedRow.dl_20b_expiry = formData.dl20bExpiry || null;
+    if (formData.dl21bExpiry !== undefined) extendedRow.dl_21b_expiry = formData.dl21bExpiry || null;
+    if (formData.agreementSigned !== undefined) extendedRow.agreement_signed = formData.agreementSigned;
+    if (formData.agreementStatus !== undefined) extendedRow.agreement_status = formData.agreementStatus;
+    if (formData.coveredDivisions !== undefined) extendedRow.covered_divisions = formData.coveredDivisions;
+    if (formData.preferredPaymentMode !== undefined) extendedRow.preferred_payment_mode = formData.preferredPaymentMode;
+
     const { data, error } = await supabase
         .from('customers')
-        .insert([{
-            name: formData.firmName, // Keep for backward compatibility
-            firm_name: formData.firmName,
-            person_name: formData.personName,
-            email: formData.email,
-            contact: formData.contact,
-            alternate_contact: formData.alternateContact,
-            tier: formData.tier,
-            monopoly_status: formData.monopolyStatus,
-            state: formData.state,
-            district: formData.district,
-            tags: formData.tags || [],
-            avatar: `https://i.pravatar.cc/150?u=${Date.now()}`, // Temporary avatar logic
-            last_updated: new Date().toISOString()
-        }])
+        .insert([extendedRow])
         .select()
         .single();
+
+    if (error && /column|schema cache|PGRST204|42703/i.test(error.message || '')) {
+        const retry = await supabase
+            .from('customers')
+            .insert([baseRow])
+            .select()
+            .single();
+        if (retry.error) throw retry.error;
+        return mapCustomer(retry.data);
+    }
 
     if (error) throw error;
     return mapCustomer(data);
@@ -275,7 +299,7 @@ export const deleteAllCustomers = async (): Promise<boolean> => {
 };
 
 export const bulkAddCustomers = async (newCustomersData: Omit<Customer, 'id' | 'avatar' | 'lastUpdated'>[]): Promise<Customer[]> => {
-    const dbData = newCustomersData.map(c => ({
+    const baseDbData = newCustomersData.map(c => ({
         name: c.firmName, // Keep for backward compatibility
         firm_name: c.firmName,
         person_name: c.personName,
@@ -295,10 +319,32 @@ export const bulkAddCustomers = async (newCustomersData: Omit<Customer, 'id' | '
         avatar: `https://i.pravatar.cc/150?u=${Math.random()}`
     }));
 
+    const extendedDbData = newCustomersData.map((c, idx) => ({
+        ...baseDbData[idx],
+        ...(c.gstin ? { gstin: c.gstin } : {}),
+        ...(c.dlExpiryDate ? { dl_expiry_date: c.dlExpiryDate } : {}),
+        ...(c.dl20bExpiry ? { dl_20b_expiry: c.dl20bExpiry } : {}),
+        ...(c.dl21bExpiry ? { dl_21b_expiry: c.dl21bExpiry } : {}),
+        ...(c.city ? { city: c.city } : {}),
+        ...(c.pincode ? { pincode: c.pincode } : {}),
+    }));
+
     const { data, error } = await supabase
         .from('customers')
-        .insert(dbData)
+        .insert(extendedDbData)
         .select();
+
+    if (error && /column|schema cache|PGRST204|42703/i.test(error.message || '')) {
+        const retry = await supabase
+            .from('customers')
+            .insert(baseDbData)
+            .select();
+        if (retry.error) {
+            console.error("Bulk add error:", retry.error);
+            throw retry.error;
+        }
+        return (retry.data || []).map(mapCustomer);
+    }
 
     if (error) {
         console.error("Bulk add error:", error);

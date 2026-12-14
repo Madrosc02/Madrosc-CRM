@@ -81,7 +81,7 @@ function extractCustomerDivisions(customer: Customer): string[] {
   }
   for (const tag of customer.tags || []) {
     if (
-      /^(owner|city|pin|gstin|dlexp|dl20b|dl21b|agreement|monoexp|lockedpins|divs|potential|fieldmrs|promoytd|paymode|chqret|creditlimit|contact|gapreason):/i.test(
+      /^(owner|city|pin|gstin|dlexp|dl20b|dl21b|dl20bno|dl21bno|agreement|monoexp|lockedpins|divs|potential|fieldmrs|promoytd|paymode|chqret|creditlimit|creditdays|transport|contact|gapreason):/i.test(
         tag,
       )
     ) {

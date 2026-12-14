@@ -31,6 +31,8 @@ export interface ParsedPartnerMeta {
   dlExpiryDate: string
   dl20bExpiry: string
   dl21bExpiry: string
+  dl20bNo: string
+  dl21bNo: string
   agreementStatus: AgreementStatus
   monopolyExpiryDate: string
   lockedPincodes: string[]
@@ -42,6 +44,8 @@ export interface ParsedPartnerMeta {
   preferredPayMode: PreferredPayMode | null
   chequeReturnCount: number
   creditLimitOverride: number | null
+  creditDays: number
+  preferredTransport: string
   buyingCommittee: BuyingContact[]
   owner: string | null
   monopolyStatus: MonopolyStatus
@@ -107,6 +111,8 @@ export function extractPartnerMeta(customer: Customer): ParsedPartnerMeta {
   const baseDl = (customer.dlExpiryDate || findTagValue(tags, 'DLExp:')).trim()
   const dl20bExpiry = (customer.dl20bExpiry || findTagValue(tags, 'DL20B:') || baseDl).trim()
   const dl21bExpiry = (customer.dl21bExpiry || findTagValue(tags, 'DL21B:') || baseDl).trim()
+  const dl20bNo = findTagValue(tags, 'DL20BNo:').trim()
+  const dl21bNo = findTagValue(tags, 'DL21BNo:').trim()
 
   const rawAgreement = customer.agreementStatus || findTagValue(tags, 'Agreement:')
   const agreementStatus: AgreementStatus =
@@ -172,6 +178,9 @@ export function extractPartnerMeta(customer: Customer): ParsedPartnerMeta {
 
   const creditRaw = Number(findTagValue(tags, 'CreditLimit:'))
   const creditLimitOverride = Number.isFinite(creditRaw) && creditRaw > 0 ? Math.round(creditRaw) : null
+  const creditDaysRaw = Number(findTagValue(tags, 'CreditDays:'))
+  const creditDays = Number.isFinite(creditDaysRaw) && creditDaysRaw > 0 ? Math.round(creditDaysRaw) : 30
+  const preferredTransport = findTagValue(tags, 'Transport:').trim()
 
   const owner = findTagValue(tags, 'Owner:') || null
 
@@ -223,6 +232,8 @@ export function extractPartnerMeta(customer: Customer): ParsedPartnerMeta {
     dlExpiryDate: baseDl,
     dl20bExpiry,
     dl21bExpiry,
+    dl20bNo,
+    dl21bNo,
     agreementStatus,
     monopolyExpiryDate,
     lockedPincodes,
@@ -234,10 +245,70 @@ export function extractPartnerMeta(customer: Customer): ParsedPartnerMeta {
     preferredPayMode,
     chequeReturnCount,
     creditLimitOverride,
+    creditDays,
+    preferredTransport,
     buyingCommittee,
     owner,
     monopolyStatus: normalizeMonopolyStatus(customer.monopolyStatus),
   }
+}
+
+const STRUCTURED_TAG_PREFIX_RE =
+  /^(owner|city|pin|gstin|dlexp|dl20b|dl21b|dl20bno|dl21bno|agreement|monoexp|lockedpins|divs|potential|fieldmrs|promoytd|paymode|chqret|creditlimit|creditdays|transport|contact|gapreason):/i
+
+export function isStructuredPartnerTag(tag: string): boolean {
+  return STRUCTURED_TAG_PREFIX_RE.test(tag.trim())
+}
+
+export function getCustomerVisibleTags(tags?: string[]): string[] {
+  return (tags || []).filter((t) => t.trim() && !isStructuredPartnerTag(t))
+}
+
+export function getSanctionedCreditLimit(customer: Customer): number {
+  const meta = extractPartnerMeta(customer)
+  if (meta.creditLimitOverride && meta.creditLimitOverride > 0) {
+    return meta.creditLimitOverride
+  }
+  return Math.max(300000, Math.ceil(((customer.avg6MoSales || 200000) * 0.5) / 50000) * 50000)
+}
+
+export interface CustomerDlStatusInfo {
+  status: 'valid' | 'expiring' | 'hold'
+  label: 'DL 20B/21B Valid' | 'DL Expiring <60d' | 'DL Hold'
+  daysRemaining: number | null
+}
+
+export function getCustomerDlStatus(customer: Customer, now: Date = new Date()): CustomerDlStatusInfo {
+  const meta = extractPartnerMeta(customer)
+  const tagsLower = (customer.tags || []).map((t) => t.trim().toLowerCase())
+  const hasHoldTag = tagsLower.some((t) => t === 'dl hold' || t === 'compliance hold')
+  const hasExpiringTag = tagsLower.some((t) => t === 'dl expiry' || t === 'dl renewal')
+
+  const dates = [meta.dl20bExpiry, meta.dl21bExpiry]
+    .filter(Boolean)
+    .map((iso) => {
+      const normalized = iso.length === 10 ? `${iso}T00:00:00` : iso
+      return new Date(normalized).getTime()
+    })
+    .filter((ms) => !Number.isNaN(ms))
+
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  let minDays: number | null = null
+  for (const ms of dates) {
+    const diff = Math.ceil((ms - todayStart) / (1000 * 60 * 60 * 24))
+    if (minDays === null || diff < minDays) minDays = diff
+  }
+
+  if (hasHoldTag || (minDays !== null && minDays < 0)) {
+    return { status: 'hold', label: 'DL Hold', daysRemaining: minDays }
+  }
+  if (hasExpiringTag || (minDays !== null && minDays < 60)) {
+    return { status: 'expiring', label: 'DL Expiring <60d', daysRemaining: minDays }
+  }
+  if (minDays !== null || (meta.agreementStatus === 'Signed' && customer.flag !== 'Red')) {
+    return { status: 'valid', label: 'DL 20B/21B Valid', daysRemaining: minDays }
+  }
+  return { status: 'hold', label: 'DL Hold', daysRemaining: null }
 }
 
 export function upsertStructuredTag(

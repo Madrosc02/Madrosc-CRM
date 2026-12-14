@@ -16,6 +16,8 @@ export type KpiFilterType =
   | 'high-risk'
   | 'upsell'
   | 'platinum'
+  | 'dl-expiring'
+  | 'zero-dues'
   | null;
 
 interface AnalyticsFilters {

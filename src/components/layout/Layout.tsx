@@ -58,6 +58,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const username = user?.email?.split('@')[0] || 'User';
   const pageTitle = ROUTE_TITLES[location.pathname] || 'Dashboard';
   const isAnalyticsRoute = location.pathname === '/analytics';
+  const isOverflowContainedRoute = isAnalyticsRoute || location.pathname === '/clients';
 
   const navSections: NavSection[] = useMemo(() => {
     const coreItems: NavSection['items'] = [
@@ -103,7 +104,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         onMobileClose={() => setIsMobileSidebarOpen(false)}
       />
 
-      <div className={isAnalyticsRoute ? 'flex min-w-0 flex-1 flex-col app-canvas overflow-x-clip' : 'flex min-w-0 flex-1 flex-col app-canvas'}>
+      <div className={isOverflowContainedRoute ? 'flex min-w-0 flex-1 flex-col app-canvas overflow-x-clip' : 'flex min-w-0 flex-1 flex-col app-canvas'}>
         <div className={isAnalyticsRoute ? 'sticky top-0 z-50 bg-card' : undefined}>
           <TopBar
             breadcrumbs={['Workspace', pageTitle]}
@@ -133,7 +134,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
         <main
           className={
-            isAnalyticsRoute
+            isOverflowContainedRoute
               ? 'mx-auto flex w-full max-w-7xl min-w-0 flex-1 flex-col gap-5 px-4 py-5 md:px-6 md:py-6 overflow-x-clip'
               : 'mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5 px-4 py-5 md:px-6 md:py-6'
           }

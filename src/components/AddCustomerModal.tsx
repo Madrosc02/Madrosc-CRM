@@ -1,11 +1,14 @@
 // src/components/AddCustomerModal.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
 import { CustomerFormData } from '../types';
-import { indianStatesAndDistricts } from '../data/indianStatesAndDistricts';
+import { indianStates, indianStatesAndDistricts } from '../data/indianStatesAndDistricts';
 import { extractOwnerTag, recommendOwnerForTerritory } from '../lib/pacingAndRouting';
+import { isValidGstin, upsertStructuredTag } from '../lib/partnerMetadata';
 import Spinner from './ui/Spinner';
+
+const DEFAULT_EXECUTIVES = ['Sneha M.', 'Arjun V.', 'Rajesh K.'];
 
 const AddCustomerModal: React.FC = () => {
     const { closeAddCustomerModal, addCustomer, customers } = useApp();
@@ -21,16 +24,25 @@ const AddCustomerModal: React.FC = () => {
         tier: 'Bronze',
         monopolyStatus: 'Non-Monopoly',
     });
+    const [monopolyDistrict, setMonopolyDistrict] = useState('');
+    const [gstin, setGstin] = useState('');
+    const [dl20bNo, setDl20bNo] = useState('');
+    const [dl20bExpiry, setDl20bExpiry] = useState('');
+    const [dl21bNo, setDl21bNo] = useState('');
+    const [dl21bExpiry, setDl21bExpiry] = useState('');
+    const [creditLimit, setCreditLimit] = useState('300000');
+    const [creditDays, setCreditDays] = useState('30');
+    const [preferredTransport, setPreferredTransport] = useState('');
     const [ownerName, setOwnerName] = useState('');
     const [ownerManuallySet, setOwnerManuallySet] = useState(false);
     const [ownerError, setOwnerError] = useState('');
     const [districts, setDistricts] = useState<string[]>([]);
-    const [errors, setErrors] = useState<Partial<Record<keyof CustomerFormData, string>>>({});
+    const [errors, setErrors] = useState<Partial<Record<keyof CustomerFormData | 'gstin', string>>>({});
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [territoryWarning, setTerritoryWarning] = useState<string>('');
 
-    const availableOwners = React.useMemo(() => {
-        const set = new Set<string>();
+    const availableOwners = useMemo(() => {
+        const set = new Set<string>(DEFAULT_EXECUTIVES);
         customers.forEach((c) => {
             const o = extractOwnerTag(c.tags);
             if (o) set.add(o);
@@ -41,7 +53,8 @@ const AddCustomerModal: React.FC = () => {
     useEffect(() => {
         if (formData.state && indianStatesAndDistricts[formData.state]) {
             setDistricts(indianStatesAndDistricts[formData.state]);
-            setFormData(prev => ({ ...prev, district: '' })); // Reset district on state change
+            setFormData(prev => ({ ...prev, district: '' }));
+            setMonopolyDistrict('');
             if (!ownerManuallySet) {
                 const suggested = recommendOwnerForTerritory(formData.state, customers, availableOwners);
                 if (suggested) {
@@ -51,18 +64,31 @@ const AddCustomerModal: React.FC = () => {
             }
         } else {
             setDistricts([]);
+            setMonopolyDistrict('');
         }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [formData.state]);
+
+    // Keep Monopoly District synced with primary District unless explicitly overridden
+    const effectiveMonopolyDistrict =
+        formData.monopolyStatus === 'Monopoly'
+            ? monopolyDistrict || formData.district
+            : '';
 
     // Check for monopoly territory conflicts (must match both state AND district)
     useEffect(() => {
-        if (formData.monopolyStatus === 'Monopoly' && formData.state && formData.district) {
+        if (formData.monopolyStatus === 'Monopoly' && formData.state && effectiveMonopolyDistrict) {
+            const targetDist = effectiveMonopolyDistrict.trim().toLowerCase();
             const existingMonopoly = customers.find(
-                c => c.state === formData.state && c.district === formData.district && c.monopolyStatus === 'Monopoly'
+                c =>
+                    c.tier !== 'Dead' &&
+                    c.state === formData.state &&
+                    (c.district || '').trim().toLowerCase() === targetDist &&
+                    c.monopolyStatus === 'Monopoly',
             );
             if (existingMonopoly) {
                 setTerritoryWarning(
-                    `⚠️ Warning: ${existingMonopoly.firmName} already has monopoly in ${formData.district}, ${formData.state}!`
+                    `Warning: ${existingMonopoly.firmName} already holds Monopoly rights in ${effectiveMonopolyDistrict}, ${formData.state}!`,
                 );
             } else {
                 setTerritoryWarning('');
@@ -70,29 +96,36 @@ const AddCustomerModal: React.FC = () => {
         } else {
             setTerritoryWarning('');
         }
-    }, [formData.monopolyStatus, formData.state, formData.district, customers]);
+    }, [formData.monopolyStatus, formData.state, effectiveMonopolyDistrict, customers]);
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
         const { name, value } = e.target;
         setFormData(prev => ({ ...prev, [name]: value }));
+        if (name === 'district' && !monopolyDistrict) {
+            setMonopolyDistrict(value);
+        }
         if (errors[name as keyof CustomerFormData]) {
             setErrors(prev => ({ ...prev, [name]: undefined }));
         }
     };
 
     const validate = (): boolean => {
-        const newErrors: Partial<Record<keyof CustomerFormData, string>> = {};
-        if (!formData.firmName.trim()) newErrors.firmName = "Firm name is required.";
-        if (!formData.personName.trim()) newErrors.personName = "Person name is required.";
+        const newErrors: Partial<Record<keyof CustomerFormData | 'gstin', string>> = {};
+        if (!formData.firmName.trim()) newErrors.firmName = 'Firm name is required.';
+        if (!formData.personName.trim()) newErrors.personName = 'Proprietor / contact name is required.';
         if (formData.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) {
-            newErrors.email = "Please enter a valid email address.";
+            newErrors.email = 'Please enter a valid email address.';
         }
-        if (!/^\d{10}$/.test(formData.contact)) newErrors.contact = "Contact must be a valid 10-digit number.";
+        if (!/^\d{10}$/.test(formData.contact)) newErrors.contact = 'Mobile must be a valid 10-digit number.';
         if (formData.alternateContact && !/^\d{10}$/.test(formData.alternateContact)) {
-            newErrors.alternateContact = "Alternate contact must be a valid 10-digit number.";
+            newErrors.alternateContact = 'Alternate mobile must be a valid 10-digit number.';
         }
-        if (!formData.state) newErrors.state = "State is required.";
-        if (!formData.district) newErrors.district = "District is required.";
+        if (!formData.state) newErrors.state = 'State is required.';
+        if (!formData.district) newErrors.district = 'District is required.';
+        const trimmedGstin = gstin.trim().toUpperCase();
+        if (trimmedGstin && !isValidGstin(trimmedGstin)) {
+            newErrors.gstin = 'GSTIN must be a valid 15-character GST number.';
+        }
         const hasOwner = Boolean(ownerName.trim());
         setOwnerError(hasOwner ? '' : 'Assigned inside-sales executive is required.');
         setErrors(newErrors);
@@ -106,27 +139,76 @@ const AddCustomerModal: React.FC = () => {
             return;
         }
 
-        // Show confirmation if there's a territory warning
-        if (territoryWarning) {
-            const confirmed = window.confirm(
-                `${territoryWarning}\n\nThe area is not vacant. Do you still want to add this customer as Monopoly?`
+        // Duplicate mobile / GSTIN check against existing partners
+        const normalizedMobile = formData.contact.replace(/\D/g, '').slice(-10);
+        const trimmedGstin = gstin.trim().toUpperCase();
+        const dupMobile = customers.find(
+            c => c.contact && c.contact.replace(/\D/g, '').slice(-10) === normalizedMobile,
+        );
+        if (dupMobile) {
+            addToast(`Duplicate Mobile: ${dupMobile.firmName} already uses ${formData.contact}.`, 'error');
+            return;
+        }
+        if (trimmedGstin) {
+            const dupGstin = customers.find(
+                c =>
+                    (c.gstin || '').trim().toUpperCase() === trimmedGstin ||
+                    (c.tags || []).some(t => t.toUpperCase() === `GSTIN:${trimmedGstin}`),
             );
-            if (!confirmed) {
+            if (dupGstin) {
+                addToast(`Duplicate GSTIN: ${dupGstin.firmName} already uses ${trimmedGstin}.`, 'error');
                 return;
             }
+        }
+
+        if (territoryWarning) {
+            const confirmed = window.confirm(
+                `${territoryWarning}\n\nThis district is already occupied. Do you still want to assign Monopoly status?`,
+            );
+            if (!confirmed) return;
         }
 
         setIsSubmitting(true);
         try {
             const trimmedOwner = ownerName.trim();
+            const chosenDistrict = effectiveMonopolyDistrict || formData.district;
+            let tags = upsertStructuredTag(formData.tags, 'Owner:', trimmedOwner);
+            tags = upsertStructuredTag(tags, 'GSTIN:', trimmedGstin || null);
+            tags = upsertStructuredTag(tags, 'DL20BNo:', dl20bNo.trim() || null);
+            tags = upsertStructuredTag(tags, 'DL20B:', dl20bExpiry || null);
+            tags = upsertStructuredTag(tags, 'DL21BNo:', dl21bNo.trim() || null);
+            tags = upsertStructuredTag(tags, 'DL21B:', dl21bExpiry || null);
+            tags = upsertStructuredTag(tags, 'DLExp:', dl20bExpiry || dl21bExpiry || null);
+            const parsedCreditLimit = Math.round(Number(creditLimit) || 0);
+            tags = upsertStructuredTag(
+                tags,
+                'CreditLimit:',
+                parsedCreditLimit > 0 ? String(parsedCreditLimit) : null,
+            );
+            const parsedCreditDays = Math.round(Number(creditDays) || 0);
+            tags = upsertStructuredTag(
+                tags,
+                'CreditDays:',
+                parsedCreditDays > 0 ? String(parsedCreditDays) : null,
+            );
+            tags = upsertStructuredTag(tags, 'Transport:', preferredTransport.trim() || null);
+            tags = upsertStructuredTag(tags, 'Agreement:', 'Signed');
+
             await addCustomer({
                 ...formData,
-                tags: trimmedOwner ? [...(formData.tags || []), `Owner:${trimmedOwner}`] : formData.tags,
+                district: chosenDistrict,
+                gstin: trimmedGstin || undefined,
+                dl20bExpiry: dl20bExpiry || undefined,
+                dl21bExpiry: dl21bExpiry || undefined,
+                dlExpiryDate: dl20bExpiry || dl21bExpiry || undefined,
+                agreementSigned: true,
+                agreementStatus: 'Signed',
+                tags,
             });
-            addToast(`Customer added & assigned to ${trimmedOwner}!`, 'success');
+            addToast(`Franchise client added & assigned to ${trimmedOwner}!`, 'success');
             closeAddCustomerModal();
         } catch (error) {
-            addToast('Failed to add customer. Please try again.', 'error');
+            addToast('Failed to add franchise client. Please try again.', 'error');
             console.error(error);
         } finally {
             setIsSubmitting(false);
@@ -134,17 +216,31 @@ const AddCustomerModal: React.FC = () => {
     };
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm" onClick={closeAddCustomerModal}>
-            <div className="card-base w-full max-w-2xl modal-content max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+        <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+            onClick={closeAddCustomerModal}
+        >
+            <div
+                className="card-base w-full max-w-2xl modal-content max-h-[92vh] overflow-y-auto"
+                onClick={e => e.stopPropagation()}
+            >
                 <div className="p-5 border-b border-[var(--border-light)] dark:border-[var(--border-dark)] flex justify-between items-center sticky top-0 bg-white dark:bg-gray-800 z-10">
-                    <h3 className="text-xl font-semibold">Add New Client</h3>
-                    <button onClick={closeAddCustomerModal} className="text-[var(--text-secondary-light)] dark:text-[var(--text-secondary-dark)] hover:text-red-500">
+                    <div>
+                        <h3 className="text-xl font-semibold">Add Franchise Client</h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                            Onboard a PCD pharma partner with GSTIN, Drug License 20B/21B, Monopoly District &amp; Credit Limit
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={closeAddCustomerModal}
+                        className="text-[var(--text-secondary-light)] dark:text-[var(--text-secondary-dark)] hover:text-red-500 cursor-pointer"
+                    >
                         <i className="fas fa-times"></i>
                     </button>
                 </div>
                 <form onSubmit={handleSubmit} noValidate>
                     <div className="p-6 space-y-4">
-                        {/* Territory Warning */}
                         {territoryWarning && (
                             <div className="p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-700 rounded-lg text-yellow-800 dark:text-yellow-200 text-sm">
                                 <i className="fas fa-exclamation-triangle mr-2"></i>
@@ -152,86 +248,214 @@ const AddCustomerModal: React.FC = () => {
                             </div>
                         )}
 
-                        {/* Firm Name & Person Name */}
-                        <div className="grid grid-cols-2 gap-4">
+                        {/* Firm Name & Proprietor */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div>
-                                <label className="block text-sm font-medium mb-1">Firm/Business Name <span className="text-red-500">*</span></label>
+                                <label className="block text-sm font-medium mb-1">
+                                    Firm / Business Name <span className="text-red-500">*</span>
+                                </label>
                                 <input type="text" name="firmName" value={formData.firmName} onChange={handleChange} className="input-style" required />
                                 {errors.firmName && <p className="text-red-500 text-xs mt-1">{errors.firmName}</p>}
                             </div>
                             <div>
-                                <label className="block text-sm font-medium mb-1">Contact Person Name <span className="text-red-500">*</span></label>
+                                <label className="block text-sm font-medium mb-1">
+                                    Proprietor / Contact Name <span className="text-red-500">*</span>
+                                </label>
                                 <input type="text" name="personName" value={formData.personName} onChange={handleChange} className="input-style" required />
                                 {errors.personName && <p className="text-red-500 text-xs mt-1">{errors.personName}</p>}
                             </div>
                         </div>
 
-                        {/* Email */}
-                        <div>
-                            <label className="block text-sm font-medium mb-1">Email Address (Optional)</label>
-                            <input type="email" name="email" value={formData.email} onChange={handleChange} className="input-style" placeholder="example@company.com" />
-                            {errors.email && <p className="text-red-500 text-xs mt-1">{errors.email}</p>}
-                        </div>
-
-                        {/* Contact Numbers */}
-                        <div className="grid grid-cols-2 gap-4">
+                        {/* Contact Numbers & Email */}
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                             <div>
-                                <label className="block text-sm font-medium mb-1">Contact (10-digit) <span className="text-red-500">*</span></label>
+                                <label className="block text-sm font-medium mb-1">
+                                    Mobile (10-digit) <span className="text-red-500">*</span>
+                                </label>
                                 <input type="tel" name="contact" value={formData.contact} onChange={handleChange} className="input-style" maxLength={10} required />
                                 {errors.contact && <p className="text-red-500 text-xs mt-1">{errors.contact}</p>}
                             </div>
                             <div>
-                                <label className="block text-sm font-medium mb-1">Alternate Contact (Optional)</label>
+                                <label className="block text-sm font-medium mb-1">Alternate Mobile</label>
                                 <input type="tel" name="alternateContact" value={formData.alternateContact} onChange={handleChange} className="input-style" maxLength={10} />
                                 {errors.alternateContact && <p className="text-red-500 text-xs mt-1">{errors.alternateContact}</p>}
                             </div>
+                            <div>
+                                <label className="block text-sm font-medium mb-1">Email (Optional)</label>
+                                <input type="email" name="email" value={formData.email} onChange={handleChange} className="input-style" placeholder="orders@firm.in" />
+                                {errors.email && <p className="text-red-500 text-xs mt-1">{errors.email}</p>}
+                            </div>
                         </div>
 
-                        {/* State & District */}
-                        <div className="grid grid-cols-2 gap-4">
+                        {/* State, District & Monopoly District */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div>
-                                <label className="block text-sm font-medium mb-1">State <span className="text-red-500">*</span></label>
+                                <label className="block text-sm font-medium mb-1">
+                                    State / UT (36) <span className="text-red-500">*</span>
+                                </label>
                                 <select name="state" value={formData.state} onChange={handleChange} className="input-style" required>
-                                    <option value="">Select State</option>
-                                    {Object.keys(indianStatesAndDistricts).sort().map(state => <option key={state} value={state}>{state}</option>)}
+                                    <option value="">Select State / UT</option>
+                                    {indianStates.map(state => (
+                                        <option key={state} value={state}>{state}</option>
+                                    ))}
                                 </select>
                                 {errors.state && <p className="text-red-500 text-xs mt-1">{errors.state}</p>}
                             </div>
                             <div>
-                                <label className="block text-sm font-medium mb-1">District <span className="text-red-500">*</span></label>
+                                <label className="block text-sm font-medium mb-1">
+                                    District <span className="text-red-500">*</span>
+                                </label>
                                 <select name="district" value={formData.district} onChange={handleChange} className="input-style" disabled={!formData.state} required>
                                     <option value="">Select District</option>
-                                    {[...districts].sort().map(district => <option key={district} value={district}>{district}</option>)}
+                                    {[...districts].sort().map(district => (
+                                        <option key={district} value={district}>{district}</option>
+                                    ))}
                                 </select>
                                 {errors.district && <p className="text-red-500 text-xs mt-1">{errors.district}</p>}
                             </div>
                         </div>
 
-                        {/* Tier & Monopoly Status */}
-                        <div className="grid grid-cols-2 gap-4">
+                        {/* Tier, Territory Status & Monopoly District */}
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                             <div>
                                 <label className="block text-sm font-medium mb-1">Tier</label>
                                 <select name="tier" value={formData.tier} onChange={handleChange} className="input-style">
                                     <option value="Platinum">Platinum</option>
-                                    <option value="Bronze">Bronze</option>
-                                    <option value="Silver">Silver</option>
                                     <option value="Gold">Gold</option>
+                                    <option value="Silver">Silver</option>
+                                    <option value="Bronze">Bronze</option>
                                     <option value="Dead">Dead</option>
                                 </select>
                             </div>
                             <div>
-                                <label className="block text-sm font-medium mb-1">Territory Status <span className="text-red-500">*</span></label>
+                                <label className="block text-sm font-medium mb-1">
+                                    Territory Status <span className="text-red-500">*</span>
+                                </label>
                                 <select name="monopolyStatus" value={formData.monopolyStatus} onChange={handleChange} className="input-style" required>
                                     <option value="Non-Monopoly">Non-Monopoly</option>
                                     <option value="Monopoly">Monopoly</option>
                                 </select>
                             </div>
+                            <div>
+                                <label className="block text-sm font-medium mb-1">Monopoly District</label>
+                                <select
+                                    value={effectiveMonopolyDistrict}
+                                    onChange={e => setMonopolyDistrict(e.target.value)}
+                                    disabled={!formData.state || formData.monopolyStatus !== 'Monopoly'}
+                                    className="input-style disabled:opacity-50"
+                                >
+                                    <option value="">
+                                        {formData.monopolyStatus === 'Monopoly' ? 'Same as District' : 'N/A (Non-Monopoly)'}
+                                    </option>
+                                    {[...districts].sort().map(district => (
+                                        <option key={district} value={district}>{district}</option>
+                                    ))}
+                                </select>
+                            </div>
                         </div>
 
-                        {/* Assigned Executive (Auto-routed by territory) */}
+                        {/* PCD Compliance: GSTIN + Form 20B & 21B */}
+                        <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 space-y-3">
+                            <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                                Statutory Compliance (GSTIN &amp; Drug Licenses)
+                            </p>
+                            <div>
+                                <label className="block text-xs font-medium mb-1">GSTIN (15-character)</label>
+                                <input
+                                    type="text"
+                                    maxLength={15}
+                                    value={gstin}
+                                    onChange={e => {
+                                        setGstin(e.target.value.toUpperCase());
+                                        if (errors.gstin) setErrors(prev => ({ ...prev, gstin: undefined }));
+                                    }}
+                                    placeholder="27AABCU9603R1ZM"
+                                    className="input-style uppercase font-mono text-sm"
+                                />
+                                {errors.gstin && <p className="text-red-500 text-xs mt-1">{errors.gstin}</p>}
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block text-xs font-medium mb-1">Form 20B License #</label>
+                                    <input
+                                        type="text"
+                                        value={dl20bNo}
+                                        onChange={e => setDl20bNo(e.target.value)}
+                                        placeholder="DL-20B-10421"
+                                        className="input-style font-mono text-sm"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-medium mb-1">Form 20B Renewal Date</label>
+                                    <input
+                                        type="date"
+                                        value={dl20bExpiry}
+                                        onChange={e => setDl20bExpiry(e.target.value)}
+                                        className="input-style text-sm"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-medium mb-1">Form 21B License #</label>
+                                    <input
+                                        type="text"
+                                        value={dl21bNo}
+                                        onChange={e => setDl21bNo(e.target.value)}
+                                        placeholder="DL-21B-10422"
+                                        className="input-style font-mono text-sm"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-medium mb-1">Form 21B Renewal Date</label>
+                                    <input
+                                        type="date"
+                                        value={dl21bExpiry}
+                                        onChange={e => setDl21bExpiry(e.target.value)}
+                                        className="input-style text-sm"
+                                    />
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Credit Limit, Credit Days, Transport & Assigned Executive */}
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                            <div>
+                                <label className="block text-sm font-medium mb-1">Credit Limit (₹)</label>
+                                <input
+                                    type="number"
+                                    min={0}
+                                    step={10000}
+                                    value={creditLimit}
+                                    onChange={e => setCreditLimit(e.target.value)}
+                                    className="input-style font-mono"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium mb-1">Credit Days</label>
+                                <input
+                                    type="number"
+                                    min={0}
+                                    max={180}
+                                    value={creditDays}
+                                    onChange={e => setCreditDays(e.target.value)}
+                                    className="input-style font-mono"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium mb-1">Preferred Transport</label>
+                                <input
+                                    type="text"
+                                    value={preferredTransport}
+                                    onChange={e => setPreferredTransport(e.target.value)}
+                                    placeholder="VRL / TCI Freight"
+                                    className="input-style"
+                                />
+                            </div>
+                        </div>
+
+                        {/* Assigned Executive */}
                         <div>
                             <label className="block text-sm font-medium mb-1">
-                                Assigned Inside-Sales Executive <span className="text-red-500">*</span>
+                                Assigned Executive <span className="text-red-500">*</span>
                             </label>
                             <input
                                 type="text"
@@ -242,7 +466,7 @@ const AddCustomerModal: React.FC = () => {
                                     setOwnerManuallySet(Boolean(e.target.value.trim()));
                                     if (ownerError) setOwnerError('');
                                 }}
-                                placeholder="Auto-filled by territory or type executive name (e.g. Rajesh K.)"
+                                placeholder="Sneha M., Arjun V., Rajesh K., or custom name"
                                 className="input-style"
                                 required
                             />
@@ -255,18 +479,18 @@ const AddCustomerModal: React.FC = () => {
                         </div>
                     </div>
                     <div className="p-5 border-t border-[var(--border-light)] dark:border-[var(--border-dark)] flex justify-end gap-3 sticky bottom-0 bg-white dark:bg-gray-800">
-                        <button type="button" onClick={closeAddCustomerModal} className="btn-secondary">
+                        <button type="button" onClick={closeAddCustomerModal} className="btn-secondary cursor-pointer">
                             Cancel
                         </button>
-                        <button type="submit" disabled={isSubmitting} className="btn-primary flex items-center">
+                        <button type="submit" disabled={isSubmitting} className="btn-primary flex items-center cursor-pointer">
                             {isSubmitting && <Spinner className="mr-2 h-4 w-4" />}
-                            {isSubmitting ? 'Adding...' : 'Add Customer'}
+                            {isSubmitting ? 'Adding...' : 'Add Franchise Client'}
                         </button>
                     </div>
                 </form>
             </div>
             <style>{`
-                .input-style { 
+                .input-style {
                   display: block; width: 100%; padding: 0.5rem 0.75rem; border-radius: 0.375rem;
                   background-color: var(--card-bg-light); border: 1px solid var(--border-light);
                   color: var(--text-primary-light);
