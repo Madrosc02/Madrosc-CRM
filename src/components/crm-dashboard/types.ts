@@ -103,10 +103,23 @@ export interface SalesTarget {
 
 export type AttentionTone = 'critical' | 'warning' | 'info'
 export type AttentionActionType = 'open-overdue-invoices' | 'schedule-follow-up' | 'assign-owner'
+export type AttentionFilterCategory =
+  | 'credit-hold-overdue'
+  | 'inactive'
+  | 'dl-expiry'
+  | 'unassigned'
+
+export interface AttentionBadge {
+  label: string
+  tone: AttentionTone
+}
 
 export interface AttentionItem {
   id: string
   partnerId?: string
+  partnerName?: string
+  territory?: string
+  district?: string
   filterStatus?: WorklistTab
   category: string
   title: string
@@ -117,6 +130,13 @@ export interface AttentionItem {
   actionLabel: string
   tone: AttentionTone
   badgeLabel: string
+  badges?: AttentionBadge[]
+  filterCategories?: AttentionFilterCategory[]
+  taskIds?: string[]
+  overdueAmount?: number
+  daysSinceLastOrder?: number
+  priorityScore?: number
+  alertSignature?: string
 }
 
 export type PartnerTier = 'Platinum' | 'Gold' | 'Silver' | 'Bronze' | 'Dead'

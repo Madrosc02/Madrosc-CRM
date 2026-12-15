@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { FlaskConical } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { buildStateFilterOptions, indianStatesAndDistricts, resolveMasterStateName } from '../data/indianStatesAndDistricts';
-import type { Customer, Invoice, Payment, Sale } from '../types';
+import type { Customer, Invoice, Payment, Sale, Task } from '../types';
+import { ActionQueueDrawer } from './crm-dashboard/action-queue-drawer';
 import { AddClientDialog } from './crm-dashboard/add-client-dialog';
 import { AttentionCard } from './crm-dashboard/attention-card';
 import { DashboardSkeleton } from './crm-dashboard/dashboard-skeleton';
@@ -42,6 +44,7 @@ import {
   computePartnerTrajectory,
   type PartnerComparisonData,
 } from '../lib/partnerTrajectory';
+import { extractPartnerMeta } from '../lib/partnerMetadata';
 import {
   type ExecutiveRole,
   getExecutiveQuotas,
@@ -51,7 +54,10 @@ import {
   setExecutiveRole,
 } from '../lib/workspace';
 import type {
+  AttentionBadge,
+  AttentionFilterCategory,
   AttentionItem,
+  AttentionTone,
   DashboardFilters,
   DashboardSelection,
   ExecutivePerformance,
@@ -68,6 +74,25 @@ import type {
   TrendRange,
   WorklistTab,
 } from './crm-dashboard/types';
+
+const RESOLVED_ATTENTION_STORAGE_KEY = 'madrosc_resolved_attention_alerts';
+const DEFAULT_EXECUTIVE_OPTIONS = ['Sneha M.', 'Arjun V.', 'Rajesh K.'];
+
+function loadResolvedAttentionMap(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(RESOLVED_ATTENTION_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'string') clean[k] = v;
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
 
 const toLocalIsoDate = (d: Date): string => {
   const y = d.getFullYear();
@@ -409,6 +434,7 @@ const Dashboard: React.FC = () => {
   } = useApp();
   const { user, userRole, authError, session, signOut } = useAuth();
   const { addToast } = useToast();
+  const navigate = useNavigate();
 
   const [filters, setFilters] = useState<DashboardFilters>({
     period: 'this-month',
@@ -439,6 +465,10 @@ const Dashboard: React.FC = () => {
   const [selectedTerritoryState, setSelectedTerritoryState] = useState<string | null>(null);
   const [drilldownKpi, setDrilldownKpi] = useState<KpiMetric['id'] | null>(null);
   const [isAddClientOpen, setIsAddClientOpen] = useState(false);
+  const [isActionQueueOpen, setIsActionQueueOpen] = useState(false);
+  const [resolvedAttentionMap, setResolvedAttentionMap] = useState<Record<string, string>>(() =>
+    loadResolvedAttentionMap(),
+  );
 
   // Single consistent dated cutoff used across KPIs, Trend chart, and Target pacing
   const now = new Date();
@@ -481,6 +511,11 @@ const Dashboard: React.FC = () => {
     if (user?.email) set.add(user.email.split('@')[0]);
     return Array.from(set).sort();
   }, [customers, user?.email]);
+
+  const assignableOwners = useMemo(() => {
+    const extras = availableOwners.filter((o) => !DEFAULT_EXECUTIVE_OPTIONS.includes(o));
+    return [...DEFAULT_EXECUTIVE_OPTIONS, ...extras];
+  }, [availableOwners]);
 
   const ownerOptions = useMemo(
     () => [
@@ -935,185 +970,238 @@ const Dashboard: React.FC = () => {
   }, [allPartners, worklistTab, searchQuery, currentUserName]);
 
   const attentionItems: AttentionItem[] = useMemo(() => {
-    const items: AttentionItem[] = [];
-    const seenCustomers = new Set<string>();
+    const customerById = new Map<string, Customer>();
+    customers.forEach((c) => customerById.set(c.id, c));
 
-    const creditHoldPartner = allPartners.find((p) => p.hasCreditHold && p.outstanding > 0);
-    if (creditHoldPartner) {
-      seenCustomers.add(creditHoldPartner.id);
-      items.push({
-        id: `pcd-hold-${creditHoldPartner.id}`,
-        partnerId: creditHoldPartner.id,
-        category: 'Credit hold',
-        title: `Credit hold: ${creditHoldPartner.name}`,
-        detail: `${formatLakh(creditHoldPartner.overdueAmount || creditHoldPartner.outstanding)} overdue · Dispatch blocked`,
-        owner: creditHoldPartner.owner,
-        dueDate: creditHoldPartner.nextDueDate,
-        actionType: 'open-overdue-invoices',
-        actionLabel: 'Open overdue invoices',
-        tone: 'critical',
-        badgeLabel: 'Credit hold',
-      });
-    }
-
-    const nextOverdue = allPartners.find((p) => p.overdueAmount > 0 && !seenCustomers.has(p.id));
-    if (nextOverdue) {
-      seenCustomers.add(nextOverdue.id);
-      items.push({
-        id: `pcd-overdue-${nextOverdue.id}`,
-        partnerId: nextOverdue.id,
-        category: 'Overdue',
-        title: `Overdue: ${nextOverdue.name}`,
-        detail: nextOverdue.oldestOverdueInvoiceNo
-          ? `${formatLakh(nextOverdue.overdueAmount)} collectible · ${nextOverdue.oldestOverdueInvoiceNo} (${nextOverdue.oldestOverdueDays}d)`
-          : `${formatLakh(nextOverdue.overdueAmount)} overdue receivable`,
-        owner: nextOverdue.owner,
-        dueDate: nextOverdue.nextDueDate,
-        actionType: nextOverdue.owner ? 'open-overdue-invoices' : 'assign-owner',
-        actionLabel: nextOverdue.owner ? 'Open overdue invoices' : 'Assign owner',
-        tone: 'critical',
-        badgeLabel: 'Overdue',
-      });
-    }
-
-    const docTask = tasks.find(
-      (t) =>
-        !t.completed &&
-        scopedCustomerIds.has(t.customerId) &&
-        /(dl|drug license|gst|document|expiry|kyc)/i.test(t.task),
-    );
-    const docCustomer = docTask
-      ? allPartners.find((p) => p.id === docTask.customerId)
-      : allPartners.find((p) =>
-          (customers.find((c) => c.id === p.id)?.tags || []).some((tag) => /(dl|gst|expiry|doc)/i.test(tag)),
-        );
-    if (docCustomer && !seenCustomers.has(docCustomer.id)) {
-      seenCustomers.add(docCustomer.id);
-      items.push({
-        id: `pcd-doc-${docCustomer.id}`,
-        partnerId: docCustomer.id,
-        category: 'Doc expiry',
-        title: `DL / Doc renewal: ${docCustomer.name}`,
-        detail: docTask ? docTask.task : 'Distributor Drug License / GST nearing expiry',
-        owner: docCustomer.owner,
-        dueDate: docTask?.dueDate || docCustomer.nextDueDate,
-        actionType: 'schedule-follow-up',
-        actionLabel: 'Schedule follow-up',
-        tone: 'warning',
-        badgeLabel: 'Doc expiry',
-      });
-    }
-
-    const renewalTask = tasks.find(
-      (t) =>
-        !t.completed &&
-        scopedCustomerIds.has(t.customerId) &&
-        /(renewal|agreement|monopoly)/i.test(t.task),
-    );
-    const renewalPartner = renewalTask
-      ? allPartners.find((p) => p.id === renewalTask.customerId)
-      : allPartners.find((p) => p.division === 'Monopoly' && p.daysSinceLastOrder >= 30);
-    if (renewalPartner && !seenCustomers.has(renewalPartner.id)) {
-      seenCustomers.add(renewalPartner.id);
-      items.push({
-        id: `pcd-renewal-${renewalPartner.id}`,
-        partnerId: renewalPartner.id,
-        category: 'Renewal due',
-        title: `Franchise renewal: ${renewalPartner.name}`,
-        detail: renewalTask
-          ? renewalTask.task
-          : `${renewalPartner.territory} monopoly review (${renewalPartner.daysSinceLastOrder}d quiet)`,
-        owner: renewalPartner.owner,
-        dueDate: renewalTask?.dueDate || renewalPartner.nextDueDate,
-        actionType: renewalPartner.owner ? 'schedule-follow-up' : 'assign-owner',
-        actionLabel: renewalPartner.owner ? 'Schedule follow-up' : 'Assign owner',
-        tone: 'warning',
-        badgeLabel: 'Renewal due',
-      });
-    }
-
-    const breachedPartner = allPartners.find(
-      (p) => getOverdueFollowUpDays(p.nextDueDate) > 0 && !seenCustomers.has(p.id),
-    );
-    if (breachedPartner) {
-      seenCustomers.add(breachedPartner.id);
-      const lateDays = getOverdueFollowUpDays(breachedPartner.nextDueDate);
-      items.push({
-        id: `pcd-sla-${breachedPartner.id}`,
-        partnerId: breachedPartner.id,
-        category: 'SLA breach',
-        title: `Breached follow-up: ${breachedPartner.name}`,
-        detail: `Task ${lateDays}d past due · ${breachedPartner.overdueAmount > 0 ? `${formatLakh(breachedPartner.overdueAmount)} overdue` : `${breachedPartner.daysSinceLastOrder}d since last order`}`,
-        owner: breachedPartner.owner,
-        dueDate: breachedPartner.nextDueDate,
-        actionType: breachedPartner.owner ? 'schedule-follow-up' : 'assign-owner',
-        actionLabel: breachedPartner.owner ? 'Reschedule / Log' : 'Assign owner',
-        tone: 'critical',
-        badgeLabel: 'SLA breach',
-      });
-    }
-
-    const silentChurnPartner = allPartners.find(
-      (p) => p.isSilentChurnRisk && !seenCustomers.has(p.id),
-    );
-    if (silentChurnPartner) {
-      seenCustomers.add(silentChurnPartner.id);
-      const isAtRiskCycle = silentChurnPartner.cohort === 'At-Risk';
-      items.push({
-        id: `pcd-churn-${silentChurnPartner.id}`,
-        partnerId: silentChurnPartner.id,
-        category: isAtRiskCycle ? 'At-Risk cycle' : 'Silent churn',
-        title: `${isAtRiskCycle ? 'Reorder cycle breached' : 'Slipping volume'}: ${silentChurnPartner.name}`,
-        detail: isAtRiskCycle
-          ? `${silentChurnPartner.daysSinceLastOrder}d quiet (${silentChurnPartner.reorderCycleRatio}× normal ${silentChurnPartner.avgReorderCycleDays}d cycle)`
-          : `${silentChurnPartner.momDeltaPct ?? 0}% MoM · 3M avg ${formatLakh(silentChurnPartner.rolling3mAvg)}/mo`,
-        owner: silentChurnPartner.owner,
-        dueDate: silentChurnPartner.nextDueDate,
-        actionType: silentChurnPartner.owner ? 'schedule-follow-up' : 'assign-owner',
-        actionLabel: silentChurnPartner.owner ? 'Schedule follow-up' : 'Assign owner',
-        tone: isAtRiskCycle ? 'critical' : 'warning',
-        badgeLabel: silentChurnPartner.cohort,
-      });
-    }
-
-    // Sync open CRM Tasks created from "+ Add Task" directly into Dashboard Action Queue
-    const sortedOpenTasks = [...tasks]
+    const openTasksByCustomer = new Map<string, Task[]>();
+    tasks
       .filter((t) => !t.completed && scopedCustomerIds.has(t.customerId))
-      .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
+      .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime())
+      .forEach((t) => {
+        const list = openTasksByCustomer.get(t.customerId) || [];
+        list.push(t);
+        openTasksByCustomer.set(t.customerId, list);
+      });
 
-    for (const openTask of sortedOpenTasks) {
-      const partner = allPartners.find((p) => p.id === openTask.customerId);
-      if (!partner) continue;
-      const parsed = parseTaskMetadata(openTask);
-      const isHigh = parsed.priority === 'High' || getOverdueFollowUpDays(openTask.dueDate) > 0;
+    const todayStartMs = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), cutoffEnd.getDate()).getTime();
+    const items: AttentionItem[] = [];
+
+    for (const partner of allPartners) {
+      const customer = customerById.get(partner.id);
+      const partnerOpenTasks = openTasksByCustomer.get(partner.id) || [];
+      const parsedTasks = partnerOpenTasks.map((raw) => ({ raw, meta: parseTaskMetadata(raw) }));
+
+      const badges: AttentionBadge[] = [];
+      const badgeSeen = new Set<string>();
+      const pushBadge = (label: string, tone: AttentionTone) => {
+        const key = label.toLowerCase();
+        if (badgeSeen.has(key)) return;
+        badgeSeen.add(key);
+        badges.push({ label, tone });
+      };
+
+      const filterSet = new Set<AttentionFilterCategory>();
+
+      // 1. Credit Hold & Overdue
+      const hasPaymentTask = parsedTasks.some((pt) => pt.meta.taskType === 'Payment Collection');
+      if (partner.hasCreditHold) {
+        pushBadge('Credit Hold', 'critical');
+        filterSet.add('credit-hold-overdue');
+      }
+      if (partner.overdueAmount > 0) {
+        pushBadge('Overdue', 'critical');
+        filterSet.add('credit-hold-overdue');
+      }
+      if (hasPaymentTask) {
+        pushBadge('Payment Collection', 'critical');
+        filterSet.add('credit-hold-overdue');
+      }
+
+      // 2. DL 20B/21B Expiry
+      const meta = customer ? extractPartnerMeta(customer) : null;
+      const dlDates = meta
+        ? [meta.dl20bExpiry, meta.dl21bExpiry, meta.dlExpiryDate]
+            .filter(Boolean)
+            .map((iso) => {
+              const normalized = iso.length === 10 ? `${iso}T00:00:00` : iso;
+              return new Date(normalized).getTime();
+            })
+            .filter((ms) => !Number.isNaN(ms))
+        : [];
+      const minDlDays =
+        dlDates.length > 0
+          ? Math.min(...dlDates.map((ms) => Math.ceil((ms - todayStartMs) / (1000 * 60 * 60 * 24))))
+          : null;
+      const tagsLower = (customer?.tags || []).map((t) => t.trim().toLowerCase());
+      const hasDlTag = tagsLower.some((t) => /(dl\s*expiry|dl\s*renewal|dl\s*hold|compliance\s*hold|drug\s*license|20b|21b)/i.test(t));
+      const hasDlHoldTag = tagsLower.some((t) => t === 'dl hold' || t === 'compliance hold');
+      const hasDlTask = parsedTasks.some(
+        (pt) => pt.meta.taskType === 'DL 20B/21B Renewal' || /(dl|drug license|20b|21b|kyc)/i.test(pt.raw.task),
+      );
+      const dlExpired = hasDlHoldTag || (minDlDays !== null && minDlDays < 0);
+      const dlExpiringSoon = minDlDays !== null && minDlDays >= 0 && minDlDays <= 60;
+      const hasDlAlert = dlExpired || dlExpiringSoon || hasDlTag || hasDlTask;
+
+      if (hasDlAlert) {
+        pushBadge(dlExpired ? 'DL 20B/21B Expired' : 'DL 20B/21B Expiry', dlExpired ? 'critical' : 'warning');
+        filterSet.add('dl-expiry');
+      }
+
+      // 3. Inactive Partners
+      const isInactive =
+        partner.isSilentChurnRisk ||
+        (partner.billedThisMonth === 0 && partner.daysSinceLastOrder >= 30) ||
+        partner.daysSinceLastOrder >= 45;
+      if (isInactive) {
+        const inactiveLabel =
+          partner.daysSinceLastOrder >= 30
+            ? `Inactive ${partner.daysSinceLastOrder}d`
+            : partner.cohort === 'At-Risk' || partner.cohort === 'Slipping'
+              ? partner.cohort
+              : 'Inactive';
+        const inactiveTone: AttentionTone =
+          partner.daysSinceLastOrder >= 60 || partner.cohort === 'At-Risk' ? 'critical' : 'warning';
+        pushBadge(inactiveLabel, inactiveTone);
+        filterSet.add('inactive');
+      }
+
+      // 4. Renewal & Other Open Tasks
+      const hasRenewalTask = parsedTasks.some(
+        (pt) => pt.meta.taskType === 'Monopoly Target Review' || /(renewal|agreement|monopoly)/i.test(pt.raw.task),
+      );
+      if (hasRenewalTask || (partner.division === 'Monopoly' && partner.daysSinceLastOrder >= 30)) {
+        pushBadge('Renewal Due', 'warning');
+      }
+
+      for (const pt of parsedTasks) {
+        if (pt.meta.taskType === 'Payment Collection' || pt.meta.taskType === 'DL 20B/21B Renewal') continue;
+        if (pt.meta.taskType === 'Monopoly Target Review') continue;
+        const isHighTask = pt.meta.priority === 'High' || getOverdueFollowUpDays(pt.raw.dueDate) > 0;
+        pushBadge(pt.meta.taskType, isHighTask ? 'critical' : 'warning');
+      }
+
+      // 5. Unassigned Owner
+      const isUnassigned = !partner.owner;
+      if (isUnassigned) {
+        pushBadge('Unassigned', 'warning');
+        filterSet.add('unassigned');
+      }
+
+      if (badges.length === 0 && partnerOpenTasks.length === 0) {
+        continue;
+      }
+
+      const taskIds = partnerOpenTasks.map((t) => t.id);
+      const earliestDueDate = partnerOpenTasks[0]?.dueDate || partner.nextDueDate || null;
+      const slaBreachDays = getOverdueFollowUpDays(earliestDueDate);
+      const hasHighPriorityTask = parsedTasks.some((pt) => pt.meta.priority === 'High');
+
+      // Build deterministic alert signature for Mark Resolved state
+      const alertSignature = `${badges.map((b) => b.label).sort().join('|')}::${taskIds.slice().sort().join(',')}`;
+      if (resolvedAttentionMap[partner.id] === alertSignature) {
+        continue;
+      }
+
+      // Build concise consolidated detail text
+      const detailParts: string[] = [];
+      if (partner.hasCreditHold) {
+        detailParts.push(
+          `${formatLakh(partner.overdueAmount || partner.outstanding)} due · Dispatch blocked`,
+        );
+      } else if (partner.overdueAmount > 0) {
+        detailParts.push(
+          partner.oldestOverdueInvoiceNo
+            ? `${formatLakh(partner.overdueAmount)} collectible · ${partner.oldestOverdueInvoiceNo} (${partner.oldestOverdueDays}d)`
+            : `${formatLakh(partner.overdueAmount)} overdue receivable`,
+        );
+      }
+      if (dlExpired) {
+        detailParts.push(`DL 20B/21B expired (${Math.abs(minDlDays ?? 0)}d past)`);
+      } else if (dlExpiringSoon && minDlDays !== null) {
+        detailParts.push(`DL 20B/21B expires in ${minDlDays}d`);
+      }
+      if (isInactive && partner.daysSinceLastOrder >= 30) {
+        detailParts.push(`${partner.daysSinceLastOrder}d since last order`);
+      } else if (partner.isSilentChurnRisk && partner.momDeltaPct !== null) {
+        detailParts.push(`${partner.momDeltaPct}% MoM · 3M avg ${formatLakh(partner.rolling3mAvg)}/mo`);
+      }
+      if (parsedTasks.length > 0) {
+        const extraTasksNote = parsedTasks.length > 1 ? ` (+${parsedTasks.length - 1} more task)` : '';
+        detailParts.push(`Task: ${parsedTasks[0].meta.title}${extraTasksNote}`);
+      }
+      if (detailParts.length === 0 && isUnassigned) {
+        detailParts.push(
+          `${partner.territory}${partner.district ? ` · ${partner.district}` : ''} · Needs executive owner`,
+        );
+      }
+
+      const overallTone: AttentionTone =
+        slaBreachDays > 0 ||
+        partner.hasCreditHold ||
+        partner.overdueAmount > 0 ||
+        hasPaymentTask ||
+        dlExpired ||
+        partner.cohort === 'At-Risk' ||
+        hasHighPriorityTask
+          ? 'critical'
+          : 'warning';
+
+      const actionType =
+        partner.hasCreditHold || partner.overdueAmount > 0 || hasPaymentTask
+          ? 'open-overdue-invoices'
+          : isUnassigned && partnerOpenTasks.length === 0 && !hasDlAlert && !isInactive
+            ? 'assign-owner'
+            : 'schedule-follow-up';
+
+      const actionLabel =
+        actionType === 'open-overdue-invoices'
+          ? 'Open overdue invoices'
+          : actionType === 'assign-owner'
+            ? 'Assign owner'
+            : partnerOpenTasks.length > 0
+              ? 'Log follow-up'
+              : 'Schedule follow-up';
+
+      const priorityScore =
+        (slaBreachDays > 0 ? 1000 + slaBreachDays * 10 : 0) +
+        (partner.hasCreditHold ? 550 : 0) +
+        (partner.overdueAmount > 0 ? 350 + Math.min(200, Math.round(partner.overdueAmount / 5000)) : 0) +
+        (hasPaymentTask ? 180 : 0) +
+        (dlExpired ? 420 : hasDlAlert ? 260 : 0) +
+        (hasHighPriorityTask ? 160 : partnerOpenTasks.length > 0 ? 90 : 0) +
+        (isInactive ? 140 + Math.min(80, partner.daysSinceLastOrder) : 0) +
+        (isUnassigned ? 45 : 0);
+
+      const effectiveOwner =
+        partner.owner || parsedTasks.find((pt) => pt.meta.assignedExecutive)?.meta.assignedExecutive || null;
+
       items.push({
-        id: `task-${openTask.id}`,
+        id: `partner-alert-${partner.id}`,
         partnerId: partner.id,
-        category: parsed.taskType,
-        title: `${parsed.taskType}: ${partner.name}`,
-        detail: parsed.title,
-        owner: parsed.assignedExecutive || partner.owner,
-        dueDate: openTask.dueDate,
-        actionType:
-          parsed.taskType === 'Payment Collection'
-            ? 'open-overdue-invoices'
-            : 'schedule-follow-up',
-        actionLabel:
-          parsed.taskType === 'Payment Collection' ? 'Open overdue invoices' : 'Log follow-up',
-        tone: isHigh ? 'critical' : 'warning',
-        badgeLabel: `${parsed.priority} Task`,
+        partnerName: partner.name,
+        territory: partner.territory,
+        district: partner.district,
+        category: badges[0]?.label || 'Action needed',
+        title: partner.name,
+        detail: detailParts.join(' · '),
+        owner: effectiveOwner,
+        dueDate: earliestDueDate,
+        actionType,
+        actionLabel,
+        tone: overallTone,
+        badgeLabel: badges[0]?.label || 'Alert',
+        badges,
+        filterCategories: Array.from(filterSet),
+        taskIds,
+        overdueAmount: partner.overdueAmount,
+        daysSinceLastOrder: partner.daysSinceLastOrder,
+        priorityScore,
+        alertSignature,
       });
     }
 
-    return items.sort((a, b) => {
-      const aBreach = getOverdueFollowUpDays(a.dueDate) > 0 ? 1 : 0;
-      const bBreach = getOverdueFollowUpDays(b.dueDate) > 0 ? 1 : 0;
-      if (bBreach !== aBreach) return bBreach - aBreach;
-      if (a.tone === 'critical' && b.tone !== 'critical') return -1;
-      if (b.tone === 'critical' && a.tone !== 'critical') return 1;
-      return 0;
-    });
-  }, [allPartners, tasks, customers, scopedCustomerIds]);
+    return items.sort((a, b) => (b.priorityScore ?? 0) - (a.priorityScore ?? 0));
+  }, [allPartners, tasks, customers, scopedCustomerIds, cutoffEnd, resolvedAttentionMap]);
 
   const { executives, unassignedCount, unassignedOverdue } = useMemo(() => {
     const todayStart = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), cutoffEnd.getDate(), 0, 0, 0, 0);
@@ -1676,6 +1764,44 @@ const Dashboard: React.FC = () => {
     }
   };
 
+  const handleLaunchCallMode = (partnerId: string) => {
+    navigate(`/call-mode?customerId=${encodeURIComponent(partnerId)}`);
+  };
+
+  const handleMarkAttentionResolved = async (item: AttentionItem) => {
+    try {
+      if (item.taskIds && item.taskIds.length > 0) {
+        for (const taskId of item.taskIds) {
+          await toggleTaskComplete(taskId);
+        }
+      }
+      if (item.partnerId && item.alertSignature) {
+        setResolvedAttentionMap((prev) => {
+          const next = { ...prev, [item.partnerId!]: item.alertSignature! };
+          try {
+            localStorage.setItem(RESOLVED_ATTENTION_STORAGE_KEY, JSON.stringify(next));
+          } catch {
+            // Ignore storage quota errors
+          }
+          return next;
+        });
+      }
+      addToast(`Marked ${item.partnerName || item.title} as resolved`, 'success');
+    } catch (err: any) {
+      addToast(err?.message || 'Failed to mark alert as resolved', 'error');
+    }
+  };
+
+  const handleRestoreResolvedAttention = () => {
+    setResolvedAttentionMap({});
+    try {
+      localStorage.removeItem(RESOLVED_ATTENTION_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    addToast('Restored resolved alerts to Action Queue', 'info');
+  };
+
   const handleCreateClient = async (input: NewClientInput) => {
     const ownerName = input.owner.trim() || recommendOwnerForTerritory(input.territory, customers, availableOwners);
     try {
@@ -1935,18 +2061,18 @@ const Dashboard: React.FC = () => {
                 }}
               />
             </div>
-            <div className="lg:col-span-2">
+            <div className="lg:col-span-2 lg:relative">
               <AttentionCard
                 items={attentionItems}
-                totalAlertCount={worklistCounts['needs-action']}
-                onViewAll={() => {
-                  setWorklistTab('needs-action');
-                  document.getElementById('franchise-follow-ups')?.scrollIntoView({ behavior: 'smooth' });
-                }}
+                totalAlertCount={attentionItems.length}
+                assignableOwners={assignableOwners}
+                onViewAll={() => setIsActionQueueOpen(true)}
                 onSelectItem={(item) => {
                   if (item.partnerId) openPartnerSidePanel(item.partnerId, 'overview');
                 }}
                 onItemAction={handleAttentionAction}
+                onAssignOwner={handleAssignOwner}
+                onLaunchCallMode={handleLaunchCallMode}
               />
             </div>
           </div>
@@ -2074,6 +2200,22 @@ const Dashboard: React.FC = () => {
         onToggleTask={handleToggleTaskInline}
         onOpenFullProfile={(partner, tab) => handleOpenFullProfile(partner.id, tab)}
         onLogFollowUp={handleLogFollowUp}
+      />
+
+      <ActionQueueDrawer
+        open={isActionQueueOpen}
+        items={attentionItems}
+        assignableOwners={assignableOwners}
+        resolvedCount={Object.keys(resolvedAttentionMap).length}
+        onClose={() => setIsActionQueueOpen(false)}
+        onSelectItem={(item) => {
+          if (item.partnerId) openPartnerSidePanel(item.partnerId, 'overview');
+        }}
+        onItemAction={handleAttentionAction}
+        onAssignOwner={handleAssignOwner}
+        onLaunchCallMode={handleLaunchCallMode}
+        onMarkResolved={handleMarkAttentionResolved}
+        onRestoreResolved={handleRestoreResolvedAttention}
       />
 
       {/* Territory Contributing Partners Drawer */}

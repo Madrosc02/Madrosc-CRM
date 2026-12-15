@@ -16,6 +16,7 @@ export function SalesTargetCard({ target }: { target: SalesTarget }) {
   return (
     <Panel
       id="sales-target"
+      className="h-full"
       title="Sales vs. target pace"
       subtitle={`${target.periodLabel} · ${target.cutoffLabel}`}
       headerClassName="rounded-t-lg border-b border-sky-200 bg-sky-50/90 pb-3.5 dark:border-sky-800/45 dark:bg-sky-950/35"
