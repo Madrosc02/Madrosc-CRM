@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useApp } from '../contexts/AppContext';
+import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { AI_ASSISTANT_TOGGLE_EVENT } from './ai/AIChatAssistant';
 import { CallModeHeader, type CallTimerState } from './call-mode/CallModeHeader';
@@ -9,23 +10,31 @@ import { CallModeLeftColumn } from './call-mode/CallModeLeftColumn';
 import { LocalAreaPulseCard } from './call-mode/LocalAreaPulseCard';
 import { SalesPerformanceChart } from './call-mode/SalesPerformanceChart';
 import { ProductIntelligenceGrid } from './call-mode/ProductIntelligenceGrid';
-import { SmartCrossSellPitchPanel } from './call-mode/SmartCrossSellPitchPanel';
+import { LiveCallQuoteTray } from './call-mode/LiveCallQuoteTray';
+import {
+    computeFreeStrips,
+    type DrawerQuoteLine,
+    InCallQuoteDrawer,
+    type SlabRule,
+} from './call-mode/InCallQuoteDrawer';
 import { CallModeRightColumn } from './call-mode/CallModeRightColumn';
 import { CustomerNavigator } from './call-mode/CustomerNavigator';
 import { InvoiceUploadModal } from './call-mode/InvoiceUploadModal';
 import { TemplateDispatchModal } from './call-mode/TemplateDispatchModal';
-import { ProductOmniSearchBar } from './products/ProductOmniSearchBar';
 import { formatActivityRemark } from '../lib/activityTelemetry';
 import { extractOwnerTag } from '../lib/pacingAndRouting';
 import { computePartnerLedger, type UnpaidBillDetail } from '../lib/partnerLedger';
 import { computePartnerTrajectory } from '../lib/partnerTrajectory';
+import { exportQuoteForMargErpCsv } from '../lib/templateEngine';
 import {
     extractPartnerMeta,
     getAvailableExecutives,
     normalizeTerritoryPart,
     upsertStructuredTag,
 } from '../lib/partnerMetadata';
+import { buildWhatsAppUrl } from '../utils';
 import { formatDisplayDate, formatINR } from './crm-dashboard/format';
+import type { Product, Quote, QuoteItem } from '../types';
 import {
     buildStateFilterOptions,
     indianStatesAndDistricts,
@@ -56,11 +65,13 @@ const CallMode: React.FC = () => {
         healthSummaries,
         addRemark,
         updateCustomer,
+        saveQuote,
+        updateQuoteStatus,
         openAddTaskModal,
         openDetailModal,
         openCommandPalette,
-        openPartnerQuickModal,
     } = useApp();
+    const { user, userRole } = useAuth();
     const { addToast } = useToast();
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
@@ -78,6 +89,10 @@ const CallMode: React.FC = () => {
     const [templateBodyOverride, setTemplateBodyOverride] = useState<string | undefined>(undefined);
     const [remarkText, setRemarkText] = useState('');
     const [isHeroCompact, setIsHeroCompact] = useState(false);
+    const [quoteLines, setQuoteLines] = useState<DrawerQuoteLine[]>([]);
+    const [isQuoteDrawerOpen, setIsQuoteDrawerOpen] = useState(false);
+    const [isSavingQuote, setIsSavingQuote] = useState(false);
+    const [isSendingQuoteWa, setIsSendingQuoteWa] = useState(false);
 
     const availableOwners = useMemo(() => getAvailableExecutives(customers), [customers]);
     const stateOptions = useMemo(() => buildStateFilterOptions(customers), [customers]);
@@ -163,10 +178,12 @@ const CallMode: React.FC = () => {
         [currentCustomer],
     );
 
-    // Reset timer & independent scroll panes when active partner switches
+    // Reset timer, live quote tray & independent scroll panes when active partner switches
     useEffect(() => {
         setCallState('ready');
         setCallDuration(0);
+        setQuoteLines([]);
+        setIsQuoteDrawerOpen(false);
         scrollPositionsRef.current = { left: 0, right: 0, main: 0 };
         setIsHeroCompact(false);
         mainScrollRef.current?.scrollTo({ top: 0 });
@@ -400,6 +417,145 @@ const CallMode: React.FC = () => {
         }
     };
 
+    const customerQuotes = useMemo(
+        () => (currentCustomer ? quotes.filter((q) => q.customerId === currentCustomer.id) : []),
+        [quotes, currentCustomer],
+    );
+
+    const handleAddToQuote = useCallback(
+        (product: Product, slab: SlabRule) => {
+            setQuoteLines((prev) => {
+                const existing = prev.find((l) => l.product.id === product.id);
+                if (existing) {
+                    return prev.map((l) =>
+                        l.product.id === product.id ? { ...l, qty: l.qty + 10 } : l,
+                    );
+                }
+                return [...prev, { product, qty: 20, slab }];
+            });
+            addToast(`Added ${product.brandName} to Live Call Quote Tray`, 'info');
+        },
+        [addToast],
+    );
+
+    const buildQuoteItems = (): QuoteItem[] =>
+        quoteLines.map((line) => {
+            const ptr = Number(line.product.purchaseRate) || 0;
+            const gstPct = Number(line.product.gstPercentage ?? 12);
+            const sub = line.qty * ptr;
+            const gstAmount = Math.round(sub * (gstPct / 100) * 100) / 100;
+            return {
+                productId: line.product.id.startsWith('virt-') ? null : line.product.id,
+                brandName: line.product.brandName,
+                packing: line.product.packing,
+                quantity: line.qty,
+                freeSchemeUnits: computeFreeStrips(line.qty, line.slab),
+                ptrRate: ptr,
+                gstPercentage: gstPct,
+                gstAmount,
+                lineTotal: Math.round((sub + gstAmount) * 100) / 100,
+            };
+        });
+
+    const handleSendQuoteWhatsApp = async () => {
+        if (!currentCustomer || quoteLines.length === 0 || isSendingQuoteWa) return;
+        setIsSendingQuoteWa(true);
+        const owner = extractOwnerTag(currentCustomer.tags);
+        let subtotal = 0;
+        let gst = 0;
+
+        const linesText = quoteLines
+            .map((l) => {
+                const ptr = Number(l.product.purchaseRate) || 0;
+                const gstPct = Number(l.product.gstPercentage ?? 12);
+                const free = computeFreeStrips(l.qty, l.slab);
+                const sub = l.qty * ptr;
+                subtotal += sub;
+                gst += sub * (gstPct / 100);
+                return `• ${l.product.brandName} (${l.product.packing || '10x10'}): ${l.qty} Boxes${
+                    free > 0 ? ` + ${free} Free` : ''
+                } @ PTR ₹${ptr} [${l.slab}] = ${formatINR(Math.round(sub))}`;
+            })
+            .join('\n');
+
+        const netTotal = Math.round(subtotal + gst);
+        const msg = `*MADROSC PHARMA QUOTATION*\nParty: ${
+            currentCustomer.firmName || currentCustomer.name
+        }\n\n${linesText}\n\nSubtotal: ${formatINR(Math.round(subtotal))}\nGST: ${formatINR(
+            Math.round(gst),
+        )}\n*Net Payable: ${formatINR(netTotal)}*\n\nReply OK to confirm dispatch.`;
+
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(msg).catch(() => {});
+            }
+
+            const phone = currentCustomer.contact || currentCustomer.phone || '';
+            const waUrl = phone ? buildWhatsAppUrl(phone, msg) : null;
+            if (waUrl) {
+                window.open(waUrl, '_blank', 'noopener,noreferrer');
+            }
+
+            const skuSummary = quoteLines
+                .map((l) => `${l.product.brandName} x${l.qty} (${l.slab})`)
+                .join(', ');
+            await addRemark(
+                currentCustomer.id,
+                formatActivityRemark({
+                    channel: 'WhatsApp',
+                    outcome: 'QuoteSent',
+                    execName: owner,
+                    body: `Sent WhatsApp quote (${quoteLines.length} SKUs: ${skuSummary} · Net ${formatINR(netTotal)})`,
+                }),
+            );
+
+            addToast(
+                waUrl
+                    ? 'WhatsApp quote opened, copied & logged to Interaction History!'
+                    : 'WhatsApp quote copied & logged to Interaction History!',
+                'success',
+            );
+        } catch (err: any) {
+            addToast(err?.message || 'Failed to send WhatsApp quote', 'error');
+        } finally {
+            setIsSendingQuoteWa(false);
+        }
+    };
+
+    const handleSaveDraftOrder = async () => {
+        if (!currentCustomer || quoteLines.length === 0 || isSavingQuote) return;
+        setIsSavingQuote(true);
+        const owner = extractOwnerTag(currentCustomer.tags);
+        try {
+            const saved = await saveQuote({
+                customerId: currentCustomer.id,
+                createdByExec: owner,
+                status: 'Draft',
+                notes: 'In-call quote punched via Call Mode Live Quote Tray',
+                items: buildQuoteItems(),
+            });
+            setQuoteLines([]);
+            addToast(`Saved Draft Order ${saved.quoteNo} (${formatINR(saved.totalAmount)})`, 'success');
+        } catch (err: any) {
+            addToast(err?.message || 'Failed to save draft order', 'error');
+        } finally {
+            setIsSavingQuote(false);
+        }
+    };
+
+    const handleMargExport = async (quoteObj: Quote) => {
+        if (!currentCustomer) return;
+        exportQuoteForMargErpCsv(quoteObj, currentCustomer);
+        if (quoteObj.status !== 'Exported' && quoteObj.status !== 'Cancelled') {
+            try {
+                await updateQuoteStatus(quoteObj.id, 'Exported');
+            } catch {
+                // Non-blocking export status update
+            }
+        }
+        addToast(`Exported ${quoteObj.quoteNo} for Marg ERP`, 'success');
+    };
+
     if (!currentCustomer && filteredCustomers.length > 0) {
         return (
             <div className="fixed inset-0 lg:left-60 z-40 flex items-center justify-center bg-background text-muted-foreground">
@@ -444,6 +600,8 @@ const CallMode: React.FC = () => {
                 onWrapUpCall={handleWrapUpCall}
                 onResetTimer={handleResetTimer}
                 handleExit={handleExit}
+                handlePrevious={handlePrevious}
+                handleNext={handleNext}
                 handleTierChange={handleTierChange}
                 selectedState={selectedState}
                 selectedDistrict={selectedDistrict}
@@ -452,9 +610,6 @@ const CallMode: React.FC = () => {
                 onStateChange={handleStateFilterChange}
                 onDistrictChange={handleDistrictFilterChange}
                 handleCreateTask={handleCreateTask}
-                handleWhatsApp={handleWhatsApp}
-                handleEmail={handleEmail}
-                handleCallNow={handleCallNow}
                 onOpenSearch={openCommandPalette}
                 onOpenTasks={() => currentCustomer && openDetailModal(currentCustomer, 'tasks')}
                 onToggleAiAssistant={() =>
@@ -462,27 +617,12 @@ const CallMode: React.FC = () => {
                 }
             />
 
-            {/* Full-Width Top Client Hero Banner + 2-Column Independent Scroll Cockpit */}
+            {/* Full-Width Top Client Identity Header + 2-Column Independent Scroll Cockpit */}
             <main
                 ref={mainScrollRef}
                 onScroll={(e) => handlePaneScroll('main', e.currentTarget.scrollTop)}
                 className="flex-1 flex flex-col gap-3 overflow-y-auto lg:overflow-hidden px-4 py-3 md:px-5"
             >
-                {currentCustomer && (
-                    <div className="mx-auto w-full max-w-[1680px] shrink-0">
-                        <ProductOmniSearchBar
-                            products={products}
-                            compact
-                            onRecordSpecialDemand={(prefillSalt) =>
-                                openPartnerQuickModal(currentCustomer, 'special-demand', prefillSalt)
-                            }
-                            onAddProductToPitch={(p) =>
-                                jumpToCallLog(`Quoted ${p.brandName} (${p.composition}, ${p.packing}): `)
-                            }
-                        />
-                    </div>
-                )}
-
                 {currentCustomer && partnerMeta && partnerLedger && partnerTrajectory && (
                     <div
                         className={`transition-all duration-200 shrink-0 ${
@@ -495,6 +635,7 @@ const CallMode: React.FC = () => {
                             customer={currentCustomer}
                             partnerMeta={partnerMeta}
                             partnerLedger={partnerLedger}
+                            customerRemarks={customerRemarks}
                             cohort={partnerTrajectory.cohort}
                             hasCreditHold={hasCreditHold}
                             isCompact={isHeroCompact}
@@ -547,7 +688,17 @@ const CallMode: React.FC = () => {
                             }
                         />
 
-                        {/* Elevated Territory Weather & Regional News Pulse (Visible Above-the-Fold) */}
+                        <ProductIntelligenceGrid
+                            customer={currentCustomer}
+                            customerInvoices={customerInvoices}
+                            customerSales={customerSales}
+                            quoteLines={quoteLines}
+                            savedQuoteCount={customerQuotes.length}
+                            onAddToQuote={handleAddToQuote}
+                            onOpenQuoteDrawer={() => setIsQuoteDrawerOpen(true)}
+                        />
+
+                        {/* Territory Weather & Regional News Pulse */}
                         <LocalAreaPulseCard
                             customerId={currentCustomer.id}
                             city={partnerMeta?.city}
@@ -556,23 +707,6 @@ const CallMode: React.FC = () => {
                             pincode={partnerMeta?.pincode}
                             latitude={currentCustomer.latitude}
                             longitude={currentCustomer.longitude}
-                        />
-
-                        <ProductIntelligenceGrid
-                            customer={currentCustomer}
-                            customerInvoices={customerInvoices}
-                            customerSales={customerSales}
-                        />
-
-                        <SmartCrossSellPitchPanel
-                            customer={currentCustomer}
-                            customerInvoices={customerInvoices}
-                            products={products}
-                            onLogPitchRemark={(rec) =>
-                                jumpToCallLog(
-                                    `Cross-Sell Pitch (${rec.product.brandName} — ${rec.confidentialTrialScheme}): `,
-                                )
-                            }
                         />
 
                         <div id="call-mode-execution-row" ref={executionRowRef}>
@@ -592,6 +726,28 @@ const CallMode: React.FC = () => {
                 </div>
             </main>
 
+            <LiveCallQuoteTray
+                quoteLines={quoteLines}
+                savedQuoteCount={customerQuotes.length}
+                isSending={isSendingQuoteWa}
+                onChangeQty={(productId, qty) =>
+                    setQuoteLines((prev) =>
+                        prev.map((l) => (l.product.id === productId ? { ...l, qty } : l)),
+                    )
+                }
+                onChangeSlab={(productId, slab) =>
+                    setQuoteLines((prev) =>
+                        prev.map((l) => (l.product.id === productId ? { ...l, slab } : l)),
+                    )
+                }
+                onRemoveLine={(productId) =>
+                    setQuoteLines((prev) => prev.filter((l) => l.product.id !== productId))
+                }
+                onClearQuote={() => setQuoteLines([])}
+                onSendQuoteWhatsApp={handleSendQuoteWhatsApp}
+                onOpenFullDrawer={() => setIsQuoteDrawerOpen(true)}
+            />
+
             <CustomerNavigator
                 currentIndex={currentIndex}
                 totalCustomers={filteredCustomers.length}
@@ -600,6 +756,41 @@ const CallMode: React.FC = () => {
                 handlePrevious={handlePrevious}
                 handleNext={handleNext}
             />
+
+            {/* Slide-Over In-Call Quote & Marg ERP Drawer */}
+            {currentCustomer && (
+                <InCallQuoteDrawer
+                    isOpen={isQuoteDrawerOpen}
+                    onClose={() => setIsQuoteDrawerOpen(false)}
+                    customer={currentCustomer}
+                    quoteLines={quoteLines}
+                    customerQuotes={customerQuotes}
+                    userRole={userRole}
+                    userEmail={user?.email}
+                    isSaving={isSavingQuote}
+                    onChangeQty={(productId, qty) =>
+                        setQuoteLines((prev) =>
+                            prev.map((l) => (l.product.id === productId ? { ...l, qty } : l)),
+                        )
+                    }
+                    onChangeSlab={(productId, slab) =>
+                        setQuoteLines((prev) =>
+                            prev.map((l) => (l.product.id === productId ? { ...l, slab } : l)),
+                        )
+                    }
+                    onRemoveLine={(productId) =>
+                        setQuoteLines((prev) => prev.filter((l) => l.product.id !== productId))
+                    }
+                    onCopyWhatsAppQuote={handleSendQuoteWhatsApp}
+                    onSaveDraftOrder={handleSaveDraftOrder}
+                    onApproveQuote={(quoteId) =>
+                        void updateQuoteStatus(quoteId, 'Approved', user?.email || 'Admin').then(() =>
+                            addToast('Quote approved', 'success'),
+                        )
+                    }
+                    onExportMargCsv={handleMargExport}
+                />
+            )}
 
             {/* AI Invoice Scanner Modal */}
             <InvoiceUploadModal

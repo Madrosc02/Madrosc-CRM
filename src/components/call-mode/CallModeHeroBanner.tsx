@@ -1,19 +1,25 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
     AlertTriangle,
+    Check,
     CheckCircle2,
+    Copy,
     Lock,
     Mail,
     MapPin,
     MessageCircle,
+    MessageSquareText,
     Phone,
     Unlock,
+    User,
 } from 'lucide-react';
+import { useToast } from '../../contexts/ToastContext';
+import { parseActivityRemark, stripActivityPrefix } from '../../lib/activityTelemetry';
 import type { PartnerLedgerSnapshot } from '../../lib/partnerLedger';
 import { isValidGstin, normalizeTerritoryPart, type ParsedPartnerMeta } from '../../lib/partnerMetadata';
 import type { PartnerCohort } from '../../lib/partnerTrajectory';
-import type { Customer } from '../../types';
-import { formatLakh } from '../crm-dashboard/format';
+import type { Customer, Remark } from '../../types';
+import { formatDisplayDate, formatLakh } from '../crm-dashboard/format';
 
 interface CallModeHeroBannerProps {
     currentIndex: number;
@@ -21,6 +27,7 @@ interface CallModeHeroBannerProps {
     customer: Customer;
     partnerMeta: ParsedPartnerMeta;
     partnerLedger: PartnerLedgerSnapshot;
+    customerRemarks?: Remark[];
     cohort: PartnerCohort;
     hasCreditHold?: boolean;
     isCompact?: boolean;
@@ -29,15 +36,20 @@ interface CallModeHeroBannerProps {
     onCallNow: () => void;
 }
 
+const TIER_BORDER_ACCENTS: Record<string, string> = {
+    Platinum: 'border-l-cyan-400',
+    Gold: 'border-l-amber-400',
+    Silver: 'border-l-slate-300',
+    Bronze: 'border-l-orange-400',
+    Dead: 'border-l-rose-500',
+};
+
 const TIER_BADGE_CLASSES: Record<string, string> = {
-    Platinum:
-        'bg-cyan-500/15 text-cyan-800 border-cyan-500/35 dark:text-cyan-300 dark:border-cyan-400/30',
-    Gold: 'bg-amber-500/15 text-amber-800 border-amber-500/35 dark:text-amber-300 dark:border-amber-400/30',
-    Silver:
-        'bg-slate-500/15 text-slate-700 border-slate-400/40 dark:text-slate-200 dark:border-slate-400/30',
-    Bronze:
-        'bg-orange-500/15 text-orange-800 border-orange-500/35 dark:text-orange-300 dark:border-orange-400/30',
-    Dead: 'bg-red-500/15 text-red-800 border-red-500/35 dark:text-red-300 dark:border-red-400/30',
+    Platinum: 'bg-cyan-400/15 text-cyan-200 border-cyan-400/35',
+    Gold: 'bg-amber-400/15 text-amber-200 border-amber-400/35',
+    Silver: 'bg-slate-300/15 text-slate-200 border-slate-300/35',
+    Bronze: 'bg-orange-400/15 text-orange-200 border-orange-400/35',
+    Dead: 'bg-rose-500/20 text-rose-200 border-rose-400/40',
 };
 
 function isDateExpired(dateStr: string): boolean {
@@ -53,6 +65,7 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
     customer,
     partnerMeta,
     partnerLedger,
+    customerRemarks = [],
     cohort,
     hasCreditHold = false,
     isCompact = false,
@@ -60,15 +73,39 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
     onWhatsApp,
     onCallNow,
 }) => {
+    const { addToast } = useToast();
+    const [copiedPhone, setCopiedPhone] = useState(false);
+
     const cleanCity = partnerMeta.city;
     const cleanDistrict = normalizeTerritoryPart(customer.district);
     const cleanState = normalizeTerritoryPart(customer.state);
-    const locationParts = Array.from(
+    const cityStateParts = Array.from(
         new Set([cleanCity, cleanDistrict, cleanState].filter(Boolean)),
     );
-    const locationLine = `${locationParts.join(', ') || 'Location unset'}${
+    const locationLine = `${cityStateParts.join(', ') || 'Location unset'}${
         partnerMeta.pincode ? ` · ${partnerMeta.pincode}` : ''
     }`;
+
+    const proprietorName =
+        customer.personName?.trim() ||
+        partnerMeta.buyingCommittee.find((c) => c.role === 'Proprietor')?.name ||
+        'Proprietor';
+    const primaryPhone = (customer.contact || customer.phone || '').trim();
+
+    const monopolyBadgeText = cleanDistrict
+        ? `${partnerMeta.monopolyStatus} · ${cleanDistrict}`
+        : partnerMeta.monopolyStatus;
+
+    const latestRemark = customerRemarks[0];
+    const latestRemarkParsed = latestRemark ? parseActivityRemark(latestRemark) : null;
+    const latestRemarkBody = latestRemark
+        ? stripActivityPrefix(latestRemark.remark).replace(/\s+/g, ' ').trim()
+        : '';
+    const lastCallNoteText = latestRemarkBody
+        ? `${latestRemarkParsed?.channel ? `[${latestRemarkParsed.channel}] ` : ''}${latestRemarkBody}${
+              latestRemark.timestamp ? ` (${formatDisplayDate(latestRemark.timestamp.slice(0, 10))})` : ''
+          }`
+        : 'No previous call notes logged yet.';
 
     const has31PlusOverdue = partnerLedger.overdueTotal > 0;
     const overdueText = `${
@@ -117,11 +154,25 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
         dispatchSummary = 'Cleared to Dispatch · Credit Hold active';
     }
 
+    const handleCopyPrimaryPhone = async () => {
+        if (!primaryPhone) return;
+        try {
+            await navigator.clipboard.writeText(primaryPhone);
+            setCopiedPhone(true);
+            addToast(`Copied ${primaryPhone}`, 'success');
+            setTimeout(() => setCopiedPhone(false), 1800);
+        } catch {
+            addToast('Failed to copy phone number', 'error');
+        }
+    };
+
+    const tierAccentBorder = TIER_BORDER_ACCENTS[customer.tier] || TIER_BORDER_ACCENTS.Bronze;
+
     return (
         <section
-            aria-label="Active franchise partner summary"
-            className={`mx-auto w-full max-w-[1680px] shrink-0 rounded-xl border border-border bg-card shadow-sm transition-all duration-200 ease-out ${
-                isCompact ? 'px-4 py-2' : 'px-4 py-3'
+            aria-label="Active franchise partner identity header"
+            className={`mx-auto w-full max-w-[1680px] shrink-0 rounded-xl border border-slate-700/80 border-l-4 ${tierAccentBorder} bg-gradient-to-r from-[#0B162C] via-[#0F1E3A] to-[#132548] text-white shadow-md transition-all duration-200 ease-out ${
+                isCompact ? 'px-4 py-2.5' : 'px-4 py-3.5 md:px-5'
             }`}
         >
             {/* Top Micro-Line + Badges (Smoothly collapses on scroll) */}
@@ -132,10 +183,10 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
             >
                 <div className="overflow-hidden">
                     <div className="flex flex-wrap items-center gap-2 pb-1.5">
-                        <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground tabular-nums">
-                            Customer {totalCustomers > 0 ? currentIndex + 1 : 0} of {totalCustomers}
+                        <span className="text-[10px] font-bold uppercase tracking-widest text-slate-300 tabular-nums">
+                            Partner {totalCustomers > 0 ? currentIndex + 1 : 0} of {totalCustomers}
                         </span>
-                        <span className="text-border">•</span>
+                        <span className="text-slate-600">•</span>
                         <span
                             className={`inline-flex items-center rounded border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
                                 TIER_BADGE_CLASSES[customer.tier] || TIER_BADGE_CLASSES.Bronze
@@ -146,10 +197,10 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                         <span
                             className={`inline-flex items-center rounded border px-2 py-0.5 text-[10px] font-semibold ${
                                 cohort === 'At-Risk'
-                                    ? 'bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/35'
+                                    ? 'bg-rose-500/20 text-rose-200 border-rose-400/40'
                                     : cohort === 'Slipping'
-                                      ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/35'
-                                      : 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30'
+                                      ? 'bg-amber-400/15 text-amber-200 border-amber-400/35'
+                                      : 'bg-sky-400/15 text-sky-200 border-sky-400/35'
                             }`}
                         >
                             {cohort}
@@ -157,8 +208,8 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                         <span
                             className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold ${
                                 partnerMeta.monopolyStatus === 'Monopoly'
-                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35'
-                                    : 'bg-muted text-muted-foreground border-border'
+                                    ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40'
+                                    : 'bg-slate-700/60 text-slate-200 border-slate-600'
                             }`}
                         >
                             {partnerMeta.monopolyStatus === 'Monopoly' ? (
@@ -166,97 +217,123 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                             ) : (
                                 <Unlock className="h-2.5 w-2.5" />
                             )}
-                            {partnerMeta.monopolyStatus}
+                            {monopolyBadgeText}
                         </span>
                     </div>
                 </div>
             </div>
 
-            {/* Main Headline / Compact Single-Row Summary Bar */}
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1">
-                    <div className="min-w-0">
-                        <div className="flex items-center gap-2 min-w-0">
-                            <h2
-                                className={`font-semibold tracking-tight text-foreground truncate transition-all duration-200 ${
-                                    isCompact
-                                        ? 'text-sm sm:text-base leading-snug max-w-[260px] xl:max-w-[340px]'
-                                        : 'text-[22px] sm:text-2xl leading-tight'
-                                }`}
-                            >
-                                {customer.firmName || customer.name}
-                            </h2>
-                            {isCompact && (
+            {/* Main Identity Headline + Metadata + Exclusive Actions */}
+            <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+                <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
+                        <h2 className="text-[24px] sm:text-[26px] font-bold tracking-tight text-white leading-tight truncate max-w-full">
+                            {customer.firmName || customer.name}
+                        </h2>
+
+                        {isCompact && (
+                            <div className="flex flex-wrap items-center gap-1.5">
                                 <span
-                                    className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${
+                                    className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
                                         TIER_BADGE_CLASSES[customer.tier] || TIER_BADGE_CLASSES.Bronze
                                     }`}
                                 >
                                     {customer.tier || 'Bronze'}
                                 </span>
-                            )}
-                        </div>
-                        {!isCompact && (
-                            <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-                                <MapPin className="h-3.5 w-3.5 shrink-0 text-primary" />
-                                <span className="truncate">{locationLine}</span>
-                            </p>
+                                <span
+                                    className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                                        partnerMeta.monopolyStatus === 'Monopoly'
+                                            ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40'
+                                            : 'bg-slate-700/60 text-slate-200 border-slate-600'
+                                    }`}
+                                >
+                                    {partnerMeta.monopolyStatus === 'Monopoly' ? (
+                                        <Lock className="h-2.5 w-2.5" />
+                                    ) : (
+                                        <Unlock className="h-2.5 w-2.5" />
+                                    )}
+                                    {monopolyBadgeText}
+                                </span>
+                            </div>
                         )}
                     </div>
 
-                    {/* Inline Compact Readiness Summary Pills (Visible when collapsed on scroll) */}
-                    {isCompact && (
-                        <div className="hidden md:flex flex-wrap items-center gap-1.5 min-w-0">
-                            <span
-                                className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
-                                    has31PlusOverdue
-                                        ? 'border-rose-200/90 bg-rose-50/80 text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200'
-                                        : 'border-emerald-200/75 bg-emerald-50/50 text-slate-800 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-slate-100'
-                                }`}
+                    {/* Proprietor, 1-Click Copy Phone, City/State & Sticky Credit Summary */}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-200">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-white">
+                            <User className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
+                            <span>{proprietorName}</span>
+                        </span>
+
+                        {primaryPhone && (
+                            <button
+                                type="button"
+                                onClick={handleCopyPrimaryPhone}
+                                title="Click to copy primary phone"
+                                className="inline-flex items-center gap-1.5 rounded-md border border-slate-600/80 bg-slate-800/80 px-2 py-0.5 font-mono text-xs font-semibold text-white hover:border-cyan-400/60 hover:bg-slate-700/80 transition-colors cursor-pointer"
                             >
-                                {overdueText}
-                            </span>
-                            <span className="inline-flex items-center rounded-md border border-slate-200/80 bg-slate-50/85 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-800 dark:border-slate-700/60 dark:bg-slate-800/55 dark:text-slate-100">
-                                Avail {formatLakh(partnerLedger.availableCredit)} /{' '}
-                                {formatLakh(partnerLedger.creditLimit)}
-                            </span>
-                            <span
-                                title={dispatchSummary}
-                                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold max-w-[230px] ${
-                                    allFourStatutoryVerified
-                                        ? 'border-emerald-200/90 bg-emerald-50/70 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200'
-                                        : 'border-amber-200/90 bg-amber-50/70 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200'
-                                }`}
-                            >
-                                {allFourStatutoryVerified ? (
-                                    <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                                <Phone className="h-3 w-3 text-emerald-400 shrink-0" />
+                                <span>{primaryPhone}</span>
+                                {copiedPhone ? (
+                                    <Check className="h-3 w-3 text-emerald-400 shrink-0" />
                                 ) : (
-                                    <AlertTriangle className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                                    <Copy className="h-3 w-3 text-slate-300 shrink-0" />
                                 )}
-                                <span className="truncate">
-                                    {allFourStatutoryVerified ? 'Cleared to Dispatch' : 'Dispatch: Needs review'}
+                            </button>
+                        )}
+
+                        <span className="inline-flex items-center gap-1 text-slate-300 min-w-0">
+                            <MapPin className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                            <span className="truncate">{locationLine}</span>
+                        </span>
+
+                        {isCompact && (
+                            <>
+                                <span
+                                    className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                                        has31PlusOverdue
+                                            ? 'border-rose-400/40 bg-rose-500/20 text-rose-100'
+                                            : 'border-emerald-400/35 bg-emerald-500/15 text-emerald-100'
+                                    }`}
+                                >
+                                    {overdueText}
                                 </span>
-                            </span>
-                        </div>
-                    )}
+                                <span className="inline-flex items-center rounded-md border border-slate-600/80 bg-slate-800/80 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-100">
+                                    Avail {formatLakh(partnerLedger.availableCredit)} /{' '}
+                                    {formatLakh(partnerLedger.creditLimit)}
+                                </span>
+                            </>
+                        )}
+                    </div>
+
+                    {/* Single-Line Last Call Note from Interaction History */}
+                    <div
+                        className="flex items-center gap-1.5 text-[11px] text-slate-300 min-w-0 pt-0.5"
+                        title={lastCallNoteText}
+                    >
+                        <MessageSquareText className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                        <span className="font-semibold text-amber-200 shrink-0">Last Call Note:</span>
+                        <span className="truncate text-slate-200">{lastCallNoteText}</span>
+                    </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {/* Exclusive Call / WhatsApp / Email Actions */}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                         type="button"
                         onClick={onEmail}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/60 font-semibold text-foreground hover:bg-muted transition-all cursor-pointer whitespace-nowrap ${
-                            isCompact ? 'h-7.5 px-2.5 text-[11px]' : 'h-8.5 px-3 text-xs'
+                        className={`inline-flex items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-800/90 font-semibold text-slate-100 hover:bg-slate-700 transition-all cursor-pointer whitespace-nowrap ${
+                            isCompact ? 'h-8 px-2.5 text-xs' : 'h-9 px-3 text-xs'
                         }`}
                     >
-                        <Mail className="h-3.5 w-3.5 text-primary" />
+                        <Mail className="h-3.5 w-3.5 text-sky-300" />
                         Email
                     </button>
                     <button
                         type="button"
                         onClick={onWhatsApp}
                         className={`inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 font-semibold text-white hover:bg-emerald-500 shadow-sm transition-all cursor-pointer whitespace-nowrap ${
-                            isCompact ? 'h-7.5 px-2.5 text-[11px]' : 'h-8.5 px-3 text-xs'
+                            isCompact ? 'h-8 px-2.5 text-xs' : 'h-9 px-3 text-xs'
                         }`}
                     >
                         <MessageCircle className="h-3.5 w-3.5" />
@@ -266,7 +343,7 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                         type="button"
                         onClick={onCallNow}
                         className={`inline-flex items-center gap-1.5 rounded-lg bg-blue-600 font-semibold text-white hover:bg-blue-500 shadow-sm transition-all cursor-pointer whitespace-nowrap ${
-                            isCompact ? 'h-7.5 px-3 text-[11px]' : 'h-8.5 px-3.5 text-xs'
+                            isCompact ? 'h-8 px-3 text-xs' : 'h-9 px-3.5 text-xs'
                         }`}
                     >
                         <Phone className="h-3.5 w-3.5" />
@@ -275,7 +352,7 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                 </div>
             </div>
 
-            {/* 3 Compact Readiness Tiles (Smoothly collapse on scroll) */}
+            {/* 3 Readiness Summary Tiles (Smoothly collapse on scroll) */}
             <div
                 className={`grid transition-[grid-template-rows,opacity,margin] duration-200 ease-out ${
                     isCompact
@@ -289,18 +366,16 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                         <div
                             className={`rounded-lg border px-3 py-2 ${
                                 has31PlusOverdue
-                                    ? 'border-rose-200/90 bg-rose-50/80 dark:border-rose-500/30 dark:bg-rose-500/10'
-                                    : 'border-emerald-200/75 bg-emerald-50/50 dark:border-emerald-500/25 dark:bg-emerald-500/10'
+                                    ? 'border-rose-400/35 bg-rose-500/15'
+                                    : 'border-emerald-400/30 bg-emerald-500/10'
                             }`}
                         >
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 block">
                                 Overdue / Open Balance
                             </span>
                             <span
                                 className={`mt-0.5 block text-xs font-semibold tabular-nums ${
-                                    has31PlusOverdue
-                                        ? 'text-rose-800 dark:text-rose-200'
-                                        : 'text-slate-800 dark:text-slate-100'
+                                    has31PlusOverdue ? 'text-rose-100' : 'text-emerald-100'
                                 }`}
                             >
                                 {overdueText}
@@ -308,12 +383,13 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                         </div>
 
                         {/* 2. Available Credit */}
-                        <div className="rounded-lg border border-slate-200/80 bg-slate-50/85 px-3 py-2 dark:border-slate-700/60 dark:bg-slate-800/55">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
+                        <div className="rounded-lg border border-slate-700/80 bg-slate-800/60 px-3 py-2">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 block">
                                 Available Credit
                             </span>
-                            <span className="mt-0.5 block text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                                {formatLakh(partnerLedger.availableCredit)} of {formatLakh(partnerLedger.creditLimit)} limit
+                            <span className="mt-0.5 block text-xs font-semibold tabular-nums text-white">
+                                {formatLakh(partnerLedger.availableCredit)} of{' '}
+                                {formatLakh(partnerLedger.creditLimit)} limit
                             </span>
                         </div>
 
@@ -321,24 +397,22 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                         <div
                             className={`rounded-lg border px-3 py-2 ${
                                 allFourStatutoryVerified
-                                    ? 'border-emerald-200/90 bg-emerald-50/70 dark:border-emerald-500/30 dark:bg-emerald-500/10'
-                                    : 'border-amber-200/90 bg-amber-50/70 dark:border-amber-500/30 dark:bg-amber-500/10'
+                                    ? 'border-emerald-400/30 bg-emerald-500/10'
+                                    : 'border-amber-400/35 bg-amber-500/15'
                             }`}
                         >
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 block">
                                 Dispatch Eligibility
                             </span>
                             <span
                                 className={`mt-0.5 flex items-center gap-1.5 text-xs font-semibold ${
-                                    allFourStatutoryVerified
-                                        ? 'text-emerald-800 dark:text-emerald-200'
-                                        : 'text-amber-900 dark:text-amber-200'
+                                    allFourStatutoryVerified ? 'text-emerald-100' : 'text-amber-100'
                                 }`}
                             >
                                 {allFourStatutoryVerified ? (
-                                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                                 ) : (
-                                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-300" />
                                 )}
                                 <span className="truncate" title={dispatchSummary}>
                                     {dispatchSummary}

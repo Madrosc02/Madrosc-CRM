@@ -4,8 +4,7 @@ import {
     Bot,
     ChevronDown,
     ChevronLeft,
-    Mail,
-    MessageCircle,
+    ChevronRight,
     Phone,
     Play,
     Plus,
@@ -33,6 +32,8 @@ interface CallModeHeaderProps {
     onWrapUpCall: () => void;
     onResetTimer: () => void;
     handleExit: () => void;
+    handlePrevious: () => void;
+    handleNext: () => void;
     handleTierChange: (e: React.ChangeEvent<HTMLSelectElement>) => void;
     selectedState?: string;
     selectedDistrict?: string;
@@ -41,9 +42,6 @@ interface CallModeHeaderProps {
     onStateChange?: (state: string) => void;
     onDistrictChange?: (district: string) => void;
     handleCreateTask: () => void;
-    handleWhatsApp: () => void;
-    handleEmail: () => void;
-    handleCallNow: () => void;
     onOpenSearch?: () => void;
     onOpenTasks?: () => void;
     onToggleAiAssistant?: () => void;
@@ -63,6 +61,8 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
     onWrapUpCall,
     onResetTimer,
     handleExit,
+    handlePrevious,
+    handleNext,
     handleTierChange,
     selectedState = 'All',
     selectedDistrict = 'All',
@@ -71,9 +71,6 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
     onStateChange,
     onDistrictChange,
     handleCreateTask,
-    handleWhatsApp,
-    handleEmail,
-    handleCallNow,
     onOpenSearch,
     onOpenTasks,
     onToggleAiAssistant,
@@ -81,10 +78,6 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
     const tierSelectRef = useRef<HTMLSelectElement>(null);
     const meta = currentCustomer ? extractPartnerMeta(currentCustomer) : null;
     const owner = meta?.owner ?? null;
-    const territoryLabel =
-        currentCustomer?.state?.trim() && !/^unknown$/i.test(currentCustomer.state)
-            ? currentCustomer.state
-            : meta?.city || meta?.monopolyStatus || 'India';
 
     const formatDuration = (seconds: number) => {
         const m = Math.floor(seconds / 60).toString().padStart(2, '0');
@@ -92,11 +85,13 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
         return `${m}:${s}`;
     };
 
+    const queuePosition = totalCustomers > 0 ? currentIndex + 1 : 0;
+
     return (
         <header className="sticky top-0 z-30 border-b border-border bg-card/95 px-4 py-2.5 text-foreground backdrop-blur md:px-5">
             <div className="mx-auto flex max-w-[1680px] flex-wrap xl:flex-nowrap items-center justify-between gap-2.5">
-                {/* Left: Back, High-Contrast Title, Owner Dropdown & Queue Subtitle */}
-                <div className="flex min-w-0 items-center gap-2.5">
+                {/* Left: Back, Call Mode Title, Owner Dropdown & Queue Stepper */}
+                <div className="flex min-w-0 flex-wrap items-center gap-2.5">
                     <button
                         type="button"
                         onClick={handleExit}
@@ -146,14 +141,39 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
                                 <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 h-3 w-3 -translate-y-1/2 opacity-75" />
                             </div>
                         </div>
-                        <p className="text-[11px] text-muted-foreground truncate">
-                            {queueLabel} • {totalCustomers > 0 ? currentIndex + 1 : 0}/{totalCustomers} •{' '}
-                            {territoryLabel}
-                        </p>
+
+                        {/* Queue Label + Sequential < Prev / Next > Stepper */}
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                            <span className="font-medium truncate">
+                                {queueLabel} ({queuePosition}/{totalCustomers})
+                            </span>
+                            <div className="inline-flex items-center gap-1 shrink-0">
+                                <button
+                                    type="button"
+                                    onClick={handlePrevious}
+                                    disabled={currentIndex <= 0}
+                                    aria-label="Previous partner in queue"
+                                    className="inline-flex h-5 items-center gap-0.5 rounded border border-border bg-muted/70 px-1.5 text-[10px] font-semibold text-foreground hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                                >
+                                    <ChevronLeft className="h-3 w-3" />
+                                    Prev
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleNext}
+                                    disabled={currentIndex >= totalCustomers - 1}
+                                    aria-label="Next partner in queue"
+                                    className="inline-flex h-5 items-center gap-0.5 rounded border border-border bg-muted/70 px-1.5 text-[10px] font-semibold text-foreground hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                                >
+                                    Next
+                                    <ChevronRight className="h-3 w-3" />
+                                </button>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
-                {/* Middle + Right: Single-Row Command Controls */}
+                {/* Right: Single-Row Workspace Controls (No duplicate WhatsApp/Email/Call Now) */}
                 <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5">
                     {/* Manual 3-State Call Timer */}
                     <div
@@ -297,33 +317,6 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
                     >
                         <Plus className="h-3.5 w-3.5 text-primary" />
                         Task
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={handleWhatsApp}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-500 shadow-sm transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                        <MessageCircle className="h-3.5 w-3.5" />
-                        WhatsApp
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={handleEmail}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-muted/60 px-2.5 text-xs font-semibold text-foreground hover:bg-muted transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                        <Mail className="h-3.5 w-3.5 text-primary" />
-                        Email
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={handleCallNow}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-500 shadow-sm transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                        <Phone className="h-3.5 w-3.5" />
-                        Call Now
                     </button>
 
                     {/* Docked Search, Tasks & AI Assistant Trigger */}

@@ -543,22 +543,30 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
     return (
         <aside className="flex flex-col gap-3.5 text-foreground">
             {/* 1. Multi-Contact Buying Committee, 4-Point Statutory Gate & Monthly Milestone */}
-            <section className="rounded-xl border border-border bg-card p-4 shadow-sm space-y-3.5">
+            <section className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-slate-50/80 dark:bg-slate-800/40 px-4 py-2.5">
+                    <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        <Users className="h-3.5 w-3.5 shrink-0 text-primary" />
+                        <span className="leading-snug">Buying Committee &amp; Statutory Gate</span>
+                    </span>
+                    <button
+                        type="button"
+                        onClick={() => setShowAddContact((p) => !p)}
+                        className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+                    >
+                        <Plus className="h-3 w-3" />
+                        {showAddContact ? 'Close' : 'Add Contact'}
+                    </button>
+                </div>
+
+                <div className="p-4 space-y-3.5">
                 {/* Buying Committee */}
                 <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/50 p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                            <Users className="h-3 w-3 text-primary" />
-                            Buying Committee ({partnerMeta.buyingCommittee.length})
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex min-w-0 items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            <Users className="h-3 w-3 shrink-0 text-primary" />
+                            <span>Buying Committee ({partnerMeta.buyingCommittee.length})</span>
                         </span>
-                        <button
-                            type="button"
-                            onClick={() => setShowAddContact((p) => !p)}
-                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-primary hover:underline cursor-pointer"
-                        >
-                            <Plus className="h-3 w-3" />
-                            {showAddContact ? 'Close' : 'Add Contact'}
-                        </button>
                     </div>
 
                     {showAddContact && (
@@ -696,12 +704,12 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
 
                 {/* 4-Point Statutory & Dispatch Gate */}
                 <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                            <ShieldCheck className="h-3 w-3 text-emerald-500" />
-                            4-Point Statutory &amp; Dispatch Gate
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex min-w-0 items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            <ShieldCheck className="h-3 w-3 shrink-0 text-emerald-500" />
+                            <span className="leading-snug">4-Point Statutory &amp; Dispatch Gate</span>
                         </span>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex shrink-0 items-center gap-1.5">
                             {health.hasCreditHold && (
                                 <span className="inline-flex items-center gap-1 rounded bg-red-500/15 px-1.5 py-0.5 text-[10px] font-bold text-red-700 dark:text-red-300">
                                     <ShieldAlert className="h-3 w-3" />
@@ -967,25 +975,28 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                         </div>
                     </div>
                 )}
+                </div>
             </section>
 
             {/* 2. Territory & Division Lock Matrix (Reconciled against Invoice Division Mix!) */}
-            <section className="rounded-xl border border-border bg-card p-4 shadow-sm space-y-2.5 overflow-hidden">
-                <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                        <Lock className="h-3.5 w-3.5 text-emerald-500" />
-                        Territory &amp; Division Lock Matrix
+            <section className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-emerald-50/40 dark:bg-emerald-950/20 px-4 py-2.5">
+                    <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        <Lock className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                        <span className="leading-snug">Territory &amp; Division Lock Matrix</span>
                     </span>
                     <button
                         type="button"
                         onClick={() =>
                             setEditSection((prev) => (prev === 'territory' ? 'none' : 'territory'))
                         }
-                        className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                        className="shrink-0 text-[11px] font-medium text-primary hover:underline cursor-pointer"
                     >
                         {editSection === 'territory' ? 'Close' : 'Configure'}
                     </button>
                 </div>
+
+                <div className="p-4 space-y-2.5">
 
                 {editSection === 'territory' ? (
                     <form
@@ -1211,12 +1222,13 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                         )}
                     </div>
                 )}
+                </div>
             </section>
 
             {/* 3. Commercial Metrics, Division Mix, Credit & Expandable Unpaid Bills, Wallet Share & Cheque Discipline */}
             <section className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
-                <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-teal-50/40 dark:bg-teal-950/25 px-4 py-2.5">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-teal-50/40 dark:bg-teal-950/25 px-4 py-2.5">
+                    <span className="min-w-0 text-xs font-semibold uppercase tracking-wider text-muted-foreground leading-snug">
                         Commercial &amp; Credit Dossier
                     </span>
                     <div className="flex items-center gap-1.5">
@@ -1543,9 +1555,9 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                 {/* Partner Wallet Share & Promotional ROI (includes Auto Free-Goods YTD) */}
                 <div>
                     <div className="-mx-4 mb-2.5 border-y border-border/70 bg-indigo-50/40 dark:bg-indigo-950/25 px-4 py-2">
-                        <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-indigo-950/80 dark:text-indigo-200">
-                            <Briefcase className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
-                            Partner Wallet Share &amp; Promo ROI
+                        <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-indigo-950/80 dark:text-indigo-200 leading-snug">
+                            <Briefcase className="h-3 w-3 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                            <span>Partner Wallet Share &amp; Promo ROI</span>
                         </span>
                     </div>
                     <div className="grid grid-cols-2 gap-2 text-xs">

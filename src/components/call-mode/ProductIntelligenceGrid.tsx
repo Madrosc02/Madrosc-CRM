@@ -1,29 +1,26 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
     AlertCircle,
-    Award,
     CheckCircle2,
+    Info,
+    Layers,
     Plus,
     ShoppingBag,
     Sparkles,
+    Stethoscope,
     TrendingDown,
     TrendingUp,
+    X,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
-import { useAuth } from '../../contexts/AuthContext';
-import { useToast } from '../../contexts/ToastContext';
-import { formatActivityRemark } from '../../lib/activityTelemetry';
-import { extractOwnerTag } from '../../lib/pacingAndRouting';
+import { extractPartnerMeta } from '../../lib/partnerMetadata';
 import { computePartnerTrajectory } from '../../lib/partnerTrajectory';
-import { exportQuoteForMargErpCsv } from '../../lib/templateEngine';
+import { getPcdUnitEconomics, loadPcdProductOverrides } from '../../lib/pcdUnitEconomics';
+import { computePartnerCrossSellRecommendations } from '../../lib/portfolioWeaponsEngine';
 import * as api from '../../services/api';
 import { formatINR, formatLakh } from '../crm-dashboard/format';
-import {
-    computeFreeStrips,
-    type DrawerQuoteLine,
-    InCallQuoteDrawer,
-    type SlabRule,
-} from './InCallQuoteDrawer';
+import { type DrawerQuoteLine, type SlabRule } from './InCallQuoteDrawer';
 import type {
     ClientProductIntelligenceRow,
     CompanyTopSkuRow,
@@ -31,53 +28,55 @@ import type {
     Invoice,
     InvoiceItem,
     Product,
-    Quote,
-    QuoteItem,
     Sale,
 } from '../../types';
+
+export type PitchSubTab = 'billing' | 'declining' | 'recommended';
 
 interface ProductIntelligenceGridProps {
     customer: Customer;
     customerInvoices: Invoice[];
     customerSales?: Sale[];
+    quoteLines: DrawerQuoteLine[];
+    savedQuoteCount: number;
+    onAddToQuote: (product: Product, slab: SlabRule) => void;
+    onOpenQuoteDrawer: () => void;
 }
 
-interface ClientTopSku {
+interface UnifiedSkuRow {
     key: string;
+    product: Product;
     brandName: string;
-    subtitle: string;
+    composition: string;
+    packing: string;
+    segment: string;
+    ptr: number;
+    netRate: number;
+    schemeLabel: SlabRule;
+    displaySchemeTag: string;
+    clinicalUses: string[];
+    pitchNotes: string[];
+    // Billing metrics
     units: number;
     revenue: number;
     sharePct: number;
-    schemeLabel: SlabRule;
-    product: Product;
-}
-
-interface ClientDecliningSku {
-    key: string;
-    brandName: string;
-    subtitle: string;
+    // Declining metrics
     dropPct: number;
     daysSinceLast: number;
     priorRevenue: number;
-    statusLabel: 'Dropped' | 'Slowing' | 'Overdue';
-    product: Product;
-}
-
-interface CompanyTopSku {
-    key: string;
-    brandName: string;
-    subtitle: string;
-    units: number;
-    revenue: number;
+    statusLabel?: 'Dropped' | 'Slowing' | 'Overdue';
+    // Recommended pitch metrics
     buyerCount: number;
-    popularityPct: number;
-    schemeLabel: SlabRule;
-    isCrossSellGap: boolean;
-    product: Product;
+    priorityBadge?: string;
+    priorityTone?: 'emerald' | 'violet' | 'blue' | 'slate';
+    isActiveSegmentSister?: boolean;
+    isSeasonalOrNewLaunch?: boolean;
 }
 
-function deriveSchemeSlab(product?: Product): SlabRule {
+function deriveSchemeSlab(product?: Product, overrideScheme?: string): SlabRule {
+    if (overrideScheme === '10+2' || overrideScheme === '10+1' || overrideScheme === 'Std PTR') {
+        return overrideScheme;
+    }
     if (!product?.segment) return '10+1';
     if (product.segment === 'Antibiotics' || product.segment === 'Gastroenterology') return '10+1';
     if (product.segment === 'Cardiology' || product.segment === 'Diabetology') return '10+2';
@@ -95,33 +94,208 @@ function synthesizeFallbackProduct(brandName: string, rate: number, packing?: st
         id: `virt-${brandName.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
         brandName,
         composition: 'PCD Formulation',
-        mrp: Math.round(rate * 1.4),
+        mrp: Math.round((rate || 100) * 1.4),
         purchaseRate: rate || 100,
         packing: packing || '10x10',
         status: 'Active',
     };
 }
 
+function normalizeSegmentName(raw?: string | null): string {
+    const s = (raw || '').trim();
+    return s || 'General';
+}
+
+interface FloatingUsesButtonProps {
+    brandName: string;
+    segment: string;
+    composition: string;
+    packing: string;
+    ptr: number;
+    netRate: number;
+    schemeLabel: string;
+    clinicalUses: string[];
+    pitchNotes: string[];
+}
+
+const FloatingUsesButton: React.FC<FloatingUsesButtonProps> = ({
+    brandName,
+    segment,
+    composition,
+    packing,
+    ptr,
+    netRate,
+    schemeLabel,
+    clinicalUses,
+    pitchNotes,
+}) => {
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    const [openMode, setOpenMode] = useState<'closed' | 'hover' | 'pinned'>('closed');
+    const [coords, setCoords] = useState<{ top: number; left: number; placeAbove: boolean }>({
+        top: 0,
+        left: 0,
+        placeAbove: true,
+    });
+
+    const isOpen = openMode !== 'closed';
+
+    const updatePosition = () => {
+        const el = triggerRef.current;
+        if (!el || typeof window === 'undefined') return;
+        const rect = el.getBoundingClientRect();
+        const popoverWidth = 320;
+        const estimatedHeight = 230;
+        const placeAbove = rect.top > estimatedHeight + 16;
+        const rawLeft = rect.left + rect.width / 2 - popoverWidth / 2;
+        const clampedLeft = Math.max(12, Math.min(rawLeft, window.innerWidth - popoverWidth - 12));
+        const top = placeAbove ? rect.top - 10 : rect.bottom + 10;
+        setCoords({ top, left: clampedLeft, placeAbove });
+    };
+
+    useEffect(() => {
+        if (!isOpen) return;
+        updatePosition();
+        const handleWindowUpdate = () => {
+            if (openMode === 'pinned') updatePosition();
+            else setOpenMode('closed');
+        };
+        const handleKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setOpenMode('closed');
+        };
+        const handleClickOutside = (e: MouseEvent) => {
+            if (triggerRef.current && !triggerRef.current.contains(e.target as Node)) {
+                setOpenMode('closed');
+            }
+        };
+        window.addEventListener('scroll', handleWindowUpdate, true);
+        window.addEventListener('resize', handleWindowUpdate);
+        window.addEventListener('keydown', handleKey);
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => {
+            window.removeEventListener('scroll', handleWindowUpdate, true);
+            window.removeEventListener('resize', handleWindowUpdate);
+            window.removeEventListener('keydown', handleKey);
+            document.removeEventListener('mousedown', handleClickOutside);
+        };
+    }, [isOpen, openMode]);
+
+    return (
+        <>
+            <button
+                ref={triggerRef}
+                type="button"
+                onMouseEnter={() => {
+                    updatePosition();
+                    if (openMode !== 'pinned') setOpenMode('hover');
+                }}
+                onMouseLeave={() => {
+                    if (openMode === 'hover') setOpenMode('closed');
+                }}
+                onClick={(e) => {
+                    e.stopPropagation();
+                    updatePosition();
+                    setOpenMode((prev) => (prev === 'pinned' ? 'closed' : 'pinned'));
+                }}
+                aria-expanded={isOpen}
+                aria-label={`View clinical uses and pitch points for ${brandName}`}
+                className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    isOpen
+                        ? 'border-indigo-400 bg-indigo-600 text-white'
+                        : 'border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20'
+                }`}
+            >
+                <Info className="h-3.5 w-3.5 shrink-0" />
+                <span>Uses</span>
+            </button>
+
+            {isOpen &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                    <div
+                        role="dialog"
+                        aria-label={`${brandName} clinical uses and pitch points`}
+                        style={{
+                            position: 'fixed',
+                            left: `${coords.left}px`,
+                            top: `${coords.top}px`,
+                            transform: coords.placeAbove ? 'translateY(-100%)' : 'translateY(0)',
+                            zIndex: 9999,
+                        }}
+                        onMouseEnter={() => {
+                            if (openMode !== 'pinned') setOpenMode('hover');
+                        }}
+                        onMouseLeave={() => {
+                            if (openMode === 'hover') setOpenMode('closed');
+                        }}
+                        className="w-80 rounded-xl border border-slate-700 bg-[#0B1528] p-3.5 text-slate-100 shadow-2xl ring-1 ring-white/10"
+                    >
+                        <div className="flex items-start justify-between gap-2 border-b border-slate-700/80 pb-2">
+                            <div className="min-w-0">
+                                <p className="text-xs font-bold text-white truncate">{brandName}</p>
+                                <p className="text-[11px] text-sky-300 truncate">
+                                    {segment} · {packing}
+                                </p>
+                            </div>
+                            {openMode === 'pinned' && (
+                                <button
+                                    type="button"
+                                    onClick={() => setOpenMode('closed')}
+                                    aria-label="Close clinical uses popover"
+                                    className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                                >
+                                    <X className="h-3.5 w-3.5" />
+                                </button>
+                            )}
+                        </div>
+
+                        <div className="mt-2.5 space-y-2 text-[11px]">
+                            <div>
+                                <p className="inline-flex items-center gap-1 font-bold uppercase tracking-wider text-indigo-300 text-[10px]">
+                                    <Stethoscope className="h-3 w-3" />
+                                    Clinical Indications / Uses
+                                </p>
+                                <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-200 leading-snug">
+                                    {clinicalUses.slice(0, 3).map((use, idx) => (
+                                        <li key={idx}>{use}</li>
+                                    ))}
+                                </ul>
+                            </div>
+
+                            <div className="rounded-lg border border-slate-700/80 bg-slate-900/90 p-2 space-y-1">
+                                <p className="font-bold uppercase tracking-wider text-emerald-300 text-[10px]">
+                                    Key Pitch Points
+                                </p>
+                                <p className="text-slate-300 leading-snug">{composition}</p>
+                                <p className="font-mono text-[11px] text-white">
+                                    PTR {formatINR(ptr)} · Net {formatINR(netRate)} · Scheme {schemeLabel}
+                                </p>
+                                {pitchNotes.slice(0, 2).map((note, idx) => (
+                                    <p key={idx} className="text-amber-200 leading-snug">
+                                        • {note}
+                                    </p>
+                                ))}
+                            </div>
+                        </div>
+                    </div>,
+                    document.body,
+                )}
+        </>
+    );
+};
+
 export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = ({
     customer,
     customerInvoices,
     customerSales = [],
+    quoteLines,
+    savedQuoteCount,
+    onAddToQuote,
+    onOpenQuoteDrawer,
 }) => {
-    const {
-        isDemoMode,
-        products,
-        invoices: allInvoices,
-        addRemark,
-        quotes,
-        saveQuote,
-        updateQuoteStatus,
-    } = useApp();
-    const { user, userRole } = useAuth();
-    const { addToast } = useToast();
+    const { isDemoMode, products, invoices: allInvoices } = useApp();
 
-    const [quoteLines, setQuoteLines] = useState<DrawerQuoteLine[]>([]);
-    const [isDrawerOpen, setIsDrawerOpen] = useState(false);
-    const [isSavingQuote, setIsSavingQuote] = useState(false);
+    const [activeTab, setActiveTab] = useState<PitchSubTab>('billing');
+    const [selectedSegment, setSelectedSegment] = useState<string | null>(null);
     const [dbClientRows, setDbClientRows] = useState<ClientProductIntelligenceRow[] | null>(null);
     const [dbCompanyRows, setDbCompanyRows] = useState<CompanyTopSkuRow[] | null>(null);
 
@@ -131,8 +305,8 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
     );
 
     useEffect(() => {
-        setQuoteLines([]);
-        setIsDrawerOpen(false);
+        setSelectedSegment(null);
+        setActiveTab('billing');
     }, [customer.id]);
 
     useEffect(() => {
@@ -162,10 +336,7 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
         };
     }, [isDemoMode, customer.id]);
 
-    const customerQuotes = useMemo(
-        () => quotes.filter((q) => q.customerId === customer.id),
-        [quotes, customer.id],
-    );
+    const overrides = useMemo(() => loadPcdProductOverrides(), [products.length]);
 
     const productByName = useMemo(() => {
         const map = new Map<string, Product>();
@@ -175,10 +346,23 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
         return map;
     }, [products]);
 
-    const { clientTopSkus, clientDecliningSkus, companyTopSkus } = useMemo(() => {
+    const quoteQtyByProductId = useMemo(() => {
+        const map = new Map<string, number>();
+        quoteLines.forEach((l) => map.set(l.product.id, l.qty));
+        return map;
+    }, [quoteLines]);
+
+    const {
+        billingRows,
+        decliningRows,
+        recommendedRows,
+        activeSegments,
+        untappedSegments,
+    } = useMemo(() => {
         const nowMs = Date.now();
         const DAY_MS = 1000 * 60 * 60 * 24;
         const earlyCycleThreshold = Math.max(25, Math.round(trajectory.avgReorderCycleDays * 1.3));
+        const partnerMeta = extractPartnerMeta(customer);
 
         const clientStats = new Map<
             string,
@@ -226,60 +410,84 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
             });
         });
 
-        const totalClientBasket = Array.from(clientStats.values()).reduce(
-            (s, v) => s + v.revenue,
-            0,
+        const buildBillingRow = (params: {
+            key: string;
+            prod: Product;
+            units: number;
+            revenue: number;
+            sharePct: number;
+            schemeOverride?: string | null;
+        }): UnifiedSkuRow => {
+            const econ = getPcdUnitEconomics(params.prod, params.units / 3, overrides);
+            const slab = params.schemeOverride
+                ? normalizeSlabRule(params.schemeOverride)
+                : deriveSchemeSlab(params.prod, econ.schemeLabel);
+            return {
+                key: params.key,
+                product: params.prod,
+                brandName: params.prod.brandName,
+                composition: params.prod.composition || 'PCD Formulation',
+                packing: params.prod.packing || '10x10',
+                segment: normalizeSegmentName(params.prod.segment),
+                ptr: econ.ptr,
+                netRate: econ.netPcdRate,
+                schemeLabel: slab,
+                displaySchemeTag: econ.schemeLabel || slab,
+                clinicalUses: econ.clinicalUses,
+                pitchNotes: [
+                    `Active volume: ${params.units} boxes (${formatINR(params.revenue)})`,
+                    econ.lifecycleTag !== 'Standard' ? `${econ.lifecycleTag} priority SKU` : '',
+                ].filter(Boolean),
+                units: params.units,
+                revenue: params.revenue,
+                sharePct: params.sharePct,
+                dropPct: 0,
+                daysSinceLast: 0,
+                priorRevenue: 0,
+                buyerCount: 0,
+            };
+        };
+
+        const rawClientList =
+            dbClientRows && dbClientRows.length > 0
+                ? dbClientRows.map((row) => {
+                      const prod =
+                          productByName.get(row.productKey) ||
+                          synthesizeFallbackProduct(row.brandName, row.ptrRate, row.packing || undefined);
+                      const rev = row.revenue90d > 0 ? row.revenue90d : row.totalRevenue;
+                      const units = row.units90d > 0 ? row.units90d : row.totalUnits;
+                      return {
+                          key: row.productKey,
+                          prod,
+                          units,
+                          revenue: rev,
+                          schemeOverride: row.schemeLabel,
+                      };
+                  })
+                : Array.from(clientStats.entries()).map(([key, st]) => {
+                      const prod =
+                          productByName.get(key) ||
+                          synthesizeFallbackProduct(st.brandName, st.lastRate, st.packing);
+                      return {
+                          key,
+                          prod,
+                          units: st.units,
+                          revenue: st.revenue,
+                          schemeOverride: null,
+                      };
+                  });
+
+        rawClientList.sort((a, b) => b.revenue - a.revenue || b.units - a.units);
+        const totalClientRev = rawClientList.reduce((s, r) => s + r.revenue, 0) || 1;
+        const billing: UnifiedSkuRow[] = rawClientList.map((r) =>
+            buildBillingRow({
+                ...r,
+                sharePct: Math.min(100, Math.round((r.revenue / totalClientRev) * 100)),
+            }),
         );
 
-        const rawTopClient =
-            dbClientRows && dbClientRows.length > 0
-                ? dbClientRows
-                      .map((row) => {
-                          const prod =
-                              productByName.get(row.productKey) ||
-                              synthesizeFallbackProduct(row.brandName, row.ptrRate, row.packing || undefined);
-                          const rev = row.revenue90d > 0 ? row.revenue90d : row.totalRevenue;
-                          return {
-                              key: row.productKey,
-                              brandName: row.brandName,
-                              subtitle: [prod.packing || row.packing, prod.segment]
-                                  .filter(Boolean)
-                                  .join(' · '),
-                              units: row.units90d > 0 ? row.units90d : row.totalUnits,
-                              revenue: rev,
-                              schemeLabel: normalizeSlabRule(row.schemeLabel),
-                              product: prod,
-                          };
-                      })
-                      .sort((a, b) => b.revenue - a.revenue || b.units - a.units)
-                      .slice(0, 5)
-                : Array.from(clientStats.entries())
-                      .map(([key, st]) => {
-                          const prod =
-                              productByName.get(key) ||
-                              synthesizeFallbackProduct(st.brandName, st.lastRate, st.packing);
-                          return {
-                              key,
-                              brandName: prod.brandName,
-                              subtitle: [prod.packing || st.packing, prod.segment]
-                                  .filter(Boolean)
-                                  .join(' · '),
-                              units: st.units,
-                              revenue: st.revenue,
-                              schemeLabel: deriveSchemeSlab(prod),
-                              product: prod,
-                          };
-                      })
-                      .sort((a, b) => b.revenue - a.revenue || b.units - a.units)
-                      .slice(0, 5);
-
-        const topSum = rawTopClient.reduce((s, r) => s + r.revenue, 0) || totalClientBasket || 1;
-        const topClient: ClientTopSku[] = rawTopClient.map((r) => ({
-            ...r,
-            sharePct: Math.min(100, Math.round((r.revenue / topSum) * 100)),
-        }));
-
-        const decliningClient: ClientDecliningSku[] =
+        // Declining / Watchlist SKUs
+        const declining: UnifiedSkuRow[] =
             dbClientRows && dbClientRows.length > 0
                 ? dbClientRows
                       .filter(
@@ -292,26 +500,40 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                           const prod =
                               productByName.get(row.productKey) ||
                               synthesizeFallbackProduct(row.brandName, row.ptrRate, row.packing || undefined);
+                          const econ = getPcdUnitEconomics(prod, 0, overrides);
                           const dropPct =
                               Math.abs(Math.min(0, Math.round(row.deltaPct))) ||
                               Math.min(100, Math.max(25, Math.round((row.daysSinceLastOrder / 90) * 100)));
-                          const statusLabel: ClientDecliningSku['statusLabel'] =
+                          const statusLabel: UnifiedSkuRow['statusLabel'] =
                               dropPct >= 60 ? 'Dropped' : dropPct >= 30 ? 'Slowing' : 'Overdue';
+                          const slab = deriveSchemeSlab(prod, econ.schemeLabel);
                           return {
-                              key: row.productKey,
-                              brandName: row.brandName,
-                              subtitle: [prod.packing || row.packing, `PTR ₹${prod.purchaseRate}`]
-                                  .filter(Boolean)
-                                  .join(' · '),
+                              key: `dec-${row.productKey}`,
+                              product: prod,
+                              brandName: prod.brandName,
+                              composition: prod.composition || 'PCD Formulation',
+                              packing: prod.packing || row.packing || '10x10',
+                              segment: normalizeSegmentName(prod.segment),
+                              ptr: econ.ptr,
+                              netRate: econ.netPcdRate,
+                              schemeLabel: slab,
+                              displaySchemeTag: econ.schemeLabel || slab,
+                              clinicalUses: econ.clinicalUses,
+                              pitchNotes: [
+                                  `Down ${dropPct}% · Last billed ${row.daysSinceLastOrder}d ago`,
+                                  `Prior 90D volume ${formatLakh(row.revenuePrior90d || row.totalRevenue)}`,
+                              ],
+                              units: row.units90d || row.totalUnits,
+                              revenue: row.revenue90d || row.totalRevenue,
+                              sharePct: 0,
                               dropPct,
                               daysSinceLast: row.daysSinceLastOrder,
                               priorRevenue: row.revenuePrior90d || row.totalRevenue,
                               statusLabel,
-                              product: prod,
+                              buyerCount: 0,
                           };
                       })
                       .sort((a, b) => b.dropPct - a.dropPct || b.daysSinceLast - a.daysSinceLast)
-                      .slice(0, 5)
                 : Array.from(clientStats.entries())
                       .map(([key, st]) => {
                           const daysSinceLast =
@@ -325,144 +547,195 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                           const prod =
                               productByName.get(key) ||
                               synthesizeFallbackProduct(st.brandName, st.lastRate, st.packing);
-                          const statusLabel: ClientDecliningSku['statusLabel'] =
+                          const econ = getPcdUnitEconomics(prod, 0, overrides);
+                          const statusLabel: UnifiedSkuRow['statusLabel'] =
                               dropPct >= 60 ? 'Dropped' : dropPct >= 30 ? 'Slowing' : 'Overdue';
+                          const slab = deriveSchemeSlab(prod, econ.schemeLabel);
                           return {
-                              key,
+                              key: `dec-${key}`,
+                              product: prod,
                               brandName: prod.brandName,
-                              subtitle: [prod.packing || st.packing, `PTR ₹${prod.purchaseRate}`]
-                                  .filter(Boolean)
-                                  .join(' · '),
+                              composition: prod.composition || 'PCD Formulation',
+                              packing: prod.packing || st.packing || '10x10',
+                              segment: normalizeSegmentName(prod.segment),
+                              ptr: econ.ptr,
+                              netRate: econ.netPcdRate,
+                              schemeLabel: slab,
+                              displaySchemeTag: econ.schemeLabel || slab,
+                              clinicalUses: econ.clinicalUses,
+                              pitchNotes: [
+                                  `Down ${dropPct}% · Last billed ${daysSinceLast}d ago`,
+                                  `Prior volume ${formatLakh(st.priorRevenue || st.revenue)}`,
+                              ],
+                              units: st.units,
+                              revenue: st.revenue,
+                              sharePct: 0,
                               dropPct,
                               daysSinceLast,
                               priorRevenue: st.priorRevenue || st.revenue,
                               statusLabel,
-                              product: prod,
+                              buyerCount: 0,
                           };
                       })
                       .filter((item) => item.dropPct >= 25 || item.daysSinceLast >= earlyCycleThreshold)
-                      .sort((a, b) => b.dropPct - a.dropPct || b.daysSinceLast - a.daysSinceLast)
-                      .slice(0, 5);
+                      .sort((a, b) => b.dropPct - a.dropPct || b.daysSinceLast - a.daysSinceLast);
 
-        const companyStats = new Map<
-            string,
-            {
-                brandName: string;
-                units: number;
-                revenue: number;
-                lastRate: number;
-                packing?: string;
-                buyers: Set<string>;
-            }
-        >();
+        // Segment Penetration & Pitch Bar computation
+        const segmentRevenueMap = new Map<string, number>();
+        for (const row of billing) {
+            segmentRevenueMap.set(row.segment, (segmentRevenueMap.get(row.segment) || 0) + row.revenue);
+        }
+        // Fallback if partner has contracted divisions in metadata but 0 line-item invoice rows
+        if (segmentRevenueMap.size === 0 && partnerMeta.coveredDivisions.length > 0) {
+            const equalShare = Math.max(1, Math.round(100 / partnerMeta.coveredDivisions.length));
+            partnerMeta.coveredDivisions.forEach((div) => segmentRevenueMap.set(div, equalShare));
+        }
 
-        (allInvoices as Invoice[]).forEach((inv) => {
-            (inv.items || []).forEach((item: InvoiceItem) => {
-                const name = (item.productName || '').trim();
-                if (!name) return;
-                const key = name.toLowerCase();
-                const qty = Number(item.quantity) || 0;
-                const amt = Number(item.amount) || qty * (Number(item.rate) || 0);
-                const prev = companyStats.get(key) || {
-                    brandName: name,
+        const totalSegRev = Array.from(segmentRevenueMap.values()).reduce((s, v) => s + v, 0) || 1;
+        const activeSegList = Array.from(segmentRevenueMap.entries())
+            .map(([segment, rev]) => ({
+                segment,
+                sharePct: Math.max(1, Math.round((rev / totalSegRev) * 100)),
+            }))
+            .sort((a, b) => b.sharePct - a.sharePct);
+
+        const activeSegLower = new Set(activeSegList.map((s) => s.segment.toLowerCase()));
+        const allCatalogSegments = Array.from(
+            new Set(
+                products
+                    .filter((p) => p.status !== 'Inactive')
+                    .map((p) => normalizeSegmentName(p.segment)),
+            ),
+        );
+        const untappedSegList = allCatalogSegments.filter(
+            (seg) => !activeSegLower.has(seg.toLowerCase()),
+        );
+
+        // Company buyer stats for Recommended Segment Pitches
+        const buyerCountByBrandKey = new Map<string, number>();
+        if (dbCompanyRows && dbCompanyRows.length > 0) {
+            dbCompanyRows.forEach((r) => buyerCountByBrandKey.set(r.productKey, r.buyerCount));
+        } else {
+            const buyersMap = new Map<string, Set<string>>();
+            (allInvoices as Invoice[]).forEach((inv) => {
+                (inv.items || []).forEach((item: InvoiceItem) => {
+                    const key = (item.productName || '').trim().toLowerCase();
+                    if (!key || !inv.customerId) return;
+                    const set = buyersMap.get(key) || new Set<string>();
+                    set.add(inv.customerId);
+                    buyersMap.set(key, set);
+                });
+            });
+            buyersMap.forEach((set, key) => buyerCountByBrandKey.set(key, set.size));
+        }
+
+        // Recommended Segment Pitches (sister SKUs in active segments + seasonal/new launches + untapped segment SKUs)
+        const crossSellRecs = computePartnerCrossSellRecommendations({
+            customer,
+            customerInvoices,
+            products,
+        });
+        const recByProdId = new Map(crossSellRecs.map((r) => [r.product.id, r]));
+
+        const billedKeys = new Set(billing.map((b) => b.brandName.trim().toLowerCase()));
+        const unbilledCatalog = products.filter(
+            (p) => p.status !== 'Inactive' && !billedKeys.has(p.brandName.trim().toLowerCase()),
+        );
+
+        const scoredRecommended = unbilledCatalog.map((prod) => {
+            const rec = recByProdId.get(prod.id);
+            const econ = getPcdUnitEconomics(prod, 0, overrides);
+            const seg = normalizeSegmentName(prod.segment);
+            const isActiveSister =
+                rec?.isSameSegmentSister ||
+                activeSegLower.has(seg.toLowerCase()) ||
+                Array.from(activeSegLower).some(
+                    (as) =>
+                        ((as.includes('cardio') || as.includes('diab')) &&
+                            (seg.toLowerCase().includes('cardio') || seg.toLowerCase().includes('diab'))) ||
+                        seg.toLowerCase().includes(as) ||
+                        as.includes(seg.toLowerCase()),
+                );
+            const isSeasonalOrNew =
+                rec?.isSeasonalOrNewLaunch ||
+                econ.lifecycleTag === 'Seasonal Peak' ||
+                econ.lifecycleTag === 'New Launch';
+
+            const slab = rec
+                ? normalizeSlabRule(
+                      rec.confidentialTrialScheme.includes('10+2')
+                          ? '10+2'
+                          : rec.confidentialTrialScheme.includes('10+1')
+                            ? '10+1'
+                            : econ.schemeLabel,
+                  )
+                : deriveSchemeSlab(prod, econ.schemeLabel);
+
+            const priorityBadge = isActiveSister
+                ? `Active ${seg} Sister SKU`
+                : isSeasonalOrNew
+                  ? econ.lifecycleTag
+                  : 'Untapped Segment';
+            const priorityTone: UnifiedSkuRow['priorityTone'] = isActiveSister
+                ? 'emerald'
+                : isSeasonalOrNew
+                  ? 'violet'
+                  : 'blue';
+
+            const score = (isActiveSister ? 60 : 0) + (isSeasonalOrNew ? 30 : 0) + (rec ? 20 : 0);
+            const buyerCount = buyerCountByBrandKey.get(prod.brandName.trim().toLowerCase()) || 0;
+
+            return {
+                score,
+                row: {
+                    key: `rec-${prod.id}`,
+                    product: prod,
+                    brandName: prod.brandName,
+                    composition: prod.composition || 'PCD Formulation',
+                    packing: prod.packing || '10x10',
+                    segment: seg,
+                    ptr: econ.ptr,
+                    netRate: econ.netPcdRate,
+                    schemeLabel: slab,
+                    displaySchemeTag: rec
+                        ? rec.confidentialTrialScheme.replace(' (Confidential)', '')
+                        : econ.schemeLabel || slab,
+                    clinicalUses: rec?.clinicalUses || econ.clinicalUses,
+                    pitchNotes: [
+                        rec ? rec.trialPitchScript : '',
+                        buyerCount > 0 ? `Ordered by ${buyerCount} peer franchise partners` : 'High-margin catalog launch',
+                    ].filter(Boolean),
                     units: 0,
                     revenue: 0,
-                    lastRate: Number(item.rate) || 0,
-                    packing: item.pack,
-                    buyers: new Set<string>(),
-                };
-                prev.units += qty;
-                prev.revenue += amt;
-                if (inv.customerId) prev.buyers.add(inv.customerId);
-                companyStats.set(key, prev);
-            });
+                    sharePct: 0,
+                    dropPct: 0,
+                    daysSinceLast: 0,
+                    priorRevenue: 0,
+                    buyerCount,
+                    priorityBadge,
+                    priorityTone,
+                    isActiveSegmentSister: isActiveSister,
+                    isSeasonalOrNewLaunch: isSeasonalOrNew,
+                } as UnifiedSkuRow,
+            };
         });
 
-        products
-            .filter((p) => p.status !== 'Inactive')
-            .forEach((p) => {
-                const key = p.brandName.trim().toLowerCase();
-                if (!companyStats.has(key)) {
-                    companyStats.set(key, {
-                        brandName: p.brandName,
-                        units: 0,
-                        revenue: 0,
-                        lastRate: p.purchaseRate,
-                        packing: p.packing,
-                        buyers: new Set<string>(),
-                    });
-                }
-            });
-
-        const clientKeys =
-            dbClientRows && dbClientRows.length > 0
-                ? new Set(dbClientRows.map((r) => r.productKey))
-                : new Set(clientStats.keys());
-
-        const rawTopCompany =
-            dbCompanyRows && dbCompanyRows.length > 0
-                ? dbCompanyRows
-                      .map((row) => {
-                          const prod =
-                              productByName.get(row.productKey) ||
-                              synthesizeFallbackProduct(row.brandName, row.ptrRate, row.packing || undefined);
-                          return {
-                              key: row.productKey,
-                              brandName: row.brandName,
-                              subtitle: [prod.packing || row.packing, `PTR ₹${prod.purchaseRate}`]
-                                  .filter(Boolean)
-                                  .join(' · '),
-                              units: row.units90d > 0 ? row.units90d : row.totalUnits,
-                              revenue: row.revenue90d > 0 ? row.revenue90d : row.totalRevenue,
-                              buyerCount: row.buyerCount,
-                              schemeLabel: normalizeSlabRule(row.schemeLabel),
-                              isCrossSellGap: !clientKeys.has(row.productKey),
-                              product: prod,
-                          };
-                      })
-                      .slice(0, 5)
-                : Array.from(companyStats.entries())
-                      .map(([key, st]) => {
-                          const prod =
-                              productByName.get(key) ||
-                              synthesizeFallbackProduct(st.brandName, st.lastRate, st.packing);
-                          const hasClientOrdered = clientKeys.has(key);
-                          return {
-                              key,
-                              brandName: prod.brandName,
-                              subtitle: [prod.packing || st.packing, `PTR ₹${prod.purchaseRate}`]
-                                  .filter(Boolean)
-                                  .join(' · '),
-                              units: st.units,
-                              revenue: st.revenue,
-                              buyerCount: st.buyers.size,
-                              schemeLabel: deriveSchemeSlab(prod),
-                              isCrossSellGap: !hasClientOrdered,
-                              product: prod,
-                          };
-                      })
-                      .sort((a, b) => {
-                          if (b.revenue !== a.revenue) return b.revenue - a.revenue;
-                          if (b.units !== a.units) return b.units - a.units;
-                          return Number(b.isCrossSellGap) - Number(a.isCrossSellGap);
-                      })
-                      .slice(0, 5);
-
-        const maxCompRev = Math.max(1, ...rawTopCompany.map((r) => r.revenue));
-        const topCompany: CompanyTopSku[] = rawTopCompany.map((r, idx) => ({
-            ...r,
-            popularityPct:
-                r.revenue > 0
-                    ? Math.max(18, Math.round((r.revenue / maxCompRev) * 100))
-                    : Math.max(25, 100 - idx * 15),
-        }));
+        scoredRecommended.sort(
+            (a, b) =>
+                b.score - a.score ||
+                b.row.buyerCount - a.row.buyerCount ||
+                a.row.brandName.localeCompare(b.row.brandName),
+        );
 
         return {
-            clientTopSkus: topClient,
-            clientDecliningSkus: decliningClient,
-            companyTopSkus: topCompany,
+            billingRows: billing,
+            decliningRows: declining,
+            recommendedRows: scoredRecommended.map((s) => s.row),
+            activeSegments: activeSegList,
+            untappedSegments: untappedSegList,
         };
     }, [
+        customer,
         customerInvoices,
         allInvoices,
         products,
@@ -470,165 +743,284 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
         dbClientRows,
         dbCompanyRows,
         trajectory.avgReorderCycleDays,
+        overrides,
     ]);
 
-    const handleAddToQuoteAndOpen = (product: Product, slab: SlabRule) => {
-        setQuoteLines((prev) => {
-            const existing = prev.find((l) => l.product.id === product.id);
-            if (existing) {
-                return prev.map((l) =>
-                    l.product.id === product.id ? { ...l, qty: l.qty + 10 } : l,
-                );
-            }
-            return [...prev, { product, qty: 20, slab }];
-        });
-        setIsDrawerOpen(true);
+    const visibleRows = useMemo(() => {
+        const base =
+            activeTab === 'billing'
+                ? billingRows
+                : activeTab === 'declining'
+                  ? decliningRows
+                  : recommendedRows;
+        if (!selectedSegment) return base;
+        return base.filter((r) => r.segment.toLowerCase() === selectedSegment.toLowerCase());
+    }, [activeTab, billingRows, decliningRows, recommendedRows, selectedSegment]);
+
+    const handleClickActiveSegment = (seg: string) => {
+        setSelectedSegment((prev) => (prev === seg ? null : seg));
     };
 
-    const buildQuoteItems = (): QuoteItem[] =>
-        quoteLines.map((line) => {
-            const ptr = Number(line.product.purchaseRate) || 0;
-            const gstPct = Number(line.product.gstPercentage ?? 12);
-            const sub = line.qty * ptr;
-            const gstAmount = Math.round(sub * (gstPct / 100) * 100) / 100;
-            return {
-                productId: line.product.id.startsWith('virt-') ? null : line.product.id,
-                brandName: line.product.brandName,
-                packing: line.product.packing,
-                quantity: line.qty,
-                freeSchemeUnits: computeFreeStrips(line.qty, line.slab),
-                ptrRate: ptr,
-                gstPercentage: gstPct,
-                gstAmount,
-                lineTotal: Math.round((sub + gstAmount) * 100) / 100,
-            };
-        });
-
-    const handleCopyWhatsAppQuote = async () => {
-        if (quoteLines.length === 0) return;
-        const owner = extractOwnerTag(customer.tags);
-        let subtotal = 0;
-        let gst = 0;
-
-        const linesText = quoteLines
-            .map((l) => {
-                const ptr = Number(l.product.purchaseRate) || 0;
-                const gstPct = Number(l.product.gstPercentage ?? 12);
-                const free = computeFreeStrips(l.qty, l.slab);
-                const sub = l.qty * ptr;
-                subtotal += sub;
-                gst += sub * (gstPct / 100);
-                return `• ${l.product.brandName} (${l.product.packing || '10x10'}): ${l.qty} Boxes${
-                    free > 0 ? ` + ${free} Free` : ''
-                } @ PTR ₹${ptr} [${l.slab}] = ${formatINR(Math.round(sub))}`;
-            })
-            .join('\n');
-
-        const netTotal = Math.round(subtotal + gst);
-        const msg = `*MADROSC PHARMA QUOTATION*\nParty: ${customer.firmName || customer.name}\n\n${linesText}\n\nSubtotal: ${formatINR(Math.round(subtotal))}\nGST: ${formatINR(Math.round(gst))}\n*Net Payable: ${formatINR(netTotal)}*\n\nReply OK to confirm dispatch.`;
-
-        try {
-            await navigator.clipboard.writeText(msg);
-            await addRemark(
-                customer.id,
-                formatActivityRemark({
-                    channel: 'WhatsApp',
-                    outcome: 'QuoteSent',
-                    execName: owner,
-                    body: `Copied WhatsApp quote (${quoteLines.length} SKUs · Net ${formatINR(netTotal)})`,
-                }),
-            );
-            addToast('WhatsApp quote copied & logged to Interaction History!', 'success');
-        } catch (err: any) {
-            addToast(err?.message || 'Could not copy quote to clipboard', 'error');
-        }
+    const handleClickUntappedSegment = (seg: string) => {
+        setActiveTab('recommended');
+        setSelectedSegment((prev) => (prev === seg ? null : seg));
     };
 
-    const handleSaveDraftOrder = async () => {
-        if (quoteLines.length === 0 || isSavingQuote) return;
-        setIsSavingQuote(true);
-        const owner = extractOwnerTag(customer.tags);
-        try {
-            const saved = await saveQuote({
-                customerId: customer.id,
-                createdByExec: owner,
-                status: 'Draft',
-                notes: 'In-call quote punched via Call Mode Quote Drawer',
-                items: buildQuoteItems(),
-            });
-            setQuoteLines([]);
-            addToast(`Saved Draft Order ${saved.quoteNo} (${formatINR(saved.totalAmount)})`, 'success');
-        } catch (err: any) {
-            addToast(err?.message || 'Failed to save draft order', 'error');
-        } finally {
-            setIsSavingQuote(false);
-        }
-    };
-
-    const handleMargExport = async (quoteObj: Quote) => {
-        exportQuoteForMargErpCsv(quoteObj, customer);
-        if (quoteObj.status !== 'Exported' && quoteObj.status !== 'Cancelled') {
-            try {
-                await updateQuoteStatus(quoteObj.id, 'Exported');
-            } catch {
-                // Non-blocking export status update
-            }
-        }
-        addToast(`Exported ${quoteObj.quoteNo} for Marg ERP`, 'success');
+    const PRIORITY_PILL_CLASSES: Record<NonNullable<UnifiedSkuRow['priorityTone']>, string> = {
+        emerald:
+            'border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+        violet:
+            'border-violet-500/35 bg-violet-500/15 text-violet-700 dark:text-violet-300',
+        blue: 'border-blue-500/35 bg-blue-500/15 text-blue-700 dark:text-blue-300',
+        slate: 'border-border bg-muted text-muted-foreground',
     };
 
     return (
-        <div className="space-y-3">
-            {/* Compact Header + Quote Drawer Button */}
-            <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                    3-Way Product &amp; Cross-Sell Intelligence (90D Cohort)
-                </span>
-                {(quoteLines.length > 0 || customerQuotes.length > 0) && (
+        <section
+            aria-label="Client Billing and Pitch Intelligence"
+            className="rounded-xl border border-border bg-card shadow-sm overflow-hidden"
+        >
+            {/* Spacious Header */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/35 px-4 py-3 md:px-5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                        <Layers className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                        <h3 className="text-sm font-bold text-foreground">
+                            Client Billing &amp; Pitch Intelligence
+                        </h3>
+                        <p className="text-[11px] text-muted-foreground truncate">
+                            Active billed SKUs, reorder watchlist &amp; segment-aware cross-sell pitches for{' '}
+                            {customer.firmName || customer.name}
+                        </p>
+                    </div>
+                </div>
+
+                {(quoteLines.length > 0 || savedQuoteCount > 0) && (
                     <button
                         type="button"
-                        onClick={() => setIsDrawerOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+                        onClick={onOpenQuoteDrawer}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 cursor-pointer shrink-0"
                     >
                         <ShoppingBag className="h-3.5 w-3.5" />
-                        Open Quote Drawer ({quoteLines.length} Draft · {customerQuotes.length} Saved)
+                        Quote Drawer ({quoteLines.length} Live · {savedQuoteCount} Saved)
                     </button>
                 )}
             </div>
 
-            {/* Redesigned 3-Column Equal BI Cards */}
-            <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-3">
-                {/* Card 1: Client Top Selling SKUs */}
-                <section className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-sm">
-                    <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5 mb-3">
-                        <div className="flex items-center gap-2 min-w-0">
-                            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-blue-500/15 text-blue-600 dark:text-blue-400">
-                                <TrendingUp className="h-3.5 w-3.5" />
-                            </span>
-                            <h4 className="text-xs font-bold uppercase tracking-wider text-foreground whitespace-nowrap">
-                                Client Top Selling
-                            </h4>
-                        </div>
-                        <span className="rounded-full bg-blue-500/15 px-2 py-0.5 text-[10px] font-bold text-blue-700 dark:text-blue-300 tabular-nums">
-                            {clientTopSkus.length} SKUs
-                        </span>
-                    </div>
+            {/* Segment Penetration & Pitch Bar */}
+            <div className="border-b border-border bg-slate-50/70 dark:bg-slate-900/50 px-4 py-3 md:px-5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                        Segment Penetration &amp; Pitch Bar
+                    </span>
+                    {selectedSegment && (
+                        <button
+                            type="button"
+                            onClick={() => setSelectedSegment(null)}
+                            className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary/20 cursor-pointer"
+                        >
+                            Filtered: {selectedSegment}
+                            <X className="h-3 w-3" />
+                        </button>
+                    )}
+                </div>
 
-                    {clientTopSkus.length === 0 ? (
-                        <div className="flex flex-1 flex-col items-center justify-center py-6 text-center text-xs text-muted-foreground">
-                            No invoice SKUs recorded yet for this partner. Pitch from Madrosc Bestsellers.
-                        </div>
-                    ) : (
-                        <ul className="space-y-2.5 flex-1">
-                            {clientTopSkus.map((sku, idx) => (
-                                <li
-                                    key={sku.key}
-                                    className="group rounded-lg border border-border bg-muted/35 p-2.5 text-xs hover:border-blue-500/40 transition-colors"
+                <div className="flex flex-wrap items-center gap-1.5">
+                    {activeSegments.length > 0 ? (
+                        activeSegments.map((seg) => {
+                            const isSelected = selectedSegment?.toLowerCase() === seg.segment.toLowerCase();
+                            return (
+                                <button
+                                    key={`active-${seg.segment}`}
+                                    type="button"
+                                    onClick={() => handleClickActiveSegment(seg.segment)}
+                                    title={`Active segment (${seg.sharePct}% share) — click to filter`}
+                                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                                        isSelected
+                                            ? 'border-emerald-600 bg-emerald-600 text-white'
+                                            : 'border-emerald-500/35 bg-emerald-500/12 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-500/20'
+                                    }`}
                                 >
-                                    <div className="flex items-start justify-between gap-2">
-                                        <div className="flex items-start gap-2 min-w-0">
+                                    <CheckCircle2 className="h-3 w-3 shrink-0" />
+                                    <span>{seg.segment}</span>
+                                    <span
+                                        className={`rounded px-1 text-[10px] font-bold tabular-nums ${
+                                            isSelected
+                                                ? 'bg-white/20 text-white'
+                                                : 'bg-emerald-500/15 text-emerald-900 dark:text-emerald-100'
+                                        }`}
+                                    >
+                                        {seg.sharePct}%
+                                    </span>
+                                </button>
+                            );
+                        })
+                    ) : (
+                        <span className="text-[11px] text-muted-foreground">
+                            No active billed segments yet
+                        </span>
+                    )}
+
+                    {untappedSegments.length > 0 && (
+                        <span className="mx-1 text-border hidden sm:inline">|</span>
+                    )}
+
+                    {untappedSegments.map((seg) => {
+                        const isSelected = selectedSegment?.toLowerCase() === seg.toLowerCase();
+                        return (
+                            <button
+                                key={`untapped-${seg}`}
+                                type="button"
+                                onClick={() => handleClickUntappedSegment(seg)}
+                                title={`Untapped segment — click to pitch ${seg} SKUs`}
+                                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                                    isSelected
+                                        ? 'border-amber-600 bg-amber-600 text-white'
+                                        : 'border-dashed border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-200 hover:border-blue-500/50 hover:bg-blue-500/10 hover:text-blue-700 dark:hover:text-blue-200'
+                                }`}
+                            >
+                                <Plus className="h-3 w-3 shrink-0" />
+                                <span>{seg}</span>
+                            </button>
+                        );
+                    })}
+                </div>
+            </div>
+
+            {/* Clean Sub-Tabs */}
+            <div
+                role="tablist"
+                aria-label="SKU intelligence views"
+                className="flex flex-wrap items-center gap-1.5 border-b border-border px-4 py-2.5 md:px-5"
+            >
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'billing'}
+                    onClick={() => setActiveTab('billing')}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                        activeTab === 'billing'
+                            ? 'bg-foreground text-card'
+                            : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                    }`}
+                >
+                    <TrendingUp className="h-3.5 w-3.5" />
+                    Client Billing SKUs
+                    <span
+                        className={`rounded px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                            activeTab === 'billing'
+                                ? 'bg-card/20 text-card'
+                                : 'bg-muted text-muted-foreground'
+                        }`}
+                    >
+                        {billingRows.length}
+                    </span>
+                </button>
+
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'declining'}
+                    onClick={() => setActiveTab('declining')}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                        activeTab === 'declining'
+                            ? 'bg-foreground text-card'
+                            : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                    }`}
+                >
+                    <TrendingDown className="h-3.5 w-3.5" />
+                    Declining / Watchlist
+                    <span
+                        className={`rounded px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                            activeTab === 'declining'
+                                ? 'bg-card/20 text-card'
+                                : decliningRows.length > 0
+                                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                  : 'bg-muted text-muted-foreground'
+                        }`}
+                    >
+                        {decliningRows.length}
+                    </span>
+                </button>
+
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'recommended'}
+                    onClick={() => setActiveTab('recommended')}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                        activeTab === 'recommended'
+                            ? 'bg-foreground text-card'
+                            : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                    }`}
+                >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Recommended Segment Pitches
+                    <span
+                        className={`rounded px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                            activeTab === 'recommended'
+                                ? 'bg-card/20 text-card'
+                                : 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
+                        }`}
+                    >
+                        {recommendedRows.length}
+                    </span>
+                </button>
+            </div>
+
+            {/* Spacious Full-Width SKU Rows */}
+            {visibleRows.length === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-2 px-6 py-10 text-center">
+                    {activeTab === 'declining' && !selectedSegment ? (
+                        <>
+                            <CheckCircle2 className="h-6 w-6 text-emerald-500" />
+                            <p className="text-sm font-semibold text-foreground">
+                                Zero declining or overdue SKUs
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                                All billed SKUs for {customer.firmName || customer.name} are ordering on cycle.
+                            </p>
+                        </>
+                    ) : (
+                        <>
+                            <AlertCircle className="h-6 w-6 text-muted-foreground" />
+                            <p className="text-sm font-semibold text-foreground">
+                                {selectedSegment
+                                    ? `No SKUs in ${selectedSegment} under this tab`
+                                    : activeTab === 'billing'
+                                      ? 'No invoice SKUs billed yet for this partner'
+                                      : 'All active catalog SKUs are already billed by this partner'}
+                            </p>
+                            {selectedSegment && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedSegment(null)}
+                                    className="mt-1 rounded-md border border-border bg-card px-3 py-1 text-xs font-medium text-foreground hover:bg-muted cursor-pointer"
+                                >
+                                    Show all segments
+                                </button>
+                            )}
+                        </>
+                    )}
+                </div>
+            ) : (
+                <div className="divide-y divide-border max-h-[440px] overflow-y-auto">
+                    {visibleRows.map((row, idx) => {
+                        const inQuoteQty = quoteQtyByProductId.get(row.product.id) || 0;
+
+                        return (
+                            <div
+                                key={row.key}
+                                className="flex flex-col gap-3 px-4 py-3.5 md:px-5 lg:flex-row lg:items-center lg:justify-between hover:bg-muted/25 transition-colors"
+                            >
+                                {/* Brand Name, Generic Composition, Pack Size & Badges */}
+                                <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        {activeTab === 'billing' && (
                                             <span
-                                                className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded text-[10px] font-bold tabular-nums ${
+                                                className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[10px] font-bold tabular-nums ${
                                                     idx === 0
                                                         ? 'bg-blue-600 text-white'
                                                         : 'bg-secondary text-secondary-foreground'
@@ -636,263 +1028,130 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                                             >
                                                 #{idx + 1}
                                             </span>
-                                            <div className="min-w-0">
-                                                <p className="font-bold text-foreground truncate">{sku.brandName}</p>
-                                                <p className="text-[10px] text-muted-foreground truncate">
-                                                    {sku.subtitle}
-                                                </p>
-                                            </div>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleAddToQuoteAndOpen(sku.product, sku.schemeLabel)}
-                                            className="shrink-0 inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[10px] font-semibold text-foreground hover:bg-blue-600 hover:border-blue-600 hover:text-white transition-colors cursor-pointer"
-                                        >
-                                            <Plus className="h-3 w-3" />
-                                            Quote
-                                        </button>
-                                    </div>
-                                    <div className="mt-2 flex items-center justify-between text-[11px] tabular-nums">
-                                        <div className="flex items-center gap-1.5 text-muted-foreground">
-                                            <span className="font-medium text-foreground">{sku.units}u</span>
-                                            <span>·</span>
-                                            <span className="font-bold text-emerald-600 dark:text-emerald-300">
-                                                {formatINR(sku.revenue)}
-                                            </span>
-                                            <span className="rounded bg-blue-500/15 px-1.5 py-0.2 text-[9px] font-bold text-blue-700 dark:text-blue-300">
-                                                {sku.schemeLabel}
-                                            </span>
-                                        </div>
-                                        <span className="text-[10px] font-bold text-blue-600 dark:text-blue-300">
-                                            {sku.sharePct}% share
+                                        )}
+                                        <span className="text-sm font-bold text-foreground">
+                                            {row.brandName}
                                         </span>
-                                    </div>
-                                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-                                        <div
-                                            className="h-full rounded-full bg-gradient-to-r from-blue-600 to-cyan-500"
-                                            style={{ width: `${Math.max(8, sku.sharePct)}%` }}
-                                        />
-                                    </div>
-                                </li>
-                            ))}
-                        </ul>
-                    )}
-                </section>
-
-                {/* Card 2: Client Declining / Dropped SKUs */}
-                <section className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-sm">
-                    <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5 mb-3">
-                        <div className="flex items-center gap-2 min-w-0">
-                            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-400">
-                                <TrendingDown className="h-3.5 w-3.5" />
-                            </span>
-                            <h4 className="text-xs font-bold uppercase tracking-wider text-foreground whitespace-nowrap">
-                                Declining / Slowing
-                            </h4>
-                        </div>
-                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300 tabular-nums">
-                            {clientDecliningSkus.length} flagged
-                        </span>
-                    </div>
-
-                    {clientDecliningSkus.length === 0 ? (
-                        <div className="flex flex-1 flex-col items-center justify-center py-6 text-center text-xs text-muted-foreground">
-                            <AlertCircle className="h-5 w-5 text-emerald-500 mb-1.5" />
-                            <span>Zero slowing or dropped SKUs in current reorder cycle.</span>
-                        </div>
-                    ) : (
-                        <ul className="space-y-2.5 flex-1">
-                            {clientDecliningSkus.map((sku) => (
-                                <li
-                                    key={sku.key}
-                                    className="rounded-lg border border-amber-500/25 bg-amber-500/5 p-2.5 text-xs hover:border-amber-500/50 transition-colors"
-                                >
-                                    <div className="flex items-start justify-between gap-2">
-                                        <div className="min-w-0">
-                                            <div className="flex items-center gap-1.5">
-                                                <p className="font-bold text-foreground truncate">{sku.brandName}</p>
-                                                <span
-                                                    className={`rounded px-1.5 py-0.2 text-[9px] font-bold uppercase ${
-                                                        sku.statusLabel === 'Dropped'
-                                                            ? 'bg-red-500/20 text-red-700 dark:text-red-300'
-                                                            : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
-                                                    }`}
-                                                >
-                                                    {sku.statusLabel}
-                                                </span>
-                                            </div>
-                                            <p className="text-[10px] text-muted-foreground truncate">
-                                                {sku.subtitle} · Prior {formatLakh(sku.priorRevenue)}
-                                            </p>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            onClick={() =>
-                                                handleAddToQuoteAndOpen(sku.product, deriveSchemeSlab(sku.product))
-                                            }
-                                            className="shrink-0 inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[10px] font-semibold text-foreground hover:bg-blue-600 hover:border-blue-600 hover:text-white transition-colors cursor-pointer"
-                                        >
-                                            <Plus className="h-3 w-3" />
-                                            Quote
-                                        </button>
-                                    </div>
-                                    <div className="mt-2 flex items-center justify-between text-[11px] tabular-nums">
-                                        <span className="font-bold text-red-600 dark:text-red-400">
-                                            -{sku.dropPct}% volume drop
+                                        <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:text-slate-300">
+                                            {row.segment}
                                         </span>
-                                        <span className="text-muted-foreground">
-                                            {sku.daysSinceLast}d since last bill
+                                        <span className="rounded-md border border-border bg-background px-2 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+                                            {row.packing}
                                         </span>
-                                    </div>
-                                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-                                        <div
-                                            className={`h-full rounded-full ${
-                                                sku.dropPct >= 60 ? 'bg-red-500' : 'bg-amber-500'
-                                            }`}
-                                            style={{ width: `${Math.min(100, Math.max(12, sku.dropPct))}%` }}
-                                        />
-                                    </div>
-                                </li>
-                            ))}
-                        </ul>
-                    )}
-                </section>
-
-                {/* Card 3: MADROSC BESTSELLERS */}
-                <section className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-sm">
-                    <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5 mb-3">
-                        <div className="flex items-center gap-2 min-w-0">
-                            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                                <Award className="h-3.5 w-3.5" />
-                            </span>
-                            <h4 className="text-xs font-bold uppercase tracking-wider text-foreground whitespace-nowrap">
-                                MADROSC BESTSELLERS
-                            </h4>
-                        </div>
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 shrink-0">
-                            <Sparkles className="h-2.5 w-2.5" />
-                            Cross-Sell
-                        </span>
-                    </div>
-
-                    {companyTopSkus.length === 0 ? (
-                        <p className="py-6 text-center text-xs text-muted-foreground">
-                            Add products in Product Catalog to unlock Madrosc bestsellers.
-                        </p>
-                    ) : (
-                        <ul className="space-y-2.5 flex-1">
-                            {companyTopSkus.map((sku, idx) => (
-                                <li
-                                    key={sku.key}
-                                    className={`rounded-lg border p-2.5 text-xs transition-colors ${
-                                        sku.isCrossSellGap
-                                            ? 'border-emerald-500/30 bg-emerald-500/5 hover:border-emerald-500/60'
-                                            : 'border-border bg-muted/35 hover:border-primary/40'
-                                    }`}
-                                >
-                                    <div className="flex items-start justify-between gap-2">
-                                        <div className="flex items-start gap-2 min-w-0">
+                                        {row.statusLabel && (
                                             <span
-                                                className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded text-[10px] font-bold tabular-nums ${
-                                                    sku.isCrossSellGap
-                                                        ? 'bg-emerald-600 text-white'
-                                                        : 'bg-secondary text-secondary-foreground'
+                                                className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                                    row.statusLabel === 'Dropped'
+                                                        ? 'bg-red-500/15 text-red-700 dark:text-red-300'
+                                                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                                                 }`}
                                             >
-                                                #{idx + 1}
+                                                {row.statusLabel}
                                             </span>
-                                            <div className="min-w-0">
-                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                    <p className="font-bold text-foreground truncate">
-                                                        {sku.brandName}
-                                                    </p>
-                                                    {sku.isCrossSellGap ? (
-                                                        <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.2 text-[9px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
-                                                            Cross-Sell Gap
-                                                        </span>
-                                                    ) : (
-                                                        <span className="inline-flex items-center gap-0.5 rounded-full border border-border bg-card px-1.5 py-0.2 text-[9px] font-semibold text-muted-foreground">
-                                                            <CheckCircle2 className="h-2.5 w-2.5 text-emerald-500" />
-                                                            Active SKU
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                <p className="text-[10px] text-muted-foreground truncate">
-                                                    {sku.subtitle} · {sku.schemeLabel}
-                                                </p>
-                                            </div>
-                                        </div>
+                                        )}
+                                        {row.priorityBadge && row.priorityTone && (
+                                            <span
+                                                className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                                                    PRIORITY_PILL_CLASSES[row.priorityTone]
+                                                }`}
+                                            >
+                                                {row.priorityBadge}
+                                            </span>
+                                        )}
+                                    </div>
+
+                                    <p className="text-xs text-muted-foreground leading-snug">
+                                        {row.composition}
+                                    </p>
+                                </div>
+
+                                {/* Right Details: PTR / Net Rate, Active Scheme, Client Order Volume, (i) Uses, + Quote */}
+                                <div className="flex flex-wrap items-center gap-3 shrink-0">
+                                    {/* PTR & Net Rate */}
+                                    <div className="rounded-lg border border-border bg-muted/40 px-2.5 py-1.5 text-xs font-mono tabular-nums">
+                                        <span className="text-muted-foreground">PTR </span>
+                                        <strong className="text-foreground">{formatINR(row.ptr)}</strong>
+                                        <span className="mx-1.5 text-border">|</span>
+                                        <span className="text-muted-foreground">Net </span>
+                                        <strong className="text-primary">{formatINR(row.netRate)}</strong>
+                                    </div>
+
+                                    {/* Active Scheme */}
+                                    <span className="rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 whitespace-nowrap">
+                                        {row.displaySchemeTag}
+                                    </span>
+
+                                    {/* Client Order Volume / Context */}
+                                    <div className="min-w-[140px] text-xs tabular-nums">
+                                        {activeTab === 'billing' ? (
+                                            <>
+                                                <span className="font-bold text-foreground block">
+                                                    {row.units} boxes · {formatINR(row.revenue)}
+                                                </span>
+                                                <span className="text-[11px] text-blue-600 dark:text-blue-300 font-semibold">
+                                                    {row.sharePct}% of billed basket
+                                                </span>
+                                            </>
+                                        ) : activeTab === 'declining' ? (
+                                            <>
+                                                <span className="font-bold text-rose-600 dark:text-rose-400 block">
+                                                    -{row.dropPct}% · {row.daysSinceLast}d ago
+                                                </span>
+                                                <span className="text-[11px] text-muted-foreground">
+                                                    Prior {formatLakh(row.priorRevenue)}
+                                                </span>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <span className="font-semibold text-foreground block">
+                                                    {row.buyerCount > 0
+                                                        ? `${row.buyerCount} peer buyers`
+                                                        : 'Priority Catalog SKU'}
+                                                </span>
+                                                <span className="text-[11px] text-emerald-600 dark:text-emerald-300 font-medium">
+                                                    {row.isActiveSegmentSister
+                                                        ? 'Same-segment gap'
+                                                        : row.isSeasonalOrNewLaunch
+                                                          ? 'Seasonal / New Launch'
+                                                          : 'White-space expansion'}
+                                                </span>
+                                            </>
+                                        )}
+                                    </div>
+
+                                    {/* Floating (i) Uses + + Quote Buttons */}
+                                    <div className="flex items-center gap-1.5">
+                                        <FloatingUsesButton
+                                            brandName={row.brandName}
+                                            segment={row.segment}
+                                            composition={row.composition}
+                                            packing={row.packing}
+                                            ptr={row.ptr}
+                                            netRate={row.netRate}
+                                            schemeLabel={row.displaySchemeTag}
+                                            clinicalUses={row.clinicalUses}
+                                            pitchNotes={row.pitchNotes}
+                                        />
+
                                         <button
                                             type="button"
-                                            onClick={() => handleAddToQuoteAndOpen(sku.product, sku.schemeLabel)}
-                                            className="shrink-0 inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[10px] font-semibold text-foreground hover:bg-emerald-600 hover:border-emerald-600 hover:text-white transition-colors cursor-pointer"
+                                            onClick={() => onAddToQuote(row.product, row.schemeLabel)}
+                                            className={`inline-flex h-8 items-center gap-1 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                                                inQuoteQty > 0
+                                                    ? 'border border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-500'
+                                                    : 'border border-border bg-card text-foreground hover:border-primary hover:bg-primary hover:text-primary-foreground'
+                                            }`}
                                         >
-                                            <Plus className="h-3 w-3" />
-                                            Quote
+                                            <Plus className="h-3.5 w-3.5" />
+                                            {inQuoteQty > 0 ? `In Quote (${inQuoteQty})` : 'Quote'}
                                         </button>
                                     </div>
-                                    <div className="mt-2 flex items-center justify-between text-[11px] tabular-nums text-muted-foreground">
-                                        <span>
-                                            {sku.revenue > 0 ? (
-                                                <>
-                                                    <strong className="text-foreground">{sku.units}u</strong> ·{' '}
-                                                    {formatLakh(sku.revenue)} co.
-                                                </>
-                                            ) : (
-                                                <span>Catalog Flagship</span>
-                                            )}
-                                        </span>
-                                        <span className="text-[10px] font-semibold text-foreground/80">
-                                            {sku.buyerCount > 0 ? `${sku.buyerCount} buyers` : 'Priority Push'}
-                                        </span>
-                                    </div>
-                                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-                                        <div
-                                            className={`h-full rounded-full ${
-                                                sku.isCrossSellGap ? 'bg-emerald-500' : 'bg-blue-500/80'
-                                            }`}
-                                            style={{ width: `${sku.popularityPct}%` }}
-                                        />
-                                    </div>
-                                </li>
-                            ))}
-                        </ul>
-                    )}
-                </section>
-            </div>
-
-            {/* Slide-Over In-Call Quote & Order Drawer */}
-            <InCallQuoteDrawer
-                isOpen={isDrawerOpen}
-                onClose={() => setIsDrawerOpen(false)}
-                customer={customer}
-                quoteLines={quoteLines}
-                customerQuotes={customerQuotes}
-                userRole={userRole}
-                userEmail={user?.email}
-                isSaving={isSavingQuote}
-                onChangeQty={(productId, qty) =>
-                    setQuoteLines((prev) =>
-                        prev.map((l) => (l.product.id === productId ? { ...l, qty } : l)),
-                    )
-                }
-                onChangeSlab={(productId, slab) =>
-                    setQuoteLines((prev) =>
-                        prev.map((l) => (l.product.id === productId ? { ...l, slab } : l)),
-                    )
-                }
-                onRemoveLine={(productId) =>
-                    setQuoteLines((prev) => prev.filter((l) => l.product.id !== productId))
-                }
-                onCopyWhatsAppQuote={handleCopyWhatsAppQuote}
-                onSaveDraftOrder={handleSaveDraftOrder}
-                onApproveQuote={(quoteId) =>
-                    void updateQuoteStatus(quoteId, 'Approved', user?.email || 'Admin').then(() =>
-                        addToast('Quote approved', 'success'),
-                    )
-                }
-                onExportMargCsv={handleMargExport}
-            />
-        </div>
+                                </div>
+                            </div>
+                        );
+                    })}
+                </div>
+            )}
+        </section>
     );
 };
