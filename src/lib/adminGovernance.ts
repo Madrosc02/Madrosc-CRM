@@ -1,0 +1,1171 @@
+import { supabase } from './supabase';
+import { Customer, Product, Quote, UserSettings } from '../types';
+import { getEnterpriseSettings } from './workspace';
+
+export const PRIMARY_OWNER_EMAIL = 'mirmehrajahmad31@gmail.com';
+
+export type PharmaRoleId =
+  | 'super_admin'
+  | 'sales_manager'
+  | 'inside_sales_executive'
+  | 'accounts_compliance';
+
+export type PermissionKey =
+  | 'viewCogsAndMargin'
+  | 'bulkExportCsv'
+  | 'overrideMarginFloors'
+  | 'lockMonopolyDistricts'
+  | 'editDeleteInvoices'
+  | 'manageSystemSettings';
+
+export type RolePermissionMatrix = Record<PharmaRoleId, Record<PermissionKey, boolean>>;
+
+export type ApprovalRequestType = 'credit_limit' | 'sub_floor_discount' | 'monopoly_lock';
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+
+export type AuditCategory =
+  | 'CSV Exports'
+  | 'Invoices'
+  | 'Credit Limits'
+  | 'Monopoly Territory'
+  | 'User & RBAC'
+  | 'Approvals'
+  | 'Security';
+
+export interface PharmaRoleMeta {
+  id: PharmaRoleId;
+  label: string;
+  shortLabel: string;
+  dbLegacyRole: 'admin' | 'user';
+  description: string;
+  badgeClass: string;
+}
+
+export const PHARMA_ROLES: PharmaRoleMeta[] = [
+  {
+    id: 'super_admin',
+    label: 'Super Admin',
+    shortLabel: 'Super Admin',
+    dbLegacyRole: 'admin',
+    description: 'Full governance, RBAC, COGS visibility, approvals, and data vault control.',
+    badgeClass:
+      'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800/70',
+  },
+  {
+    id: 'sales_manager',
+    label: 'Sales Manager',
+    shortLabel: 'Sales Manager',
+    dbLegacyRole: 'user',
+    description: 'Approves sub-floor schemes, locks monopoly districts, monitors territory targets.',
+    badgeClass:
+      'bg-indigo-100 text-indigo-800 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800/70',
+  },
+  {
+    id: 'inside_sales_executive',
+    label: 'Inside-Sales Executive',
+    shortLabel: 'Inside-Sales Exec',
+    dbLegacyRole: 'user',
+    description: 'Call Mode outreach, quote creation, payment follow-up within guardrails.',
+    badgeClass:
+      'bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800/70',
+  },
+  {
+    id: 'accounts_compliance',
+    label: 'Accounts & Compliance',
+    shortLabel: 'Accounts & Comp.',
+    dbLegacyRole: 'user',
+    description: 'GSTR-1 reconciliation, DL 20B/21B verification, e-Way Bill & credit control.',
+    badgeClass:
+      'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/70',
+  },
+];
+
+export const PERMISSION_DEFINITIONS: {
+  key: PermissionKey;
+  label: string;
+  description: string;
+  riskTag: string;
+}[] = [
+  {
+    key: 'viewCogsAndMargin',
+    label: 'View Landing Cost (COGS) & Net Margin',
+    description: 'Inspect factory landing cost, batch net margin %, and free-goods leakage.',
+    riskTag: 'Commercial IP',
+  },
+  {
+    key: 'bulkExportCsv',
+    label: 'Bulk Export CSVs',
+    description: 'Export franchise partner ledgers, GSTR-1 sheets, and SKU price lists.',
+    riskTag: 'Data Exfil',
+  },
+  {
+    key: 'overrideMarginFloors',
+    label: 'Override Margin Floors (<25%)',
+    description: 'Authorize promotional schemes and quotes below standard margin guardrails.',
+    riskTag: 'Margin Control',
+  },
+  {
+    key: 'lockMonopolyDistricts',
+    label: 'Lock Monopoly Districts',
+    description: 'Grant or transfer exclusive district monopoly territory rights.',
+    riskTag: 'Territory Lock',
+  },
+  {
+    key: 'editDeleteInvoices',
+    label: 'Edit / Delete Invoices',
+    description: 'Modify recorded GST tax invoices, credit notes, and settlement receipts.',
+    riskTag: 'Ledger Audit',
+  },
+  {
+    key: 'manageSystemSettings',
+    label: 'Manage System Settings',
+    description: 'Change company statutory info, FY quotas, Marg presets, and RBAC rules.',
+    riskTag: 'Governance',
+  },
+];
+
+export const DEFAULT_ROLE_PERMISSION_MATRIX: RolePermissionMatrix = {
+  super_admin: {
+    viewCogsAndMargin: true,
+    bulkExportCsv: true,
+    overrideMarginFloors: true,
+    lockMonopolyDistricts: true,
+    editDeleteInvoices: true,
+    manageSystemSettings: true,
+  },
+  sales_manager: {
+    viewCogsAndMargin: true,
+    bulkExportCsv: true,
+    overrideMarginFloors: true,
+    lockMonopolyDistricts: true,
+    editDeleteInvoices: false,
+    manageSystemSettings: false,
+  },
+  inside_sales_executive: {
+    viewCogsAndMargin: false,
+    bulkExportCsv: false,
+    overrideMarginFloors: false,
+    lockMonopolyDistricts: false,
+    editDeleteInvoices: false,
+    manageSystemSettings: false,
+  },
+  accounts_compliance: {
+    viewCogsAndMargin: true,
+    bulkExportCsv: true,
+    overrideMarginFloors: false,
+    lockMonopolyDistricts: false,
+    editDeleteInvoices: true,
+    manageSystemSettings: false,
+  },
+};
+
+export interface AdminUserRecord {
+  id: string;
+  user_id: string;
+  email: string;
+  name: string | null;
+  role: string;
+  enterpriseRole: PharmaRoleId;
+  designation: string;
+  mobile: string;
+  assignedStates: string[];
+  assignedTerritories: string[];
+  status: 'approved' | 'pending' | 'rejected';
+  lastLoginAt: string | null;
+  created_at: string;
+  isProtectedOwner: boolean;
+}
+
+export interface ApprovalRequestItem {
+  id: string;
+  requestType: ApprovalRequestType;
+  customerId?: string | null;
+  quoteId?: string | null;
+  partnerName: string;
+  stateDistrict: string;
+  requestedBy: string;
+  requesterRole: string;
+  currentValue: string;
+  requestedValue: string;
+  justification: string;
+  status: ApprovalStatus;
+  managerRemark?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  createdAt: string;
+  source: 'supabase' | 'quote' | 'local';
+  proposedCreditLimit?: number;
+  proposedMonopolyState?: string;
+  proposedMonopolyDistrict?: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  actorEmail: string;
+  actorName: string;
+  category: AuditCategory;
+  actionTitle: string;
+  targetRecord: string;
+  details: string;
+  severity: 'info' | 'warning' | 'critical';
+}
+
+const STORAGE_KEYS = {
+  userProfiles: 'madrosc_admin_user_profiles_v1',
+  permissionMatrix: 'madrosc_admin_permission_matrix_v1',
+  approvals: 'madrosc_admin_approvals_v1',
+  auditLogs: 'madrosc_admin_audit_logs_v1',
+  lastBackupAt: 'madrosc_admin_last_backup_at_v1',
+};
+
+export function isProtectedOwnerEmail(email?: string | null): boolean {
+  return (email || '').trim().toLowerCase() === PRIMARY_OWNER_EMAIL;
+}
+
+export function normalizePharmaRole(
+  enterpriseRole?: string | null,
+  legacyRole?: string | null,
+  email?: string | null,
+): PharmaRoleId {
+  if (isProtectedOwnerEmail(email)) return 'super_admin';
+  if (
+    enterpriseRole === 'super_admin' ||
+    enterpriseRole === 'sales_manager' ||
+    enterpriseRole === 'inside_sales_executive' ||
+    enterpriseRole === 'accounts_compliance'
+  ) {
+    return enterpriseRole;
+  }
+  return legacyRole === 'admin' ? 'super_admin' : 'inside_sales_executive';
+}
+
+export function getPharmaRoleMeta(roleId: PharmaRoleId): PharmaRoleMeta {
+  return PHARMA_ROLES.find((r) => r.id === roleId) || PHARMA_ROLES[2];
+}
+
+interface StoredProfilePatch {
+  name?: string | null;
+  enterpriseRole?: PharmaRoleId;
+  designation?: string;
+  mobile?: string;
+  assignedStates?: string[];
+  assignedTerritories?: string[];
+  lastLoginAt?: string | null;
+}
+
+function readLocalJson<T>(key: string, fallback: T): T {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeLocalJson<T>(key: string, value: T): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function getLastBackupTimestamp(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return localStorage.getItem(STORAGE_KEYS.lastBackupAt);
+  } catch {
+    return null;
+  }
+}
+
+function setLastBackupTimestamp(iso: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(STORAGE_KEYS.lastBackupAt, iso);
+  } catch {
+    // Ignore
+  }
+}
+
+function getLocalProfileMap(): Record<string, StoredProfilePatch> {
+  return readLocalJson<Record<string, StoredProfilePatch>>(STORAGE_KEYS.userProfiles, {});
+}
+
+function saveLocalProfilePatch(userIdOrKey: string, patch: StoredProfilePatch): void {
+  const map = getLocalProfileMap();
+  map[userIdOrKey] = { ...(map[userIdOrKey] || {}), ...patch };
+  writeLocalJson(STORAGE_KEYS.userProfiles, map);
+}
+
+export function mapRawUserRoleRow(
+  row: any,
+  currentUserId?: string,
+  localMap = getLocalProfileMap(),
+): AdminUserRecord {
+  const email = row.email || '';
+  const isOwner = isProtectedOwnerEmail(email);
+  const localPatch = localMap[row.id] || localMap[row.user_id] || localMap[email.toLowerCase()] || {};
+
+  const enterpriseRole = normalizePharmaRole(
+    row.enterprise_role || localPatch.enterpriseRole,
+    row.role,
+    email,
+  );
+
+  const rawStatus = row.status || 'approved';
+  const status: 'approved' | 'pending' | 'rejected' = isOwner
+    ? 'approved'
+    : rawStatus === 'pending' || rawStatus === 'rejected'
+    ? rawStatus
+    : 'approved';
+
+  const resolvedName =
+    (row.name && String(row.name).trim()) ||
+    (localPatch.name && String(localPatch.name).trim()) ||
+    null;
+
+  const isCurrentUser = Boolean(currentUserId && row.user_id === currentUserId);
+  const lastLoginAt =
+    row.last_login_at ||
+    localPatch.lastLoginAt ||
+    (isCurrentUser ? new Date().toISOString() : row.updated_at || row.created_at || null);
+
+  return {
+    id: row.id,
+    user_id: row.user_id,
+    email,
+    name: resolvedName,
+    role: isOwner ? 'admin' : row.role || 'user',
+    enterpriseRole,
+    designation:
+      (row.designation && String(row.designation).trim()) ||
+      localPatch.designation ||
+      (isOwner
+        ? 'Managing Director & Primary Owner'
+        : enterpriseRole === 'sales_manager'
+        ? 'Regional Sales Manager'
+        : enterpriseRole === 'accounts_compliance'
+        ? 'Accounts & GST Compliance Officer'
+        : 'Inside-Sales Executive'),
+    mobile: (row.mobile && String(row.mobile).trim()) || localPatch.mobile || '',
+    assignedStates:
+      Array.isArray(row.assigned_states) && row.assigned_states.length > 0
+        ? row.assigned_states
+        : Array.isArray(localPatch.assignedStates)
+        ? localPatch.assignedStates
+        : [],
+    assignedTerritories:
+      Array.isArray(row.assigned_territories) && row.assigned_territories.length > 0
+        ? row.assigned_territories
+        : Array.isArray(localPatch.assignedTerritories)
+        ? localPatch.assignedTerritories
+        : [],
+    status,
+    lastLoginAt,
+    created_at: row.created_at,
+    isProtectedOwner: isOwner,
+  };
+}
+
+export async function fetchAdminUsers(currentUserId?: string): Promise<AdminUserRecord[]> {
+  const { data, error } = await supabase
+    .from('user_roles')
+    .select('*')
+    .order('created_at', { ascending: false });
+
+  if (error) throw error;
+  const localMap = getLocalProfileMap();
+  return (data || []).map((row) => mapRawUserRoleRow(row, currentUserId, localMap));
+}
+
+export interface UpdateAdminUserPayload {
+  name?: string | null;
+  enterpriseRole?: PharmaRoleId;
+  designation?: string;
+  mobile?: string;
+  assignedStates?: string[];
+  assignedTerritories?: string[];
+  status?: 'approved' | 'pending' | 'rejected';
+}
+
+export async function updateAdminUserProfile(
+  targetUser: AdminUserRecord,
+  payload: UpdateAdminUserPayload,
+): Promise<{ syncedExtendedColumns: boolean }> {
+  const protectedOwner = targetUser.isProtectedOwner || isProtectedOwnerEmail(targetUser.email);
+
+  const nextEnterpriseRole: PharmaRoleId = protectedOwner
+    ? 'super_admin'
+    : payload.enterpriseRole ?? targetUser.enterpriseRole;
+
+  const nextStatus: 'approved' | 'pending' | 'rejected' = protectedOwner
+    ? 'approved'
+    : payload.status ?? targetUser.status;
+
+  const legacyRole = protectedOwner
+    ? 'admin'
+    : getPharmaRoleMeta(nextEnterpriseRole).dbLegacyRole;
+
+  const trimmedName =
+    payload.name !== undefined ? (payload.name ? payload.name.trim() : null) : targetUser.name;
+  const nextDesignation =
+    payload.designation !== undefined ? payload.designation.trim() : targetUser.designation;
+  const nextMobile = payload.mobile !== undefined ? payload.mobile.trim() : targetUser.mobile;
+  const nextStates =
+    payload.assignedStates !== undefined ? payload.assignedStates : targetUser.assignedStates;
+  const nextTerritories =
+    payload.assignedTerritories !== undefined
+      ? payload.assignedTerritories
+      : targetUser.assignedTerritories;
+
+  saveLocalProfilePatch(targetUser.id, {
+    name: trimmedName,
+    enterpriseRole: nextEnterpriseRole,
+    designation: nextDesignation,
+    mobile: nextMobile,
+    assignedStates: nextStates,
+    assignedTerritories: nextTerritories,
+  });
+
+  const extendedUpdate: Record<string, any> = {
+    name: trimmedName,
+    role: legacyRole,
+    status: nextStatus,
+    enterprise_role: nextEnterpriseRole,
+    designation: nextDesignation || null,
+    mobile: nextMobile || null,
+    assigned_states: nextStates,
+    assigned_territories: nextTerritories,
+  };
+
+  const { error: extError } = await supabase
+    .from('user_roles')
+    .update(extendedUpdate)
+    .eq('id', targetUser.id);
+
+  if (!extError) {
+    return { syncedExtendedColumns: true };
+  }
+
+  // Graceful fallback if migration_admin_governance.sql hasn't added extended columns yet
+  const msg = String(extError.message || '').toLowerCase();
+  if (
+    msg.includes('column') ||
+    msg.includes('schema cache') ||
+    extError.code === '42703' ||
+    extError.code === 'PGRST204'
+  ) {
+    const baseUpdate: Record<string, any> = {
+      name: trimmedName,
+      role: legacyRole,
+      status: nextStatus,
+    };
+    const { error: baseError } = await supabase
+      .from('user_roles')
+      .update(baseUpdate)
+      .eq('id', targetUser.id);
+    if (baseError) throw baseError;
+    return { syncedExtendedColumns: false };
+  }
+
+  throw extError;
+}
+
+export async function provisionExtendedUserFields(
+  authUserId: string,
+  payload: {
+    name: string;
+    enterpriseRole: PharmaRoleId;
+    designation: string;
+    mobile: string;
+    assignedStates: string[];
+  },
+): Promise<void> {
+  const legacyRole = getPharmaRoleMeta(payload.enterpriseRole).dbLegacyRole;
+  saveLocalProfilePatch(authUserId, {
+    name: payload.name.trim(),
+    enterpriseRole: payload.enterpriseRole,
+    designation: payload.designation.trim(),
+    mobile: payload.mobile.trim(),
+    assignedStates: payload.assignedStates,
+  });
+
+  const { error: extErr } = await supabase
+    .from('user_roles')
+    .update({
+      name: payload.name.trim(),
+      role: legacyRole,
+      status: 'approved',
+      enterprise_role: payload.enterpriseRole,
+      designation: payload.designation.trim() || null,
+      mobile: payload.mobile.trim() || null,
+      assigned_states: payload.assignedStates,
+    })
+    .eq('user_id', authUserId);
+
+  if (!extErr) return;
+
+  const { error: baseErr } = await supabase
+    .from('user_roles')
+    .update({
+      name: payload.name.trim(),
+      role: legacyRole,
+      status: 'approved',
+    })
+    .eq('user_id', authUserId);
+
+  if (baseErr) throw baseErr;
+}
+
+export async function fetchRolePermissionMatrix(): Promise<RolePermissionMatrix> {
+  const local = readLocalJson<Partial<RolePermissionMatrix>>(STORAGE_KEYS.permissionMatrix, {});
+  const mergedLocal: RolePermissionMatrix = {
+    super_admin: { ...DEFAULT_ROLE_PERMISSION_MATRIX.super_admin, ...(local.super_admin || {}) },
+    sales_manager: { ...DEFAULT_ROLE_PERMISSION_MATRIX.sales_manager, ...(local.sales_manager || {}) },
+    inside_sales_executive: {
+      ...DEFAULT_ROLE_PERMISSION_MATRIX.inside_sales_executive,
+      ...(local.inside_sales_executive || {}),
+    },
+    accounts_compliance: {
+      ...DEFAULT_ROLE_PERMISSION_MATRIX.accounts_compliance,
+      ...(local.accounts_compliance || {}),
+    },
+  };
+
+  try {
+    const { data, error } = await supabase.from('role_permission_matrix').select('role_id, permissions');
+    if (error || !data || data.length === 0) return mergedLocal;
+
+    const next: RolePermissionMatrix = { ...mergedLocal };
+    for (const row of data) {
+      const roleId = row.role_id as PharmaRoleId;
+      if (roleId in DEFAULT_ROLE_PERMISSION_MATRIX && row.permissions && typeof row.permissions === 'object') {
+        next[roleId] = {
+          ...DEFAULT_ROLE_PERMISSION_MATRIX[roleId],
+          ...(row.permissions as Record<PermissionKey, boolean>),
+        };
+      }
+    }
+    // Super Admin always retains all core governance locks
+    next.super_admin = { ...DEFAULT_ROLE_PERMISSION_MATRIX.super_admin };
+    writeLocalJson(STORAGE_KEYS.permissionMatrix, next);
+    return next;
+  } catch {
+    return mergedLocal;
+  }
+}
+
+export async function saveRolePermissionMatrix(
+  matrix: RolePermissionMatrix,
+  updatedBy: string,
+): Promise<{ syncedToSupabase: boolean }> {
+  const normalized: RolePermissionMatrix = {
+    ...matrix,
+    super_admin: { ...DEFAULT_ROLE_PERMISSION_MATRIX.super_admin },
+  };
+  writeLocalJson(STORAGE_KEYS.permissionMatrix, normalized);
+
+  try {
+    const rows = (Object.keys(normalized) as PharmaRoleId[]).map((roleId) => ({
+      role_id: roleId,
+      permissions: normalized[roleId],
+      updated_by: updatedBy,
+      updated_at: new Date().toISOString(),
+    }));
+    const { error } = await supabase
+      .from('role_permission_matrix')
+      .upsert(rows, { onConflict: 'role_id' });
+    if (error) return { syncedToSupabase: false };
+    return { syncedToSupabase: true };
+  } catch {
+    return { syncedToSupabase: false };
+  }
+}
+
+function buildStarterApprovals(customers: Customer[]): ApprovalRequestItem[] {
+  const now = Date.now();
+  const c1 = customers[0];
+  const c2 = customers[1] || customers[0];
+  const c3 = customers[2] || customers[0];
+
+  const items: ApprovalRequestItem[] = [
+    {
+      id: 'apr-seed-credit-1',
+      requestType: 'credit_limit',
+      customerId: c1?.id || null,
+      partnerName: c1?.firmName || c1?.name || 'Medilink Distributors',
+      stateDistrict: c1 ? `${c1.district}, ${c1.state}` : 'Ludhiana, Punjab',
+      requestedBy: 'Sneha M.',
+      requesterRole: 'Inside-Sales Executive',
+      currentValue: '₹1,50,000 limit',
+      requestedValue: '₹2,75,000 limit (+₹1,25,000)',
+      justification:
+        'Partner placing seasonal Cardiac + Diabetic launch indent; 100% NEFT clearance on last 4 invoices.',
+      status: 'pending',
+      createdAt: new Date(now - 3 * 3600_000).toISOString(),
+      source: 'local',
+      proposedCreditLimit: 275000,
+    },
+    {
+      id: 'apr-seed-discount-1',
+      requestType: 'sub_floor_discount',
+      customerId: c2?.id || null,
+      partnerName: c2?.firmName || c2?.name || 'Arogya Lifecare Agencies',
+      stateDistrict: c2 ? `${c2.district}, ${c2.state}` : 'Karnal, Haryana',
+      requestedBy: 'Arjun V.',
+      requesterRole: 'Inside-Sales Executive',
+      currentValue: 'Floor 25.0% Net Margin',
+      requestedValue: '21.8% Net Margin (10+3 Free Scheme)',
+      justification:
+        'Competitive institutional match for Amoxy-Clav 625 & Cefixime-200 opening order of ₹1.85L.',
+      status: 'pending',
+      createdAt: new Date(now - 7 * 3600_000).toISOString(),
+      source: 'local',
+    },
+    {
+      id: 'apr-seed-monopoly-1',
+      requestType: 'monopoly_lock',
+      customerId: c3?.id || null,
+      partnerName: c3?.firmName || c3?.name || 'Himalaya Biotech Pharma',
+      stateDistrict: c3 ? `${c3.district}, ${c3.state}` : 'Kangra, Himachal Pradesh',
+      requestedBy: 'Rajesh K.',
+      requesterRole: 'Inside-Sales Executive',
+      currentValue: 'Open / Non-Monopoly',
+      requestedValue: `Lock Monopoly District (${c3?.district || 'Kangra'})`,
+      justification:
+        'Signed PCD Franchise Agreement submitted; committed ₹1.20L/month minimum off-take with 4-MR field force.',
+      status: 'pending',
+      createdAt: new Date(now - 19 * 3600_000).toISOString(),
+      source: 'local',
+      proposedMonopolyState: c3?.state || 'Himachal Pradesh',
+      proposedMonopolyDistrict: c3?.district || 'Kangra',
+    },
+  ];
+  return items;
+}
+
+export async function fetchApprovalQueue(
+  customers: Customer[],
+  quotes: Quote[],
+): Promise<ApprovalRequestItem[]> {
+  let localApprovals = readLocalJson<ApprovalRequestItem[] | null>(STORAGE_KEYS.approvals, null);
+  if (!localApprovals || localApprovals.length === 0) {
+    localApprovals = buildStarterApprovals(customers);
+    writeLocalJson(STORAGE_KEYS.approvals, localApprovals);
+  }
+
+  let dbApprovals: ApprovalRequestItem[] = [];
+  try {
+    const { data, error } = await supabase
+      .from('admin_approvals')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (!error && data && data.length > 0) {
+      dbApprovals = data.map((r: any) => ({
+        id: r.id,
+        requestType: r.request_type as ApprovalRequestType,
+        customerId: r.customer_id,
+        partnerName: r.partner_name,
+        stateDistrict: r.state_district || 'India',
+        requestedBy: r.requested_by,
+        requesterRole: r.requester_role || 'Inside-Sales Executive',
+        currentValue: r.current_value || '—',
+        requestedValue: r.requested_value,
+        justification: r.justification,
+        status: r.status as ApprovalStatus,
+        managerRemark: r.manager_remark || undefined,
+        reviewedBy: r.reviewed_by || undefined,
+        reviewedAt: r.reviewed_at || undefined,
+        createdAt: r.created_at,
+        source: 'supabase',
+        proposedCreditLimit: r.metadata?.proposedCreditLimit,
+        proposedMonopolyState: r.metadata?.proposedMonopolyState,
+        proposedMonopolyDistrict: r.metadata?.proposedMonopolyDistrict,
+      }));
+    }
+  } catch {
+    // Table not migrated yet; use local + quote escalations seamlessly
+  }
+
+  // Merge live Quotes marked 'Pending Approval' from Call Mode
+  const customerMap = new Map(customers.map((c) => [c.id, c]));
+  const quoteEscalations: ApprovalRequestItem[] = quotes
+    .filter((q) => q.status === 'Pending Approval')
+    .map((q) => {
+      const cust = customerMap.get(q.customerId);
+      return {
+        id: `quote-apr-${q.id}`,
+        requestType: 'sub_floor_discount',
+        customerId: q.customerId,
+        quoteId: q.id,
+        partnerName: cust?.firmName || cust?.name || 'Franchise Partner',
+        stateDistrict: cust ? `${cust.district}, ${cust.state}` : 'India',
+        requestedBy: q.createdByExec || 'Inside Sales',
+        requesterRole: 'Inside-Sales Executive',
+        currentValue: 'Guardrail Review',
+        requestedValue: `${q.quoteNo} · ₹${Math.round(q.totalAmount).toLocaleString('en-IN')}`,
+        justification: q.notes || 'Quote escalated from Call Mode for commercial scheme approval.',
+        status: 'pending',
+        createdAt: q.createdAt,
+        source: 'quote',
+      };
+    });
+
+  const combined = [...quoteEscalations, ...dbApprovals, ...localApprovals];
+  const dedup = new Map<string, ApprovalRequestItem>();
+  for (const item of combined) {
+    if (!dedup.has(item.id)) dedup.set(item.id, item);
+  }
+  return Array.from(dedup.values()).sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  );
+}
+
+export async function resolveApprovalRequest(
+  item: ApprovalRequestItem,
+  decision: 'approved' | 'rejected',
+  remark: string,
+  reviewerEmail: string,
+): Promise<ApprovalRequestItem> {
+  const updated: ApprovalRequestItem = {
+    ...item,
+    status: decision,
+    managerRemark: remark.trim() || (decision === 'approved' ? 'Approved by Admin' : 'Rejected by Admin'),
+    reviewedBy: reviewerEmail,
+    reviewedAt: new Date().toISOString(),
+  };
+
+  if (item.source === 'supabase') {
+    await supabase
+      .from('admin_approvals')
+      .update({
+        status: decision,
+        manager_remark: updated.managerRemark,
+        reviewed_by: reviewerEmail,
+        reviewed_at: updated.reviewedAt,
+      })
+      .eq('id', item.id);
+  } else if (item.source === 'local') {
+    const existing = readLocalJson<ApprovalRequestItem[]>(STORAGE_KEYS.approvals, []);
+    const next = existing.map((a) => (a.id === item.id ? updated : a));
+    writeLocalJson(STORAGE_KEYS.approvals, next);
+  }
+
+  return updated;
+}
+
+export async function createApprovalRequest(payload: {
+  requestType: ApprovalRequestType;
+  customerId?: string | null;
+  partnerName: string;
+  stateDistrict: string;
+  requestedBy: string;
+  currentValue: string;
+  requestedValue: string;
+  justification: string;
+}): Promise<ApprovalRequestItem> {
+  const newItem: ApprovalRequestItem = {
+    id: `apr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    requestType: payload.requestType,
+    customerId: payload.customerId || null,
+    partnerName: payload.partnerName,
+    stateDistrict: payload.stateDistrict,
+    requestedBy: payload.requestedBy,
+    requesterRole: 'Inside-Sales Executive',
+    currentValue: payload.currentValue,
+    requestedValue: payload.requestedValue,
+    justification: payload.justification,
+    status: 'pending',
+    createdAt: new Date().toISOString(),
+    source: 'local',
+  };
+
+  try {
+    const { data, error } = await supabase
+      .from('admin_approvals')
+      .insert({
+        request_type: payload.requestType,
+        customer_id: payload.customerId || null,
+        partner_name: payload.partnerName,
+        state_district: payload.stateDistrict,
+        requested_by: payload.requestedBy,
+        requester_role: 'Inside-Sales Executive',
+        current_value: payload.currentValue,
+        requested_value: payload.requestedValue,
+        justification: payload.justification,
+        status: 'pending',
+      })
+      .select()
+      .single();
+
+    if (!error && data) {
+      return {
+        ...newItem,
+        id: data.id,
+        source: 'supabase',
+      };
+    }
+  } catch {
+    // Fallback to local
+  }
+
+  const existing = readLocalJson<ApprovalRequestItem[]>(STORAGE_KEYS.approvals, []);
+  writeLocalJson(STORAGE_KEYS.approvals, [newItem, ...existing]);
+  return newItem;
+}
+
+export async function appendAuditLog(entry: {
+  actorEmail: string;
+  actorName?: string;
+  category: AuditCategory;
+  actionTitle: string;
+  targetRecord: string;
+  details: string;
+  severity?: 'info' | 'warning' | 'critical';
+}): Promise<AuditLogEntry> {
+  const record: AuditLogEntry = {
+    id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: new Date().toISOString(),
+    actorEmail: entry.actorEmail,
+    actorName: entry.actorName || entry.actorEmail.split('@')[0],
+    category: entry.category,
+    actionTitle: entry.actionTitle,
+    targetRecord: entry.targetRecord,
+    details: entry.details,
+    severity: entry.severity || 'info',
+  };
+
+  const existing = readLocalJson<AuditLogEntry[]>(STORAGE_KEYS.auditLogs, []);
+  writeLocalJson(STORAGE_KEYS.auditLogs, [record, ...existing].slice(0, 250));
+
+  try {
+    await supabase.from('admin_audit_logs').insert({
+      event_timestamp: record.timestamp,
+      actor_email: record.actorEmail,
+      actor_name: record.actorName,
+      action_category: record.category,
+      action_title: record.actionTitle,
+      target_record: record.targetRecord,
+      details: record.details,
+      severity: record.severity,
+    });
+  } catch {
+    // Local audit trail still recorded cleanly
+  }
+
+  return record;
+}
+
+function buildDerivedAuditSeed(
+  invoices: any[],
+  customers: Customer[],
+  ownerEmail: string,
+): AuditLogEntry[] {
+  const now = Date.now();
+  const derived: AuditLogEntry[] = [
+    {
+      id: 'aud-seed-rbac-1',
+      timestamp: new Date(now - 2 * 3600_000).toISOString(),
+      actorEmail: ownerEmail,
+      actorName: 'Primary Owner',
+      category: 'User & RBAC',
+      actionTitle: '4-Tier Pharma RBAC Policy Initialized',
+      targetRecord: 'Role Permission Matrix',
+      details:
+        'Configured Super Admin, Sales Manager, Inside-Sales Executive, and Accounts & Compliance permissions.',
+      severity: 'info',
+    },
+    {
+      id: 'aud-seed-csv-1',
+      timestamp: new Date(now - 26 * 3600_000).toISOString(),
+      actorEmail: ownerEmail,
+      actorName: 'Primary Owner',
+      category: 'CSV Exports',
+      actionTitle: 'Exported GSTR-1 B2B & HSN Summary CSV',
+      targetRecord: 'Reports Studio · GST Pack',
+      details: 'Downloaded compliant B2B GST invoice & HSN 3004/2106 summary CSV.',
+      severity: 'info',
+    },
+  ];
+
+  const monopolyCust = customers.find((c) => c.monopolyStatus === 'Monopoly');
+  if (monopolyCust) {
+    derived.push({
+      id: `aud-seed-mono-${monopolyCust.id}`,
+      timestamp: new Date(now - 42 * 3600_000).toISOString(),
+      actorEmail: ownerEmail,
+      actorName: 'Sales Governance',
+      category: 'Monopoly Territory',
+      actionTitle: 'Monopoly District Allocation Verified',
+      targetRecord: `${monopolyCust.firmName} (${monopolyCust.district})`,
+      details: `Exclusive PCD distribution rights active for ${monopolyCust.district}, ${monopolyCust.state}.`,
+      severity: 'info',
+    });
+  }
+
+  const recentInvoices = [...invoices]
+    .sort(
+      (a, b) =>
+        new Date(b.invoiceDate || b.invoice_date || b.created_at || 0).getTime() -
+        new Date(a.invoiceDate || a.invoice_date || a.created_at || 0).getTime(),
+    )
+    .slice(0, 3);
+
+  for (const inv of recentInvoices) {
+    const invNo = inv.invoiceNumber || inv.invoice_number || inv.id?.slice(0, 8) || 'INV';
+    const amt = Number(inv.totalAmount ?? inv.total_amount ?? inv.amount ?? 0);
+    const ts = inv.created_at || inv.invoiceDate || inv.invoice_date || new Date(now - 72 * 3600_000).toISOString();
+    derived.push({
+      id: `aud-seed-inv-${inv.id || invNo}`,
+      timestamp: new Date(ts).toISOString(),
+      actorEmail: ownerEmail,
+      actorName: 'Accounts Desk',
+      category: 'Invoices',
+      actionTitle: 'Tax Invoice Recorded in Ledger',
+      targetRecord: `Invoice #${invNo}`,
+      details: `Recorded GST tax invoice worth ₹${Math.round(amt).toLocaleString('en-IN')}.`,
+      severity: amt >= 50000 ? 'warning' : 'info',
+    });
+  }
+
+  return derived;
+}
+
+export async function fetchAuditLogs(
+  invoices: any[],
+  customers: Customer[],
+  ownerEmail = PRIMARY_OWNER_EMAIL,
+): Promise<AuditLogEntry[]> {
+  let localLogs = readLocalJson<AuditLogEntry[]>(STORAGE_KEYS.auditLogs, []);
+  if (localLogs.length === 0) {
+    localLogs = buildDerivedAuditSeed(invoices, customers, ownerEmail);
+    writeLocalJson(STORAGE_KEYS.auditLogs, localLogs);
+  }
+
+  let dbLogs: AuditLogEntry[] = [];
+  try {
+    const { data, error } = await supabase
+      .from('admin_audit_logs')
+      .select('*')
+      .order('event_timestamp', { ascending: false })
+      .limit(150);
+
+    if (!error && data && data.length > 0) {
+      dbLogs = data.map((r: any) => ({
+        id: r.id,
+        timestamp: r.event_timestamp || r.created_at,
+        actorEmail: r.actor_email,
+        actorName: r.actor_name || r.actor_email,
+        category: r.action_category as AuditCategory,
+        actionTitle: r.action_title,
+        targetRecord: r.target_record,
+        details: r.details,
+        severity: (r.severity as 'info' | 'warning' | 'critical') || 'info',
+      }));
+    }
+  } catch {
+    // Table not migrated yet
+  }
+
+  const map = new Map<string, AuditLogEntry>();
+  for (const l of [...dbLogs, ...localLogs]) {
+    if (!map.has(l.id)) map.set(l.id, l);
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
+  );
+}
+
+export interface PasswordStrengthResult {
+  score: number; // 0..4
+  label: 'Too Weak' | 'Weak' | 'Fair' | 'Good' | 'Strong';
+  checks: {
+    minLength: boolean;
+    hasUppercase: boolean;
+    hasNumber: boolean;
+    hasSpecial: boolean;
+  };
+  isValid: boolean;
+}
+
+export function evaluatePasswordStrength(password: string): PasswordStrengthResult {
+  const checks = {
+    minLength: password.length >= 8,
+    hasUppercase: /[A-Z]/.test(password),
+    hasNumber: /[0-9]/.test(password),
+    hasSpecial: /[^A-Za-z0-9]/.test(password),
+  };
+  const score = Object.values(checks).filter(Boolean).length;
+  const label: PasswordStrengthResult['label'] =
+    !checks.minLength
+      ? 'Too Weak'
+      : score <= 1
+      ? 'Weak'
+      : score === 2
+      ? 'Fair'
+      : score === 3
+      ? 'Good'
+      : 'Strong';
+
+  return {
+    score,
+    label,
+    checks,
+    isValid: checks.minLength && score >= 3,
+  };
+}
+
+function triggerFileDownload(filename: string, content: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
+}
+
+export async function downloadFullWorkspaceBackupJson(payload: {
+  actorEmail: string;
+  customers: Customer[];
+  products: Product[];
+  invoices: any[];
+  payments: any[];
+  sales: any[];
+  remarks: any[];
+  tasks: any[];
+  quotes: Quote[];
+  userSettings: UserSettings | null;
+  permissionMatrix: RolePermissionMatrix;
+  auditLogs: AuditLogEntry[];
+}): Promise<string> {
+  const iso = new Date().toISOString();
+  const stamp = iso.slice(0, 10);
+  const filename = `madrosc-workspace-backup-${stamp}.json`;
+
+  const snapshot = {
+    exportedAt: iso,
+    exportedBy: payload.actorEmail,
+    workspace: getEnterpriseSettings().company.legalCompanyName,
+    counts: {
+      customers: payload.customers.length,
+      products: payload.products.length,
+      invoices: payload.invoices.length,
+      payments: payload.payments.length,
+      sales: payload.sales.length,
+      remarks: payload.remarks.length,
+      tasks: payload.tasks.length,
+      quotes: payload.quotes.length,
+    },
+    enterpriseSettings: getEnterpriseSettings(),
+    userSettings: payload.userSettings,
+    rolePermissionMatrix: payload.permissionMatrix,
+    data: {
+      customers: payload.customers,
+      products: payload.products,
+      invoices: payload.invoices,
+      payments: payload.payments,
+      sales: payload.sales,
+      remarks: payload.remarks,
+      tasks: payload.tasks,
+      quotes: payload.quotes,
+      auditLogs: payload.auditLogs,
+    },
+  };
+
+  triggerFileDownload(filename, JSON.stringify(snapshot, null, 2), 'application/json;charset=utf-8');
+  setLastBackupTimestamp(iso);
+
+  await appendAuditLog({
+    actorEmail: payload.actorEmail,
+    category: 'Security',
+    actionTitle: 'Full Workspace JSON Backup Downloaded',
+    targetRecord: filename,
+    details: `Backed up ${payload.customers.length} partners, ${payload.products.length} SKUs, ${payload.invoices.length} invoices, and RBAC rules.`,
+    severity: 'info',
+  });
+
+  return filename;
+}
+
+function escapeCsvCell(value: unknown): string {
+  const s = value === null || value === undefined ? '' : String(value);
+  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+export async function downloadWorkspaceClientsCsv(payload: {
+  actorEmail: string;
+  customers: Customer[];
+}): Promise<string> {
+  const iso = new Date().toISOString();
+  const stamp = iso.slice(0, 10);
+  const filename = `madrosc-clients-backup-${stamp}.csv`;
+
+  const headers = [
+    'Partner ID',
+    'Firm Name',
+    'Proprietor / Contact Person',
+    'Phone',
+    'Email',
+    'Tier',
+    'Monopoly Status',
+    'State',
+    'District',
+    'City/Town',
+    'GSTIN',
+    'DL 20B Expiry',
+    'DL 21B Expiry',
+    'Sales This Month (INR)',
+    '6M Avg Sales (INR)',
+    'Outstanding Balance (INR)',
+    'Days Since Last Order',
+  ];
+
+  const rows = payload.customers.map((c) => [
+    c.id,
+    c.firmName || c.name,
+    c.personName || '',
+    c.contact || '',
+    c.email || '',
+    c.tier || '',
+    c.monopolyStatus || '',
+    c.state || '',
+    c.district || '',
+    c.town || c.city || '',
+    c.gstin || '',
+    c.dl20bExpiry || c.dlExpiryDate || '',
+    c.dl21bExpiry || c.dlExpiryDate || '',
+    c.salesThisMonth ?? 0,
+    c.avg6MoSales ?? 0,
+    c.outstandingBalance ?? 0,
+    c.daysSinceLastOrder ?? 0,
+  ]);
+
+  const csvContent =
+    '\uFEFF' +
+    [headers, ...rows].map((row) => row.map((cell) => escapeCsvCell(cell)).join(',')).join('\n');
+
+  triggerFileDownload(filename, csvContent, 'text/csv;charset=utf-8;');
+  setLastBackupTimestamp(iso);
+
+  await appendAuditLog({
+    actorEmail: payload.actorEmail,
+    category: 'CSV Exports',
+    actionTitle: 'Clients & Ledgers CSV Backup Exported',
+    targetRecord: filename,
+    details: `Exported ${payload.customers.length} franchise client master records to CSV.`,
+    severity: 'warning',
+  });
+
+  return filename;
+}

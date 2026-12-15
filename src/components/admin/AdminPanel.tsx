@@ -1,596 +1,743 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ClipboardCheck,
+  DatabaseBackup,
+  History,
+  Lock,
+  RefreshCw,
+  Shield,
+  ShieldCheck,
+  SlidersHorizontal,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+import { useApp } from '../../contexts/AppContext';
+import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
+import {
+  type AdminUserRecord,
+  appendAuditLog,
+  type ApprovalRequestItem,
+  type ApprovalRequestType,
+  type AuditCategory,
+  type AuditLogEntry,
+  createApprovalRequest,
+  DEFAULT_ROLE_PERMISSION_MATRIX,
+  downloadFullWorkspaceBackupJson,
+  downloadWorkspaceClientsCsv,
+  fetchAdminUsers,
+  fetchAuditLogs,
+  fetchApprovalQueue,
+  fetchRolePermissionMatrix,
+  getLastBackupTimestamp,
+  getPharmaRoleMeta,
+  isProtectedOwnerEmail,
+  type PharmaRoleId,
+  PRIMARY_OWNER_EMAIL,
+  provisionExtendedUserFields,
+  resolveApprovalRequest,
+  type RolePermissionMatrix,
+  saveRolePermissionMatrix,
+  type UpdateAdminUserPayload,
+  updateAdminUserProfile,
+} from '../../lib/adminGovernance';
 import { supabase } from '../../lib/supabase';
 import { supabaseSecondary } from '../../lib/supabase-secondary';
-import { useAuth } from '../../contexts/AuthContext';
-import { useApp } from '../../contexts/AppContext';
-import Spinner from '../ui/Spinner';
+import { AdminKpiStrip } from './AdminKpiStrip';
+import { ApprovalsQueueTab } from './ApprovalsQueueTab';
+import { AuditLogsTab } from './AuditLogsTab';
+import { DataVaultSecurityTab } from './DataVaultSecurityTab';
+import { RolePermissionMatrixTab } from './RolePermissionMatrixTab';
+import { TeamAccessTab } from './TeamAccessTab';
 
-interface UserRoleData {
-    id: string;
-    user_id: string;
-    email: string;
-    name: string | null;
-    role: string;
-    status: string;
-    created_at: string;
-}
+type AdminTabId = 'team' | 'matrix' | 'approvals' | 'audit' | 'security';
+
+const TABS: {
+  id: AdminTabId;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: 'team', label: 'Team & Access', icon: Users },
+  { id: 'matrix', label: 'Role Permission Matrix', icon: SlidersHorizontal },
+  { id: 'approvals', label: 'Approvals Queue', icon: ClipboardCheck },
+  { id: 'audit', label: 'Audit & Security Logs', icon: History },
+  { id: 'security', label: 'Data Vault & Security', icon: DatabaseBackup },
+];
 
 const AdminPanel: React.FC = () => {
-    const { userRole, user: currentUser } = useAuth();
-    const { customers, deleteAllCustomers } = useApp();
-    const [users, setUsers] = useState<UserRoleData[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [actionLoading, setActionLoading] = useState<string | null>(null);
-    const [error, setError] = useState<string | null>(null);
+  const { userRole, user: currentUser, session } = useAuth();
+  const {
+    customers,
+    products,
+    invoices,
+    allPayments,
+    sales,
+    remarks,
+    tasks,
+    quotes,
+    userSettings,
+    updateCustomer,
+    updateQuoteStatus,
+    deleteAllCustomers,
+  } = useApp();
+  const { addToast } = useToast();
 
-    // Add User State
-    const [isAddUserOpen, setIsAddUserOpen] = useState(false);
-    const [newName, setNewName] = useState('');
-    const [newEmail, setNewEmail] = useState('');
-    const [newPassword, setNewPassword] = useState('');
-    const [newRole, setNewRole] = useState('user');
-    const [isAdding, setIsAdding] = useState(false);
-    const [addError, setAddError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<AdminTabId>('team');
+  const [users, setUsers] = useState<AdminUserRecord[]>([]);
+  const [loadingUsers, setLoadingUsers] = useState(true);
+  const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [isAddUserOpen, setIsAddUserOpen] = useState(false);
 
-    const fetchUsers = async () => {
-        setLoading(true);
-        setError(null);
-        try {
-            const { data, error } = await supabase
-                .from('user_roles')
-                .select('*')
-                .order('created_at', { ascending: false });
-            
-            if (error) throw error;
-            setUsers(data || []);
-        } catch (err: any) {
-            console.error(err);
-            setError(err.message || 'Failed to fetch users');
-        } finally {
-            setLoading(false);
-        }
+  const [matrix, setMatrix] = useState<RolePermissionMatrix>(DEFAULT_ROLE_PERMISSION_MATRIX);
+  const [approvals, setApprovals] = useState<ApprovalRequestItem[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [auditCategoryFilter, setAuditCategoryFilter] = useState<'All' | AuditCategory>('All');
+  const [lastBackupAt, setLastBackupAt] = useState<string | null>(() => getLastBackupTimestamp());
+
+  const actorEmail = currentUser?.email || PRIMARY_OWNER_EMAIL;
+  const hasAdminAccess =
+    userRole === 'admin' || isProtectedOwnerEmail(currentUser?.email);
+
+  const loadGovernanceData = useCallback(async () => {
+    if (!hasAdminAccess) return;
+    setLoadingUsers(true);
+    setFetchError(null);
+    try {
+      const [usersRes, matrixRes, approvalsRes, logsRes] = await Promise.all([
+        fetchAdminUsers(currentUser?.id),
+        fetchRolePermissionMatrix(),
+        fetchApprovalQueue(customers, quotes),
+        fetchAuditLogs(invoices, customers, actorEmail),
+      ]);
+      setUsers(usersRes);
+      setMatrix(matrixRes);
+      setApprovals(approvalsRes);
+      setAuditLogs(logsRes);
+    } catch (err: any) {
+      console.error(err);
+      setFetchError(err?.message || 'Failed to load admin governance workspace');
+    } finally {
+      setLoadingUsers(false);
+    }
+  }, [hasAdminAccess, currentUser?.id, customers, quotes, invoices, actorEmail]);
+
+  useEffect(() => {
+    void loadGovernanceData();
+  }, [loadGovernanceData]);
+
+  // Computed KPI Metrics
+  const kpis = useMemo(() => {
+    const activeSeats = users.filter((u) => u.status === 'approved').length;
+    const totalSeats = users.length;
+    const pendingUsers = users.filter((u) => u.status === 'pending').length;
+    const pendingApprovals = approvals.filter((a) => a.status === 'pending').length;
+
+    const sevenDaysAgo = Date.now() - 7 * 24 * 3600_000;
+    const csvExports7d = auditLogs.filter((l) => {
+      if (l.category !== 'CSV Exports') return false;
+      const ts = new Date(l.timestamp).getTime();
+      return !Number.isNaN(ts) && ts >= sevenDaysAgo;
+    }).length;
+
+    const ownerRecord = users.find((u) => u.isProtectedOwner);
+    const ownerProtected = ownerRecord
+      ? ownerRecord.status === 'approved' && ownerRecord.enterpriseRole === 'super_admin'
+      : isProtectedOwnerEmail(currentUser?.email);
+
+    const completedProfilesRatio =
+      users.length > 0 ? users.filter((u) => Boolean(u.name)).length / users.length : 1;
+
+    const hasRecentBackup = Boolean(
+      lastBackupAt && Date.now() - new Date(lastBackupAt).getTime() <= 14 * 24 * 3600_000,
+    );
+
+    let score = 55;
+    if (ownerProtected) score += 15;
+    if (completedProfilesRatio >= 0.8) score += 10;
+    else if (completedProfilesRatio >= 0.5) score += 5;
+    if (hasRecentBackup) score += 10;
+    if (pendingApprovals <= 3) score += 5;
+    if (users.some((u) => u.enterpriseRole === 'accounts_compliance')) score += 5;
+
+    return {
+      activeSeats,
+      totalSeats,
+      pendingUsers,
+      pendingApprovals,
+      csvExports7d,
+      securityScore: Math.min(100, score),
+      ownerProtected,
+      hasRecentBackup,
     };
+  }, [users, approvals, auditLogs, currentUser?.email, lastBackupAt]);
 
-    useEffect(() => {
-        if (userRole === 'admin') {
-            fetchUsers();
-        }
-    }, [userRole]);
+  const recordAudit = useCallback(
+    async (entry: {
+      category: AuditCategory;
+      actionTitle: string;
+      targetRecord: string;
+      details: string;
+      severity?: 'info' | 'warning' | 'critical';
+    }) => {
+      const created = await appendAuditLog({
+        actorEmail,
+        actorName:
+          users.find((u) => u.user_id === currentUser?.id)?.name || actorEmail.split('@')[0],
+        ...entry,
+      });
+      setAuditLogs((prev) => [created, ...prev]);
+    },
+    [actorEmail, currentUser?.id, users],
+  );
 
-    const updateUser = async (userId: string, updates: { role?: string; status?: string }) => {
-        setActionLoading(userId);
-        try {
-            const { error } = await supabase
-                .from('user_roles')
-                .update(updates)
-                .eq('id', userId);
-            
-            if (error) throw error;
-            
-            setUsers(users.map(u => u.id === userId ? { ...u, ...updates } : u));
-        } catch (err: any) {
-            console.error(err);
-            alert('Failed to update user: ' + (err.message || 'Unknown error'));
-        } finally {
-            setActionLoading(null);
-        }
-    };
-
-    const handleResetPassword = async (email: string) => {
-        const confirmed = window.confirm(`Send a password reset email to ${email}?`);
-        if (!confirmed) return;
-        
-        try {
-            const { error } = await supabase.auth.resetPasswordForEmail(email, {
-                redirectTo: `${window.location.origin}/settings`,
-            });
-            if (error) throw error;
-            alert(`Password reset email successfully sent to ${email}`);
-        } catch (err: any) {
-            console.error(err);
-            alert('Failed to send reset email: ' + (err.message || 'Unknown error'));
-        }
-    };
-
-    const handleAddUser = async (e: React.FormEvent) => {
-        e.preventDefault();
-        setIsAdding(true);
-        setAddError(null);
-
-        try {
-            // 1. Create user in auth.users using the secondary client to avoid logging out the admin
-            const { data, error } = await supabaseSecondary.auth.signUp({
-                email: newEmail,
-                password: newPassword,
-            });
-
-            if (error) throw error;
-            if (!data.user) throw new Error('User creation failed, no user returned.');
-
-            // 2. Wait for the database trigger to insert the row in user_roles
-            // We check immediately, then poll with a short delay if not found yet
-            let roleUpdated = false;
-            for (let i = 0; i < 10; i++) {
-                const { data: roleData, error: roleError } = await supabase
-                    .from('user_roles')
-                    .select('id')
-                    .eq('user_id', data.user.id)
-                    .single();
-                
-                if (roleData && !roleError) {
-                    // Update the newly created user's role, status, and name
-                    const { error: updateError } = await supabase
-                        .from('user_roles')
-                        .update({ role: newRole, status: 'approved', name: newName })
-                        .eq('user_id', data.user.id);
-                    
-                    if (updateError) throw updateError;
-                    roleUpdated = true;
-                    break;
-                }
-                // Wait 300ms before checking again
-                await new Promise(r => setTimeout(r, 300));
-            }
-
-            if (!roleUpdated) {
-                throw new Error('User account was created, but role provisioning timed out. Please refresh and approve manually.');
-            }
-
-            // Close modal, reset form, and refresh
-            setIsAddUserOpen(false);
-            setNewName('');
-            setNewEmail('');
-            setNewPassword('');
-            setNewRole('user');
-            fetchUsers();
-            alert('User added successfully!');
-        } catch (err: any) {
-            console.error(err);
-            setAddError(err.message || 'Failed to create user');
-        } finally {
-            setIsAdding(false);
-        }
-    };
-
-    // Change Password State
-    const [password, setPassword] = useState('');
-    const [confirmPassword, setConfirmPassword] = useState('');
-    const [isChangingPassword, setIsChangingPassword] = useState(false);
-    const [passwordMsg, setPasswordMsg] = useState<{type: 'success'|'error', text: string} | null>(null);
-
-    const handleChangePassword = async (e: React.FormEvent) => {
-        e.preventDefault();
-        setPasswordMsg(null);
-
-        if (password !== confirmPassword) {
-            setPasswordMsg({ type: 'error', text: 'Passwords do not match.' });
-            return;
-        }
-
-        setIsChangingPassword(true);
-        try {
-            const { error } = await supabase.auth.updateUser({ password });
-            if (error) throw error;
-            setPasswordMsg({ type: 'success', text: 'Password successfully updated!' });
-            setPassword('');
-            setConfirmPassword('');
-            setTimeout(() => setPasswordMsg(null), 3000);
-        } catch (err: any) {
-            console.error(err);
-            setPasswordMsg({ type: 'error', text: err.message || 'Failed to update password.' });
-        } finally {
-            setIsChangingPassword(false);
-        }
-    };
-
-    // Danger Zone Bulk Delete State
-    const [deleteConfirmText, setDeleteConfirmText] = useState('');
-    const [deleteAckChecked, setDeleteAckChecked] = useState(false);
-    const [isDeletingAllClients, setIsDeletingAllClients] = useState(false);
-    const [deleteAllMsg, setDeleteAllMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-
-    const handleDeleteAllClients = async (e: React.FormEvent) => {
-        e.preventDefault();
-        setDeleteAllMsg(null);
-        if (deleteConfirmText.trim() !== 'DELETE ALL CLIENTS' || !deleteAckChecked) {
-            setDeleteAllMsg({
-                type: 'error',
-                text: 'Check the acknowledgment box and type DELETE ALL CLIENTS exactly to proceed.',
-            });
-            return;
-        }
-        if (
-            !window.confirm(
-                `FINAL CONFIRMATION: Permanently delete all ${customers.length} franchise client records? This cannot be undone.`,
-            )
-        ) {
-            return;
-        }
-        setIsDeletingAllClients(true);
-        try {
-            await deleteAllCustomers();
-            setDeleteConfirmText('');
-            setDeleteAckChecked(false);
-            setDeleteAllMsg({ type: 'success', text: 'All franchise client records have been deleted.' });
-        } catch (err: any) {
-            setDeleteAllMsg({ type: 'error', text: err?.message || 'Failed to delete client records.' });
-        } finally {
-            setIsDeletingAllClients(false);
-        }
-    };
-
-    if (userRole !== 'admin') {
-        return <div className="p-6 text-center text-red-500">Access Denied. You must be an administrator to view this page.</div>;
+  // Tab 1 Handlers
+  const handleUpdateUserProfile = async (
+    target: AdminUserRecord,
+    payload: UpdateAdminUserPayload,
+  ) => {
+    if (
+      target.isProtectedOwner &&
+      ((payload.status && payload.status !== 'approved') ||
+        (payload.enterpriseRole && payload.enterpriseRole !== 'super_admin'))
+    ) {
+      addToast(
+        `Protected owner account (${PRIMARY_OWNER_EMAIL}) cannot be revoked or demoted.`,
+        'error',
+      );
+      return;
     }
 
-    return (
-        <div className="max-w-6xl mx-auto space-y-6">
-            <div className="flex justify-between items-center">
-                <div>
-                    <h1 className="text-2xl font-bold tracking-tight">Admin Control Panel</h1>
-                    <p className="text-sm text-slate-500 dark:text-slate-400">Manage user access and roles for the CRM.</p>
-                </div>
-                <div className="flex gap-2">
-                    <button 
-                        onClick={() => setIsAddUserOpen(true)}
-                        className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium transition-colors text-sm flex items-center gap-2"
-                    >
-                        <i className="fas fa-plus"></i> Add User
-                    </button>
-                    <button 
-                        onClick={fetchUsers}
-                        className="p-2 bg-slate-100 dark:bg-slate-800 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
-                        title="Refresh"
-                    >
-                        <i className="fas fa-sync-alt text-slate-600 dark:text-slate-300"></i>
-                    </button>
-                </div>
-            </div>
+    setActionLoadingId(target.id);
+    try {
+      await updateAdminUserProfile(target, payload);
+      setUsers((prev) =>
+        prev.map((u) => {
+          if (u.id !== target.id) return u;
+          const nextRole = u.isProtectedOwner
+            ? 'super_admin'
+            : payload.enterpriseRole ?? u.enterpriseRole;
+          return {
+            ...u,
+            name: payload.name !== undefined ? payload.name : u.name,
+            designation: payload.designation ?? u.designation,
+            mobile: payload.mobile ?? u.mobile,
+            assignedStates: payload.assignedStates ?? u.assignedStates,
+            assignedTerritories: payload.assignedTerritories ?? u.assignedTerritories,
+            enterpriseRole: nextRole,
+            role: getPharmaRoleMeta(nextRole).dbLegacyRole,
+            status: u.isProtectedOwner ? 'approved' : payload.status ?? u.status,
+          };
+        }),
+      );
 
-            {error && (
-                <div className="bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 p-4 rounded-lg border border-red-200 dark:border-red-800">
-                    {error}
-                </div>
-            )}
+      const changeSummary = [
+        payload.name !== undefined ? `Name="${payload.name || 'Unset'}"` : null,
+        payload.enterpriseRole
+          ? `Role="${getPharmaRoleMeta(payload.enterpriseRole).label}"`
+          : null,
+        payload.status ? `Status="${payload.status}"` : null,
+        payload.assignedStates ? `States=${payload.assignedStates.length || 'All India'}` : null,
+      ]
+        .filter(Boolean)
+        .join(', ');
 
-            <div className="bg-white dark:bg-[#161b22] border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden shadow-sm">
-                <div className="overflow-x-auto">
-                    <table className="w-full text-left text-sm whitespace-nowrap">
-                        <thead className="bg-gray-50 dark:bg-[#0d1117] border-b border-gray-200 dark:border-gray-800">
-                            <tr>
-                                <th className="px-6 py-4 font-semibold text-gray-900 dark:text-gray-100">User Email</th>
-                                <th className="px-6 py-4 font-semibold text-gray-900 dark:text-gray-100">Name</th>
-                                <th className="px-6 py-4 font-semibold text-gray-900 dark:text-gray-100">Status</th>
-                                <th className="px-6 py-4 font-semibold text-gray-900 dark:text-gray-100">Role</th>
-                                <th className="px-6 py-4 font-semibold text-gray-900 dark:text-gray-100">Joined Date</th>
-                                <th className="px-6 py-4 font-semibold text-gray-900 dark:text-gray-100 text-right">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-200 dark:divide-gray-800">
-                            {loading ? (
-                                <tr>
-                                    <td colSpan={6} className="px-6 py-8 text-center text-gray-500">
-                                        <Spinner className="w-6 h-6 mx-auto mb-2" />
-                                        Loading users...
-                                    </td>
-                                </tr>
-                            ) : users.length === 0 ? (
-                                <tr>
-                                    <td colSpan={6} className="px-6 py-8 text-center text-gray-500">
-                                        No users found.
-                                    </td>
-                                </tr>
-                            ) : (
-                                users.map(user => {
-                                    const status = user.status || 'approved';
-                                    const role = user.role || 'user';
-                                    const isSelf = currentUser?.id === user.user_id;
-                                    const joinedDate = user.created_at ? new Date(user.created_at) : null;
-                                    return (
-                                    <tr key={user.id} className="hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors">
-                                        <td className="px-6 py-4 text-gray-900 dark:text-gray-100">
-                                            {user.email || 'No email'}
-                                        </td>
-                                        <td className="px-6 py-4 text-gray-900 dark:text-gray-100">
-                                            {user.name || <span className="text-gray-400 italic">No name</span>}
-                                        </td>
-                                        <td className="px-6 py-4">
-                                            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${
-                                                status === 'approved' 
-                                                    ? 'bg-green-100 text-green-800 border-green-200 dark:bg-green-900/30 dark:text-green-400 dark:border-green-800' 
-                                                    : status === 'pending'
-                                                    ? 'bg-yellow-100 text-yellow-800 border-yellow-200 dark:bg-yellow-900/30 dark:text-yellow-400 dark:border-yellow-800'
-                                                    : 'bg-red-100 text-red-800 border-red-200 dark:bg-red-900/30 dark:text-red-400 dark:border-red-800'
-                                            }`}>
-                                                {status.charAt(0).toUpperCase() + status.slice(1)}
-                                            </span>
-                                        </td>
-                                        <td className="px-6 py-4">
-                                            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${
-                                                role === 'admin' 
-                                                    ? 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-900/30 dark:text-purple-400 dark:border-purple-800' 
-                                                    : 'bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:border-blue-800'
-                                            }`}>
-                                                {role.charAt(0).toUpperCase() + role.slice(1)}
-                                            </span>
-                                        </td>
-                                        <td className="px-6 py-4 text-gray-500 dark:text-gray-400">
-                                            {joinedDate && !Number.isNaN(joinedDate.getTime()) ? joinedDate.toLocaleDateString() : '—'}
-                                        </td>
-                                        <td className="px-6 py-4 text-right space-x-2">
-                                            {actionLoading === user.id ? (
-                                                <Spinner className="w-5 h-5 inline-block" />
-                                            ) : (
-                                                <>
-                                                    {status === 'pending' && (
-                                                        <>
-                                                            <button 
-                                                                onClick={() => updateUser(user.id, { status: 'approved' })}
-                                                                className="text-xs font-medium px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-md transition-colors"
-                                                            >
-                                                                Approve
-                                                            </button>
-                                                            <button 
-                                                                onClick={() => updateUser(user.id, { status: 'rejected' })}
-                                                                className="text-xs font-medium px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-md transition-colors"
-                                                            >
-                                                                Reject
-                                                            </button>
-                                                        </>
-                                                    )}
+      await recordAudit({
+        category: 'User & RBAC',
+        actionTitle:
+          payload.status === 'rejected'
+            ? 'User Access Revoked'
+            : payload.enterpriseRole
+            ? 'User Role / Profile Updated'
+            : 'Team Member Profile Updated',
+        targetRecord: target.email,
+        details: changeSummary || 'Profile metadata updated in Admin Panel.',
+        severity: payload.status === 'rejected' ? 'warning' : 'info',
+      });
 
-                                                    {status === 'rejected' && (
-                                                        <button 
-                                                            onClick={() => updateUser(user.id, { status: 'approved' })}
-                                                            className="text-xs font-medium px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-md transition-colors"
-                                                        >
-                                                            Re-approve
-                                                        </button>
-                                                    )}
-                                                    
-                                                    {status === 'approved' && role === 'user' && (
-                                                        <button 
-                                                            onClick={() => updateUser(user.id, { role: 'admin' })}
-                                                            className="text-xs font-medium px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-md transition-colors"
-                                                        >
-                                                            Make Admin
-                                                        </button>
-                                                    )}
-                                                    
-                                                    {status === 'approved' && role === 'admin' && !isSelf && (
-                                                        <button 
-                                                            onClick={() => updateUser(user.id, { role: 'user' })}
-                                                            className="text-xs font-medium px-3 py-1.5 bg-slate-600 hover:bg-slate-700 text-white rounded-md transition-colors"
-                                                        >
-                                                            Remove Admin
-                                                        </button>
-                                                    )}
+      addToast(`Updated profile & access for ${target.email}`, 'success');
+    } catch (err: any) {
+      console.error(err);
+      addToast(err?.message || 'Failed to update user access', 'error');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
 
-                                                    {status === 'approved' && !isSelf && (
-                                                        <button 
-                                                            onClick={() => updateUser(user.id, { status: 'rejected' })}
-                                                            className="text-xs font-medium px-3 py-1.5 bg-red-100 hover:bg-red-200 text-red-700 dark:bg-red-900/30 dark:hover:bg-red-900/50 dark:text-red-400 rounded-md transition-colors ml-2"
-                                                        >
-                                                            Revoke
-                                                        </button>
-                                                    )}
+  const handleResetPassword = async (target: AdminUserRecord) => {
+    if (!window.confirm(`Send a password reset email to ${target.email}?`)) return;
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(target.email, {
+        redirectTo: `${window.location.origin}/settings`,
+      });
+      if (error) throw error;
+      await recordAudit({
+        category: 'Security',
+        actionTitle: 'Password Reset Email Dispatched',
+        targetRecord: target.email,
+        details: 'Admin triggered self-service password recovery link.',
+        severity: 'info',
+      });
+      addToast(`Password reset email sent to ${target.email}`, 'success');
+    } catch (err: any) {
+      addToast(err?.message || 'Failed to send reset email', 'error');
+    }
+  };
 
-                                                    {user.email && (
-                                                        <button
-                                                            onClick={() => handleResetPassword(user.email)}
-                                                            className="text-xs font-medium px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 dark:bg-gray-800 dark:hover:bg-gray-700 dark:text-gray-300 rounded-md transition-colors ml-2"
-                                                            title="Send Password Reset Email"
-                                                        >
-                                                            <i className="fas fa-key mr-1"></i> Reset
-                                                        </button>
-                                                    )}
-                                                </>
-                                            )}
-                                        </td>
-                                    </tr>
-                                    );
-                                })
-                            )}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
+  const handleCreateUser = async (payload: {
+    name: string;
+    email: string;
+    password: string;
+    enterpriseRole: PharmaRoleId;
+    designation: string;
+    mobile: string;
+    assignedStates: string[];
+  }) => {
+    const { data, error } = await supabaseSecondary.auth.signUp({
+      email: payload.email,
+      password: payload.password,
+    });
+    if (error) throw error;
+    if (!data.user) throw new Error('Account signup succeeded without returning user metadata.');
 
-            {/* Change Password Section */}
-            <div className="bg-white dark:bg-[#161b22] border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden shadow-sm mt-8">
-                <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-[#0d1117]">
-                    <h3 className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                        <i className="fas fa-lock text-brand dark:text-brand-dark"></i>
-                        Security: Change My Password
-                    </h3>
-                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                        Update your administrator password here.
-                    </p>
-                </div>
-                <div className="p-6">
-                    <form onSubmit={handleChangePassword} className="max-w-md space-y-4">
-                        {passwordMsg && (
-                            <div className={`p-3 rounded-lg text-sm border ${passwordMsg.type === 'success' ? 'bg-green-50 text-green-700 border-green-200 dark:bg-green-900/30 dark:text-green-400 dark:border-green-800' : 'bg-red-50 text-red-700 border-red-200 dark:bg-red-900/30 dark:text-red-400 dark:border-red-800'}`}>
-                                {passwordMsg.text}
-                            </div>
-                        )}
-                        <div>
-                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">New Password</label>
-                            <input 
-                                type="password" 
-                                required
-                                minLength={6}
-                                value={password}
-                                onChange={(e) => setPassword(e.target.value)}
-                                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-700 rounded-md focus:outline-none focus:ring-2 focus:ring-brand bg-white dark:bg-[#0d1117] text-gray-900 dark:text-white"
-                                placeholder="Minimum 6 characters"
-                            />
-                        </div>
-                        <div>
-                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Confirm New Password</label>
-                            <input 
-                                type="password" 
-                                required
-                                minLength={6}
-                                value={confirmPassword}
-                                onChange={(e) => setConfirmPassword(e.target.value)}
-                                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-700 rounded-md focus:outline-none focus:ring-2 focus:ring-brand bg-white dark:bg-[#0d1117] text-gray-900 dark:text-white"
-                                placeholder="Re-enter password"
-                            />
-                        </div>
-                        <div className="pt-2">
-                            <button 
-                                type="submit"
-                                disabled={isChangingPassword}
-                                className="px-4 py-2 text-sm font-medium text-white bg-brand hover:bg-brand-dark disabled:opacity-50 disabled:cursor-not-allowed rounded-md transition-colors flex items-center gap-2"
-                            >
-                                {isChangingPassword ? <><Spinner className="w-4 h-4" /> Updating...</> : 'Update Password'}
-                            </button>
-                        </div>
-                    </form>
-                </div>
-            </div>
+    let provisioned = false;
+    for (let i = 0; i < 10; i++) {
+      const { data: roleRow, error: roleErr } = await supabase
+        .from('user_roles')
+        .select('id')
+        .eq('user_id', data.user.id)
+        .single();
 
-            {/* Danger Zone: Relocated Bulk Client Deletion */}
-            <div className="bg-white dark:bg-[#161b22] border border-red-200 dark:border-red-900/50 rounded-xl overflow-hidden shadow-sm mt-8">
-                <div className="px-6 py-4 border-b border-red-200 dark:border-red-900/50 bg-red-50/70 dark:bg-red-950/30">
-                    <h3 className="text-lg font-bold text-red-700 dark:text-red-400 flex items-center gap-2">
-                        <i className="fas fa-exclamation-triangle"></i>
-                        Danger Zone: Bulk Client Data Management
-                    </h3>
-                    <p className="text-sm text-red-600/80 dark:text-red-300/80 mt-1">
-                        Destructive bulk deletion is restricted to Administrators. Currently managing {customers.length} client records.
-                    </p>
-                </div>
-                <form onSubmit={handleDeleteAllClients} className="p-6 max-w-xl space-y-4">
-                    {deleteAllMsg && (
-                        <div className={`p-3 rounded-lg text-sm border ${
-                            deleteAllMsg.type === 'success'
-                                ? 'bg-green-50 text-green-700 border-green-200 dark:bg-green-900/30 dark:text-green-400 dark:border-green-800'
-                                : 'bg-red-50 text-red-700 border-red-200 dark:bg-red-900/30 dark:text-red-400 dark:border-red-800'
-                        }`}>
-                            {deleteAllMsg.text}
-                        </div>
-                    )}
-                    <label className="flex items-start gap-2.5 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
-                        <input
-                            type="checkbox"
-                            checked={deleteAckChecked}
-                            onChange={(e) => setDeleteAckChecked(e.target.checked)}
-                            className="mt-0.5 w-4 h-4 rounded border-red-300 text-red-600 focus:ring-red-500"
-                        />
-                        <span>
-                            I understand this will permanently purge all franchise client records, associated tasks, remarks, and ledgers in the active workspace.
-                        </span>
-                    </label>
-                    <div>
-                        <label className="block text-xs font-semibold uppercase tracking-wider text-gray-600 dark:text-gray-400 mb-1">
-                            Type <code className="px-1.5 py-0.5 rounded bg-red-100 dark:bg-red-950 text-red-700 dark:text-red-300">DELETE ALL CLIENTS</code> to confirm
-                        </label>
-                        <input
-                            type="text"
-                            value={deleteConfirmText}
-                            onChange={(e) => setDeleteConfirmText(e.target.value)}
-                            placeholder="DELETE ALL CLIENTS"
-                            className="w-full px-3 py-2 border border-red-200 dark:border-red-900/60 rounded-md focus:outline-none focus:ring-2 focus:ring-red-500 bg-white dark:bg-[#0d1117] text-gray-900 dark:text-white text-sm"
-                        />
-                    </div>
-                    <button
-                        type="submit"
-                        disabled={isDeletingAllClients || !deleteAckChecked || deleteConfirmText.trim() !== 'DELETE ALL CLIENTS'}
-                        className="px-4 py-2 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-45 disabled:cursor-not-allowed rounded-md transition-colors inline-flex items-center gap-2 cursor-pointer"
-                    >
-                        {isDeletingAllClients ? <><Spinner className="w-4 h-4" /> Deleting...</> : <><i className="fas fa-trash-alt"></i> Delete All Clients ({customers.length})</>}
-                    </button>
-                </form>
-            </div>
+      if (roleRow && !roleErr) {
+        await provisionExtendedUserFields(data.user.id, payload);
+        provisioned = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 300));
+    }
 
-            {/* Add User Modal */}
-            {isAddUserOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-                    <div className="bg-white dark:bg-[#161b22] rounded-xl shadow-xl border border-gray-200 dark:border-gray-800 w-full max-w-md overflow-hidden">
-                        <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-800 flex justify-between items-center bg-gray-50 dark:bg-[#0d1117]">
-                            <h3 className="text-lg font-bold text-gray-900 dark:text-white">Add New User</h3>
-                            <button 
-                                onClick={() => setIsAddUserOpen(false)}
-                                className="text-gray-400 hover:text-gray-500 transition-colors"
-                            >
-                                <i className="fas fa-times"></i>
-                            </button>
-                        </div>
-                        <form onSubmit={handleAddUser} className="p-6 space-y-4">
-                            {addError && (
-                                <div className="text-sm text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 p-3 rounded-lg border border-red-200 dark:border-red-800">
-                                    {addError}
-                                </div>
-                            )}
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Full Name</label>
-                                <input 
-                                    type="text" 
-                                    required
-                                    value={newName}
-                                    onChange={(e) => setNewName(e.target.value)}
-                                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-700 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white dark:bg-[#0d1117] text-gray-900 dark:text-white"
-                                    placeholder="John Doe"
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Email Address</label>
-                                <input 
-                                    type="email" 
-                                    required
-                                    value={newEmail}
-                                    onChange={(e) => setNewEmail(e.target.value)}
-                                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-700 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white dark:bg-[#0d1117] text-gray-900 dark:text-white"
-                                    placeholder="user@example.com"
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Password</label>
-                                <input 
-                                    type="password" 
-                                    required
-                                    minLength={6}
-                                    value={newPassword}
-                                    onChange={(e) => setNewPassword(e.target.value)}
-                                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-700 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white dark:bg-[#0d1117] text-gray-900 dark:text-white"
-                                    placeholder="Minimum 6 characters"
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Role</label>
-                                <select 
-                                    value={newRole}
-                                    onChange={(e) => setNewRole(e.target.value)}
-                                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-700 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white dark:bg-[#0d1117] text-gray-900 dark:text-white"
-                                >
-                                    <option value="user">User</option>
-                                    <option value="admin">Admin</option>
-                                </select>
-                            </div>
-                            <div className="pt-4 flex justify-end gap-3">
-                                <button 
-                                    type="button"
-                                    onClick={() => setIsAddUserOpen(false)}
-                                    className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-md transition-colors"
-                                >
-                                    Cancel
-                                </button>
-                                <button 
-                                    type="submit"
-                                    disabled={isAdding}
-                                    className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-md transition-colors flex items-center gap-2"
-                                >
-                                    {isAdding ? <><Spinner className="w-4 h-4" /> Creating...</> : 'Create User'}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
-            )}
-        </div>
+    if (!provisioned) {
+      throw new Error(
+        'User created, but role row provisioning timed out. Refresh Team & Access to assign role.',
+      );
+    }
+
+    await recordAudit({
+      category: 'User & RBAC',
+      actionTitle: 'New Team Member Provisioned',
+      targetRecord: payload.email,
+      details: `Created ${payload.name} (${getPharmaRoleMeta(payload.enterpriseRole).label}) with ${
+        payload.assignedStates.length > 0 ? payload.assignedStates.join(', ') : 'All India'
+      } access.`,
+      severity: 'info',
+    });
+
+    const refreshed = await fetchAdminUsers(currentUser?.id);
+    setUsers(refreshed);
+    addToast(`${payload.name} added to Madrosc CRM`, 'success');
+  };
+
+  // Tab 2 Handler
+  const handleSaveMatrix = async (nextMatrix: RolePermissionMatrix) => {
+    const { syncedToSupabase } = await saveRolePermissionMatrix(nextMatrix, actorEmail);
+    setMatrix(nextMatrix);
+    await recordAudit({
+      category: 'User & RBAC',
+      actionTitle: 'Role Permission Matrix Updated',
+      targetRecord: '4-Tier Pharma RBAC Matrix',
+      details: syncedToSupabase
+        ? 'Updated per-role commercial, COGS, export, and monopoly locks in Supabase.'
+        : 'Updated RBAC permission matrix locally (run migration_admin_governance.sql to persist to DB table).',
+      severity: 'warning',
+    });
+    addToast('Role permission matrix saved', 'success');
+  };
+
+  // Tab 3 Handlers
+  const handleResolveApproval = async (
+    item: ApprovalRequestItem,
+    decision: 'approved' | 'rejected',
+    remark: string,
+  ) => {
+    const updated = await resolveApprovalRequest(item, decision, remark, actorEmail);
+    setApprovals((prev) => prev.map((a) => (a.id === item.id ? updated : a)));
+
+    // Execute downstream CRM side-effects when approved
+    if (decision === 'approved') {
+      if (item.source === 'quote' && item.quoteId) {
+        await updateQuoteStatus(item.quoteId, 'Approved', actorEmail).catch(() => {});
+      }
+      if (item.requestType === 'monopoly_lock' && item.customerId) {
+        const cust = customers.find((c) => c.id === item.customerId);
+        if (cust) {
+          await updateCustomer(cust.id, { monopolyStatus: 'Monopoly' }).catch((err: any) => {
+            addToast(err?.message || 'Monopoly conflict detected while updating partner', 'error');
+          });
+        }
+      }
+    } else if (item.source === 'quote' && item.quoteId) {
+      await updateQuoteStatus(item.quoteId, 'Cancelled', actorEmail).catch(() => {});
+    }
+
+    const auditCat: AuditCategory =
+      item.requestType === 'credit_limit'
+        ? 'Credit Limits'
+        : item.requestType === 'monopoly_lock'
+        ? 'Monopoly Territory'
+        : 'Approvals';
+
+    await recordAudit({
+      category: auditCat,
+      actionTitle: `Escalation ${decision === 'approved' ? 'Approved' : 'Rejected'}`,
+      targetRecord: `${item.partnerName} (${item.requestedValue})`,
+      details: `Decision: ${decision.toUpperCase()} by ${actorEmail}. Remark: ${
+        updated.managerRemark || 'None'
+      }`,
+      severity: decision === 'approved' ? 'warning' : 'info',
+    });
+
+    addToast(
+      `Request ${decision === 'approved' ? 'approved' : 'rejected'} for ${item.partnerName}`,
+      decision === 'approved' ? 'success' : 'info',
     );
+  };
+
+  const handleCreateApproval = async (payload: {
+    requestType: ApprovalRequestType;
+    customerId?: string | null;
+    partnerName: string;
+    stateDistrict: string;
+    requestedBy: string;
+    currentValue: string;
+    requestedValue: string;
+    justification: string;
+  }) => {
+    const created = await createApprovalRequest(payload);
+    setApprovals((prev) => [created, ...prev]);
+    await recordAudit({
+      category: 'Approvals',
+      actionTitle: 'Escalation Request Logged',
+      targetRecord: payload.partnerName,
+      details: `${payload.requestType}: ${payload.requestedValue} (${payload.justification})`,
+      severity: 'info',
+    });
+    addToast('Escalation added to Approvals Queue', 'success');
+  };
+
+  // Tab 4 Handler
+  const handleExportAuditCsv = async (filteredLogs: AuditLogEntry[]) => {
+    const headers = ['Timestamp', 'Actor Name', 'Actor Email', 'Category', 'Severity', 'Target', 'Action', 'Details'];
+    const esc = (v: unknown) => {
+      const s = v === null || v === undefined ? '' : String(v);
+      return s.includes(',') || s.includes('"') || s.includes('\n')
+        ? `"${s.replace(/"/g, '""')}"`
+        : s;
+    };
+    const csv =
+      '\uFEFF' +
+      [
+        headers,
+        ...filteredLogs.map((l) => [
+          l.timestamp,
+          l.actorName,
+          l.actorEmail,
+          l.category,
+          l.severity,
+          l.targetRecord,
+          l.actionTitle,
+          l.details,
+        ]),
+      ]
+        .map((row) => row.map(esc).join(','))
+        .join('\n');
+
+    const filename = `madrosc-audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+
+    await recordAudit({
+      category: 'CSV Exports',
+      actionTitle: 'Audit Trail CSV Exported',
+      targetRecord: filename,
+      details: `Exported ${filteredLogs.length} immutable audit records.`,
+      severity: 'warning',
+    });
+    addToast(`Exported ${filteredLogs.length} audit entries`, 'success');
+  };
+
+  // Tab 5 Handlers
+  const handleChangePassword = async (newPassword: string) => {
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) throw error;
+    await recordAudit({
+      category: 'Security',
+      actionTitle: 'Admin Password Changed',
+      targetRecord: actorEmail,
+      details: 'Password updated meeting 8+ character complexity policy.',
+      severity: 'warning',
+    });
+    addToast('Password successfully updated', 'success');
+  };
+
+  const handleSignOutOtherDevices = async () => {
+    const { error } = await supabase.auth.signOut({ scope: 'others' });
+    if (error) {
+      addToast(error.message || 'Failed to revoke other device sessions', 'error');
+      return;
+    }
+    await recordAudit({
+      category: 'Security',
+      actionTitle: 'Signed Out All Other Devices',
+      targetRecord: actorEmail,
+      details: 'Revoked all remote refresh tokens via Supabase Auth scope=others.',
+      severity: 'warning',
+    });
+    addToast('All other active devices have been signed out', 'success');
+  };
+
+  const handleDownloadJsonBackup = async () => {
+    const filename = await downloadFullWorkspaceBackupJson({
+      actorEmail,
+      customers,
+      products,
+      invoices,
+      payments: allPayments,
+      sales,
+      remarks,
+      tasks,
+      quotes,
+      userSettings,
+      permissionMatrix: matrix,
+      auditLogs,
+    });
+    setLastBackupAt(getLastBackupTimestamp());
+    const freshLogs = await fetchAuditLogs(invoices, customers, actorEmail);
+    setAuditLogs(freshLogs);
+    addToast(`Full workspace backup downloaded (${filename})`, 'success');
+  };
+
+  const handleDownloadCsvBackup = async () => {
+    const filename = await downloadWorkspaceClientsCsv({
+      actorEmail,
+      customers,
+    });
+    setLastBackupAt(getLastBackupTimestamp());
+    const freshLogs = await fetchAuditLogs(invoices, customers, actorEmail);
+    setAuditLogs(freshLogs);
+    addToast(`Clients CSV backup downloaded (${filename})`, 'success');
+  };
+
+  const handleDeleteAllClients = async () => {
+    const countBefore = customers.length;
+    await deleteAllCustomers();
+    await recordAudit({
+      category: 'Security',
+      actionTitle: 'Bulk Client Data Purge Executed',
+      targetRecord: `${countBefore} Client Records`,
+      details: 'Permanent workspace client wipe executed via Danger Zone typed confirmation.',
+      severity: 'critical',
+    });
+    addToast('All franchise client records deleted', 'info');
+  };
+
+  if (!hasAdminAccess) {
+    return (
+      <div className="rounded-xl border border-rose-500/30 bg-card p-8 text-center text-rose-600 dark:text-rose-400">
+        Access Denied. You must be an administrator to access the Governance & Security Hub.
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-7xl space-y-6">
+      {/* Top Governance Header */}
+      <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-sm">
+              <Shield className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
+                  Governance, Security & Access Control Center
+                </h1>
+                <span className="inline-flex items-center gap-1 rounded-full border border-purple-500/30 bg-purple-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-purple-700 dark:text-purple-300">
+                  <Lock className="h-3 w-3" />
+                  Owner Guard: {PRIMARY_OWNER_EMAIL}
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground sm:text-sm">
+                4-Tier Pharma RBAC, Maker-Checker escalations, immutable audit trail, and verified workspace backups.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('team');
+              setIsAddUserOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 cursor-pointer"
+          >
+            <UserPlus className="h-4 w-4" />
+            + Add User
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadGovernanceData()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-2 text-xs font-medium text-foreground hover:bg-muted cursor-pointer"
+            title="Refresh governance data"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loadingUsers ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {/* 4-Card Executive Security KPI Strip */}
+      <AdminKpiStrip
+        activeSeats={kpis.activeSeats}
+        totalSeats={kpis.totalSeats}
+        pendingUsersCount={kpis.pendingUsers}
+        pendingApprovalsCount={kpis.pendingApprovals}
+        csvExports7d={kpis.csvExports7d}
+        securityScore={kpis.securityScore}
+        ownerProtected={kpis.ownerProtected}
+        hasRecentBackup={kpis.hasRecentBackup}
+        onJumpToApprovals={() => setActiveTab('approvals')}
+        onJumpToCsvAudit={() => {
+          setAuditCategoryFilter('CSV Exports');
+          setActiveTab('audit');
+        }}
+        onJumpToSecurity={() => setActiveTab('security')}
+      />
+
+      {fetchError && (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-700 dark:text-rose-300">
+          {fetchError}
+        </div>
+      )}
+
+      {/* 5-Tab Navigation Bar */}
+      <div className="flex items-center gap-1.5 overflow-x-auto rounded-xl border border-border bg-card p-1.5 shadow-sm">
+        {TABS.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          const badge =
+            tab.id === 'approvals' && kpis.pendingApprovals > 0
+              ? kpis.pendingApprovals
+              : tab.id === 'team'
+              ? users.length
+              : null;
+
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`inline-flex shrink-0 items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                active
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>{tab.label}</span>
+              {badge !== null && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
+                    active
+                      ? 'bg-white/20 text-white'
+                      : tab.id === 'approvals' && kpis.pendingApprovals > 0
+                      ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                      : 'bg-muted text-muted-foreground'
+                  }`}
+                >
+                  {badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Active Tab Content */}
+      {activeTab === 'team' && (
+        <TeamAccessTab
+          users={users}
+          loading={loadingUsers}
+          currentUserId={currentUser?.id}
+          actionLoadingId={actionLoadingId}
+          onUpdateUserProfile={handleUpdateUserProfile}
+          onResetPassword={handleResetPassword}
+          onCreateUser={handleCreateUser}
+          isAddModalOpen={isAddUserOpen}
+          setIsAddModalOpen={setIsAddUserOpen}
+        />
+      )}
+
+      {activeTab === 'matrix' && (
+        <RolePermissionMatrixTab matrix={matrix} onSaveMatrix={handleSaveMatrix} />
+      )}
+
+      {activeTab === 'approvals' && (
+        <ApprovalsQueueTab
+          approvals={approvals}
+          customers={customers}
+          onResolveApproval={handleResolveApproval}
+          onCreateApproval={handleCreateApproval}
+        />
+      )}
+
+      {activeTab === 'audit' && (
+        <AuditLogsTab
+          logs={auditLogs}
+          categoryFilter={auditCategoryFilter}
+          setCategoryFilter={setAuditCategoryFilter}
+          onExportAuditCsv={handleExportAuditCsv}
+        />
+      )}
+
+      {activeTab === 'security' && (
+        <DataVaultSecurityTab
+          currentUser={currentUser}
+          session={session}
+          customersCount={customers.length}
+          productsCount={products.length}
+          invoicesCount={invoices.length}
+          lastBackupAt={lastBackupAt}
+          onChangePassword={handleChangePassword}
+          onSignOutOtherDevices={handleSignOutOtherDevices}
+          onDownloadJsonBackup={handleDownloadJsonBackup}
+          onDownloadCsvBackup={handleDownloadCsvBackup}
+          onDeleteAllClients={handleDeleteAllClients}
+        />
+      )}
+
+      {/* Subtle Footer Compliance Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card/70 px-4 py-2.5 text-[11px] text-muted-foreground">
+        <div className="flex items-center gap-1.5">
+          <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+          <span>
+            Primary Owner account ({PRIMARY_OWNER_EMAIL}) is hard-protected at UI, client state, and
+            PostgreSQL trigger levels.
+          </span>
+        </div>
+        <span>Supabase Project: uxstrrdgyqdrcrpqtkwq</span>
+      </div>
+    </div>
+  );
 };
 
 export default AdminPanel;
