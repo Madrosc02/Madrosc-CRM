@@ -1,4 +1,5 @@
 import type { Customer, Sale } from '../types'
+import { getEnterpriseSettings } from './workspace'
 
 export interface SeasonalPacingResult {
   targetToDate: number
@@ -25,15 +26,20 @@ function parseLocalDate(dateStr: string): Date {
 export function getPcdBaselineCumulativeShare(dayOfMonth: number, daysInMonth: number): number {
   const safeDays = Math.max(28, daysInMonth)
   const d = Math.max(1, Math.min(dayOfMonth, safeDays))
+  const weights = getEnterpriseSettings().targets.seasonalWeights
+  const sum = weights.days1to10Pct + weights.days11to20Pct + weights.days21toEndPct
+  const w1 = sum > 0 ? weights.days1to10Pct / sum : 0.4
+  const w2 = sum > 0 ? weights.days11to20Pct / sum : 0.22
+  const w3 = sum > 0 ? weights.days21toEndPct / sum : 0.38
 
   if (d <= 10) {
-    return (0.4 * d) / 10
+    return (w1 * d) / 10
   }
   if (d <= 20) {
-    return 0.4 + (0.22 * (d - 10)) / 10
+    return w1 + (w2 * (d - 10)) / 10
   }
   const closingDays = Math.max(1, safeDays - 20)
-  return 0.62 + (0.38 * (d - 20)) / closingDays
+  return w1 + w2 + (w3 * (d - 20)) / closingDays
 }
 
 export function computeSeasonalPacingTarget(
@@ -83,12 +89,13 @@ export function computeSeasonalPacingTarget(
   const seasonalSharePct = Math.round(clampedShare * 1000) / 10
   const linearSharePct = Math.round(linearShare * 1000) / 10
 
+  const weights = getEnterpriseSettings().targets.seasonalWeights
   const phaseLabel =
     dayOfMonth <= 10
-      ? 'Days 1–10 replenishment wave (40% wt)'
+      ? `Days 1–10 replenishment wave (${weights.days1to10Pct}% wt)`
       : dayOfMonth <= 20
-        ? 'Days 11–20 mid-month trough (22% wt)'
-        : 'Days 21–end closing push (38% wt)'
+        ? `Days 11–20 mid-month trough (${weights.days11to20Pct}% wt)`
+        : `Days 21–end closing push (${weights.days21toEndPct}% wt)`
 
   return {
     targetToDate,

@@ -1,187 +1,331 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Building2,
+  CheckCircle2,
+  FileSpreadsheet,
+  FlaskConical,
+  MessageSquareText,
+  Save,
+  ShieldAlert,
+  Target,
+} from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
-import { getWorkspaceBranding, setWorkspaceBranding } from '../lib/workspace';
+import { useToast } from '../contexts/ToastContext';
+import { getAvailableExecutives } from '../lib/partnerMetadata';
+import {
+  getEnterpriseSettings,
+  mergeEnterpriseSettings,
+  type EnterpriseSettings,
+} from '../lib/workspace';
+import type { MessageTemplate } from '../types';
+import { CommercialGuardrailsTab } from './settings/CommercialGuardrailsTab';
+import { CommunicationTemplatesTab } from './settings/CommunicationTemplatesTab';
+import { CompanyComplianceTab } from './settings/CompanyComplianceTab';
+import { MargErpSyncTab } from './settings/MargErpSyncTab';
+import { TargetsSeasonalTab } from './settings/TargetsSeasonalTab';
+import { WorkspaceSandboxTab } from './settings/WorkspaceSandboxTab';
+
+type SettingsTabId =
+  | 'company'
+  | 'targets'
+  | 'guardrails'
+  | 'marg-sync'
+  | 'templates'
+  | 'sandbox';
+
+const NAV_TABS: {
+  id: SettingsTabId;
+  label: string;
+  subtitle: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  {
+    id: 'company',
+    label: 'Company & Compliance',
+    subtitle: 'Legal entity, GSTIN, DL 20B/21B & Bank',
+    icon: Building2,
+  },
+  {
+    id: 'targets',
+    label: 'Targets & Seasonal Pace',
+    subtitle: 'FY quotas, seasonal weights & team goals',
+    icon: Target,
+  },
+  {
+    id: 'guardrails',
+    label: 'Commercial Guardrails',
+    subtitle: 'Margin floors, credit gate & churn tiers',
+    icon: ShieldAlert,
+  },
+  {
+    id: 'marg-sync',
+    label: 'Marg ERP & Data Sync',
+    subtitle: 'CSV mapping presets & deduplication',
+    icon: FileSpreadsheet,
+  },
+  {
+    id: 'templates',
+    label: 'Communication Templates',
+    subtitle: 'WhatsApp & Email merge-tag studio',
+    icon: MessageSquareText,
+  },
+  {
+    id: 'sandbox',
+    label: 'Workspace & Sandbox',
+    subtitle: 'Demo toggle & production readiness',
+    icon: FlaskConical,
+  },
+];
 
 const SettingsPage: React.FC = () => {
-    const { userSettings, updateSettings, isDemoMode, toggleDemoMode, resetDemoData } = useApp();
-    const [revenueTarget, setRevenueTarget] = useState<number>(2000);
-    const [companyName, setCompanyName] = useState<string>(() => getWorkspaceBranding().companyName);
-    const [editionLabel, setEditionLabel] = useState<string>(() => getWorkspaceBranding().editionLabel);
-    const [isSaving, setIsSaving] = useState(false);
-    const [message, setMessage] = useState<{type: 'success'|'error', text: string} | null>(null);
+  const {
+    customers,
+    products,
+    invoices,
+    allPayments,
+    lastSyncedAt,
+    userSettings,
+    messageTemplates,
+    updateSettings,
+    saveMessageTemplates,
+    isDemoMode,
+    toggleDemoMode,
+    resetDemoData,
+  } = useApp();
+  const { addToast } = useToast();
 
-    useEffect(() => {
-        if (userSettings) {
-            setRevenueTarget(userSettings.monthlyRevenueTarget);
-        }
-    }, [userSettings]);
+  const [activeTab, setActiveTab] = useState<SettingsTabId>('company');
+  const [settings, setSettings] = useState<EnterpriseSettings>(() => getEnterpriseSettings());
+  const [editableTemplates, setEditableTemplates] = useState<MessageTemplate[]>(
+    () => messageTemplates,
+  );
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
 
-    const handleSave = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!Number.isFinite(revenueTarget) || revenueTarget < 0) {
-            setMessage({ type: 'error', text: 'Please enter a valid non-negative revenue target.' });
-            return;
-        }
-        setIsSaving(true);
-        setMessage(null);
-        try {
-            setWorkspaceBranding({ companyName, editionLabel });
-            await updateSettings(revenueTarget);
-            setMessage({ type: 'success', text: 'Settings saved successfully!' });
-            setTimeout(() => setMessage(null), 3000);
-        } catch (error) {
-            console.error(error);
-            setMessage({ type: 'error', text: 'Failed to save settings. Please try again.' });
-        } finally {
-            setIsSaving(false);
-        }
-    };
+  const availableOwners = useMemo(() => getAvailableExecutives(customers), [customers]);
 
-    return (
-        <div className="p-6 max-w-4xl mx-auto">
-            <h1 className="text-2xl font-bold text-slate-800 dark:text-white mb-6">Settings</h1>
-            
-            <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
-                <div className="p-6 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50">
-                    <h2 className="text-lg font-semibold text-slate-800 dark:text-white flex items-center gap-2">
-                        <i className="fas fa-bullseye text-brand dark:text-brand-dark"></i>
-                        Analytics Targets
-                    </h2>
-                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                        Configure the default targets used in the Analytics Hub and Dashboard.
-                    </p>
-                </div>
+  useEffect(() => {
+    if (!userSettings || hasUnsavedChanges) return;
+    setSettings((prev) => {
+      const merged = mergeEnterpriseSettings(userSettings.enterpriseSettings || prev);
+      if (Number.isFinite(userSettings.monthlyRevenueTarget) && userSettings.monthlyRevenueTarget > 0) {
+        merged.targets.monthlyRevenueTarget = userSettings.monthlyRevenueTarget;
+      }
+      return merged;
+    });
+  }, [userSettings, hasUnsavedChanges]);
 
-                <div className="p-6">
-                    <form onSubmit={handleSave} className="space-y-6">
-                        <div>
-                            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
-                                Default Monthly Revenue Target (₹)
-                            </label>
-                            <div className="relative max-w-md">
-                                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                                    <span className="text-slate-500 dark:text-slate-400 sm:text-sm">₹</span>
-                                </div>
-                                <input
-                                    type="number"
-                                    min="0"
-                                    step="1000"
-                                    required
-                                    value={Number.isFinite(revenueTarget) ? revenueTarget : ''}
-                                    onChange={(e) => setRevenueTarget(e.target.value === '' ? 0 : Number(e.target.value))}
-                                    className="block w-full pl-8 pr-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg shadow-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand focus:border-brand sm:text-sm"
-                                    placeholder="e.g. 100000"
-                                />
-                            </div>
-                            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-                                This value is used to calculate the Monthly Run Rate and target percentages across the app.
-                            </p>
-                        </div>
+  useEffect(() => {
+    if (!hasUnsavedChanges && messageTemplates.length > 0) {
+      setEditableTemplates(messageTemplates);
+    }
+  }, [messageTemplates, hasUnsavedChanges]);
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-200 dark:border-slate-700">
-                            <div>
-                                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
-                                    Active Company / Workspace Name
-                                </label>
-                                <input
-                                    type="text"
-                                    required
-                                    maxLength={60}
-                                    value={companyName}
-                                    onChange={(e) => setCompanyName(e.target.value)}
-                                    className="block w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg shadow-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand focus:border-brand sm:text-sm"
-                                    placeholder="Madrosc Pharma"
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
-                                    Workspace Edition Label
-                                </label>
-                                <input
-                                    type="text"
-                                    required
-                                    maxLength={30}
-                                    value={editionLabel}
-                                    onChange={(e) => setEditionLabel(e.target.value)}
-                                    className="block w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg shadow-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand focus:border-brand sm:text-sm"
-                                    placeholder="Enterprise"
-                                />
-                            </div>
-                        </div>
+  const updateSettingsSection = <K extends keyof EnterpriseSettings>(
+    key: K,
+    value: EnterpriseSettings[K],
+  ) => {
+    setSettings((prev) => ({ ...prev, [key]: value }));
+    setHasUnsavedChanges(true);
+  };
 
-                        {message && (
-                            <div className={`p-4 rounded-lg text-sm ${message.type === 'success' ? 'bg-green-50 text-green-700 border border-green-200 dark:bg-green-900/30 dark:text-green-400 dark:border-green-800' : 'bg-red-50 text-red-700 border border-red-200 dark:bg-red-900/30 dark:text-red-400 dark:border-red-800'}`}>
-                                <i className={`fas ${message.type === 'success' ? 'fa-check-circle' : 'fa-exclamation-circle'} mr-2`}></i>
-                                {message.text}
-                            </div>
-                        )}
+  const handleSaveAll = async () => {
+    const seasonalSum =
+      settings.targets.seasonalWeights.days1to10Pct +
+      settings.targets.seasonalWeights.days11to20Pct +
+      settings.targets.seasonalWeights.days21toEndPct;
 
-                        <div className="pt-4 flex justify-end">
-                            <button
-                                type="submit"
-                                disabled={isSaving}
-                                className="inline-flex items-center justify-center px-4 py-2 border border-transparent text-sm font-medium rounded-lg shadow-sm text-white bg-brand hover:bg-brand-dark focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                            >
-                                {isSaving ? (
-                                    <>
-                                        <i className="fas fa-spinner fa-spin mr-2"></i>
-                                        Saving...
-                                    </>
-                                ) : (
-                                    <>
-                                        <i className="fas fa-save mr-2"></i>
-                                        Save Changes
-                                    </>
-                                )}
-                            </button>
-                        </div>
-                    </form>
-                </div>
-            </div>
+    if (seasonalSum !== 100) {
+      setActiveTab('targets');
+      addToast(
+        `Seasonal pacing weights must sum to 100% (currently ${seasonalSum}%).`,
+        'error',
+      );
+      return;
+    }
 
-            <div className="mt-6 bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
-                <div className="p-6 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50">
-                    <h2 className="text-lg font-semibold text-slate-800 dark:text-white flex items-center gap-2">
-                        <i className="fas fa-flask text-amber-500"></i>
-                        Demo Showcase Workspace
-                    </h2>
-                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                        Safely preview every CRM module using sample pharma data without touching your live Supabase records.
-                    </p>
-                </div>
-                <div className="p-6 flex flex-wrap items-center justify-between gap-4">
-                    <div>
-                        <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
-                            Status: <span className={isDemoMode ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-emerald-600 dark:text-emerald-400 font-bold'}>{isDemoMode ? 'Demo Mode Active' : 'Live Database Mode'}</span>
-                        </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                            Includes 12 sample clients, 8 pharma SKUs, 32 sales transactions, invoices, payments, remarks, and tasks.
-                        </p>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                        {isDemoMode && (
-                            <button
-                                type="button"
-                                onClick={resetDemoData}
-                                className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
-                            >
-                                Reset Sample Data
-                            </button>
-                        )}
-                        <button
-                            type="button"
-                            onClick={toggleDemoMode}
-                            className={`px-4 py-2 text-sm font-semibold rounded-lg text-white cursor-pointer transition-colors ${
-                                isDemoMode ? 'bg-amber-600 hover:bg-amber-700' : 'bg-[#0F4C81] hover:bg-[#0A3761]'
-                            }`}
-                        >
-                            {isDemoMode ? 'Switch Back to Live Data' : 'Enable Demo Data'}
-                        </button>
-                    </div>
-                </div>
-            </div>
+    if (
+      !Number.isFinite(settings.targets.monthlyRevenueTarget) ||
+      settings.targets.monthlyRevenueTarget < 0
+    ) {
+      setActiveTab('targets');
+      addToast('Please enter a valid non-negative Monthly Revenue Target.', 'error');
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      await updateSettings(settings.targets.monthlyRevenueTarget, settings);
+      await saveMessageTemplates(editableTemplates);
+      setHasUnsavedChanges(false);
+      setLastSavedAt(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }));
+      addToast('All enterprise settings & templates saved to workspace.', 'success');
+    } catch (err: any) {
+      addToast(err?.message || 'Failed to save settings. Please try again.', 'error');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const activeNavMeta = NAV_TABS.find((t) => t.id === activeTab) || NAV_TABS[0];
+
+  return (
+    <div className="min-h-full w-full max-w-[1600px] mx-auto px-4 sm:px-6 pb-10">
+      {/* Sticky Top Control Center Header */}
+      <div className="sticky top-14 z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 py-4 mb-6 border-b border-border bg-background/95 backdrop-blur flex flex-wrap items-center justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
+              Enterprise Control Center
+            </h1>
+            <span className="rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
+              {settings.company.legalCompanyName} · {settings.company.editionLabel}
+            </span>
+          </div>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Centralized statutory compliance, FY targets, pricing guardrails, Marg ERP presets &amp; communication templates.
+          </p>
         </div>
-    );
+
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {hasUnsavedChanges ? (
+            <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+              Unsaved changes
+            </span>
+          ) : lastSavedAt ? (
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Saved at {lastSavedAt}
+            </span>
+          ) : null}
+
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={() => void handleSaveAll()}
+            className="inline-flex items-center gap-2 rounded-xl bg-primary hover:bg-primary-hover px-4 py-2.5 text-xs font-bold text-primary-foreground shadow-sm transition-colors disabled:opacity-60 cursor-pointer"
+          >
+            <Save className="h-4 w-4" />
+            {isSaving ? 'Saving All Changes…' : 'Save All Changes'}
+          </button>
+        </div>
+      </div>
+
+      {/* Full-Width Two-Column Layout: Sticky Left Rail + Spacious Configuration Panel */}
+      <div className="grid grid-cols-1 lg:grid-cols-[270px_minmax(0,1fr)] gap-6 items-start">
+        {/* Sticky Left Settings Navigation Rail */}
+        <aside aria-label="Settings navigation" className="lg:sticky lg:top-36">
+          <nav className="rounded-xl border border-border bg-card p-2 shadow-2xs space-y-1">
+            {NAV_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`w-full flex items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-primary text-primary-foreground shadow-2xs'
+                      : 'text-foreground hover:bg-muted/70'
+                  }`}
+                >
+                  <Icon
+                    className={`h-4 w-4 shrink-0 mt-0.5 ${
+                      isActive ? 'text-primary-foreground' : 'text-muted-foreground'
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold block leading-tight">{tab.label}</span>
+                    <span
+                      className={`text-[11px] block mt-0.5 leading-snug ${
+                        isActive ? 'text-primary-foreground/85' : 'text-muted-foreground'
+                      }`}
+                    >
+                      {tab.subtitle}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+
+        {/* Right Spacious Configuration Panel */}
+        <main className="min-w-0 space-y-5">
+          <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
+            <div>
+              <h2 className="text-lg font-bold text-foreground">{activeNavMeta.label}</h2>
+              <p className="text-xs text-muted-foreground">{activeNavMeta.subtitle}</p>
+            </div>
+          </div>
+
+          {activeTab === 'company' && (
+            <CompanyComplianceTab
+              company={settings.company}
+              onChange={(next) => updateSettingsSection('company', next)}
+            />
+          )}
+
+          {activeTab === 'targets' && (
+            <TargetsSeasonalTab
+              targets={settings.targets}
+              availableOwners={availableOwners}
+              onChange={(next) => updateSettingsSection('targets', next)}
+            />
+          )}
+
+          {activeTab === 'guardrails' && (
+            <CommercialGuardrailsTab
+              guardrails={settings.guardrails}
+              onChange={(next) => updateSettingsSection('guardrails', next)}
+            />
+          )}
+
+          {activeTab === 'marg-sync' && (
+            <MargErpSyncTab
+              margSync={settings.margSync}
+              auditCounts={{
+                customers: customers.length,
+                invoices: invoices.length,
+                products: products.length,
+                payments: allPayments.length,
+                lastSyncedAt,
+              }}
+              onChange={(next) => updateSettingsSection('margSync', next)}
+            />
+          )}
+
+          {activeTab === 'templates' && (
+            <CommunicationTemplatesTab
+              templates={editableTemplates}
+              sampleCustomer={customers[0]}
+              sampleInvoices={invoices}
+              onChange={(next) => {
+                setEditableTemplates(next);
+                setHasUnsavedChanges(true);
+              }}
+            />
+          )}
+
+          {activeTab === 'sandbox' && (
+            <WorkspaceSandboxTab
+              settings={settings}
+              isDemoMode={isDemoMode}
+              customers={customers}
+              products={products}
+              invoices={invoices}
+              payments={allPayments}
+              onToggleDemoMode={toggleDemoMode}
+              onResetDemoData={resetDemoData}
+              onJumpToTab={(tab) => setActiveTab(tab)}
+            />
+          )}
+        </main>
+      </div>
+    </div>
+  );
 };
 
 export default SettingsPage;

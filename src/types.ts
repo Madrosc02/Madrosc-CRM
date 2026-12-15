@@ -225,6 +225,7 @@ export interface UserSettings {
   id?: string;
   userId?: string;
   monthlyRevenueTarget: number;
+  enterpriseSettings?: import('./lib/workspace').EnterpriseSettings;
   createdAt?: string;
   updatedAt?: string;
 }

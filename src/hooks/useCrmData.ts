@@ -13,6 +13,10 @@ import {
   saveLocalSpecialDemands,
 } from '../lib/portfolioWeaponsEngine';
 import {
+  type EnterpriseSettings,
+  saveEnterpriseSettingsLocal,
+} from '../lib/workspace';
+import {
   Customer, Task, CustomerFormData, CustomerTerritory, CustomerTier, Sale, Remark, UserSettings, HistoricalSnapshot,
   Product, ProductFormData, Goal, Milestone, CustomerHealthSummary, MessageTemplate, Quote,
   QuoteItem, QuoteStatus, PaymentCommitment, SpecialMoleculeDemand, SpecialMoleculeLaunchStatus
@@ -228,6 +232,9 @@ export const useCrmData = () => {
         setCustomers(customersWithTerritories);
         setProducts(productsData);
         setTasks(tasksData.sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()));
+        if (settingsData?.enterpriseSettings && Object.keys(settingsData.enterpriseSettings).length > 0) {
+          saveEnterpriseSettingsLocal(settingsData.enterpriseSettings);
+        }
         setUserSettings(settingsData);
         setLastSyncedAt(new Date().toISOString());
 
@@ -273,7 +280,14 @@ export const useCrmData = () => {
 
           if (requestIdRef.current !== requestId) return;
           if (healthRes.status === 'fulfilled') setHealthSummaries(healthRes.value);
-          if (tplRes.status === 'fulfilled' && tplRes.value.length > 0) setMessageTemplates(tplRes.value);
+          if (tplRes.status === 'fulfilled' && tplRes.value.length > 0) {
+            const bySlug = new Map(tplRes.value.map((t) => [t.slug, t]));
+            const merged = DEFAULT_MESSAGE_TEMPLATES.map((def) => bySlug.get(def.slug) || def);
+            for (const row of tplRes.value) {
+              if (!merged.some((m) => m.slug === row.slug)) merged.push(row);
+            }
+            setMessageTemplates(merged);
+          }
           if (quotesRes.status === 'fulfilled') setQuotes(quotesRes.value);
           if (commitRes.status === 'fulfilled') setPaymentCommitments(commitRes.value);
           if (demandsRes.status === 'fulfilled') setSpecialDemands(demandsRes.value);
@@ -1162,19 +1176,46 @@ export const useCrmData = () => {
     }
   }, [isDemoMode, refreshCustomerRemarks]);
 
-  const updateSettings = useCallback(async (target: number) => {
+  const updateSettings = useCallback(async (target: number, enterpriseSettings?: EnterpriseSettings) => {
+    if (enterpriseSettings) {
+      saveEnterpriseSettingsLocal(enterpriseSettings);
+    }
     if (isDemoMode) {
-      const updated: UserSettings = { id: 'demo-settings', userId: 'demo-user', monthlyRevenueTarget: target, updatedAt: new Date().toISOString() };
+      const updated: UserSettings = {
+        id: 'demo-settings',
+        userId: 'demo-user',
+        monthlyRevenueTarget: target,
+        enterpriseSettings,
+        updatedAt: new Date().toISOString(),
+      };
       setUserSettings(updated);
       return updated;
     }
     try {
-      const updated = await api.updateUserSettings(target);
+      const updated = await api.updateUserSettings(target, enterpriseSettings);
       setUserSettings(updated);
       return updated;
     } catch (error) {
       console.error("Error updating settings:", error);
       throw error;
+    }
+  }, [isDemoMode]);
+
+  const saveMessageTemplates = useCallback(async (templates: MessageTemplate[]) => {
+    setMessageTemplates(templates);
+    if (isDemoMode) {
+      return templates;
+    }
+    try {
+      const saved = await api.upsertMessageTemplates(templates);
+      if (saved.length > 0) {
+        const bySlug = new Map(saved.map((t) => [t.slug, t]));
+        setMessageTemplates((prev) => prev.map((p) => bySlug.get(p.slug) || p));
+      }
+      return saved;
+    } catch (err) {
+      console.warn('upsertMessageTemplates fallback to local state:', err);
+      return templates;
     }
   }, [isDemoMode]);
 
@@ -1420,6 +1461,7 @@ export const useCrmData = () => {
     addInvoice,
     toggleTaskComplete,
     updateSettings,
+    saveMessageTemplates,
     createSnapshot,
     updateCustomerTags,
     addPaymentRecord,
@@ -1451,7 +1493,7 @@ export const useCrmData = () => {
     filters, setFilter, retryLoadData, addProduct, updateProduct, deleteProduct,
     bulkAddProducts, addCustomer, updateCustomer, assignTerritoryToCustomer, deleteCustomer, deleteAllCustomers,
     bulkAddCustomers, addSale, addRemark, addPayment, addBill, addTask, addInvoice,
-    toggleTaskComplete, updateSettings, createSnapshot, updateCustomerTags,
+    toggleTaskComplete, updateSettings, saveMessageTemplates, createSnapshot, updateCustomerTags,
     addPaymentRecord, sendTemplateMessage, saveQuote, updateQuoteStatus, parseRemarkAndExtract,
     getSalesForCustomer, getRemarksForCustomer, getTasksForCustomer,
     getInvoicesForCustomer, getPaymentsForCustomer, getAllSales, getGoalsForCustomer,

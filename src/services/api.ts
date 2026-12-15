@@ -12,6 +12,7 @@ import {
     loadLocalSpecialDemands,
     saveLocalSpecialDemands,
 } from '../lib/portfolioWeaponsEngine';
+import type { EnterpriseSettings } from '../lib/workspace';
 import { analyzeRemarkSentiment } from './geminiService';
 
 // --- HELPERS ---
@@ -106,6 +107,10 @@ const mapUserSettings = (data: any): UserSettings => ({
     id: data.id,
     userId: data.user_id,
     monthlyRevenueTarget: Number(data.monthly_revenue_target),
+    enterpriseSettings:
+        data.enterprise_settings && typeof data.enterprise_settings === 'object'
+            ? (data.enterprise_settings as EnterpriseSettings)
+            : undefined,
     createdAt: data.created_at,
     updatedAt: data.updated_at,
 });
@@ -863,21 +868,51 @@ export const fetchUserSettings = async (): Promise<UserSettings> => {
     return mapUserSettings(data);
 };
 
-export const updateUserSettings = async (target: number): Promise<UserSettings> => {
+export const updateUserSettings = async (
+    target: number,
+    enterpriseSettings?: EnterpriseSettings,
+): Promise<UserSettings> => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error("User not authenticated");
 
+    const basePayload = {
+        user_id: user.id,
+        monthly_revenue_target: target,
+        updated_at: new Date().toISOString(),
+    };
+
+    if (enterpriseSettings) {
+        const { data, error } = await supabase
+            .from('user_settings')
+            .upsert(
+                { ...basePayload, enterprise_settings: enterpriseSettings },
+                { onConflict: 'user_id' },
+            )
+            .select()
+            .single();
+
+        if (!error && data) {
+            return mapUserSettings(data);
+        }
+
+        // Graceful fallback if enterprise_settings column hasn't been migrated yet
+        if (error && !/enterprise_settings|column/i.test(error.message || '')) {
+            throw error;
+        }
+    }
+
     const { data, error } = await supabase
         .from('user_settings')
-        .upsert(
-            { user_id: user.id, monthly_revenue_target: target, updated_at: new Date().toISOString() },
-            { onConflict: 'user_id' }
-        )
+        .upsert(basePayload, { onConflict: 'user_id' })
         .select()
         .single();
 
     if (error) throw error;
-    return mapUserSettings(data);
+    const mapped = mapUserSettings(data);
+    if (enterpriseSettings && !mapped.enterpriseSettings) {
+        mapped.enterpriseSettings = enterpriseSettings;
+    }
+    return mapped;
 };
 
 // --- HISTORICAL SNAPSHOTS API ---
@@ -1366,6 +1401,29 @@ export const fetchMessageTemplates = async (): Promise<MessageTemplate[]> => {
         console.warn('message_templates unavailable:', error.message);
         return [];
     }
+    return (data || []).map(mapMessageTemplate);
+};
+
+export const upsertMessageTemplates = async (templates: MessageTemplate[]): Promise<MessageTemplate[]> => {
+    await ensureAuthenticatedSession();
+    const payload = templates.map((t) => ({
+        slug: t.slug,
+        name: t.name,
+        channel: t.channel,
+        category: t.category,
+        subject_template: t.subjectTemplate ?? null,
+        body_template: t.bodyTemplate,
+        outcome_tag: t.outcomeTag || 'Sent',
+        is_active: t.isActive !== false,
+        updated_at: new Date().toISOString(),
+    }));
+
+    const { data, error } = await supabase
+        .from('message_templates')
+        .upsert(payload, { onConflict: 'slug' })
+        .select('*');
+
+    if (error) throw error;
     return (data || []).map(mapMessageTemplate);
 };
 

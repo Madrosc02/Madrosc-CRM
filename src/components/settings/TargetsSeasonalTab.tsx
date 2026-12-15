@@ -1,0 +1,395 @@
+import React from 'react';
+import { CalendarRange, RotateCcw, Target, Users } from 'lucide-react';
+import { formatINR, formatLakhs } from '../../lib/currencyFormat';
+import {
+  buildDefaultFyQuotas,
+  FY_MONTH_META,
+  formatIndianNumber,
+  parseIndianNumber,
+  type EnterpriseSettings,
+  type ExecutiveGoalSetting,
+  type ExecutiveRole,
+  type FyMonthKey,
+} from '../../lib/workspace';
+
+interface TargetsSeasonalTabProps {
+  targets: EnterpriseSettings['targets'];
+  availableOwners: string[];
+  onChange: (next: EnterpriseSettings['targets']) => void;
+}
+
+const ROLE_OPTIONS: ExecutiveRole[] = [
+  'Senior Exec',
+  'Acquisition Exec',
+  'Account Manager',
+  'Inside Sales Exec',
+];
+
+export const TargetsSeasonalTab: React.FC<TargetsSeasonalTabProps> = ({
+  targets,
+  availableOwners,
+  onChange,
+}) => {
+  const seasonalSum =
+    targets.seasonalWeights.days1to10Pct +
+    targets.seasonalWeights.days11to20Pct +
+    targets.seasonalWeights.days21toEndPct;
+
+  const totalFyQuota = FY_MONTH_META.reduce(
+    (sum, m) => sum + (Number(targets.fyQuotas[m.key]) || 0),
+    0,
+  );
+
+  // Merge configured executive matrix rows with any extra owners present in CRM customers
+  const mergedMatrix: ExecutiveGoalSetting[] = React.useMemo(() => {
+    const existing = new Map(targets.executiveMatrix.map((r) => [r.owner, r]));
+    const rows = [...targets.executiveMatrix];
+    for (const owner of availableOwners) {
+      if (!existing.has(owner)) {
+        rows.push({
+          owner,
+          role: 'Inside Sales Exec',
+          monthlyTarget: 1000000,
+          dailyCallGoal: 25,
+          dailyQuoteGoal: 6,
+        });
+      }
+    }
+    return rows;
+  }, [targets.executiveMatrix, availableOwners]);
+
+  const handleMonthlyTargetChange = (raw: string) => {
+    const val = parseIndianNumber(raw);
+    onChange({ ...targets, monthlyRevenueTarget: val });
+  };
+
+  const handleApplyToAllFyMonths = () => {
+    onChange({
+      ...targets,
+      fyQuotas: buildDefaultFyQuotas(targets.monthlyRevenueTarget),
+    });
+  };
+
+  const handleFyMonthChange = (key: FyMonthKey, raw: string) => {
+    const val = parseIndianNumber(raw);
+    onChange({
+      ...targets,
+      fyQuotas: { ...targets.fyQuotas, [key]: val },
+    });
+  };
+
+  const handleWeightChange = (
+    field: keyof EnterpriseSettings['targets']['seasonalWeights'],
+    value: number,
+  ) => {
+    onChange({
+      ...targets,
+      seasonalWeights: {
+        ...targets.seasonalWeights,
+        [field]: Math.max(0, Math.min(100, Math.round(value) || 0)),
+      },
+    });
+  };
+
+  const handleExecutiveUpdate = (
+    owner: string,
+    patch: Partial<ExecutiveGoalSetting>,
+  ) => {
+    const nextMatrix = mergedMatrix.map((row) =>
+      row.owner === owner ? { ...row, ...patch } : row,
+    );
+    onChange({ ...targets, executiveMatrix: nextMatrix });
+  };
+
+  const totalExecQuotas = mergedMatrix.reduce((s, r) => s + (r.monthlyTarget || 0), 0);
+
+  return (
+    <div className="space-y-6">
+      {/* Default Monthly Revenue Target + Indian Formatting */}
+      <section className="rounded-xl border border-border bg-card shadow-2xs overflow-hidden">
+        <div className="border-b border-border bg-muted/40 px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <Target className="h-4 w-4 text-primary" />
+            <div>
+              <h3 className="text-sm font-bold text-foreground">Default Monthly Revenue Target</h3>
+              <p className="text-xs text-muted-foreground">
+                Synced directly to Supabase user settings and Dashboard / Analytics pacing calculations.
+              </p>
+            </div>
+          </div>
+          <span className="rounded-full bg-indigo-500/15 border border-indigo-500/30 px-3 py-1 text-xs font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
+            {formatLakhs(targets.monthlyRevenueTarget).replace('L', ' Lakhs')}
+          </span>
+        </div>
+
+        <div className="p-5 flex flex-wrap items-end justify-between gap-4">
+          <div className="w-full max-w-md">
+            <label className="block text-xs font-semibold text-foreground mb-1.5">
+              Monthly Revenue Target (₹ Indian Comma Format)
+            </label>
+            <div className="relative flex items-center">
+              <span className="absolute left-3 text-sm font-bold text-muted-foreground">₹</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={formatIndianNumber(targets.monthlyRevenueTarget)}
+                onChange={(e) => handleMonthlyTargetChange(e.target.value)}
+                className="w-full rounded-lg border border-input bg-background pl-8 pr-28 py-2.5 text-sm font-mono font-bold text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-ring"
+              />
+              <span className="absolute right-2.5 rounded bg-muted px-2 py-0.5 text-[11px] font-bold text-primary tabular-nums">
+                {formatLakhs(targets.monthlyRevenueTarget)}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleApplyToAllFyMonths}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3.5 py-2 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
+          >
+            Apply {formatLakhs(targets.monthlyRevenueTarget)} Across All 12 FY Months
+          </button>
+        </div>
+      </section>
+
+      {/* 12-Month FY Quota Table (Apr – Mar) */}
+      <section className="rounded-xl border border-border bg-card shadow-2xs overflow-hidden">
+        <div className="border-b border-border bg-muted/40 px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <CalendarRange className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+            <div>
+              <h3 className="text-sm font-bold text-foreground">12-Month Financial Year Quota Table (Apr – Mar)</h3>
+              <p className="text-xs text-muted-foreground">
+                Configure seasonal peak months (e.g., Monsoon Antibiotics, Winter Respiratory) individually.
+              </p>
+            </div>
+          </div>
+          <span className="text-xs font-bold text-foreground font-mono tabular-nums">
+            Annual FY Quota: {formatLakhs(totalFyQuota)} ({formatINR(totalFyQuota)})
+          </span>
+        </div>
+
+        <div className="p-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+          {FY_MONTH_META.map((m) => {
+            const val = Number(targets.fyQuotas[m.key]) || 0;
+            return (
+              <div key={m.key} className="rounded-lg border border-border bg-muted/20 p-3 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-foreground">{m.label}</span>
+                  <span className="text-[11px] font-semibold text-primary tabular-nums">
+                    {formatLakhs(val)}
+                  </span>
+                </div>
+                <div className="relative">
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">₹</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={formatIndianNumber(val)}
+                    onChange={(e) => handleFyMonthChange(m.key, e.target.value)}
+                    aria-label={`${m.label} quota`}
+                    className="w-full rounded-md border border-input bg-background pl-6 pr-2 py-1.5 text-xs font-mono font-semibold text-foreground focus:border-primary focus:outline-none"
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Intra-Month Seasonal Pacing Weights */}
+      <section className="rounded-xl border border-border bg-card shadow-2xs overflow-hidden">
+        <div className="border-b border-border bg-muted/40 px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-foreground">Intra-Month PCD Seasonal Pacing Curve</h3>
+            <p className="text-xs text-muted-foreground">
+              Defines expected cumulative billing share across the month (default: 40% / 22% / 38%).
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${
+                seasonalSum === 100
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+              }`}
+            >
+              Total: {seasonalSum}% {seasonalSum === 100 ? '✓' : '(Must equal 100%)'}
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  ...targets,
+                  seasonalWeights: { days1to10Pct: 40, days11to20Pct: 22, days21toEndPct: 38 },
+                })
+              }
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted cursor-pointer"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Reset 40/22/38
+            </button>
+          </div>
+        </div>
+
+        <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="rounded-lg border border-border bg-muted/20 p-3.5">
+            <label className="block text-xs font-bold text-foreground mb-1">
+              Days 1–10 (Stockist Replenishment)
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={targets.seasonalWeights.days1to10Pct}
+                onChange={(e) => handleWeightChange('days1to10Pct', Number(e.target.value))}
+                className="w-24 rounded-lg border border-input bg-background px-3 py-1.5 text-sm font-mono font-bold text-foreground"
+              />
+              <span className="text-xs font-semibold text-muted-foreground">% of monthly target</span>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-border bg-muted/20 p-3.5">
+            <label className="block text-xs font-bold text-foreground mb-1">
+              Days 11–20 (Mid-Month Trough)
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={targets.seasonalWeights.days11to20Pct}
+                onChange={(e) => handleWeightChange('days11to20Pct', Number(e.target.value))}
+                className="w-24 rounded-lg border border-input bg-background px-3 py-1.5 text-sm font-mono font-bold text-foreground"
+              />
+              <span className="text-xs font-semibold text-muted-foreground">% of monthly target</span>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-border bg-muted/20 p-3.5">
+            <label className="block text-xs font-bold text-foreground mb-1">
+              Days 21–31 (Month-End Closing Wave)
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={targets.seasonalWeights.days21toEndPct}
+                onChange={(e) => handleWeightChange('days21toEndPct', Number(e.target.value))}
+                className="w-24 rounded-lg border border-input bg-background px-3 py-1.5 text-sm font-mono font-bold text-foreground"
+              />
+              <span className="text-xs font-semibold text-muted-foreground">% of monthly target</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Executive Quota & Activity Matrix */}
+      <section className="rounded-xl border border-border bg-card shadow-2xs overflow-hidden">
+        <div className="border-b border-border bg-muted/40 px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <Users className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+            <div>
+              <h3 className="text-sm font-bold text-foreground">
+                Chandigarh Inside-Sales Executive Quota &amp; Activity Matrix
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                Editable monthly revenue quota, daily outbound call goal, and daily quote goal per rep.
+              </p>
+            </div>
+          </div>
+          <span className="text-xs font-bold text-foreground font-mono tabular-nums">
+            Allocated Team Quotas: {formatLakhs(totalExecQuotas)}
+          </span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead className="bg-muted/50 text-[10px] uppercase tracking-wider text-muted-foreground border-b border-border">
+              <tr>
+                <th className="px-4 py-3">Executive</th>
+                <th className="px-4 py-3">Role</th>
+                <th className="px-4 py-3">Monthly Revenue Quota (₹)</th>
+                <th className="px-4 py-3">Daily Call Goal</th>
+                <th className="px-4 py-3">Daily Quote Goal</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {mergedMatrix.map((row) => (
+                <tr key={row.owner} className="hover:bg-muted/20">
+                  <td className="px-4 py-3 font-bold text-foreground whitespace-nowrap">{row.owner}</td>
+                  <td className="px-4 py-3">
+                    <select
+                      value={row.role}
+                      onChange={(e) =>
+                        handleExecutiveUpdate(row.owner, { role: e.target.value as ExecutiveRole })
+                      }
+                      className="rounded-md border border-input bg-background px-2.5 py-1.5 text-xs font-medium text-foreground cursor-pointer"
+                    >
+                      {ROLE_OPTIONS.map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <div className="relative w-40">
+                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">₹</span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={formatIndianNumber(row.monthlyTarget)}
+                          onChange={(e) =>
+                            handleExecutiveUpdate(row.owner, {
+                              monthlyTarget: parseIndianNumber(e.target.value),
+                            })
+                          }
+                          className="w-full rounded-md border border-input bg-background pl-6 pr-2 py-1.5 text-xs font-mono font-bold text-foreground"
+                        />
+                      </div>
+                      <span className="text-[11px] font-semibold text-primary tabular-nums">
+                        {formatLakhs(row.monthlyTarget)}
+                      </span>
+                    </div>
+                  </td>
+                  <td className="px-4 py-3">
+                    <input
+                      type="number"
+                      min={0}
+                      max={200}
+                      value={row.dailyCallGoal}
+                      onChange={(e) =>
+                        handleExecutiveUpdate(row.owner, {
+                          dailyCallGoal: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                        })
+                      }
+                      className="w-24 rounded-md border border-input bg-background px-2.5 py-1.5 text-xs font-mono font-bold text-foreground"
+                    />
+                  </td>
+                  <td className="px-4 py-3">
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={row.dailyQuoteGoal}
+                      onChange={(e) =>
+                        handleExecutiveUpdate(row.owner, {
+                          dailyQuoteGoal: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                        })
+                      }
+                      className="w-24 rounded-md border border-input bg-background px-2.5 py-1.5 text-xs font-mono font-bold text-foreground"
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+};

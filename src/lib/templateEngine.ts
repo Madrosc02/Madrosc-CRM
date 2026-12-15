@@ -50,6 +50,42 @@ export const DEFAULT_MESSAGE_TEMPLATES: MessageTemplate[] = [
     outcomeTag: 'Sent',
     isActive: true,
   },
+  {
+    id: 'tpl-dispatch-lr-alert',
+    slug: 'dispatch-lr-alert',
+    name: 'Dispatch & LR Alert',
+    channel: 'Both',
+    category: 'General',
+    subjectTemplate: 'Dispatched: Invoice {{invoice_no}} · LR {{LR_Number}} — {{Partner_Name}}',
+    bodyTemplate:
+      'Namaste {{contact_person}}, your order {{invoice_no}} for {{Partner_Name}} has been dispatched! Transport LR / GR #: {{LR_Number}}. Kindly confirm receipt upon delivery. — {{owner_name}}, Madrosc Pharma.',
+    outcomeTag: 'Sent',
+    isActive: true,
+  },
+  {
+    id: 'tpl-live-call-quote',
+    slug: 'live-call-quote',
+    name: 'Live Call Quote',
+    channel: 'Both',
+    category: 'Scheme Offer',
+    subjectTemplate: 'Madrosc Pharma Quotation & Scheme Offer — {{Partner_Name}}',
+    bodyTemplate:
+      'Namaste {{contact_person}}, sharing your special in-call quotation for {{Partner_Name}} ({{territory}}) under {{Scheme_Offer}}. Reply OK to confirm same-day dispatch from our Chandigarh depot. — {{owner_name}}',
+    outcomeTag: 'QuoteSent',
+    isActive: true,
+  },
+  {
+    id: 'tpl-price-list-share',
+    slug: 'price-list-share',
+    name: 'Price List Sharing',
+    channel: 'Both',
+    category: 'Rate Card',
+    subjectTemplate: 'Updated Madrosc Pharma PTR/MRP Price List — {{Partner_Name}}',
+    bodyTemplate:
+      'Hi {{contact_person}}, attached/shared is the updated Madrosc Pharma PTR & MRP Price List for {{Partner_Name}} ({{territory}}) with active {{Scheme_Offer}} slabs. Let us know your priority SKUs for dispatch!',
+    outcomeTag: 'QuoteSent',
+    isActive: true,
+  },
 ]
 
 export interface TemplateMergeContext {
@@ -57,6 +93,7 @@ export interface TemplateMergeContext {
   contactPerson: string
   overdueAmount: string
   invoiceNo: string
+  lrNumber: string
   territory: string
   ownerName: string
   schemeOffer: string
@@ -67,6 +104,8 @@ export function buildTemplateContext(customer: Customer, invoices: Invoice[]): T
     (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
   )
   const oldestInvNo = sortedInv[0]?.invoiceNo || 'Open Ledger'
+  const latestLr =
+    [...invoices].reverse().find((i) => i.transportLr?.trim())?.transportLr?.trim() || 'LR-PENDING'
   const overdueVal = Number(customer.outstandingBalance) || 0
 
   return {
@@ -74,6 +113,7 @@ export function buildTemplateContext(customer: Customer, invoices: Invoice[]): T
     contactPerson: customer.personName || customer.firmName || customer.name,
     overdueAmount: `₹${overdueVal.toLocaleString('en-IN')}`,
     invoiceNo: oldestInvNo,
+    lrNumber: latestLr,
     territory: customer.district ? `${customer.district}, ${customer.state}` : customer.state || 'India',
     ownerName: extractOwnerTag(customer.tags) || 'Madrosc Team',
     schemeOffer: '10+1 Free Goods',
@@ -86,6 +126,7 @@ export function renderMergeString(raw: string, ctx: TemplateMergeContext): strin
     .replace(/\{\{\s*contact_person\s*\}\}/gi, ctx.contactPerson)
     .replace(/\{\{\s*overdue_amount\s*\}\}/gi, ctx.overdueAmount)
     .replace(/\{\{\s*invoice_no\s*\}\}/gi, ctx.invoiceNo)
+    .replace(/\{\{\s*lr_number\s*\}\}/gi, ctx.lrNumber)
     .replace(/\{\{\s*territory\s*\}\}/gi, ctx.territory)
     .replace(/\{\{\s*owner_name\s*\}\}/gi, ctx.ownerName)
     .replace(/\{\{\s*scheme_offer\s*\}\}/gi, ctx.schemeOffer)
