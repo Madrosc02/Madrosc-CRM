@@ -30,7 +30,7 @@ const CallMode = React.lazy(() => import('./components/CallMode'));
 
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-    const { user, loading, userStatus, userRole } = useAuth();
+    const { user, loading, userStatus, userRole, portalAccess } = useAuth();
     if (!isSupabaseConfigured) {
         return (
             <div className="flex h-screen items-center justify-center bg-slate-50 p-6">
@@ -43,8 +43,10 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
             </div>
         );
     }
-    if (loading) return <div className="flex h-screen items-center justify-center">Loading...</div>;
-    if (!user) return <Navigate to="/login" replace />;
+    if (loading || (user && portalAccess === null)) {
+        return <div className="flex h-screen items-center justify-center">Loading...</div>;
+    }
+    if (!user || portalAccess === 'acquisition_portal') return <Navigate to="/login" replace />;
     // Admins always get through regardless of status
     if (userRole === 'admin') return <>{children}</>;
     // Block non-admins if explicitly pending or rejected

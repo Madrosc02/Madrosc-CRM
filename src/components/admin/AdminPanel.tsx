@@ -31,8 +31,10 @@ import {
   fetchRolePermissionMatrix,
   getLastBackupTimestamp,
   getPharmaRoleMeta,
+  getPortalAccessMeta,
   isProtectedOwnerEmail,
   type PharmaRoleId,
+  type PortalAccess,
   PRIMARY_OWNER_EMAIL,
   provisionExtendedUserFields,
   resolveApprovalRequest,
@@ -199,10 +201,11 @@ const AdminPanel: React.FC = () => {
     if (
       target.isProtectedOwner &&
       ((payload.status && payload.status !== 'approved') ||
-        (payload.enterpriseRole && payload.enterpriseRole !== 'super_admin'))
+        (payload.enterpriseRole && payload.enterpriseRole !== 'super_admin') ||
+        (payload.portalAccess && payload.portalAccess !== 'both'))
     ) {
       addToast(
-        `Protected owner account (${PRIMARY_OWNER_EMAIL}) cannot be revoked or demoted.`,
+        `Protected owner account (${PRIMARY_OWNER_EMAIL}) cannot be revoked, demoted, or restricted from either portal.`,
         'error',
       );
       return;
@@ -217,6 +220,9 @@ const AdminPanel: React.FC = () => {
           const nextRole = u.isProtectedOwner
             ? 'super_admin'
             : payload.enterpriseRole ?? u.enterpriseRole;
+          const nextPortal = u.isProtectedOwner
+            ? 'both'
+            : payload.portalAccess ?? u.portalAccess;
           return {
             ...u,
             name: payload.name !== undefined ? payload.name : u.name,
@@ -225,6 +231,7 @@ const AdminPanel: React.FC = () => {
             assignedStates: payload.assignedStates ?? u.assignedStates,
             assignedTerritories: payload.assignedTerritories ?? u.assignedTerritories,
             enterpriseRole: nextRole,
+            portalAccess: nextPortal,
             role: getPharmaRoleMeta(nextRole).dbLegacyRole,
             status: u.isProtectedOwner ? 'approved' : payload.status ?? u.status,
           };
@@ -235,6 +242,9 @@ const AdminPanel: React.FC = () => {
         payload.name !== undefined ? `Name="${payload.name || 'Unset'}"` : null,
         payload.enterpriseRole
           ? `Role="${getPharmaRoleMeta(payload.enterpriseRole).label}"`
+          : null,
+        payload.portalAccess
+          ? `Portal="${getPortalAccessMeta(payload.portalAccess).label}"`
           : null,
         payload.status ? `Status="${payload.status}"` : null,
         payload.assignedStates ? `States=${payload.assignedStates.length || 'All India'}` : null,
@@ -247,6 +257,8 @@ const AdminPanel: React.FC = () => {
         actionTitle:
           payload.status === 'rejected'
             ? 'User Access Revoked'
+            : payload.portalAccess && !payload.enterpriseRole
+            ? 'Portal Access Updated'
             : payload.enterpriseRole
             ? 'User Role / Profile Updated'
             : 'Team Member Profile Updated',
@@ -289,6 +301,7 @@ const AdminPanel: React.FC = () => {
     email: string;
     password: string;
     enterpriseRole: PharmaRoleId;
+    portalAccess: PortalAccess;
     designation: string;
     mobile: string;
     assignedStates: string[];
@@ -326,7 +339,7 @@ const AdminPanel: React.FC = () => {
       category: 'User & RBAC',
       actionTitle: 'New Team Member Provisioned',
       targetRecord: payload.email,
-      details: `Created ${payload.name} (${getPharmaRoleMeta(payload.enterpriseRole).label}) with ${
+      details: `Created ${payload.name} (${getPharmaRoleMeta(payload.enterpriseRole).label}, ${getPortalAccessMeta(payload.portalAccess).label}) with ${
         payload.assignedStates.length > 0 ? payload.assignedStates.join(', ') : 'All India'
       } access.`,
       severity: 'info',

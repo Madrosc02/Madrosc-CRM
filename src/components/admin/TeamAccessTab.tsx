@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Check,
   Edit3,
+  Globe,
   KeyRound,
   Lock,
   MapPin,
@@ -19,8 +20,11 @@ import {
   type AdminUserRecord,
   evaluatePasswordStrength,
   getPharmaRoleMeta,
+  getPortalAccessMeta,
   PHARMA_ROLES,
   type PharmaRoleId,
+  PORTAL_ACCESS_OPTIONS,
+  type PortalAccess,
   type UpdateAdminUserPayload,
 } from '../../lib/adminGovernance';
 import Spinner from '../ui/Spinner';
@@ -37,6 +41,7 @@ interface TeamAccessTabProps {
     email: string;
     password: string;
     enterpriseRole: PharmaRoleId;
+    portalAccess: PortalAccess;
     designation: string;
     mobile: string;
     assignedStates: string[];
@@ -68,6 +73,7 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
   const [editDesignation, setEditDesignation] = useState('');
   const [editMobile, setEditMobile] = useState('');
   const [editRole, setEditRole] = useState<PharmaRoleId>('inside_sales_executive');
+  const [editPortalAccess, setEditPortalAccess] = useState<PortalAccess>('partner_crm');
   const [editStatus, setEditStatus] = useState<'approved' | 'pending' | 'rejected'>('approved');
   const [editStates, setEditStates] = useState<string[]>([]);
   const [editStateSearch, setEditStateSearch] = useState('');
@@ -80,6 +86,7 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
   const [newDesignation, setNewDesignation] = useState('Inside-Sales Executive');
   const [newMobile, setNewMobile] = useState('');
   const [newRole, setNewRole] = useState<PharmaRoleId>('inside_sales_executive');
+  const [newPortalAccess, setNewPortalAccess] = useState<PortalAccess>('partner_crm');
   const [newStates, setNewStates] = useState<string[]>([]);
   const [addStateSearch, setAddStateSearch] = useState('');
   const [isCreating, setIsCreating] = useState(false);
@@ -113,6 +120,7 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
     setEditDesignation(u.designation || '');
     setEditMobile(u.mobile || '');
     setEditRole(u.enterpriseRole);
+    setEditPortalAccess(u.portalAccess || 'partner_crm');
     setEditStatus(u.status);
     setEditStates(u.assignedStates || []);
     setEditStateSearch('');
@@ -136,6 +144,7 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
         designation: editDesignation.trim(),
         mobile: editMobile.trim(),
         enterpriseRole: editingUser.isProtectedOwner ? 'super_admin' : editRole,
+        portalAccess: editingUser.isProtectedOwner ? 'both' : editPortalAccess,
         status: editingUser.isProtectedOwner ? 'approved' : editStatus,
         assignedStates: editStates,
       });
@@ -159,6 +168,7 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
         email: newEmail.trim(),
         password: newPassword,
         enterpriseRole: newRole,
+        portalAccess: newPortalAccess,
         designation: newDesignation.trim(),
         mobile: newMobile.trim(),
         assignedStates: newStates,
@@ -169,6 +179,7 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
       setNewDesignation('Inside-Sales Executive');
       setNewMobile('');
       setNewRole('inside_sales_executive');
+      setNewPortalAccess('partner_crm');
       setNewStates([]);
       setIsAddModalOpen(false);
     } catch (err: any) {
@@ -250,6 +261,7 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
                 <th className="px-5 py-3.5 font-semibold">Team Member</th>
                 <th className="px-4 py-3.5 font-semibold">Email & Contact</th>
                 <th className="px-4 py-3.5 font-semibold">Pharma Role</th>
+                <th className="px-4 py-3.5 font-semibold">Portal Access</th>
                 <th className="px-4 py-3.5 font-semibold">Assigned Territories</th>
                 <th className="px-4 py-3.5 font-semibold">Status</th>
                 <th className="px-4 py-3.5 font-semibold">Last Login</th>
@@ -259,20 +271,21 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
             <tbody className="divide-y divide-border">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-12 text-center text-muted-foreground">
+                  <td colSpan={8} className="px-6 py-12 text-center text-muted-foreground">
                     <Spinner className="mx-auto mb-2 h-6 w-6" />
                     Loading governance directory...
                   </td>
                 </tr>
               ) : filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-12 text-center text-muted-foreground">
+                  <td colSpan={8} className="px-6 py-12 text-center text-muted-foreground">
                     No team members match the current filters.
                   </td>
                 </tr>
               ) : (
                 filteredUsers.map((member) => {
                   const roleMeta = getPharmaRoleMeta(member.enterpriseRole);
+                  const portalMeta = getPortalAccessMeta(member.portalAccess);
                   const isSelf = currentUserId === member.user_id;
                   const isOwner = member.isProtectedOwner;
                   const statusLabel =
@@ -374,6 +387,39 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
                                 {PHARMA_ROLES.map((r) => (
                                   <option key={r.id} value={r.id}>
                                     {r.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Portal Access */}
+                      <td className="px-4 py-3.5">
+                        <div className="space-y-1.5">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${portalMeta.badgeClass}`}
+                          >
+                            <Globe className="h-3 w-3" />
+                            {portalMeta.shortLabel}
+                          </span>
+                          {!isOwner && (
+                            <div>
+                              <select
+                                aria-label={`Change portal access for ${member.email}`}
+                                disabled={isBusy || isSelf}
+                                value={member.portalAccess}
+                                onChange={(e) =>
+                                  void onUpdateUserProfile(member, {
+                                    portalAccess: e.target.value as PortalAccess,
+                                  })
+                                }
+                                className="mt-1 rounded border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground disabled:opacity-50 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                              >
+                                {PORTAL_ACCESS_OPTIONS.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.label}
                                   </option>
                                 ))}
                               </select>
@@ -627,6 +673,24 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
                   </div>
                 </div>
 
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Portal Access
+                  </label>
+                  <select
+                    disabled={editingUser.isProtectedOwner}
+                    value={editPortalAccess}
+                    onChange={(e) => setEditPortalAccess(e.target.value as PortalAccess)}
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    {PORTAL_ACCESS_OPTIONS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label} — {p.description}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 {/* Assigned States & UTs */}
                 <div>
                   <div className="mb-1.5 flex items-center justify-between">
@@ -787,7 +851,11 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
                   </label>
                   <select
                     value={newRole}
-                    onChange={(e) => setNewRole(e.target.value as PharmaRoleId)}
+                    onChange={(e) => {
+                      const nextRole = e.target.value as PharmaRoleId;
+                      setNewRole(nextRole);
+                      if (nextRole === 'super_admin') setNewPortalAccess('both');
+                    }}
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
                     {PHARMA_ROLES.map((r) => (
@@ -817,6 +885,23 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
                     </div>
                   )}
                 </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Portal Access *
+                </label>
+                <select
+                  value={newPortalAccess}
+                  onChange={(e) => setNewPortalAccess(e.target.value as PortalAccess)}
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  {PORTAL_ACCESS_OPTIONS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label} — {p.description}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>

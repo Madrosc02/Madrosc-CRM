@@ -2,13 +2,43 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { User, Session } from '@supabase/supabase-js';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
+export type PortalAccess = 'partner_crm' | 'acquisition_portal' | 'both';
+
+export const PORTAL_ACCESS_DENIED_MESSAGE =
+    'Your account is assigned to the Madrosc Growth & Acquisition Portal. Please log in at leads.madrosc-crm.pages.dev.';
+
+const PORTAL_ERROR_STORAGE_KEY = 'madrosc_portal_access_error';
+const PROTECTED_OWNER_EMAIL = 'mirmehrajahmad31@gmail.com';
+
+export function resolvePortalAccess(
+    row: { portal_access?: string | null; enterprise_role?: string | null; role?: string | null; email?: string | null } | null | undefined,
+    fallbackEmail?: string | null,
+): PortalAccess {
+    const email = (row?.email || fallbackEmail || '').trim().toLowerCase();
+    if (email === PROTECTED_OWNER_EMAIL) return 'both';
+    if (
+        row?.portal_access === 'partner_crm' ||
+        row?.portal_access === 'acquisition_portal' ||
+        row?.portal_access === 'both'
+    ) {
+        return row.portal_access;
+    }
+    if (row?.enterprise_role === 'super_admin' || row?.role === 'admin') {
+        return 'both';
+    }
+    return 'partner_crm';
+}
+
 interface AuthContextType {
     user: User | null;
     session: Session | null;
     loading: boolean;
     userRole: string | null;
     userStatus: string | null;
+    portalAccess: PortalAccess | null;
+    portalAccessDeniedMessage: string | null;
     authError: string | null;
+    clearPortalAccessError: () => void;
     refreshAuthSession: () => Promise<Session | null>;
     signOut: () => Promise<void>;
 }
@@ -21,18 +51,86 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const [loading, setLoading] = useState(true);
     const [userRole, setUserRole] = useState<string | null>(null);
     const [userStatus, setUserStatus] = useState<string | null>(null);
+    const [portalAccess, setPortalAccess] = useState<PortalAccess | null>(null);
+    const [portalAccessDeniedMessage, setPortalAccessDeniedMessage] = useState<string | null>(() => {
+        try {
+            return sessionStorage.getItem(PORTAL_ERROR_STORAGE_KEY);
+        } catch {
+            return null;
+        }
+    });
     const [authError, setAuthError] = useState<string | null>(null);
     const activeUserIdRef = useRef<string | null>(null);
     const isMountedRef = useRef(true);
 
-    const fetchUserRole = useCallback(async (userId: string, retries = 3) => {
+    const clearPortalAccessError = useCallback(() => {
+        setPortalAccessDeniedMessage(null);
+        try {
+            sessionStorage.removeItem(PORTAL_ERROR_STORAGE_KEY);
+        } catch {
+            // Ignore storage errors
+        }
+    }, []);
+
+    const purgeSupabaseTokens = useCallback(() => {
+        const keysToRemove: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if (key && (key.startsWith('sb-') || key.startsWith('supabase'))) {
+                keysToRemove.push(key);
+            }
+        }
+        keysToRemove.forEach((key) => localStorage.removeItem(key));
+    }, []);
+
+    const enforceAcquisitionPortalSignOut = useCallback(async () => {
+        try {
+            sessionStorage.setItem(PORTAL_ERROR_STORAGE_KEY, PORTAL_ACCESS_DENIED_MESSAGE);
+        } catch {
+            // Ignore storage errors
+        }
+        activeUserIdRef.current = null;
+        if (isMountedRef.current) {
+            setUser(null);
+            setSession(null);
+            setUserRole(null);
+            setUserStatus(null);
+            setPortalAccess(null);
+            setPortalAccessDeniedMessage(PORTAL_ACCESS_DENIED_MESSAGE);
+            setAuthError(null);
+        }
+        try {
+            await supabase.auth.signOut();
+        } catch (err) {
+            console.error('Error signing out acquisition-only user:', err);
+        }
+        purgeSupabaseTokens();
+    }, [purgeSupabaseTokens]);
+
+    const fetchUserRole = useCallback(async (userId: string, userEmail?: string | null, retries = 3) => {
         if (!isMountedRef.current || activeUserIdRef.current !== userId) return;
         try {
-            const { data, error } = await supabase
+            let data: any = null;
+            let error: any = null;
+
+            const extRes = await supabase
                 .from('user_roles')
-                .select('role, status')
+                .select('role, status, portal_access, enterprise_role, email')
                 .eq('user_id', userId)
                 .single();
+
+            data = extRes.data;
+            error = extRes.error;
+
+            if (error && /column|schema cache|42703|PGRST204/i.test(String(error.message || error.code || ''))) {
+                const baseRes = await supabase
+                    .from('user_roles')
+                    .select('role, status, email')
+                    .eq('user_id', userId)
+                    .single();
+                data = baseRes.data;
+                error = baseRes.error;
+            }
 
             if (!isMountedRef.current || activeUserIdRef.current !== userId) return;
 
@@ -41,6 +139,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 if (error.code === 'PGRST116') {
                     setUserRole('user');
                     setUserStatus('approved');
+                    setPortalAccess('partner_crm');
                     setAuthError(null);
                     return;
                 }
@@ -48,8 +147,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
 
             if (data) {
+                const resolvedPortal = resolvePortalAccess(data, userEmail);
+                if (resolvedPortal === 'acquisition_portal') {
+                    await enforceAcquisitionPortalSignOut();
+                    return;
+                }
+                clearPortalAccessError();
                 setUserRole(data.role || 'user');
                 setUserStatus(data.status || 'approved');
+                setPortalAccess(resolvedPortal);
                 setAuthError(null);
             }
         } catch (e: any) {
@@ -58,15 +164,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             if (retries > 0) {
                 await new Promise(resolve => setTimeout(resolve, 500));
                 if (!isMountedRef.current || activeUserIdRef.current !== userId) return;
-                await fetchUserRole(userId, retries - 1);
+                await fetchUserRole(userId, userEmail, retries - 1);
             } else {
                 console.warn('Failed to fetch user role after all retries.');
                 setUserRole(prev => prev ?? 'user');
                 setUserStatus(prev => prev ?? 'pending');
+                setPortalAccess(prev => prev ?? 'partner_crm');
                 setAuthError(e.message || JSON.stringify(e));
             }
         }
-    }, []);
+    }, [clearPortalAccessError, enforceAcquisitionPortalSignOut]);
 
     useEffect(() => {
         isMountedRef.current = true;
@@ -90,6 +197,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             if (!nextUserId) {
                 setUserRole(null);
                 setUserStatus(null);
+                setPortalAccess(null);
                 setAuthError(null);
             }
         };
@@ -166,11 +274,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // Fetch role safely outside the auth lock whenever user/token changes
     const userId = user?.id ?? null;
+    const userEmail = user?.email ?? null;
     const accessToken = session?.access_token ?? null;
     useEffect(() => {
         if (!userId || !accessToken) return;
-        fetchUserRole(userId);
-    }, [userId, accessToken, fetchUserRole]);
+        fetchUserRole(userId, userEmail);
+    }, [userId, userEmail, accessToken, fetchUserRole]);
 
     const refreshAuthSession = useCallback(async (): Promise<Session | null> => {
         const { data, error } = await supabase.auth.refreshSession();
@@ -183,6 +292,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 setUser(null);
                 setUserRole(null);
                 setUserStatus(null);
+                setPortalAccess(null);
             }
             return fallback.session ?? null;
         }
@@ -206,15 +316,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setSession(null);
             setUserRole(null);
             setUserStatus(null);
+            setPortalAccess(null);
+            clearPortalAccessError();
 
-            const keysToRemove: string[] = [];
-            for (let i = 0; i < localStorage.length; i++) {
-                const key = localStorage.key(i);
-                if (key && (key.startsWith('sb-') || key.startsWith('supabase'))) {
-                    keysToRemove.push(key);
-                }
-            }
-            keysToRemove.forEach(key => localStorage.removeItem(key));
+            purgeSupabaseTokens();
             sessionStorage.clear();
 
             window.location.href = '/login';
@@ -227,7 +332,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loading,
         userRole,
         userStatus,
+        portalAccess,
+        portalAccessDeniedMessage,
         authError,
+        clearPortalAccessError,
         refreshAuthSession,
         signOut,
     };

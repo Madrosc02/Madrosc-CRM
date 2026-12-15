@@ -1,11 +1,15 @@
 import React, { useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { useAuth } from '../contexts/AuthContext';
+import {
+    PORTAL_ACCESS_DENIED_MESSAGE,
+    resolvePortalAccess,
+    useAuth,
+} from '../contexts/AuthContext';
 import { Navigate } from 'react-router-dom';
 import { Building2, ShieldCheck, ArrowRight, Lock, Mail } from 'lucide-react';
 
 const Login: React.FC = () => {
-    const { user } = useAuth();
+    const { user, portalAccess, portalAccessDeniedMessage, clearPortalAccessError } = useAuth();
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [loading, setLoading] = useState(false);
@@ -13,7 +17,7 @@ const Login: React.FC = () => {
     const [mode, setMode] = useState<'signin' | 'signup'>('signin');
     const [message, setMessage] = useState<string | null>(null);
 
-    if (user) {
+    if (user && portalAccess && portalAccess !== 'acquisition_portal') {
         return <Navigate to="/dashboard" replace />;
     }
 
@@ -22,14 +26,32 @@ const Login: React.FC = () => {
         setLoading(true);
         setError(null);
         setMessage(null);
+        clearPortalAccessError();
 
         try {
             if (mode === 'signin') {
-                const { error } = await supabase.auth.signInWithPassword({
+                const { data, error } = await supabase.auth.signInWithPassword({
                     email,
                     password,
                 });
                 if (error) throw error;
+
+                if (data.user) {
+                    const roleRes = await supabase
+                        .from('user_roles')
+                        .select('portal_access, enterprise_role, role, email')
+                        .eq('user_id', data.user.id)
+                        .maybeSingle();
+
+                    if (!roleRes.error && roleRes.data) {
+                        const resolved = resolvePortalAccess(roleRes.data, data.user.email);
+                        if (resolved === 'acquisition_portal') {
+                            await supabase.auth.signOut().catch(() => {});
+                            setError(PORTAL_ACCESS_DENIED_MESSAGE);
+                            return;
+                        }
+                    }
+                }
             } else {
                 const { error } = await supabase.auth.signUp({
                     email,
@@ -44,6 +66,8 @@ const Login: React.FC = () => {
             setLoading(false);
         }
     };
+
+    const displayedError = error || portalAccessDeniedMessage;
 
     return (
         <div className="min-h-screen flex bg-[#060A13] text-slate-100 relative overflow-hidden">
@@ -166,9 +190,9 @@ const Login: React.FC = () => {
                             </div>
                         </div>
 
-                        {error && (
-                            <div className="text-red-300 text-xs bg-red-950/50 border border-red-800/60 p-3 rounded-xl">
-                                {error}
+                        {displayedError && (
+                            <div role="alert" className="text-red-300 text-xs bg-red-950/50 border border-red-800/60 p-3 rounded-xl">
+                                {displayedError}
                             </div>
                         )}
 
@@ -195,6 +219,7 @@ const Login: React.FC = () => {
                                 setMode(mode === 'signin' ? 'signup' : 'signin');
                                 setError(null);
                                 setMessage(null);
+                                clearPortalAccessError();
                             }}
                             className="text-xs font-medium text-sky-400 hover:text-sky-300 transition-colors cursor-pointer"
                         >
