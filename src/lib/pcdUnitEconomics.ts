@@ -1,4 +1,4 @@
-import type { PackagingArtworkStatus, Product } from '../types';
+import type { PackagingArtworkStatus, Product, ProductLifecycleTag } from '../types';
 
 export type DosageForm =
   | 'Tablets'
@@ -36,6 +36,9 @@ export interface PcdProductOverride {
   leadTimeDays?: number;
   safetyStockDays?: number;
   artworkStatus?: PackagingArtworkStatus;
+  clinicalUses?: string[];
+  lifecycleTag?: ProductLifecycleTag;
+  peakSeasonMonths?: string[];
 }
 
 export interface PcdUnitEconomics {
@@ -72,6 +75,10 @@ export interface PcdUnitEconomics {
   needsReorderIndent: boolean;
   indent90DayQty: number;
   artworkStatus: PackagingArtworkStatus;
+  // Lifecycle & Clinical Pitch
+  clinicalUses: string[];
+  lifecycleTag: ProductLifecycleTag;
+  peakSeasonMonths: string[];
 }
 
 const OVERRIDES_STORAGE_KEY = 'madrosc_pcd_product_overrides_v1';
@@ -272,6 +279,102 @@ const ARTWORK_CYCLE: PackagingArtworkStatus[] = [
   'Under Printing',
 ];
 
+export function inferClinicalUsesAndLifecycle(product: Pick<Product, 'brandName' | 'composition' | 'segment' | 'createdAt' | 'clinicalUses' | 'lifecycleTag' | 'peakSeasonMonths'>): {
+  clinicalUses: string[];
+  lifecycleTag: ProductLifecycleTag;
+  peakSeasonMonths: string[];
+} {
+  const txt = `${product.brandName} ${product.composition} ${product.segment || ''}`.toLowerCase();
+
+  let clinicalUses: string[] = [];
+  if (product.clinicalUses && product.clinicalUses.length > 0) {
+    clinicalUses = product.clinicalUses;
+  } else if (txt.includes('cef') || txt.includes('azith') || txt.includes('amox') || txt.includes('clav') || txt.includes('antibio')) {
+    clinicalUses = [
+      'Upper & lower respiratory tract infections (URTI / LRTI)',
+      'Typhoid, enteric fever & acute bacterial ENT infections',
+      'Uncomplicated urinary & soft-tissue infections',
+    ];
+  } else if (txt.includes('panto') || txt.includes('rab') || txt.includes('panmad') || txt.includes('gastro') || txt.includes('dsr')) {
+    clinicalUses = [
+      'GERD, erosive esophagitis & chronic acid reflux relief',
+      'NSAID / antibiotic co-prescription gastric mucosal protection',
+      'Non-ulcer dyspepsia, morning bloating & nausea control',
+    ];
+  } else if (txt.includes('telmi') || txt.includes('amlod') || txt.includes('rosuva') || txt.includes('atorva') || txt.includes('cardio')) {
+    clinicalUses = [
+      '24-hour Stage I/II hypertension & cardio-renal protection',
+      'Dyslipidemia & atherosclerotic plaque stabilization',
+      'High-compliance once-daily chronic refill therapy',
+    ];
+  } else if (txt.includes('metform') || txt.includes('glime') || txt.includes('sitaglip') || txt.includes('diab')) {
+    clinicalUses = [
+      'Type-2 diabetes fasting & post-prandial glycemic control',
+      'Low hypoglycemia risk insulin-sensitizing combination',
+      'Steady 30-day chronic refill demand across GP & Diabetology',
+    ];
+  } else if (txt.includes('aceclo') || txt.includes('diclo') || txt.includes('pregab') || txt.includes('methyl') || txt.includes('ortho')) {
+    clinicalUses = [
+      'Osteoarthritis, cervical spondylosis & musculoskeletal pain',
+      'Neuropathic radiculopathy & post-op inflammation relief',
+      'Fast onset analgesic-muscle relaxant synergy',
+    ];
+  } else if (txt.includes('pedi') || txt.includes('drop') || txt.includes('syp') || txt.includes('monteluk')) {
+    clinicalUses = [
+      'Pediatric allergic rhinitis, cough & seasonal bronchitis',
+      'Palatable child-friendly dosing with high parent compliance',
+      'Monsoon & winter OPD prescription spike line',
+    ];
+  } else if (txt.includes('derm') || txt.includes('ketoc') || txt.includes('itras') || txt.includes('cream') || txt.includes('lotion')) {
+    clinicalUses = [
+      'Recurrent dermatophytosis, tinea & mixed fungal skin lesions',
+      'Inflammatory eczema flare & pruritus control',
+      'High-margin retail repeat demand in humid seasons',
+    ];
+  } else {
+    clinicalUses = [
+      'Immunity, cellular recovery & general convalescence support',
+      'Nutritional deficiency & chronic fatigue co-therapy',
+      'High OTC & GP clinic acceptance with strong PTR margin',
+    ];
+  }
+
+  let lifecycleTag: ProductLifecycleTag = product.lifecycleTag || 'Standard';
+  if (!product.lifecycleTag) {
+    if (
+      txt.includes('monteluk') ||
+      txt.includes('azith') ||
+      txt.includes('cough') ||
+      txt.includes('pedi') ||
+      txt.includes('derm') ||
+      txt.includes('cef')
+    ) {
+      lifecycleTag = 'Seasonal Peak';
+    } else if (
+      txt.includes('dapaglif') ||
+      txt.includes('vildaglip') ||
+      txt.includes('rosuva') ||
+      txt.includes('nutra') ||
+      txt.includes('nano')
+    ) {
+      lifecycleTag = 'New Launch';
+    }
+  }
+
+  let peakSeasonMonths: string[] = [];
+  if (product.peakSeasonMonths && product.peakSeasonMonths.length > 0) {
+    peakSeasonMonths = product.peakSeasonMonths;
+  } else if (txt.includes('derm') || txt.includes('gastro')) {
+    peakSeasonMonths = ['Jul', 'Aug', 'Sep'];
+  } else if (txt.includes('cef') || txt.includes('azith') || txt.includes('pedi') || txt.includes('monteluk') || txt.includes('cough')) {
+    peakSeasonMonths = ['Oct', 'Nov', 'Dec', 'Jan', 'Feb'];
+  } else if (lifecycleTag === 'Seasonal Peak') {
+    peakSeasonMonths = ['Nov', 'Dec', 'Jan'];
+  }
+
+  return { clinicalUses, lifecycleTag, peakSeasonMonths };
+}
+
 function computeShelfLifePct(mfgDate: string, expiryDate: string, daysToExpiry: number): {
   totalShelfLifeDays: number;
   remainingShelfLifePct: number;
@@ -282,7 +385,7 @@ function computeShelfLifePct(mfgDate: string, expiryDate: string, daysToExpiry: 
     !Number.isNaN(mfgMs) && !Number.isNaN(expMs) && expMs > mfgMs
       ? Math.round((expMs - mfgMs) / (1000 * 60 * 60 * 24))
       : 730;
-  const totalShelfLifeDays = Math.max(180, rawTotal);
+  const totalShelfLifeDays = rawTotal >= 180 ? rawTotal : 730;
   const remainingShelfLifePct = Math.max(
     0,
     Math.min(100, Math.round((Math.max(0, daysToExpiry) / totalShelfLifeDays) * 100)),
@@ -465,6 +568,15 @@ export function getPcdUnitEconomics(
   const artworkStatus: PackagingArtworkStatus =
     ov.artworkStatus || product.artworkStatus || ARTWORK_CYCLE[seed % ARTWORK_CYCLE.length];
 
+  const lifecycleData = inferClinicalUsesAndLifecycle(product);
+  const clinicalUses =
+    ov.clinicalUses && ov.clinicalUses.length > 0 ? ov.clinicalUses : lifecycleData.clinicalUses;
+  const lifecycleTag = ov.lifecycleTag || lifecycleData.lifecycleTag;
+  const peakSeasonMonths =
+    ov.peakSeasonMonths && ov.peakSeasonMonths.length > 0
+      ? ov.peakSeasonMonths
+      : lifecycleData.peakSeasonMonths;
+
   return {
     dosageForm,
     ...pricing,
@@ -485,6 +597,9 @@ export function getPcdUnitEconomics(
     needsReorderIndent,
     indent90DayQty,
     artworkStatus,
+    clinicalUses,
+    lifecycleTag,
+    peakSeasonMonths,
   };
 }
 

@@ -4,8 +4,14 @@ import {
     Customer, Sale, Remark, Task, CustomerFormData, Goal, Milestone, CustomerTerritory,
     UserSettings, HistoricalSnapshot, Invoice, InvoiceItem, Payment, Product, ProductFormData,
     CustomerHealthSummary, MessageTemplate, Quote, QuoteItem, QuoteStatus, PaymentCommitment,
-    ClientProductIntelligenceRow, CompanyTopSkuRow, SalesTimeseriesPoint
+    ClientProductIntelligenceRow, CompanyTopSkuRow, SalesTimeseriesPoint,
+    SpecialMoleculeDemand, SpecialMoleculeLaunchStatus
 } from '../types';
+import {
+    getDemoSpecialDemands,
+    loadLocalSpecialDemands,
+    saveLocalSpecialDemands,
+} from '../lib/portfolioWeaponsEngine';
 import { analyzeRemarkSentiment } from './geminiService';
 
 // --- HELPERS ---
@@ -1148,6 +1154,14 @@ const mapProduct = (data: any): Product => ({
     hsnCode: data.hsn_code,
     gstPercentage: data.gst_percentage !== null && data.gst_percentage !== undefined ? Number(data.gst_percentage) : undefined,
     manufacturer: data.manufacturer,
+    vendorName: data.vendor_name ?? undefined,
+    batchMoq: data.batch_moq !== null && data.batch_moq !== undefined ? Number(data.batch_moq) : undefined,
+    leadTimeDays: data.lead_time_days !== null && data.lead_time_days !== undefined ? Number(data.lead_time_days) : undefined,
+    safetyStockDays: data.safety_stock_days !== null && data.safety_stock_days !== undefined ? Number(data.safety_stock_days) : undefined,
+    artworkStatus: data.artwork_status ?? undefined,
+    clinicalUses: Array.isArray(data.clinical_uses) ? data.clinical_uses : undefined,
+    lifecycleTag: data.lifecycle_tag ?? undefined,
+    peakSeasonMonths: Array.isArray(data.peak_season_months) ? data.peak_season_months : undefined,
     status: data.status,
     createdAt: data.created_at,
     updatedAt: data.updated_at
@@ -1165,22 +1179,38 @@ export const fetchProducts = async (): Promise<Product[]> => {
 };
 
 export const addProduct = async (formData: ProductFormData): Promise<Product> => {
-    const { data, error } = await supabase
+    const basePayload: Record<string, any> = {
+        brand_name: formData.brandName,
+        composition: formData.composition,
+        mrp: formData.mrp,
+        purchase_rate: formData.purchaseRate,
+        packing: formData.packing,
+        segment: formData.segment,
+        hsn_code: formData.hsnCode,
+        gst_percentage: formData.gstPercentage,
+        manufacturer: formData.manufacturer,
+        status: formData.status
+    };
+    const extendedPayload: Record<string, any> = { ...basePayload };
+    if (formData.clinicalUses !== undefined) extendedPayload.clinical_uses = formData.clinicalUses;
+    if (formData.lifecycleTag !== undefined) extendedPayload.lifecycle_tag = formData.lifecycleTag;
+    if (formData.peakSeasonMonths !== undefined) extendedPayload.peak_season_months = formData.peakSeasonMonths;
+
+    let { data, error } = await supabase
         .from('products')
-        .insert([{
-            brand_name: formData.brandName,
-            composition: formData.composition,
-            mrp: formData.mrp,
-            purchase_rate: formData.purchaseRate,
-            packing: formData.packing,
-            segment: formData.segment,
-            hsn_code: formData.hsnCode,
-            gst_percentage: formData.gstPercentage,
-            manufacturer: formData.manufacturer,
-            status: formData.status
-        }])
+        .insert([extendedPayload])
         .select()
         .single();
+
+    if (error && /column .* does not exist/i.test(error.message || '')) {
+        const retry = await supabase
+            .from('products')
+            .insert([basePayload])
+            .select()
+            .single();
+        data = retry.data;
+        error = retry.error;
+    }
 
     if (error) throw error;
     return mapProduct(data);
@@ -1210,24 +1240,40 @@ export const bulkAddProducts = async (productsData: ProductFormData[]): Promise<
 };
 
 export const updateProduct = async (id: string, updates: Partial<ProductFormData>): Promise<Product> => {
-    const dbUpdates: any = { updated_at: new Date().toISOString() };
-    if (updates.brandName !== undefined) dbUpdates.brand_name = updates.brandName;
-    if (updates.composition !== undefined) dbUpdates.composition = updates.composition;
-    if (updates.mrp !== undefined) dbUpdates.mrp = updates.mrp;
-    if (updates.purchaseRate !== undefined) dbUpdates.purchase_rate = updates.purchaseRate;
-    if (updates.packing !== undefined) dbUpdates.packing = updates.packing;
-    if (updates.segment !== undefined) dbUpdates.segment = updates.segment;
-    if (updates.hsnCode !== undefined) dbUpdates.hsn_code = updates.hsnCode;
-    if (updates.gstPercentage !== undefined) dbUpdates.gst_percentage = updates.gstPercentage;
-    if (updates.manufacturer !== undefined) dbUpdates.manufacturer = updates.manufacturer;
-    if (updates.status !== undefined) dbUpdates.status = updates.status;
+    const baseUpdates: any = { updated_at: new Date().toISOString() };
+    if (updates.brandName !== undefined) baseUpdates.brand_name = updates.brandName;
+    if (updates.composition !== undefined) baseUpdates.composition = updates.composition;
+    if (updates.mrp !== undefined) baseUpdates.mrp = updates.mrp;
+    if (updates.purchaseRate !== undefined) baseUpdates.purchase_rate = updates.purchaseRate;
+    if (updates.packing !== undefined) baseUpdates.packing = updates.packing;
+    if (updates.segment !== undefined) baseUpdates.segment = updates.segment;
+    if (updates.hsnCode !== undefined) baseUpdates.hsn_code = updates.hsnCode;
+    if (updates.gstPercentage !== undefined) baseUpdates.gst_percentage = updates.gstPercentage;
+    if (updates.manufacturer !== undefined) baseUpdates.manufacturer = updates.manufacturer;
+    if (updates.status !== undefined) baseUpdates.status = updates.status;
 
-    const { data, error } = await supabase
+    const extendedUpdates: any = { ...baseUpdates };
+    if (updates.clinicalUses !== undefined) extendedUpdates.clinical_uses = updates.clinicalUses;
+    if (updates.lifecycleTag !== undefined) extendedUpdates.lifecycle_tag = updates.lifecycleTag;
+    if (updates.peakSeasonMonths !== undefined) extendedUpdates.peak_season_months = updates.peakSeasonMonths;
+
+    let { data, error } = await supabase
         .from('products')
-        .update(dbUpdates)
+        .update(extendedUpdates)
         .eq('id', id)
         .select()
         .single();
+
+    if (error && /column .* does not exist/i.test(error.message || '')) {
+        const retry = await supabase
+            .from('products')
+            .update(baseUpdates)
+            .eq('id', id)
+            .select()
+            .single();
+        data = retry.data;
+        error = retry.error;
+    }
 
     if (error) throw error;
     return mapProduct(data);
@@ -1720,4 +1766,105 @@ export const fetchClientSalesTimeseries = async (params: {
         prevYearAmount: Number(row.prev_year_amount) || 0,
         orderCount: Number(row.order_count) || 0,
     }));
+};
+
+// --- SPECIAL MOLECULE DEMANDS API (In-Call Demand Capture -> New Launch Radar) ---
+const mapSpecialMoleculeDemand = (row: any): SpecialMoleculeDemand => ({
+    id: row.id,
+    partnerId: row.partner_id,
+    executiveName: row.executive_name,
+    saltComposition: row.salt_composition,
+    strength: row.strength,
+    dosageForm: row.dosage_form || 'Tablets',
+    packingType: row.packing_type || '10x10 Alu-Alu',
+    estMonthlyBoxes: Number(row.est_monthly_boxes) || 0,
+    remark: row.remark || undefined,
+    launchStatus: (row.launch_status || 'Logged') as SpecialMoleculeLaunchStatus,
+    createdAt: row.created_at || new Date().toISOString(),
+});
+
+export const fetchSpecialMoleculeDemands = async (
+    customersForSeed: Customer[] = []
+): Promise<SpecialMoleculeDemand[]> => {
+    try {
+        await ensureAuthenticatedSession();
+        const { data, error } = await supabase
+            .from('special_molecule_demands')
+            .select('*')
+            .order('created_at', { ascending: false });
+
+        if (error) {
+            console.warn('special_molecule_demands unavailable, using local store:', error.message);
+            const local = loadLocalSpecialDemands();
+            if (local.length > 0) return local;
+            const seeded = getDemoSpecialDemands(customersForSeed);
+            saveLocalSpecialDemands(seeded);
+            return seeded;
+        }
+        const mapped = (data || []).map(mapSpecialMoleculeDemand);
+        if (mapped.length > 0) return mapped;
+        const local = loadLocalSpecialDemands();
+        return local.length > 0 ? local : getDemoSpecialDemands(customersForSeed);
+    } catch {
+        const local = loadLocalSpecialDemands();
+        return local.length > 0 ? local : getDemoSpecialDemands(customersForSeed);
+    }
+};
+
+export const addSpecialMoleculeDemand = async (
+    payload: Omit<SpecialMoleculeDemand, 'id' | 'createdAt'>
+): Promise<SpecialMoleculeDemand> => {
+    try {
+        await ensureAuthenticatedSession();
+        const { data, error } = await supabase
+            .from('special_molecule_demands')
+            .insert([{
+                partner_id: payload.partnerId,
+                executive_name: payload.executiveName,
+                salt_composition: payload.saltComposition,
+                strength: payload.strength,
+                dosage_form: payload.dosageForm,
+                packing_type: payload.packingType,
+                est_monthly_boxes: payload.estMonthlyBoxes,
+                remark: payload.remark || null,
+                launch_status: payload.launchStatus || 'Logged',
+            }])
+            .select()
+            .single();
+
+        if (!error && data) {
+            return mapSpecialMoleculeDemand(data);
+        }
+    } catch {
+        // fallback below
+    }
+
+    const fallback: SpecialMoleculeDemand = {
+        ...payload,
+        id: `smd-local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        createdAt: new Date().toISOString(),
+    };
+    const next = [fallback, ...loadLocalSpecialDemands()];
+    saveLocalSpecialDemands(next);
+    return fallback;
+};
+
+export const updateSpecialMoleculeDemandStatus = async (
+    id: string,
+    launchStatus: SpecialMoleculeLaunchStatus
+): Promise<void> => {
+    const local = loadLocalSpecialDemands();
+    if (local.some(d => d.id === id)) {
+        saveLocalSpecialDemands(local.map(d => (d.id === id ? { ...d, launchStatus } : d)));
+    }
+    if (id.startsWith('smd-')) return;
+    try {
+        await ensureAuthenticatedSession();
+        await supabase
+            .from('special_molecule_demands')
+            .update({ launch_status: launchStatus })
+            .eq('id', id);
+    } catch {
+        // non-blocking fallback already persisted locally
+    }
 };

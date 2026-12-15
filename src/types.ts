@@ -60,6 +60,7 @@ export interface Customer {
 }
 
 export type PackagingArtworkStatus = 'Market Ready' | 'Artwork Approval' | 'Under Printing';
+export type ProductLifecycleTag = 'Standard' | 'New Launch' | 'Seasonal Peak';
 
 export interface Product {
   id: string;
@@ -77,6 +78,9 @@ export interface Product {
   leadTimeDays?: number;
   safetyStockDays?: number;
   artworkStatus?: PackagingArtworkStatus;
+  clinicalUses?: string[];
+  lifecycleTag?: ProductLifecycleTag;
+  peakSeasonMonths?: string[];
   status: 'Active' | 'Inactive';
   createdAt?: string;
   updatedAt?: string;
@@ -97,7 +101,30 @@ export interface ProductFormData {
   leadTimeDays?: number;
   safetyStockDays?: number;
   artworkStatus?: PackagingArtworkStatus;
+  clinicalUses?: string[];
+  lifecycleTag?: ProductLifecycleTag;
+  peakSeasonMonths?: string[];
   status: 'Active' | 'Inactive';
+}
+
+export type SpecialMoleculeLaunchStatus =
+  | 'Logged'
+  | 'Vendor Sourcing'
+  | 'Approved for Launch'
+  | 'Launched';
+
+export interface SpecialMoleculeDemand {
+  id: string;
+  partnerId: string;
+  executiveName: string;
+  saltComposition: string;
+  strength: string;
+  dosageForm: string;
+  packingType: string;
+  estMonthlyBoxes: number;
+  remark?: string;
+  launchStatus: SpecialMoleculeLaunchStatus;
+  createdAt: string;
 }
 
 export interface Sale {

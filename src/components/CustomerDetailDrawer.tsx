@@ -6,6 +6,7 @@ import {
     CreditCard,
     FilePlus2,
     FileText,
+    FlaskConical,
     Layers,
     ListTodo,
     MapPin,
@@ -34,6 +35,8 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from './ui/sheet';
 import { CustomerInvoicesTab } from './customer/CustomerInvoicesTab';
 import { CustomerTasks } from './customer/CustomerTasks';
 import ManageTerritoriesModal from './ManageTerritoriesModal';
+import { ProductOmniSearchBar } from './products/ProductOmniSearchBar';
+import { SmartCrossSellPitchPanel } from './call-mode/SmartCrossSellPitchPanel';
 import { indianStates, indianStatesAndDistricts } from '../data/indianStatesAndDistricts';
 import { formatINR } from '../lib/currencyFormat';
 import {
@@ -600,6 +603,14 @@ export const CustomerDetailDrawer: React.FC = () => {
                             </button>
                             <button
                                 type="button"
+                                onClick={() => openPartnerQuickModal(customer, 'special-demand')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-200/80 dark:bg-violet-950/40 dark:hover:bg-violet-950/70 dark:text-violet-300 dark:border-violet-800/60 text-[11px] font-semibold cursor-pointer transition-colors"
+                            >
+                                <FlaskConical className="w-3 h-3" />
+                                + Record Demand
+                            </button>
+                            <button
+                                type="button"
                                 onClick={() => openPartnerQuickModal(customer, 'whatsapp-ledger')}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer transition-colors ml-auto"
                             >
@@ -636,6 +647,15 @@ export const CustomerDetailDrawer: React.FC = () => {
                     <div className="flex-1 overflow-y-auto p-5 bg-white dark:bg-slate-900 space-y-5">
                         {customer && meta && (
                             <>
+                                {/* Instant Product Availability & Rate Quick-Check */}
+                                <ProductOmniSearchBar
+                                    products={products}
+                                    compact
+                                    onRecordSpecialDemand={(prefillSalt) =>
+                                        openPartnerQuickModal(customer, 'special-demand', prefillSalt)
+                                    }
+                                />
+
                                 {/* TAB 1: PROFILE & COMPLIANCE */}
                                 {activeTab === 'profile' && (
                                     <div className="space-y-5">
@@ -1235,6 +1255,14 @@ export const CustomerDetailDrawer: React.FC = () => {
                                                 );
                                             })}
                                         </div>
+
+                                        {/* Segment-Aware Smart Cross-Sell Summary (Read-Only in Dossier) */}
+                                        <SmartCrossSellPitchPanel
+                                            customer={customer}
+                                            customerInvoices={customerInvoices}
+                                            products={products}
+                                            readOnly
+                                        />
 
                                         {/* Quick Division Tagging */}
                                         <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30">

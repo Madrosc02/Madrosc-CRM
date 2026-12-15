@@ -34,11 +34,12 @@ export interface AddCustomerInitialData {
   monopolyStatus?: MonopolyStatus;
 }
 
-export type PartnerQuickModalKind = 'bill' | 'payment' | 'task' | 'whatsapp-ledger';
+export type PartnerQuickModalKind = 'bill' | 'payment' | 'task' | 'whatsapp-ledger' | 'special-demand';
 
 export interface PartnerQuickModalState {
   customer: Customer;
   kind: PartnerQuickModalKind;
+  prefillSalt?: string;
 }
 
 interface AddTaskInitialData {
@@ -73,7 +74,7 @@ interface AppContextType extends CrmDataHook {
   closeAddCustomerModal: () => void;
 
   partnerQuickModal: PartnerQuickModalState | null;
-  openPartnerQuickModal: (customer: Customer, kind: PartnerQuickModalKind) => void;
+  openPartnerQuickModal: (customer: Customer, kind: PartnerQuickModalKind, prefillSalt?: string) => void;
   closePartnerQuickModal: () => void;
 
   isAddProductModalOpen: boolean;
@@ -187,9 +188,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setAddCustomerInitialData(null);
   }, []);
 
-  const openPartnerQuickModal = useCallback((customer: Customer, kind: PartnerQuickModalKind) => {
-    setPartnerQuickModal({ customer, kind });
-  }, []);
+  const openPartnerQuickModal = useCallback(
+    (customer: Customer, kind: PartnerQuickModalKind, prefillSalt?: string) => {
+      setPartnerQuickModal({ customer, kind, prefillSalt });
+    },
+    [],
+  );
   const closePartnerQuickModal = useCallback(() => {
     setPartnerQuickModal(null);
   }, []);

@@ -8,9 +8,14 @@ import { formatActivityRemark } from '../lib/activityTelemetry';
 import { findMonopolyDistrictConflict } from '../lib/territoryIntelligence';
 import { isDuplicateInvoiceNo, saveInvoiceMeta } from '../lib/billingMetaStore';
 import {
+  getDemoSpecialDemands,
+  loadLocalSpecialDemands,
+  saveLocalSpecialDemands,
+} from '../lib/portfolioWeaponsEngine';
+import {
   Customer, Task, CustomerFormData, CustomerTerritory, CustomerTier, Sale, Remark, UserSettings, HistoricalSnapshot,
   Product, ProductFormData, Goal, Milestone, CustomerHealthSummary, MessageTemplate, Quote,
-  QuoteItem, QuoteStatus, PaymentCommitment
+  QuoteItem, QuoteStatus, PaymentCommitment, SpecialMoleculeDemand, SpecialMoleculeLaunchStatus
 } from '../types';
 
 export interface Filters {
@@ -50,6 +55,7 @@ export const useCrmData = () => {
   const [messageTemplates, setMessageTemplates] = useState<MessageTemplate[]>(DEFAULT_MESSAGE_TEMPLATES);
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [paymentCommitments, setPaymentCommitments] = useState<PaymentCommitment[]>([]);
+  const [specialDemands, setSpecialDemands] = useState<SpecialMoleculeDemand[]>([]);
   const [isDemoMode, setIsDemoMode] = useState<boolean>(() => {
     try {
       return typeof window !== 'undefined' && sessionStorage.getItem('madrosc_demo_mode') === 'true';
@@ -101,6 +107,8 @@ export const useCrmData = () => {
     setMessageTemplates(DEFAULT_MESSAGE_TEMPLATES);
     setQuotes([]);
     setPaymentCommitments([]);
+    const localDemands = loadLocalSpecialDemands();
+    setSpecialDemands(localDemands.length > 0 ? localDemands : getDemoSpecialDemands(demo.customers));
     setCrmError(null);
     setLastSyncedAt(new Date().toISOString());
     setLoading(false);
@@ -255,11 +263,12 @@ export const useCrmData = () => {
           setHistoricalSnapshots(snapshotsData);
 
           // Fetch optional inside-sales cockpit backend resources (non-blocking if migration pending)
-          const [healthRes, tplRes, quotesRes, commitRes] = await Promise.allSettled([
+          const [healthRes, tplRes, quotesRes, commitRes, demandsRes] = await Promise.allSettled([
             api.fetchCustomerHealthSummaries(),
             api.fetchMessageTemplates(),
             api.fetchQuotes(),
             api.fetchPaymentCommitments(),
+            api.fetchSpecialMoleculeDemands(customersWithTerritories),
           ]);
 
           if (requestIdRef.current !== requestId) return;
@@ -267,6 +276,7 @@ export const useCrmData = () => {
           if (tplRes.status === 'fulfilled' && tplRes.value.length > 0) setMessageTemplates(tplRes.value);
           if (quotesRes.status === 'fulfilled') setQuotes(quotesRes.value);
           if (commitRes.status === 'fulfilled') setPaymentCommitments(commitRes.value);
+          if (demandsRes.status === 'fulfilled') setSpecialDemands(demandsRes.value);
         } catch (analyticsError: any) {
           console.error("⚠️ Analytics data load failed (non-critical):", analyticsError.message);
         }
@@ -1324,6 +1334,42 @@ export const useCrmData = () => {
     return api.toggleMilestoneComplete(milestoneId);
   }, [isDemoMode]);
 
+  const addSpecialDemand = useCallback(
+    async (payload: Omit<SpecialMoleculeDemand, 'id' | 'createdAt'>) => {
+      if (isDemoMode) {
+        const created: SpecialMoleculeDemand = {
+          ...payload,
+          id: `smd-demo-${Date.now()}`,
+          createdAt: new Date().toISOString(),
+        };
+        setSpecialDemands(prev => {
+          const next = [created, ...prev];
+          saveLocalSpecialDemands(next);
+          return next;
+        });
+        return created;
+      }
+      const created = await api.addSpecialMoleculeDemand(payload);
+      setSpecialDemands(prev => [created, ...prev]);
+      return created;
+    },
+    [isDemoMode],
+  );
+
+  const updateSpecialDemandStatus = useCallback(
+    async (id: string, launchStatus: SpecialMoleculeLaunchStatus) => {
+      setSpecialDemands(prev => {
+        const next = prev.map(d => (d.id === id ? { ...d, launchStatus } : d));
+        if (isDemoMode) saveLocalSpecialDemands(next);
+        return next;
+      });
+      if (!isDemoMode) {
+        await api.updateSpecialMoleculeDemandStatus(id, launchStatus);
+      }
+    },
+    [isDemoMode],
+  );
+
   return useMemo(() => ({
     loading,
     isAnalyticsLoading,
@@ -1345,6 +1391,7 @@ export const useCrmData = () => {
     messageTemplates,
     quotes,
     paymentCommitments,
+    specialDemands,
     userSettings,
     historicalSnapshots,
     filteredCustomers,
@@ -1394,10 +1441,12 @@ export const useCrmData = () => {
     addMilestone,
     toggleMilestoneComplete,
     updateCustomerFlag,
+    addSpecialDemand,
+    updateSpecialDemandStatus,
   }), [
     loading, isAnalyticsLoading, lastSyncedAt, crmError, isDemoMode, enterDemoMode, exitDemoMode,
     toggleDemoMode, resetDemoData, customers, products, tasks, remarks, sales,
-    invoices, allPayments, healthSummaries, messageTemplates, quotes, paymentCommitments,
+    invoices, allPayments, healthSummaries, messageTemplates, quotes, paymentCommitments, specialDemands,
     userSettings, historicalSnapshots, filteredCustomers, searchTerm,
     filters, setFilter, retryLoadData, addProduct, updateProduct, deleteProduct,
     bulkAddProducts, addCustomer, updateCustomer, assignTerritoryToCustomer, deleteCustomer, deleteAllCustomers,
@@ -1406,6 +1455,6 @@ export const useCrmData = () => {
     addPaymentRecord, sendTemplateMessage, saveQuote, updateQuoteStatus, parseRemarkAndExtract,
     getSalesForCustomer, getRemarksForCustomer, getTasksForCustomer,
     getInvoicesForCustomer, getPaymentsForCustomer, getAllSales, getGoalsForCustomer,
-    addGoal, deleteGoal, addMilestone, toggleMilestoneComplete, updateCustomerFlag
+    addGoal, deleteGoal, addMilestone, toggleMilestoneComplete, updateCustomerFlag, addSpecialDemand, updateSpecialDemandStatus
   ]);
 };

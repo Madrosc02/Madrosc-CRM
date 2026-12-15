@@ -8,6 +8,7 @@ import {
   Copy,
   CreditCard,
   FilePlus2,
+  FlaskConical,
   ListTodo,
   MessageSquare,
   ReceiptText,
@@ -67,10 +68,12 @@ export const PartnerQuickActionModals: React.FC = () => {
     products,
     remarks,
     quotes,
+    specialDemands,
     addInvoice,
     addPaymentRecord,
     addTask,
     addRemark,
+    addSpecialDemand,
   } = useApp();
   const { addToast } = useToast();
 
@@ -147,6 +150,27 @@ export const PartnerQuickActionModals: React.FC = () => {
   const [waMessage, setWaMessage] = useState('');
   const [copiedWa, setCopiedWa] = useState(false);
 
+  // ---------------- SPECIAL MOLECULE DEMAND STATE ----------------
+  const [demandSalt, setDemandSalt] = useState('');
+  const [demandStrength, setDemandStrength] = useState('');
+  const [demandDosage, setDemandDosage] = useState('Tablets');
+  const [demandPacking, setDemandPacking] = useState('10x10 Alu-Alu');
+  const [demandMonthlyBoxes, setDemandMonthlyBoxes] = useState('150');
+  const [demandExec, setDemandExec] = useState('');
+  const [demandRemark, setDemandRemark] = useState('');
+  const [isSavingDemand, setIsSavingDemand] = useState(false);
+
+  const knownSaltSuggestions = useMemo(() => {
+    const map = new Map<string, { salt: string; strength: string }>();
+    for (const d of specialDemands) {
+      const key = `${d.saltComposition}`.trim().toLowerCase();
+      if (key && !map.has(key)) {
+        map.set(key, { salt: d.saltComposition, strength: d.strength });
+      }
+    }
+    return Array.from(map.values());
+  }, [specialDemands]);
+
   // Initialize modal fields whenever modal opens
   useEffect(() => {
     if (!partnerQuickModal || !liveCustomer || !meta) return;
@@ -198,6 +222,14 @@ export const PartnerQuickActionModals: React.FC = () => {
         }),
       );
       setCopiedWa(false);
+    } else if (partnerQuickModal.kind === 'special-demand') {
+      setDemandSalt(partnerQuickModal.prefillSalt || '');
+      setDemandStrength('');
+      setDemandDosage('Tablets');
+      setDemandPacking('10x10 Alu-Alu');
+      setDemandMonthlyBoxes('150');
+      setDemandExec(meta.owner || availableExecutives[0] || 'Sneha M.');
+      setDemandRemark('');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [partnerQuickModal?.kind, liveCustomer?.id]);
@@ -416,6 +448,47 @@ export const PartnerQuickActionModals: React.FC = () => {
     closePartnerQuickModal();
   };
 
+  const handleSpecialDemandSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!demandSalt.trim() || !demandStrength.trim()) {
+      addToast('Enter both Salt Composition and Strength.', 'error');
+      return;
+    }
+    const boxes = Math.max(10, Math.round(Number(demandMonthlyBoxes) || 0));
+    setIsSavingDemand(true);
+    try {
+      await addSpecialDemand({
+        partnerId: liveCustomer.id,
+        executiveName: demandExec || meta.owner || 'Inside Sales',
+        saltComposition: demandSalt.trim(),
+        strength: demandStrength.trim(),
+        dosageForm: demandDosage,
+        packingType: demandPacking,
+        estMonthlyBoxes: boxes,
+        remark: demandRemark.trim() || undefined,
+        launchStatus: 'Logged',
+      });
+      await addRemark(
+        liveCustomer.id,
+        formatActivityRemark({
+          channel: 'Call',
+          outcome: 'Connected',
+          execName: demandExec || meta.owner || 'Inside Sales',
+          body: `[Special Molecule Demand Logged] ${demandSalt.trim()} (${demandStrength.trim()}, ${demandDosage}, ${demandPacking}) · Est. ${boxes} boxes/mo${demandRemark.trim() ? ` — ${demandRemark.trim()}` : ''}`,
+        }),
+      );
+      addToast(
+        `Special molecule demand (${demandSalt.trim()}) pushed to New Launch Radar!`,
+        'success',
+      );
+      closePartnerQuickModal();
+    } catch {
+      addToast('Could not log special molecule demand.', 'error');
+    } finally {
+      setIsSavingDemand(false);
+    }
+  };
+
   const projectedBillOutstanding = currentOutstanding + (Math.round(Number(totalAmount) || 0));
   const billUtilPct = creditLimit > 0 ? Math.min(100, Math.round((projectedBillOutstanding / creditLimit) * 100)) : 0;
 
@@ -439,13 +512,16 @@ export const PartnerQuickActionModals: React.FC = () => {
                     ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
                     : partnerQuickModal.kind === 'task'
                       ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                      : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      : partnerQuickModal.kind === 'special-demand'
+                        ? 'bg-violet-100 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300'
+                        : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
               }`}
             >
               {partnerQuickModal.kind === 'bill' && <FilePlus2 className="w-4.5 h-4.5" />}
               {partnerQuickModal.kind === 'payment' && <CreditCard className="w-4.5 h-4.5" />}
               {partnerQuickModal.kind === 'task' && <ListTodo className="w-4.5 h-4.5" />}
               {partnerQuickModal.kind === 'whatsapp-ledger' && <MessageSquare className="w-4.5 h-4.5" />}
+              {partnerQuickModal.kind === 'special-demand' && <FlaskConical className="w-4.5 h-4.5" />}
             </span>
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-white leading-tight">
@@ -453,6 +529,7 @@ export const PartnerQuickActionModals: React.FC = () => {
                 {partnerQuickModal.kind === 'payment' && '+ Record Payment (FIFO Settlement)'}
                 {partnerQuickModal.kind === 'task' && '+ Add Inside-Sales Task'}
                 {partnerQuickModal.kind === 'whatsapp-ledger' && 'WhatsApp Ledger & LR Reminder'}
+                {partnerQuickModal.kind === 'special-demand' && '+ Record Special Molecule Demand'}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 {liveCustomer.firmName} · O/S: <strong className="font-mono text-slate-800 dark:text-slate-200">{formatINR(currentOutstanding)}</strong> / Credit {formatINR(creditLimit)}
@@ -942,6 +1019,162 @@ export const PartnerQuickActionModals: React.FC = () => {
               </div>
             </div>
           )}
+
+          {/* MODAL 5: + RECORD SPECIAL MOLECULE DEMAND */}
+          {partnerQuickModal.kind === 'special-demand' && (
+            <form id="quick-special-demand-form" onSubmit={handleSpecialDemandSubmit} className="space-y-4 text-xs">
+              <div className="px-3 py-2 rounded-lg bg-violet-50/80 dark:bg-violet-950/35 border border-violet-200 dark:border-violet-800 text-violet-800 dark:text-violet-200 flex items-center justify-between gap-2">
+                <span className="font-semibold">
+                  Feeds directly into Product Catalog &rarr; <strong>New Launch Radar</strong>
+                </span>
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-violet-600 text-white">
+                  Auto-Grouped
+                </span>
+              </div>
+
+              {knownSaltSuggestions.length > 0 && (
+                <div>
+                  <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1.5">
+                    Previously Requested Salts (click to standardize naming):
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {knownSaltSuggestions
+                      .filter((s) =>
+                        !demandSalt.trim()
+                          ? true
+                          : s.salt.toLowerCase().includes(demandSalt.trim().toLowerCase()),
+                      )
+                      .slice(0, 5)
+                      .map((s) => (
+                        <button
+                          key={`${s.salt}-${s.strength}`}
+                          type="button"
+                          onClick={() => {
+                            setDemandSalt(s.salt);
+                            setDemandStrength(s.strength);
+                          }}
+                          className="px-2 py-1 rounded-md border border-violet-200 dark:border-violet-800 bg-violet-50/60 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 text-[11px] font-semibold hover:bg-violet-100 dark:hover:bg-violet-900/60 cursor-pointer"
+                        >
+                          {s.salt} ({s.strength})
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Salt / Generic Composition *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    list="special-demand-salt-list"
+                    value={demandSalt}
+                    onChange={(e) => setDemandSalt(e.target.value)}
+                    placeholder="e.g. Dapagliflozin + Metformin SR"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                  />
+                  <datalist id="special-demand-salt-list">
+                    {knownSaltSuggestions.map((s) => (
+                      <option key={s.salt} value={s.salt} />
+                    ))}
+                  </datalist>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Strength *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={demandStrength}
+                    onChange={(e) => setDemandStrength(e.target.value)}
+                    placeholder="e.g. 10mg + 500mg"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Dosage Form
+                  </label>
+                  <select
+                    value={demandDosage}
+                    onChange={(e) => setDemandDosage(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="Tablets">Tablets</option>
+                    <option value="Capsules">Capsules</option>
+                    <option value="Syrups">Syrups</option>
+                    <option value="Injectables">Injectables</option>
+                    <option value="Ointments">Ointments</option>
+                    <option value="Nutraceuticals">Nutraceuticals</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Packing Type
+                  </label>
+                  <input
+                    type="text"
+                    value={demandPacking}
+                    onChange={(e) => setDemandPacking(e.target.value)}
+                    placeholder="10x10 Alu-Alu"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Est. Monthly Boxes *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={10}
+                    value={demandMonthlyBoxes}
+                    onChange={(e) => setDemandMonthlyBoxes(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Recorded By (Executive)
+                  </label>
+                  <select
+                    value={demandExec}
+                    onChange={(e) => setDemandExec(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                  >
+                    {availableExecutives.map((exec) => (
+                      <option key={exec} value={exec}>
+                        {exec}
+                      </option>
+                    ))}
+                    <option value="Inside Sales">Inside Sales</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Partner / Market Remark
+                  </label>
+                  <input
+                    type="text"
+                    value={demandRemark}
+                    onChange={(e) => setDemandRemark(e.target.value)}
+                    placeholder="e.g. Competing with Sun/Mankind at ₹140 PTR"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+            </form>
+          )}
         </div>
 
         {/* Footer */}
@@ -998,6 +1231,18 @@ export const PartnerQuickActionModals: React.FC = () => {
             >
               <Send className="w-3.5 h-3.5" />
               Share via WhatsApp
+            </button>
+          )}
+
+          {partnerQuickModal.kind === 'special-demand' && (
+            <button
+              type="submit"
+              form="quick-special-demand-form"
+              disabled={isSavingDemand}
+              className="px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+            >
+              {isSavingDemand ? <Spinner size="sm" /> : <FlaskConical className="w-3.5 h-3.5" />}
+              Log to New Launch Radar
             </button>
           )}
         </div>

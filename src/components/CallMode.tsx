@@ -9,10 +9,12 @@ import { CallModeLeftColumn } from './call-mode/CallModeLeftColumn';
 import { LocalAreaPulseCard } from './call-mode/LocalAreaPulseCard';
 import { SalesPerformanceChart } from './call-mode/SalesPerformanceChart';
 import { ProductIntelligenceGrid } from './call-mode/ProductIntelligenceGrid';
+import { SmartCrossSellPitchPanel } from './call-mode/SmartCrossSellPitchPanel';
 import { CallModeRightColumn } from './call-mode/CallModeRightColumn';
 import { CustomerNavigator } from './call-mode/CustomerNavigator';
 import { InvoiceUploadModal } from './call-mode/InvoiceUploadModal';
 import { TemplateDispatchModal } from './call-mode/TemplateDispatchModal';
+import { ProductOmniSearchBar } from './products/ProductOmniSearchBar';
 import { formatActivityRemark } from '../lib/activityTelemetry';
 import { extractOwnerTag } from '../lib/pacingAndRouting';
 import { computePartnerLedger, type UnpaidBillDetail } from '../lib/partnerLedger';
@@ -57,6 +59,7 @@ const CallMode: React.FC = () => {
         openAddTaskModal,
         openDetailModal,
         openCommandPalette,
+        openPartnerQuickModal,
     } = useApp();
     const { addToast } = useToast();
     const navigate = useNavigate();
@@ -465,6 +468,21 @@ const CallMode: React.FC = () => {
                 onScroll={(e) => handlePaneScroll('main', e.currentTarget.scrollTop)}
                 className="flex-1 flex flex-col gap-3 overflow-y-auto lg:overflow-hidden px-4 py-3 md:px-5"
             >
+                {currentCustomer && (
+                    <div className="mx-auto w-full max-w-[1680px] shrink-0">
+                        <ProductOmniSearchBar
+                            products={products}
+                            compact
+                            onRecordSpecialDemand={(prefillSalt) =>
+                                openPartnerQuickModal(currentCustomer, 'special-demand', prefillSalt)
+                            }
+                            onAddProductToPitch={(p) =>
+                                jumpToCallLog(`Quoted ${p.brandName} (${p.composition}, ${p.packing}): `)
+                            }
+                        />
+                    </div>
+                )}
+
                 {currentCustomer && partnerMeta && partnerLedger && partnerTrajectory && (
                     <div
                         className={`transition-all duration-200 shrink-0 ${
@@ -544,6 +562,17 @@ const CallMode: React.FC = () => {
                             customer={currentCustomer}
                             customerInvoices={customerInvoices}
                             customerSales={customerSales}
+                        />
+
+                        <SmartCrossSellPitchPanel
+                            customer={currentCustomer}
+                            customerInvoices={customerInvoices}
+                            products={products}
+                            onLogPitchRemark={(rec) =>
+                                jumpToCallLog(
+                                    `Cross-Sell Pitch (${rec.product.brandName} — ${rec.confidentialTrialScheme}): `,
+                                )
+                            }
                         />
 
                         <div id="call-mode-execution-row" ref={executionRowRef}>

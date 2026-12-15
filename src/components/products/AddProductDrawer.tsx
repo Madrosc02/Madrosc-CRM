@@ -2,12 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../contexts/AppContext';
 import { useToast } from '../../contexts/ToastContext';
 import { determineProductSegment } from '../../utils/productAI';
-import { ProductFormData, type PackagingArtworkStatus } from '../../types';
-import { Bot, Calculator, PackageCheck, X } from 'lucide-react';
+import { ProductFormData, type PackagingArtworkStatus, type ProductLifecycleTag } from '../../types';
+import { Bot, Calculator, PackageCheck, Sparkles, Stethoscope, X } from 'lucide-react';
 import { formatINR } from '../../lib/currencyFormat';
 import {
   computePcdPricingBreakdown,
   getPcdUnitEconomics,
+  inferClinicalUsesAndLifecycle,
   savePcdProductOverride,
   type DosageForm,
 } from '../../lib/pcdUnitEconomics';
@@ -40,6 +41,8 @@ const ARTWORK_STATUS_OPTIONS: PackagingArtworkStatus[] = [
   'Artwork Approval',
   'Under Printing',
 ];
+const LIFECYCLE_TAG_OPTIONS: ProductLifecycleTag[] = ['Standard', 'New Launch', 'Seasonal Peak'];
+const MONTH_PILLS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const AddProductDrawer: React.FC = () => {
   const { isAddProductModalOpen, editingProduct, closeAddProductModal, addProduct, updateProduct } = useApp();
@@ -60,6 +63,9 @@ const AddProductDrawer: React.FC = () => {
   const [leadTimeDays, setLeadTimeDays] = useState<number>(25);
   const [safetyStockDays, setSafetyStockDays] = useState<number>(15);
   const [artworkStatus, setArtworkStatus] = useState<PackagingArtworkStatus>('Market Ready');
+  const [lifecycleTag, setLifecycleTag] = useState<ProductLifecycleTag>('Standard');
+  const [peakSeasonMonths, setPeakSeasonMonths] = useState<string[]>([]);
+  const [clinicalUseBullets, setClinicalUseBullets] = useState<[string, string, string]>(['', '', '']);
   const [autoSyncFromMrp, setAutoSyncFromMrp] = useState<boolean>(true);
 
   const [isSegmentManuallyEdited, setIsSegmentManuallyEdited] = useState(false);
@@ -95,6 +101,13 @@ const AddProductDrawer: React.FC = () => {
       setLeadTimeDays(econ.leadTimeDays);
       setSafetyStockDays(econ.safetyStockDays);
       setArtworkStatus(econ.artworkStatus);
+      setLifecycleTag(econ.lifecycleTag);
+      setPeakSeasonMonths(econ.peakSeasonMonths || []);
+      setClinicalUseBullets([
+        econ.clinicalUses[0] || '',
+        econ.clinicalUses[1] || '',
+        econ.clinicalUses[2] || '',
+      ]);
       setAutoSyncFromMrp(false);
       setIsSegmentManuallyEdited(Boolean(editingProduct.segment));
     } else {
@@ -115,6 +128,9 @@ const AddProductDrawer: React.FC = () => {
       setLeadTimeDays(25);
       setSafetyStockDays(15);
       setArtworkStatus('Market Ready');
+      setLifecycleTag('Standard');
+      setPeakSeasonMonths([]);
+      setClinicalUseBullets(['', '', '']);
       setAutoSyncFromMrp(true);
       setIsSegmentManuallyEdited(false);
     }
@@ -173,6 +189,16 @@ const AddProductDrawer: React.FC = () => {
     e.preventDefault();
     setIsSubmitting(true);
     try {
+      const cleanedUses = clinicalUseBullets.map(u => u.trim()).filter(Boolean);
+      const effectiveUses =
+        cleanedUses.length > 0
+          ? cleanedUses
+          : inferClinicalUsesAndLifecycle({
+              brandName: formData.brandName,
+              composition: formData.composition,
+              segment: formData.segment,
+            }).clinicalUses;
+
       const payload: ProductFormData = {
         ...formData,
         manufacturer: vendorName.trim() || formData.manufacturer,
@@ -181,6 +207,9 @@ const AddProductDrawer: React.FC = () => {
         leadTimeDays: Math.max(7, Math.round(leadTimeDays)),
         safetyStockDays: Math.max(5, Math.round(safetyStockDays)),
         artworkStatus,
+        clinicalUses: effectiveUses,
+        lifecycleTag,
+        peakSeasonMonths,
         purchaseRate: netPcdRate,
       };
       const saved = editingProduct
@@ -203,6 +232,9 @@ const AddProductDrawer: React.FC = () => {
         leadTimeDays: Math.max(7, Math.round(leadTimeDays)),
         safetyStockDays: Math.max(5, Math.round(safetyStockDays)),
         artworkStatus,
+        clinicalUses: effectiveUses,
+        lifecycleTag,
+        peakSeasonMonths,
       });
       window.dispatchEvent(new Event('pcd-product-overrides-updated'));
 
@@ -642,6 +674,109 @@ const AddProductDrawer: React.FC = () => {
                     className={`${inputCls} font-mono`}
                   />
                 </div>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-indigo-50/60 dark:bg-[#141e33] border border-indigo-200/70 dark:border-slate-700 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-800 dark:text-indigo-300">
+                  <Stethoscope className="w-3.5 h-3.5" />
+                  Lifecycle Tag &amp; Clinical Pitch Bullets
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const suggested = inferClinicalUsesAndLifecycle({
+                      brandName: formData.brandName,
+                      composition: formData.composition,
+                      segment: formData.segment,
+                    });
+                    setClinicalUseBullets([
+                      suggested.clinicalUses[0] || '',
+                      suggested.clinicalUses[1] || '',
+                      suggested.clinicalUses[2] || '',
+                    ]);
+                    if (suggested.peakSeasonMonths.length > 0 && peakSeasonMonths.length === 0) {
+                      setPeakSeasonMonths(suggested.peakSeasonMonths);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                >
+                  <Sparkles className="w-3 h-3" /> Auto-Suggest Uses
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Lifecycle Tag
+                  </label>
+                  <select
+                    value={lifecycleTag}
+                    onChange={e => setLifecycleTag(e.target.value as ProductLifecycleTag)}
+                    className={inputCls}
+                  >
+                    {LIFECYCLE_TAG_OPTIONS.map(tag => (
+                      <option key={tag} value={tag}>
+                        {tag}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Peak Season Months ({peakSeasonMonths.length} selected)
+                  </label>
+                  <div className="flex flex-wrap gap-1">
+                    {MONTH_PILLS.map(m => {
+                      const active = peakSeasonMonths.includes(m);
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() =>
+                            setPeakSeasonMonths(prev =>
+                              prev.includes(m) ? prev.filter(x => x !== m) : [...prev, m]
+                            )
+                          }
+                          className={`px-2 py-1 rounded text-[10px] font-bold border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'bg-white dark:bg-[#0e1525] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                          }`}
+                        >
+                          {m}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  Clinical Uses / Key Indications (2–3 concise pitch bullets for reps)
+                </label>
+                {[0, 1, 2].map(idx => (
+                  <input
+                    key={idx}
+                    type="text"
+                    value={clinicalUseBullets[idx]}
+                    onChange={e => {
+                      const next: [string, string, string] = [...clinicalUseBullets] as [string, string, string];
+                      next[idx] = e.target.value;
+                      setClinicalUseBullets(next);
+                    }}
+                    placeholder={
+                      idx === 0
+                        ? 'Pitch bullet 1 (e.g. URTI / LRTI & typhoid recovery)'
+                        : idx === 1
+                          ? 'Pitch bullet 2 (e.g. Fast symptom relief with BD compliance)'
+                          : 'Pitch bullet 3 (optional)'
+                    }
+                    className={`${inputCls} text-xs`}
+                  />
+                ))}
               </div>
             </div>
 

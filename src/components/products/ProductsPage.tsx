@@ -28,6 +28,11 @@ import {
 } from './ProductAnalyticsCharts';
 import { SkuDossierDrawer } from './SkuDossierDrawer';
 import { PriceListExporterModal } from './PriceListExporterModal';
+import {
+  AutoSchemeAdvisorBanner,
+  SeasonalNewLaunchSpotlight,
+  SpecialDemandNewLaunchRadar,
+} from './ProductPortfolioWeaponsSection';
 import { formatINR, formatLakhs } from '../../lib/currencyFormat';
 import {
   saveBulkPcdOverrides,
@@ -71,6 +76,8 @@ const ProductsPage: React.FC = () => {
     invoices,
     allPayments,
     customers,
+    specialDemands,
+    updateSpecialDemandStatus,
     openAddProductModal,
     openEditProductModal,
     openBulkImportProductsModal,
@@ -438,6 +445,21 @@ const ProductsPage: React.FC = () => {
           </p>
         </button>
       </div>
+
+      {/* 90-Day Slow/Non-Moving Auto-Scheme Engine Banner */}
+      <AutoSchemeAdvisorBanner
+        products={products}
+        invoices={invoices}
+        onOpenDossier={setDossierProduct}
+      />
+
+      {/* Seasonal & New Launch Spotlight Strip (Portfolio Adoption %) */}
+      <SeasonalNewLaunchSpotlight
+        products={products}
+        metricsMap={metricsMap}
+        totalPartnersCount={totalPartnersCount}
+        onOpenDossier={setDossierProduct}
+      />
 
       {/* Performance Analytics Charts */}
       <div className="space-y-4">
@@ -897,6 +919,13 @@ const ProductsPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Special Customer Demand & New Launch Radar (Captured mid-call) */}
+      <SpecialDemandNewLaunchRadar
+        specialDemands={specialDemands}
+        customers={customers}
+        onUpdateStatus={updateSpecialDemandStatus}
+      />
 
       {/* 360° SKU Intelligence Slide-Over Drawer */}
       <SkuDossierDrawer
