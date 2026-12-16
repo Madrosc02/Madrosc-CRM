@@ -4,6 +4,10 @@ import {
   AcquisitionChannelSpend,
   AcquisitionCollateral,
   AcquisitionSequence,
+  AcquisitionTarget,
+  AcquisitionTask,
+  AcquisitionTaskPriority,
+  AcquisitionTaskStatus,
   BattlecardCategory,
   CollateralShareEvent,
   CollateralType,
@@ -25,6 +29,7 @@ import {
   PitchCatalogProduct,
   PublicCollateralViewPayload,
   TerritoryWhitespaceInfo,
+  UnifiedSearchPartyResult,
 } from '../types';
 import { inferDosageForm, loadPcdProductOverrides } from '../lib/pcdUnitEconomics';
 import { ensureAuthenticatedSession } from './api';
@@ -92,6 +97,8 @@ const mapLeadActivity = (r: any): LeadActivity => ({
   outcome: r.outcome ?? null,
   notes: r.notes ?? null,
   performedBy: r.performed_by || 'Sales Team',
+  durationSeconds: Number(r.duration_seconds) || 0,
+  isConnected: Boolean(r.is_connected),
   isDemo: Boolean(r.is_demo),
   createdAt: r.created_at,
 });
@@ -408,23 +415,34 @@ export async function logLeadActivityInDb(input: {
   outcome?: string;
   notes?: string;
   performedBy: string;
+  durationSeconds?: number;
+  isConnected?: boolean;
   isDemo: boolean;
 }): Promise<LeadActivity> {
   await ensureAuthenticatedSession();
-  const { data, error } = await supabase
+  const baseRow = {
+    lead_id: input.leadId,
+    activity_type: input.activityType,
+    outcome: input.outcome || null,
+    notes: input.notes || null,
+    performed_by: input.performedBy,
+    is_demo: input.isDemo,
+  };
+  const extendedRow = {
+    ...baseRow,
+    duration_seconds: Math.max(0, Math.round(input.durationSeconds || 0)),
+    is_connected: Boolean(input.isConnected),
+  };
+  let { data, error } = await supabase
     .from('lead_activities')
-    .insert([
-      {
-        lead_id: input.leadId,
-        activity_type: input.activityType,
-        outcome: input.outcome || null,
-        notes: input.notes || null,
-        performed_by: input.performedBy,
-        is_demo: input.isDemo,
-      },
-    ])
+    .insert([extendedRow])
     .select()
     .single();
+  if (error && /column|schema cache|PGRST204|42703/i.test(error.message || '')) {
+    const retry = await supabase.from('lead_activities').insert([baseRow]).select().single();
+    data = retry.data;
+    error = retry.error;
+  }
   if (error) throw error;
   return mapLeadActivity(data);
 }
@@ -1156,4 +1174,186 @@ export async function fetchTerritoryWhitespaceView(): Promise<TerritoryWhitespac
   } catch {
     return [];
   }
+}
+
+// ============================================================================
+// PHASE 2D: EXECUTIVE TARGETS, TWO-WAY TASKS & UNIFIED SEARCH
+// ============================================================================
+
+const mapTarget = (r: any): AcquisitionTarget => ({
+  id: r.id,
+  monthKey: r.month_key,
+  executiveName: r.executive_name,
+  targetRevenue: Number(r.target_revenue) || 0,
+  targetConversions: Number(r.target_conversions) || 0,
+  isDemo: Boolean(r.is_demo),
+  updatedAt: r.updated_at,
+});
+
+const mapAcquisitionTask = (r: any): AcquisitionTask => ({
+  id: r.id,
+  title: r.title,
+  description: r.description || '',
+  priority: (r.priority || 'Medium') as AcquisitionTaskPriority,
+  dueAt: r.due_at,
+  status: (r.status || 'Pending') as AcquisitionTaskStatus,
+  createdBy: r.created_by || 'Sneha M.',
+  assignedTo: r.assigned_to || 'Management',
+  entityType: r.entity_type ?? null,
+  entityId: r.entity_id ?? null,
+  entityName: r.entity_name ?? null,
+  entityPhone: r.entity_phone ?? null,
+  assigneeResponse: r.assignee_response ?? null,
+  respondedAt: r.responded_at ?? null,
+  reminderCount: Number(r.reminder_count) || 0,
+  lastRemindedAt: r.last_reminded_at ?? null,
+  isDemo: Boolean(r.is_demo),
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+export async function fetchAcquisitionTargetsFromDb(isDemo: boolean): Promise<AcquisitionTarget[]> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('acquisition_targets')
+    .select('*')
+    .eq('is_demo', isDemo)
+    .order('month_key', { ascending: false });
+  if (error) {
+    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+    throw error;
+  }
+  return (data || []).map(mapTarget);
+}
+
+export async function upsertAcquisitionTargetInDb(input: {
+  monthKey: string;
+  executiveName: string;
+  targetRevenue: number;
+  targetConversions: number;
+  isDemo: boolean;
+}): Promise<AcquisitionTarget> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('acquisition_targets')
+    .upsert(
+      [
+        {
+          month_key: input.monthKey,
+          executive_name: input.executiveName,
+          target_revenue: Math.max(0, Number(input.targetRevenue) || 0),
+          target_conversions: Math.max(0, Math.round(Number(input.targetConversions) || 0)),
+          is_demo: input.isDemo,
+          updated_at: new Date().toISOString(),
+        },
+      ],
+      { onConflict: 'month_key,executive_name,is_demo' },
+    )
+    .select()
+    .single();
+  if (error) throw error;
+  return mapTarget(data);
+}
+
+export async function fetchAcquisitionTasksFromDb(isDemo: boolean): Promise<AcquisitionTask[]> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('acquisition_tasks')
+    .select('*')
+    .eq('is_demo', isDemo)
+    .order('due_at', { ascending: true });
+  if (error) {
+    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+    throw error;
+  }
+  return (data || []).map(mapAcquisitionTask);
+}
+
+export async function createAcquisitionTaskInDb(input: {
+  title: string;
+  description: string;
+  priority: AcquisitionTaskPriority;
+  dueAt: string;
+  createdBy: string;
+  assignedTo: string;
+  entityType?: 'LEAD' | 'CLIENT' | null;
+  entityId?: string | null;
+  entityName?: string | null;
+  entityPhone?: string | null;
+  isDemo: boolean;
+}): Promise<AcquisitionTask> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('acquisition_tasks')
+    .insert([
+      {
+        title: input.title.trim(),
+        description: input.description.trim(),
+        priority: input.priority,
+        due_at: input.dueAt,
+        status: 'Pending',
+        created_by: input.createdBy,
+        assigned_to: input.assignedTo,
+        entity_type: input.entityType || null,
+        entity_id: input.entityId || null,
+        entity_name: input.entityName || null,
+        entity_phone: input.entityPhone || null,
+        is_demo: input.isDemo,
+      },
+    ])
+    .select()
+    .single();
+  if (error) throw error;
+  return mapAcquisitionTask(data);
+}
+
+export async function updateAcquisitionTaskInDb(
+  id: string,
+  patch: Partial<{
+    status: AcquisitionTaskStatus;
+    assigneeResponse: string | null;
+    respondedAt: string | null;
+    reminderCount: number;
+    lastRemindedAt: string | null;
+  }>,
+): Promise<AcquisitionTask> {
+  await ensureAuthenticatedSession();
+  const dbPatch: Record<string, any> = { updated_at: new Date().toISOString() };
+  if (patch.status !== undefined) dbPatch.status = patch.status;
+  if (patch.assigneeResponse !== undefined) dbPatch.assignee_response = patch.assigneeResponse;
+  if (patch.respondedAt !== undefined) dbPatch.responded_at = patch.respondedAt;
+  if (patch.reminderCount !== undefined) dbPatch.reminder_count = patch.reminderCount;
+  if (patch.lastRemindedAt !== undefined) dbPatch.last_reminded_at = patch.lastRemindedAt;
+
+  const { data, error } = await supabase
+    .from('acquisition_tasks')
+    .update(dbPatch)
+    .eq('id', id)
+    .select()
+    .single();
+  if (error) throw error;
+  return mapAcquisitionTask(data);
+}
+
+export async function searchLeadsAndClientsInDb(
+  query: string,
+  isDemo: boolean,
+): Promise<UnifiedSearchPartyResult[]> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase.rpc('search_leads_and_clients', {
+    p_query: query,
+    p_is_demo: isDemo,
+  });
+  if (error || !Array.isArray(data)) return [];
+  return data.map((r: any) => ({
+    entityType: r.entity_type === 'CLIENT' ? 'CLIENT' : 'LEAD',
+    id: r.id,
+    code: r.code || '',
+    firmName: r.firm_name || '',
+    contactPerson: r.contact_person || '',
+    phone: r.phone || '',
+    district: r.district || '',
+    state: r.state || '',
+    stageOrStatus: r.stage_or_status || '',
+  }));
 }

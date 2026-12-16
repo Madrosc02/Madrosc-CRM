@@ -9,10 +9,12 @@ import React, {
 import { useAuth } from './AuthContext';
 import { useApp } from './AppContext';
 import {
+  createDefaultAcquisitionTasks,
   createDefaultBattlecards,
   createDefaultCollaterals,
   createDefaultPitchAssets,
   createDefaultShareEvents,
+  createDefaultTargets,
   createDemoLeadsDataset,
 } from '../data/mockLeads';
 import {
@@ -34,6 +36,10 @@ import {
   AcquisitionChannelSpend,
   AcquisitionCollateral,
   AcquisitionSequence,
+  AcquisitionTarget,
+  AcquisitionTask,
+  AcquisitionTaskPriority,
+  AcquisitionTaskStatus,
   BattlecardCategory,
   CollateralShareEvent,
   CollateralType,
@@ -53,6 +59,7 @@ import {
   PitchAssetType,
   PitchCatalogProduct,
   TerritoryWhitespaceInfo,
+  UnifiedSearchPartyResult,
 } from '../types';
 
 const DEMO_LEADS_STORAGE_KEY = 'madrosc_demo_leads_bundle_v3';
@@ -70,6 +77,8 @@ interface LeadsContextType {
   collateralShareEvents: CollateralShareEvent[];
   sequences: AcquisitionSequence[];
   channelSpend: AcquisitionChannelSpend[];
+  acquisitionTargets: AcquisitionTarget[];
+  acquisitionTasks: AcquisitionTask[];
   leadsLoading: boolean;
   refreshLeads: () => Promise<void>;
   getDistrictAvailability: (state?: string | null, district?: string | null) => DistrictAvailabilityInfo | null;
@@ -174,7 +183,35 @@ interface LeadsContextType {
     notes: string;
     nextFollowupAt?: string | null;
     nextStage?: LeadStage;
+    durationSeconds?: number;
+    isConnected?: boolean;
   }) => Promise<void>;
+  rescheduleLeadFollowup: (leadId: string, nextFollowupAt: string) => Promise<Lead>;
+  upsertExecutiveTarget: (input: {
+    monthKey: string;
+    executiveName: string;
+    targetRevenue: number;
+    targetConversions: number;
+  }) => Promise<AcquisitionTarget>;
+  createAcquisitionTask: (input: {
+    title: string;
+    description: string;
+    priority: AcquisitionTaskPriority;
+    dueAt: string;
+    assignedTo: string;
+    createdBy?: string;
+    entityType?: 'LEAD' | 'CLIENT' | null;
+    entityId?: string | null;
+    entityName?: string | null;
+    entityPhone?: string | null;
+  }) => Promise<AcquisitionTask>;
+  replyOrUpdateAcquisitionTask: (params: {
+    taskId: string;
+    status: AcquisitionTaskStatus;
+    assigneeResponse?: string | null;
+  }) => Promise<AcquisitionTask>;
+  sendTaskReminder: (taskId: string) => Promise<AcquisitionTask>;
+  searchLeadsAndClients: (query: string) => Promise<UnifiedSearchPartyResult[]>;
   logLeadWhatsApp: (params: {
     leadId: string;
     templateName: string;
@@ -232,6 +269,14 @@ function loadDemoBundle() {
           shareEvents: Array.isArray(parsed.shareEvents)
             ? (parsed.shareEvents as CollateralShareEvent[])
             : defaults.shareEvents,
+          targets:
+            Array.isArray(parsed.targets) && parsed.targets.length > 0
+              ? (parsed.targets as AcquisitionTarget[])
+              : defaults.targets,
+          tasks:
+            Array.isArray(parsed.tasks) && parsed.tasks.length > 0
+              ? (parsed.tasks as AcquisitionTask[])
+              : defaults.tasks,
         };
       }
     }
@@ -251,6 +296,8 @@ function saveDemoBundle(bundle: {
   battlecards: AcquisitionBattlecard[];
   collaterals: AcquisitionCollateral[];
   shareEvents: CollateralShareEvent[];
+  targets?: AcquisitionTarget[];
+  tasks?: AcquisitionTask[];
 }) {
   try {
     sessionStorage.setItem(DEMO_LEADS_STORAGE_KEY, JSON.stringify(bundle));
@@ -287,6 +334,12 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
   const [sequences, setSequences] = useState<AcquisitionSequence[]>([]);
   const [channelSpend, setChannelSpend] = useState<AcquisitionChannelSpend[]>([]);
+  const [acquisitionTargets, setAcquisitionTargets] = useState<AcquisitionTarget[]>(() =>
+    createDefaultTargets(true),
+  );
+  const [acquisitionTasks, setAcquisitionTasks] = useState<AcquisitionTask[]>(() =>
+    createDefaultAcquisitionTasks(true),
+  );
   const [dbAvailabilityRows, setDbAvailabilityRows] = useState<DistrictAvailabilityInfo[]>([]);
   const [dbWhitespaceRows, setDbWhitespaceRows] = useState<TerritoryWhitespaceInfo[]>([]);
   const [livePitchProducts, setLivePitchProducts] = useState<PitchCatalogProduct[]>([]);
@@ -306,6 +359,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setCollateralShareEvents(fresh.shareEvents);
     setSequences(fresh.sequences);
     setChannelSpend(fresh.channelSpend);
+    setAcquisitionTargets(fresh.targets);
+    setAcquisitionTasks(fresh.tasks);
     setDbAvailabilityRows([]);
     setDbWhitespaceRows([]);
   }, []);
@@ -322,6 +377,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setCollateralShareEvents(bundle.shareEvents);
       setSequences(bundle.sequences);
       setChannelSpend(bundle.channelSpend);
+      setAcquisitionTargets(bundle.targets);
+      setAcquisitionTasks(bundle.tasks);
       setDbAvailabilityRows([]);
       setDbWhitespaceRows([]);
       setLeadsLoading(false);
@@ -338,6 +395,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setCollateralShareEvents([]);
       setSequences([]);
       setChannelSpend([]);
+      setAcquisitionTargets(createDefaultTargets(false));
+      setAcquisitionTasks([]);
       setDbAvailabilityRows([]);
       setDbWhitespaceRows([]);
       setLivePitchProducts([]);
@@ -363,6 +422,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         shareRes,
         seqRes,
         spendRes,
+        targetsRes,
+        tasksRes,
       ] = await Promise.all([
         leadsApi.fetchLeadsFromDb(false).catch(() => []),
         leadsApi.fetchLeadActivitiesFromDb(false).catch(() => []),
@@ -384,6 +445,10 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         canFetchPitchCatalog
           ? leadsApi.fetchChannelSpendFromDb(false).catch(() => [])
           : Promise.resolve([]),
+        leadsApi.fetchAcquisitionTargetsFromDb(false).catch(() => []),
+        canFetchPitchCatalog
+          ? leadsApi.fetchAcquisitionTasksFromDb(false).catch(() => [])
+          : Promise.resolve([]),
       ]);
 
       setLeads(leadsRes);
@@ -397,6 +462,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setCollateralShareEvents(shareRes);
       setSequences(seqRes);
       setChannelSpend(spendRes);
+      setAcquisitionTargets(targetsRes.length > 0 ? targetsRes : createDefaultTargets(false));
+      setAcquisitionTasks(tasksRes);
       if (canFetchPitchCatalog) {
         setLivePitchProducts(pitchRes);
       }
@@ -432,6 +499,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         battlecards,
         collaterals,
         shareEvents: collateralShareEvents,
+        targets: acquisitionTargets,
+        tasks: acquisitionTasks,
       });
     }
   }, [
@@ -445,6 +514,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     battlecards,
     collaterals,
     collateralShareEvents,
+    acquisitionTargets,
+    acquisitionTasks,
   ]);
 
   // Build masked Pitch Catalog in Demo Mode from appProducts (strictly stripping landing cost, vendor, manufacturer)
@@ -1149,6 +1220,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       notes: string;
       nextFollowupAt?: string | null;
       nextStage?: LeadStage;
+      durationSeconds?: number;
+      isConnected?: boolean;
     }) => {
       const target = leads.find((l) => l.id === params.leadId);
       if (!target || target.stage === 'Converted') return;
@@ -1158,7 +1231,9 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const elapsedMins = Math.round(
         (new Date(firstContactedAt).getTime() - new Date(target.createdAt).getTime()) / 60_000,
       );
-      const connected = isConnectedDisposition(params.outcome);
+      const connected =
+        params.isConnected !== undefined ? params.isConnected : isConnectedDisposition(params.outcome);
+      const durationSeconds = Math.max(0, Math.round(params.durationSeconds || 0));
       const nextAttempts = (target.callAttempts || 0) + 1;
       const nextConnected = (target.callsConnected || 0) + (connected ? 1 : 0);
       const nextReadiness = computeNextReadinessScore(target, params.outcome);
@@ -1199,6 +1274,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           outcome: params.outcome,
           notes: params.notes,
           performedBy: actorName,
+          durationSeconds,
+          isConnected: connected,
           isDemo: true,
           createdAt: nowIso,
         };
@@ -1223,6 +1300,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         outcome: params.outcome,
         notes: params.notes,
         performedBy: actorName,
+        durationSeconds,
+        isConnected: connected,
         isDemo: false,
       });
       setLeads((prev) =>
@@ -1994,6 +2073,275 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [collateralShareEvents],
   );
 
+  const rescheduleLeadFollowup = useCallback(
+    async (leadId: string, nextFollowupAt: string): Promise<Lead> => {
+      const target = leads.find((l) => l.id === leadId);
+      if (!target) throw new Error('Lead not found');
+      const nowIso = new Date().toISOString();
+      if (isDemoMode) {
+        const updated: Lead = { ...target, nextFollowupAt, updatedAt: nowIso };
+        setLeads((prev) => prev.map((l) => (l.id === leadId ? updated : l)));
+        return updated;
+      }
+      const updated = await leadsApi.updateLeadInDb(leadId, { nextFollowupAt });
+      setLeads((prev) => prev.map((l) => (l.id === leadId ? updated : l)));
+      return updated;
+    },
+    [leads, isDemoMode],
+  );
+
+  const upsertExecutiveTarget = useCallback(
+    async (input: {
+      monthKey: string;
+      executiveName: string;
+      targetRevenue: number;
+      targetConversions: number;
+    }): Promise<AcquisitionTarget> => {
+      if (isDemoMode) {
+        const nowIso = new Date().toISOString();
+        const existing = acquisitionTargets.find(
+          (t) => t.monthKey === input.monthKey && t.executiveName === input.executiveName,
+        );
+        const saved: AcquisitionTarget = {
+          id: existing?.id || `demo-tgt-${input.monthKey}-${Date.now()}`,
+          monthKey: input.monthKey,
+          executiveName: input.executiveName,
+          targetRevenue: Math.max(0, Number(input.targetRevenue) || 0),
+          targetConversions: Math.max(0, Math.round(Number(input.targetConversions) || 0)),
+          isDemo: true,
+          updatedAt: nowIso,
+        };
+        setAcquisitionTargets((prev) => {
+          const idx = prev.findIndex(
+            (t) => t.monthKey === input.monthKey && t.executiveName === input.executiveName,
+          );
+          if (idx >= 0) return prev.map((t, i) => (i === idx ? saved : t));
+          return [...prev, saved];
+        });
+        return saved;
+      }
+
+      const saved = await leadsApi.upsertAcquisitionTargetInDb({ ...input, isDemo: false });
+      setAcquisitionTargets((prev) => {
+        const idx = prev.findIndex(
+          (t) => t.monthKey === saved.monthKey && t.executiveName === saved.executiveName,
+        );
+        if (idx >= 0) return prev.map((t, i) => (i === idx ? saved : t));
+        return [...prev, saved];
+      });
+      return saved;
+    },
+    [isDemoMode, acquisitionTargets],
+  );
+
+  const createAcquisitionTask = useCallback(
+    async (input: {
+      title: string;
+      description: string;
+      priority: AcquisitionTaskPriority;
+      dueAt: string;
+      assignedTo: string;
+      createdBy?: string;
+      entityType?: 'LEAD' | 'CLIENT' | null;
+      entityId?: string | null;
+      entityName?: string | null;
+      entityPhone?: string | null;
+    }): Promise<AcquisitionTask> => {
+      const creator = input.createdBy || actorName;
+      if (isDemoMode) {
+        const nowIso = new Date().toISOString();
+        const created: AcquisitionTask = {
+          id: `demo-task-${Date.now()}`,
+          title: input.title.trim(),
+          description: input.description.trim(),
+          priority: input.priority,
+          dueAt: input.dueAt,
+          status: 'Pending',
+          createdBy: creator,
+          assignedTo: input.assignedTo,
+          entityType: input.entityType || null,
+          entityId: input.entityId || null,
+          entityName: input.entityName || null,
+          entityPhone: input.entityPhone || null,
+          assigneeResponse: null,
+          respondedAt: null,
+          reminderCount: 0,
+          lastRemindedAt: null,
+          isDemo: true,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        setAcquisitionTasks((prev) => [created, ...prev]);
+        return created;
+      }
+      const created = await leadsApi.createAcquisitionTaskInDb({
+        title: input.title,
+        description: input.description,
+        priority: input.priority,
+        dueAt: input.dueAt,
+        createdBy: creator,
+        assignedTo: input.assignedTo,
+        entityType: input.entityType,
+        entityId: input.entityId,
+        entityName: input.entityName,
+        entityPhone: input.entityPhone,
+        isDemo: false,
+      });
+      setAcquisitionTasks((prev) => [created, ...prev]);
+      return created;
+    },
+    [isDemoMode, actorName],
+  );
+
+  const replyOrUpdateAcquisitionTask = useCallback(
+    async (params: {
+      taskId: string;
+      status: AcquisitionTaskStatus;
+      assigneeResponse?: string | null;
+    }): Promise<AcquisitionTask> => {
+      const target = acquisitionTasks.find((t) => t.id === params.taskId);
+      if (!target) throw new Error('Task not found');
+      const nowIso = new Date().toISOString();
+      const hasReply = Boolean(params.assigneeResponse && params.assigneeResponse.trim());
+      if (isDemoMode) {
+        const updated: AcquisitionTask = {
+          ...target,
+          status: params.status,
+          assigneeResponse:
+            params.assigneeResponse !== undefined ? params.assigneeResponse : target.assigneeResponse,
+          respondedAt: hasReply ? nowIso : target.respondedAt,
+          updatedAt: nowIso,
+        };
+        setAcquisitionTasks((prev) => prev.map((t) => (t.id === params.taskId ? updated : t)));
+        return updated;
+      }
+      const updated = await leadsApi.updateAcquisitionTaskInDb(params.taskId, {
+        status: params.status,
+        assigneeResponse: params.assigneeResponse,
+        respondedAt: hasReply ? nowIso : target.respondedAt ?? null,
+      });
+      setAcquisitionTasks((prev) => prev.map((t) => (t.id === params.taskId ? updated : t)));
+      return updated;
+    },
+    [acquisitionTasks, isDemoMode],
+  );
+
+  const sendTaskReminder = useCallback(
+    async (taskId: string): Promise<AcquisitionTask> => {
+      const target = acquisitionTasks.find((t) => t.id === taskId);
+      if (!target) throw new Error('Task not found');
+      const nowIso = new Date().toISOString();
+      const nextCount = (target.reminderCount || 0) + 1;
+
+      if (isDemoMode) {
+        const updated: AcquisitionTask = {
+          ...target,
+          reminderCount: nextCount,
+          lastRemindedAt: nowIso,
+          updatedAt: nowIso,
+        };
+        setAcquisitionTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
+        if (target.entityType === 'LEAD' && target.entityId) {
+          const noteAct: LeadActivity = {
+            id: `demo-la-rem-${Date.now()}`,
+            leadId: target.entityId,
+            activityType: 'Note',
+            outcome: `Urgent Reminder #${nextCount} -> ${target.assignedTo}`,
+            notes: `Escalation reminder sent for task "${target.title}".`,
+            performedBy: actorName,
+            isDemo: true,
+            createdAt: nowIso,
+          };
+          setLeadActivities((prev) => [noteAct, ...prev]);
+        }
+        return updated;
+      }
+
+      const updated = await leadsApi.updateAcquisitionTaskInDb(taskId, {
+        reminderCount: nextCount,
+        lastRemindedAt: nowIso,
+      });
+      setAcquisitionTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
+      if (target.entityType === 'LEAD' && target.entityId) {
+        const act = await leadsApi
+          .logLeadActivityInDb({
+            leadId: target.entityId,
+            activityType: 'Note',
+            outcome: `Urgent Reminder #${nextCount} -> ${target.assignedTo}`,
+            notes: `Escalation reminder sent for task "${target.title}".`,
+            performedBy: actorName,
+            isDemo: false,
+          })
+          .catch(() => null);
+        if (act) setLeadActivities((prev) => [act, ...prev]);
+      }
+      return updated;
+    },
+    [acquisitionTasks, isDemoMode, actorName],
+  );
+
+  const searchLeadsAndClients = useCallback(
+    async (query: string): Promise<UnifiedSearchPartyResult[]> => {
+      const trimmed = query.trim();
+      if (!isDemoMode) {
+        const rpcRes = await leadsApi.searchLeadsAndClientsInDb(trimmed, false).catch(() => []);
+        if (rpcRes.length > 0) return rpcRes;
+      }
+      const q = trimmed.toLowerCase();
+      const digits = trimmed.replace(/\D/g, '');
+      const leadMatches: UnifiedSearchPartyResult[] = leads
+        .filter((l) => {
+          if (l.stage === 'Lost') return false;
+          if (!q) return true;
+          return (
+            l.firmName.toLowerCase().includes(q) ||
+            l.contactPerson.toLowerCase().includes(q) ||
+            l.leadCode.toLowerCase().includes(q) ||
+            (digits.length > 0 && l.phoneNormalized.includes(digits))
+          );
+        })
+        .slice(0, 8)
+        .map((l) => ({
+          entityType: 'LEAD' as const,
+          id: l.id,
+          code: l.leadCode,
+          firmName: l.firmName,
+          contactPerson: l.contactPerson,
+          phone: l.phoneNormalized,
+          district: l.district,
+          state: l.state,
+          stageOrStatus: l.stage,
+        }));
+
+      const clientMatches: UnifiedSearchPartyResult[] = customers
+        .filter((c) => {
+          if (c.tier === 'Dead') return false;
+          if (!q) return true;
+          const phoneDigits = normalizeIndianPhone(c.contact || '');
+          return (
+            c.firmName.toLowerCase().includes(q) ||
+            (c.personName || '').toLowerCase().includes(q) ||
+            (digits.length > 0 && phoneDigits.includes(digits))
+          );
+        })
+        .slice(0, 7)
+        .map((c) => ({
+          entityType: 'CLIENT' as const,
+          id: c.id,
+          code: c.gstin || 'PARTNER',
+          firmName: c.firmName,
+          contactPerson: c.personName || c.firmName,
+          phone: normalizeIndianPhone(c.contact || '') || c.contact || '',
+          district: c.district,
+          state: c.state,
+          stageOrStatus: c.monopolyStatus || 'Partner',
+        }));
+
+      return [...leadMatches, ...clientMatches].slice(0, 15);
+    },
+    [isDemoMode, leads, customers],
+  );
+
   const value = useMemo<LeadsContextType>(
     () => ({
       leads,
@@ -2008,6 +2356,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       collateralShareEvents,
       sequences,
       channelSpend,
+      acquisitionTargets,
+      acquisitionTasks,
       leadsLoading,
       refreshLeads,
       getDistrictAvailability,
@@ -2039,6 +2389,12 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       createSequence,
       upsertChannelSpend,
       logLeadCall,
+      rescheduleLeadFollowup,
+      upsertExecutiveTarget,
+      createAcquisitionTask,
+      replyOrUpdateAcquisitionTask,
+      sendTaskReminder,
+      searchLeadsAndClients,
       logLeadWhatsApp,
       reserveLeadMonopoly,
       releaseLeadMonopoly,
@@ -2060,6 +2416,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       collateralShareEvents,
       sequences,
       channelSpend,
+      acquisitionTargets,
+      acquisitionTasks,
       leadsLoading,
       refreshLeads,
       getDistrictAvailability,
@@ -2091,6 +2449,12 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       createSequence,
       upsertChannelSpend,
       logLeadCall,
+      rescheduleLeadFollowup,
+      upsertExecutiveTarget,
+      createAcquisitionTask,
+      replyOrUpdateAcquisitionTask,
+      sendTaskReminder,
+      searchLeadsAndClients,
       logLeadWhatsApp,
       reserveLeadMonopoly,
       releaseLeadMonopoly,

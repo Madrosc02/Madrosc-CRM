@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Swords,
+  Target,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -58,11 +59,13 @@ import { TeamAccessTab } from './TeamAccessTab';
 import { CompanyPitchAssetsTab } from './CompanyPitchAssetsTab';
 import { BattlecardsManagerTab } from './BattlecardsManagerTab';
 import { CollateralVaultManagerTab } from './CollateralVaultManagerTab';
+import { AcquisitionTargetsTab } from './AcquisitionTargetsTab';
 
 type AdminTabId =
   | 'team'
   | 'matrix'
   | 'approvals'
+  | 'targets'
   | 'usps'
   | 'battlecards'
   | 'collaterals'
@@ -77,6 +80,7 @@ const TABS: {
   { id: 'team', label: 'Team & Access', icon: Users },
   { id: 'matrix', label: 'Role Permission Matrix', icon: SlidersHorizontal },
   { id: 'approvals', label: 'Approvals Queue', icon: ClipboardCheck },
+  { id: 'targets', label: 'Acquisition Targets', icon: Target },
   { id: 'usps', label: 'Company USPs & Pitch Offers', icon: Megaphone },
   { id: 'battlecards', label: 'Objection Battlecards', icon: Swords },
   { id: 'collaterals', label: 'Collateral Vault', icon: FolderKanban },
@@ -739,6 +743,17 @@ const AdminPanel: React.FC = () => {
           customers={customers}
           onResolveApproval={handleResolveApproval}
           onCreateApproval={handleCreateApproval}
+        />
+      )}
+
+      {activeTab === 'targets' && (
+        <AcquisitionTargetsTab
+          onAuditLog={(entry) =>
+            recordAudit({
+              category: 'Approvals',
+              ...entry,
+            })
+          }
         />
       )}
 

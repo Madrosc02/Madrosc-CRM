@@ -25,10 +25,13 @@ import {
   MicOff,
   Newspaper,
   Package,
+  Pause,
   Phone,
   PhoneCall,
+  Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   Settings2,
@@ -45,8 +48,10 @@ import { useToast } from '../../contexts/ToastContext';
 import {
   buildWhatsAppPitchMessage,
   DIALER_DISPOSITIONS,
+  formatDurationMmSs,
   getMonopolyHoldStatus,
   getSlaStatus,
+  isConnectedDisposition,
   LEAD_STAGES,
   matchProductsToProspectDemand,
 } from '../../lib/leadsEngine';
@@ -223,6 +228,8 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [isLoggingCall, setIsLoggingCall] = useState(false);
   const [isTogglingHold, setIsTogglingHold] = useState(false);
   const [isTogglingDnd, setIsTogglingDnd] = useState(false);
+  const [callDurationSecs, setCallDurationSecs] = useState(0);
+  const [isTimerRunning, setIsTimerRunning] = useState(false);
 
   // Voice-to-Text Dictation state
   const [isListening, setIsListening] = useState(false);
@@ -312,6 +319,8 @@ export const AcquisitionCallModePage: React.FC = () => {
     setEditingDemandNotes(false);
     setCustomPitchBody(null);
     setSelectedSkuIds([]);
+    setCallDurationSecs(0);
+    setIsTimerRunning(false);
     setSelectedAssetIds(
       companyPitchAssets
         .filter((a) => a.isActive && a.assetType === 'USP')
@@ -319,6 +328,15 @@ export const AcquisitionCallModePage: React.FC = () => {
         .map((a) => a.id),
     );
   }, [currentLead?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Live 1-second Call Stopwatch tick
+  useEffect(() => {
+    if (!isTimerRunning) return;
+    const id = window.setInterval(() => {
+      setCallDurationSecs((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isTimerRunning]);
 
   // Fetch live Open-Meteo Weather & Regional News for currentLead
   useEffect(() => {
@@ -630,17 +648,22 @@ export const AcquisitionCallModePage: React.FC = () => {
     }
     setIsLoggingCall(true);
     try {
+      const connected = isConnectedDisposition(disposition);
       await logLeadCall({
         leadId: currentLead.id,
         outcome: disposition,
         notes: callNotes.trim() || `${disposition} logged in Acquisition Call Mode.`,
         nextFollowupAt: nextFollowup ? new Date(nextFollowup).toISOString() : undefined,
         nextStage: nextStage || undefined,
+        durationSeconds: callDurationSecs,
+        isConnected: connected,
       });
       setCallNotes('');
       setNextFollowup('');
       setNextStage('');
-      addToast(`Call logged for ${currentLead.firmName}`, 'success');
+      setCallDurationSecs(0);
+      setIsTimerRunning(false);
+      addToast(`Call logged for ${currentLead.firmName} (${formatDurationMmSs(callDurationSecs)})`, 'success');
       if (advanceAfter && autoAdvance && activeQueue.length > 1) {
         stepLead(1);
       }
@@ -863,6 +886,8 @@ export const AcquisitionCallModePage: React.FC = () => {
                       <span className="font-semibold text-foreground">{currentLead.contactPerson}</span>
                       <a
                         href={`tel:+91${currentLead.phoneNormalized}`}
+                        onClick={() => setIsTimerRunning(true)}
+                        title="Dial & Auto-Start Call Stopwatch"
                         className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-info-soft px-2 py-0.5 font-mono font-bold text-primary hover:opacity-90"
                       >
                         <PhoneCall className="size-3" />
@@ -1647,6 +1672,92 @@ export const AcquisitionCallModePage: React.FC = () => {
                     <Package className="size-3" />
                     Dispatch Sample Kit
                   </button>
+                </div>
+
+                {/* Live Call Duration Stopwatch + Manual Override */}
+                <div className="rounded-xl border border-border bg-muted/35 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`inline-block size-2 rounded-full ${
+                          isTimerRunning ? 'bg-emerald-500 animate-pulse' : 'bg-muted-foreground/50'
+                        }`}
+                      />
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                        Talk-Time Stopwatch
+                      </span>
+                    </div>
+                    <span className="font-mono text-base font-bold text-foreground tabular-nums">
+                      {formatDurationMmSs(callDurationSecs)}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setIsTimerRunning((r) => !r)}
+                        className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                          isTimerRunning
+                            ? 'bg-amber-600 text-white hover:bg-amber-700'
+                            : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                        }`}
+                      >
+                        {isTimerRunning ? (
+                          <>
+                            <Pause className="size-3" /> Pause
+                          </>
+                        ) : (
+                          <>
+                            <Play className="size-3" /> Start Timer
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsTimerRunning(false);
+                          setCallDurationSecs(0);
+                        }}
+                        title="Reset stopwatch"
+                        className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-semibold text-foreground hover:bg-muted cursor-pointer"
+                      >
+                        <RotateCcw className="size-3" /> Reset
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1 text-[11px]">
+                      <span className="text-muted-foreground">Manual:</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={120}
+                        aria-label="Manual Call Minutes"
+                        value={Math.floor(callDurationSecs / 60)}
+                        onChange={(e) => {
+                          const mins = Math.max(0, Math.min(120, Number(e.target.value) || 0));
+                          const secs = callDurationSecs % 60;
+                          setCallDurationSecs(mins * 60 + secs);
+                        }}
+                        className="w-12 rounded border border-input bg-background px-1.5 py-0.5 text-center font-mono text-foreground"
+                      />
+                      <span className="text-muted-foreground">m</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={59}
+                        aria-label="Manual Call Seconds"
+                        value={callDurationSecs % 60}
+                        onChange={(e) => {
+                          const secs = Math.max(0, Math.min(59, Number(e.target.value) || 0));
+                          const mins = Math.floor(callDurationSecs / 60);
+                          setCallDurationSecs(mins * 60 + secs);
+                        }}
+                        className="w-12 rounded border border-input bg-background px-1.5 py-0.5 text-center font-mono text-foreground"
+                      />
+                      <span className="text-muted-foreground">s</span>
+                    </div>
+                  </div>
                 </div>
 
                 {/* 1-Click Disposition Chips */}

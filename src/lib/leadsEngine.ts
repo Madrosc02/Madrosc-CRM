@@ -871,3 +871,27 @@ export function buildTerritoryWhitespaceList(params: {
       a.district.localeCompare(b.district),
   );
 }
+
+export function formatDurationMmSs(totalSeconds: number): string {
+  const safe = Math.max(0, Math.round(totalSeconds || 0));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function formatTalkTimeMinutes(totalSeconds: number): string {
+  const safe = Math.max(0, Math.round(totalSeconds || 0));
+  if (safe === 0) return '0m 00s';
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}m ${String(secs).padStart(2, '0')}s`;
+}
+
+export function formatDailyAvgTalkTime(totalSeconds: number, activeDays: number): string {
+  const days = Math.max(1, activeDays || 1);
+  const avgSec = Math.round(Math.max(0, totalSeconds || 0) / days);
+  const totalMins = Math.round(avgSec / 60);
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return `${hrs}h ${String(mins).padStart(2, '0')}m / day`;
+}

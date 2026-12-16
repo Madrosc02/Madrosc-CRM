@@ -1,15 +1,24 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  Activity,
   AlertTriangle,
+  Award,
   BarChart3,
+  BellRing,
+  CheckCircle2,
   Clock,
+  Inbox,
+  MessageSquareReply,
   PhoneCall,
   Plus,
+  Send,
   ShieldCheck,
   Sparkles,
   Target,
+  Timer,
   TrendingUp,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import {
@@ -17,40 +26,52 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  ComposedChart,
   Legend,
+  Line,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
+import { useAuth } from '../../contexts/AuthContext';
+import { useApp } from '../../contexts/AppContext';
 import { useLeads } from '../../contexts/LeadsContext';
+import { useToast } from '../../contexts/ToastContext';
 import { formatINR, formatLakhs } from '../../lib/currencyFormat';
 import {
+  formatDailyAvgTalkTime,
+  formatTalkTimeMinutes,
   getMonopolyHoldStatus,
-  getSlaStatus,
   getSpeedToLeadMinutes,
   isConnectedDisposition,
   LEAD_EXECUTIVES,
   LEAD_STAGES,
 } from '../../lib/leadsEngine';
-import type { Lead } from '../../types';
+import type { AcquisitionTask, AcquisitionTaskStatus, Lead } from '../../types';
 import { AddLeadDrawer } from '../../components/leads/AddLeadDrawer';
+import { CreateAndTagTaskModal } from '../../components/leads/CreateAndTagTaskModal';
 import { LeadDossierDrawer } from '../../components/leads/LeadDossierDrawer';
+import { ConvertLeadWizardModal } from '../../components/leads/ConvertLeadWizardModal';
+import { TerritoryStatusPill } from '../../components/leads/TerritoryStatusPill';
 import FadeIn from '../../components/ui/FadeIn';
 
 type DateRangePreset = 'today' | '7d' | '30d' | 'month' | 'quarter';
+type CallQueueFilter = 'all' | 'overdue' | 'today';
+type TaskHubTab = 'my_tasks' | 'delegated' | 'inbox';
 
-const DATE_RANGE_OPTIONS: { id: DateRangePreset; label: string }[] = [
-  { id: 'today', label: 'Today' },
-  { id: '7d', label: 'Last 7 Days' },
-  { id: '30d', label: 'Last 30 Days' },
-  { id: 'month', label: 'This Month' },
-  { id: 'quarter', label: 'Quarter' },
+const DATE_RANGE_OPTIONS: { id: DateRangePreset; label: string; subtitle: string; days: number }[] = [
+  { id: 'today', label: 'Today', subtitle: 'Today (Intraday)', days: 1 },
+  { id: '7d', label: 'Last 7 Days', subtitle: 'Last 7 Days', days: 7 },
+  { id: '30d', label: 'Last 30 Days', subtitle: 'Last 30 Days', days: 30 },
+  { id: 'month', label: 'This Month', subtitle: 'This Month MTD', days: Math.max(1, new Date().getDate()) },
+  { id: 'quarter', label: 'Quarter', subtitle: 'Last 90 Days (Quarter)', days: 90 },
 ];
 
-function isWithinDatePreset(iso: string, preset: DateRangePreset): boolean {
+function isWithinDatePreset(iso: string | null | undefined, preset: DateRangePreset): boolean {
+  if (!iso) return false;
   const ts = new Date(iso).getTime();
-  if (Number.isNaN(ts)) return true;
+  if (Number.isNaN(ts)) return false;
   const now = new Date();
   if (preset === 'today') {
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -62,8 +83,49 @@ function isWithinDatePreset(iso: string, preset: DateRangePreset): boolean {
     const start = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
     return ts >= start;
   }
-  // quarter (90 days)
   return ts >= Date.now() - 90 * 86_400_000;
+}
+
+function getBucketLabels(preset: DateRangePreset): { key: string; label: string; startMs: number; endMs: number }[] {
+  const now = new Date();
+  if (preset === 'today') {
+    const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    return [
+      { key: '09-12', label: '9a–12p', startMs: dayStart, endMs: dayStart + 12 * 3_600_000 },
+      { key: '12-15', label: '12p–3p', startMs: dayStart + 12 * 3_600_000, endMs: dayStart + 15 * 3_600_000 },
+      { key: '15-18', label: '3p–6p', startMs: dayStart + 15 * 3_600_000, endMs: dayStart + 18 * 3_600_000 },
+      { key: '18-24', label: '6p+', startMs: dayStart + 18 * 3_600_000, endMs: dayStart + 24 * 3_600_000 },
+    ];
+  }
+  if (preset === '7d') {
+    return Array.from({ length: 7 }, (_, idx) => {
+      const i = 6 - idx;
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      const startMs = d.getTime();
+      return {
+        key: d.toISOString().slice(0, 10),
+        label: d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
+        startMs,
+        endMs: startMs + 86_400_000,
+      };
+    });
+  }
+  const totalDays = preset === 'quarter' ? 90 : 30;
+  const buckets = preset === 'quarter' ? 6 : 5;
+  const spanDays = Math.ceil(totalDays / buckets);
+  return Array.from({ length: buckets }, (_, idx) => {
+    const startOffset = (buckets - idx) * spanDays;
+    const endOffset = (buckets - 1 - idx) * spanDays;
+    const startMs = Date.now() - startOffset * 86_400_000;
+    const endMs = idx === buckets - 1 ? Date.now() + 3_600_000 : Date.now() - endOffset * 86_400_000;
+    const sDate = new Date(startMs);
+    return {
+      key: `b-${idx}`,
+      label: `${sDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}`,
+      startMs,
+      endMs,
+    };
+  });
 }
 
 const FUNNEL_COLORS = [
@@ -76,211 +138,570 @@ const FUNNEL_COLORS = [
   '#64748b',
 ];
 
+const PRIORITY_BADGE: Record<AcquisitionTask['priority'], string> = {
+  High: 'border-rose-500/35 bg-rose-50/75 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300',
+  Medium: 'border-amber-500/35 bg-amber-50/75 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300',
+  Low: 'border-sky-500/35 bg-sky-50/75 dark:bg-sky-950/35 text-sky-700 dark:text-sky-300',
+};
+
+const TASK_STATUS_BADGE: Record<AcquisitionTaskStatus, string> = {
+  Pending: 'border-amber-500/35 bg-amber-50/75 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300',
+  'In Progress': 'border-sky-500/35 bg-sky-50/75 dark:bg-sky-950/35 text-sky-700 dark:text-sky-300',
+  'Replied / Approved': 'border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300',
+  Completed: 'border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300',
+};
+
 export const AcquisitionDashboardPage: React.FC = () => {
   const navigate = useNavigate();
+  const { addToast } = useToast();
+  const { enterpriseRole, userDisplayName, user } = useAuth();
+  const { customers, sales } = useApp();
   const {
     leads,
     leadActivities,
-    sampleDispatches,
-    channelSpend,
     collateralShareEvents,
     collaterals,
+    acquisitionTargets,
+    acquisitionTasks,
+    getDistrictAvailability,
+    rescheduleLeadFollowup,
+    replyOrUpdateAcquisitionTask,
+    sendTaskReminder,
   } = useLeads();
 
+  const isManager = enterpriseRole === 'super_admin' || enterpriseRole === 'sales_manager';
+  const rawActorName = userDisplayName || user?.email?.split('@')[0] || 'Sneha M.';
+  const matchedOwnExec = useMemo(() => {
+    const exact = LEAD_EXECUTIVES.find(
+      (ex) => ex.toLowerCase() === rawActorName.trim().toLowerCase(),
+    );
+    if (exact) return exact;
+    const firstWord = rawActorName.trim().split(/\s+/)[0]?.toLowerCase() || '';
+    return (
+      LEAD_EXECUTIVES.find((ex) => ex.toLowerCase().startsWith(firstWord)) || LEAD_EXECUTIVES[0]
+    );
+  }, [rawActorName]);
+
+  const [selectedExecScope, setSelectedExecScope] = useState<string>('ALL');
+  const effectiveExecScope = isManager ? selectedExecScope : matchedOwnExec;
+
   const [dateRange, setDateRange] = useState<DateRangePreset>('30d');
+  const [callQueueFilter, setCallQueueFilter] = useState<CallQueueFilter>('all');
+  const [taskHubTab, setTaskHubTab] = useState<TaskHubTab>('my_tasks');
+
+  // Modals / Inline States
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
   const [dossierLeadId, setDossierLeadId] = useState<string | null>(null);
+  const [convertLead, setConvertLead] = useState<Lead | null>(null);
+  const [snoozeLeadId, setSnoozeLeadId] = useState<string | null>(null);
+  const [snoozeCustomIso, setSnoozeCustomIso] = useState('');
+  const [replyingTaskId, setReplyingTaskId] = useState<string | null>(null);
+  const [replyDraft, setReplyDraft] = useState('');
+  const [replyStatus, setReplyStatus] = useState<AcquisitionTaskStatus>('Replied / Approved');
+  const [remindingTaskId, setRemindingTaskId] = useState<string | null>(null);
 
-  const scopedLeads = useMemo(
-    () => leads.filter((l) => isWithinDatePreset(l.createdAt, dateRange)),
-    [leads, dateRange],
+  const activeRangeMeta = useMemo(
+    () => DATE_RANGE_OPTIONS.find((d) => d.id === dateRange) || DATE_RANGE_OPTIONS[2],
+    [dateRange],
   );
 
-  const deliveredLeadIds = useMemo(
+  // Scoped Leads by Executive
+  const execLeads = useMemo(
     () =>
-      new Set(
-        sampleDispatches
-          .filter((d) => d.deliveryStatus === 'Delivered')
-          .map((d) => d.leadId),
-      ),
-    [sampleDispatches],
+      effectiveExecScope === 'ALL'
+        ? leads
+        : leads.filter(
+            (l) =>
+              l.assignedTo.toLowerCase() === effectiveExecScope.toLowerCase() ||
+              l.convertedBy?.toLowerCase() === effectiveExecScope.toLowerCase(),
+          ),
+    [leads, effectiveExecScope],
   );
+
+  // Scoped Leads within selected Date Preset
+  const periodLeads = useMemo(
+    () => execLeads.filter((l) => isWithinDatePreset(l.createdAt, dateRange)),
+    [execLeads, dateRange],
+  );
+
+  // Build map of repeat billing per customerId from sales (fallback to salesThisMonth if no individual sale records)
+  const repeatBillingByClientId = useMemo(() => {
+    const map = new Map<string, number>();
+    const hasSaleLines = new Set<string>();
+    for (const s of sales) {
+      if (!isWithinDatePreset(s.date, dateRange)) continue;
+      hasSaleLines.add(s.customerId);
+      map.set(s.customerId, (map.get(s.customerId) || 0) + (Number(s.amount) || 0));
+    }
+    for (const c of customers) {
+      if (!hasSaleLines.has(c.id) && (c.salesThisMonth || 0) > 0) {
+        map.set(c.id, Number(c.salesThisMonth) || 0);
+      }
+    }
+    return map;
+  }, [sales, customers, dateRange]);
 
   const metrics = useMemo(() => {
-    const activeLeads = scopedLeads.filter((l) => l.stage !== 'Converted' && l.stage !== 'Lost');
-    const convertedLeads = scopedLeads.filter((l) => l.stage === 'Converted');
-    const activePipelineVal = activeLeads.reduce((s, l) => s + (l.expectedFirstOrderValue || 0), 0);
+    const currentMonthKey = new Date().toISOString().slice(0, 7);
 
-    const speedList = scopedLeads
-      .map((l) => getSpeedToLeadMinutes(l))
-      .filter((m): m is number => m !== null);
-    const avgSpeedMins =
-      speedList.length > 0
-        ? Math.round(speedList.reduce((a, b) => a + b, 0) / speedList.length)
+    // Target calculation from acquisitionTargets
+    const monthTargets = LEAD_EXECUTIVES.map((exec) => {
+      const exact = acquisitionTargets.find(
+        (t) => t.monthKey === currentMonthKey && t.executiveName === exec,
+      );
+      const fallback = acquisitionTargets.find((t) => t.executiveName === exec);
+      return {
+        exec,
+        targetRevenue: exact?.targetRevenue ?? fallback?.targetRevenue ?? 500000,
+        targetConversions: exact?.targetConversions ?? fallback?.targetConversions ?? 4,
+      };
+    });
+
+    const activeTargets =
+      effectiveExecScope === 'ALL'
+        ? monthTargets
+        : monthTargets.filter((t) => t.exec.toLowerCase() === effectiveExecScope.toLowerCase());
+
+    const assignedTargetRevenue = activeTargets.reduce((s, t) => s + t.targetRevenue, 0);
+    const assignedTargetParties = activeTargets.reduce((s, t) => s + t.targetConversions, 0);
+
+    // Converted partners in period (check convertedAt || updatedAt)
+    const convertedInPeriod = execLeads.filter(
+      (l) =>
+        l.stage === 'Converted' &&
+        isWithinDatePreset(l.convertedAt || l.updatedAt || l.createdAt, dateRange),
+    );
+    const openingOrderRevenue = convertedInPeriod.reduce(
+      (s, l) => s + (l.expectedFirstOrderValue || 0),
+      0,
+    );
+    const repeatBillingRevenue = convertedInPeriod.reduce((s, l) => {
+      if (!l.convertedClientId) return s;
+      return s + (repeatBillingByClientId.get(l.convertedClientId) || 0);
+    }, 0);
+    const totalBusinessGenerated = openingOrderRevenue + repeatBillingRevenue;
+
+    const achievedRevenue = openingOrderRevenue;
+    const attainmentPct =
+      assignedTargetRevenue > 0
+        ? Math.min(100, Math.round((achievedRevenue / assignedTargetRevenue) * 100))
         : 0;
+    const pendingRevenue = Math.max(0, assignedTargetRevenue - achievedRevenue);
+    const pendingParties = Math.max(0, assignedTargetParties - convertedInPeriod.length);
 
-    const totalAttempts = scopedLeads.reduce((s, l) => s + (l.callAttempts || 0), 0);
-    const totalConnected = scopedLeads.reduce((s, l) => s + (l.callsConnected || 0), 0);
-    const connectRate =
-      totalAttempts > 0 ? Math.round((totalConnected / totalAttempts) * 100) : 0;
+    // Remaining days in current calendar month for Required Daily Run-Rate
+    const now = new Date();
+    const lastDayOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    const remainingDaysInMonth = Math.max(1, lastDayOfMonth - now.getDate() + 1);
+    const requiredDailyRunRate = Math.round(pendingRevenue / remainingDaysInMonth);
 
-    const monopolyHolds = leads.filter((l) => getMonopolyHoldStatus(l).isActiveHold);
-    const expiringSoonHolds = monopolyHolds.filter((l) => getMonopolyHoldStatus(l).isExpiringSoon);
+    // Row 2: Call Velocity, Talk-Time & Conversion Metrics
+    const execLeadIds = new Set(execLeads.map((l) => l.id));
+    const scopedCallActivities = leadActivities.filter((a) => {
+      if (a.activityType !== 'Call') return false;
+      if (effectiveExecScope !== 'ALL') {
+        const byExec = a.performedBy?.toLowerCase() === effectiveExecScope.toLowerCase();
+        if (!byExec && !execLeadIds.has(a.leadId)) return false;
+      }
+      return true;
+    });
 
-    const totalSpend = channelSpend.reduce((s, c) => s + (c.spendAmount || 0), 0);
-    const cac =
-      convertedLeads.length > 0 ? Math.round(totalSpend / convertedLeads.length) : totalSpend;
+    const todayCalls = scopedCallActivities.filter((a) => isWithinDatePreset(a.createdAt, 'today'));
+    const periodCalls = scopedCallActivities.filter((a) => isWithinDatePreset(a.createdAt, dateRange));
+
+    const endOfTodayMs = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+      23,
+      59,
+      59,
+      999,
+    ).getTime();
+    const startOfTodayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+
+    const followupsDoneToday = execLeads.filter(
+      (l) =>
+        l.lastCallDisposition &&
+        isWithinDatePreset(l.updatedAt, 'today') &&
+        todayCalls.some((c) => c.leadId === l.id),
+    ).length;
+
+    const followupsPendingToday = execLeads.filter((l) => {
+      if (l.stage === 'Converted' || l.stage === 'Lost') return false;
+      if (!l.nextFollowupAt) return l.stage === 'New';
+      const ts = new Date(l.nextFollowupAt).getTime();
+      return !Number.isNaN(ts) && ts <= endOfTodayMs;
+    }).length;
+    const totalFollowupsToday = Math.max(followupsDoneToday + followupsPendingToday, followupsDoneToday);
+
+    const workingDays = Math.max(1, activeRangeMeta.days);
+    const totalCallsInPeriod = Math.max(
+      periodCalls.length,
+      dateRange === 'today'
+        ? periodCalls.length
+        : periodLeads.reduce((s, l) => s + (l.callAttempts || 0), 0),
+    );
+    const dailyAvgCalls = Math.round((totalCallsInPeriod / workingDays) * 10) / 10;
+
+    const connectedCalls = periodCalls.filter(
+      (c) =>
+        c.isConnected ||
+        isConnectedDisposition(c.outcome || '') ||
+        (c.durationSeconds || 0) > 0,
+    );
+    const totalTalkSeconds = connectedCalls.reduce(
+      (s, c) => s + (Number(c.durationSeconds) || 0),
+      0,
+    );
+    const avgTalkSeconds =
+      connectedCalls.length > 0 ? Math.round(totalTalkSeconds / connectedCalls.length) : 0;
+
+    // Lead Conversion Rate across Total Allocated Leads in period
+    const totalAllocatedLeads = execLeads.length;
+    const allConvertedLeads = execLeads.filter((l) => l.stage === 'Converted');
+    const allActiveLeads = execLeads.filter((l) => l.stage !== 'Converted' && l.stage !== 'Lost');
+    const allLostLeads = execLeads.filter((l) => l.stage === 'Lost');
     const convRate =
-      scopedLeads.length > 0
-        ? Math.round((convertedLeads.length / scopedLeads.length) * 1000) / 10
+      totalAllocatedLeads > 0
+        ? Math.round((allConvertedLeads.length / totalAllocatedLeads) * 1000) / 10
         : 0;
+    const periodConvRate =
+      periodLeads.length > 0
+        ? Math.round((convertedInPeriod.length / periodLeads.length) * 1000) / 10
+        : convRate;
+    const convDelta = Math.round((periodConvRate - convRate) * 10) / 10;
 
-    // 7-stage funnel data
-    const totalNonLost = Math.max(1, scopedLeads.length);
-    const funnelData = LEAD_STAGES.map((stage, idx) => {
-      const list = scopedLeads.filter((l) => l.stage === stage);
-      const val = list.reduce((s, l) => s + (l.expectedFirstOrderValue || 0), 0);
+    // Row 3 Left Chart: Business Generated & Parties Converted Over Time
+    const buckets = getBucketLabels(dateRange);
+    const revenueTrendData = buckets.map((b) => {
+      const bucketConverted = execLeads.filter((l) => {
+        if (l.stage !== 'Converted') return false;
+        const ts = new Date(l.convertedAt || l.updatedAt || l.createdAt).getTime();
+        return ts >= b.startMs && ts < b.endMs;
+      });
+      const bizVal = bucketConverted.reduce((s, l) => {
+        const repeat = l.convertedClientId ? repeatBillingByClientId.get(l.convertedClientId) || 0 : 0;
+        return s + (l.expectedFirstOrderValue || 0) + repeat;
+      }, 0);
+      return {
+        label: b.label,
+        partiesConverted: bucketConverted.length,
+        businessGenerated: bizVal,
+      };
+    });
+
+    // Row 3 Right Chart: Lead Portfolio Lifecycle & Stage Distribution (whole numbers)
+    const stageDistribution = LEAD_STAGES.map((stage, idx) => {
+      const stageList = execLeads.filter((l) => l.stage === stage);
+      const val = stageList.reduce((s, l) => s + (l.expectedFirstOrderValue || 0), 0);
       return {
         stage:
           stage === 'Price List / Sample Kit Sent'
-            ? 'Sample / Rate Sent'
+            ? 'Sample / Rate'
             : stage === 'Pitching & Negotiation'
             ? 'Negotiation'
             : stage,
         fullStage: stage,
-        count: list.length,
+        count: stageList.length,
         value: val,
-        pctOfTotal: Math.round((list.length / totalNonLost) * 100),
+        pct:
+          totalAllocatedLeads > 0
+            ? Math.round((stageList.length / totalAllocatedLeads) * 100)
+            : 0,
         color: FUNNEL_COLORS[idx] || '#3b82f6',
       };
     });
 
-    // Daily Outbound Calls vs. Connected Trend (last 7 days)
-    const callTrend: { day: string; outbound: number; connected: number }[] = [];
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date(Date.now() - i * 86_400_000);
-      const isoDay = d.toISOString().slice(0, 10);
-      const label = d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
-      const dayCalls = leadActivities.filter(
-        (a) => a.activityType === 'Call' && a.createdAt.slice(0, 10) === isoDay,
-      );
-      const actOut = dayCalls.length;
-      const actConn = dayCalls.filter((a) =>
-        isConnectedDisposition(a.outcome || '') || /connected|interest|price|sample/i.test(a.outcome || ''),
-      ).length;
-
-      // Blend with baseline lead dial attempts on recent days so demo trend stays informative
-      const dayLeads = leads.filter((l) => l.updatedAt.slice(0, 10) === isoDay);
-      const leadDialBoost = i === 0 ? Math.max(actOut, Math.min(12, dayLeads.length * 2)) : actOut;
-      const leadConnBoost =
-        i === 0 ? Math.max(actConn, Math.round(leadDialBoost * (connectRate / 100 || 0.6))) : actConn;
-
-      callTrend.push({
-        day: label,
-        outbound: leadDialBoost,
-        connected: leadConnBoost,
-      });
-    }
-
-    // Needs Attention SLA + Real-Time Collateral Viewed Triage Queue
-    const viewedByLeadId = new Map<string, { title: string; opens: number }>();
+    // Row 4 Left: Scheduled & Overdue Calls Queue + Collateral Viewed alerts
+    const viewedMap = new Map<string, number>();
     for (const ev of collateralShareEvents) {
-      if (ev.openCount <= 0) continue;
-      const col = collaterals.find((c) => c.id === ev.collateralId);
-      const existing = viewedByLeadId.get(ev.leadId);
-      viewedByLeadId.set(ev.leadId, {
-        title: existing?.title || col?.title || 'Collateral Asset',
-        opens: (existing?.opens || 0) + ev.openCount,
-      });
-    }
-
-    const triageQueue: { lead: Lead; reason: string; severity: 'rose' | 'amber' | 'sky' | 'emerald' }[] = [];
-    for (const l of leads) {
-      if (l.stage === 'Converted' || l.stage === 'Lost') continue;
-      const sla = getSlaStatus(l);
-      const hold = getMonopolyHoldStatus(l);
-      const colView = viewedByLeadId.get(l.id);
-      if (colView) {
-        triageQueue.push({
-          lead: l,
-          reason: `Collateral Viewed (${colView.opens}x): ${colView.title} — Call Now`,
-          severity: 'sky',
-        });
-      } else if (sla.isSlaBreached) {
-        triageQueue.push({ lead: l, reason: sla.label, severity: 'rose' });
-      } else if (hold.isActiveHold && hold.isExpiringSoon) {
-        triageQueue.push({ lead: l, reason: `Monopoly ${hold.label}`, severity: 'amber' });
-      } else if (deliveredLeadIds.has(l.id)) {
-        triageQueue.push({ lead: l, reason: 'Sample Delivered · Closing Call Due', severity: 'sky' });
-      } else if (l.stage === 'New') {
-        triageQueue.push({ lead: l, reason: sla.label, severity: 'amber' });
+      if (ev.openCount > 0) {
+        viewedMap.set(ev.leadId, (viewedMap.get(ev.leadId) || 0) + ev.openCount);
       }
     }
 
+    const scheduledQueue = execLeads
+      .filter((l) => {
+        if (l.stage === 'Converted' || l.stage === 'Lost') return false;
+        if (!l.nextFollowupAt) return l.stage === 'New';
+        const ts = new Date(l.nextFollowupAt).getTime();
+        return Number.isNaN(ts) || ts <= endOfTodayMs;
+      })
+      .map((l) => {
+        const targetTs = l.nextFollowupAt
+          ? new Date(l.nextFollowupAt).getTime()
+          : new Date(l.createdAt).getTime() + 15 * 60_000;
+        const isOverdue = targetTs < Date.now();
+        const isToday = !isOverdue && targetTs >= startOfTodayMs && targetTs <= endOfTodayMs;
+        const diffMins = Math.max(1, Math.round(Math.abs(Date.now() - targetTs) / 60_000));
+        const timeTag = isOverdue
+          ? diffMins >= 60
+            ? `Overdue ${Math.round(diffMins / 60)}h`
+            : `Overdue ${diffMins}m`
+          : l.nextFollowupAt
+          ? `Due ${new Date(l.nextFollowupAt).toLocaleTimeString('en-IN', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}`
+          : '15m First-Touch SLA';
+        return {
+          lead: l,
+          isOverdue,
+          isToday,
+          targetTs,
+          timeTag,
+          collateralOpens: viewedMap.get(l.id) || 0,
+        };
+      })
+      .sort((a, b) => Number(b.isOverdue) - Number(a.isOverdue) || a.targetTs - b.targetTs);
+
+    // Row 4 Right: Leaderboard + Active Monopoly Holds
     const execLeaderboard = LEAD_EXECUTIVES.map((exec) => {
-      const mine = scopedLeads.filter((l) => l.assignedTo === exec);
+      const mine = leads.filter(
+        (l) => l.assignedTo === exec || l.convertedBy === exec,
+      );
       const attempts = mine.reduce((s, l) => s + (l.callAttempts || 0), 0);
       const connected = mine.reduce((s, l) => s + (l.callsConnected || 0), 0);
       const holds = mine.filter((l) => getMonopolyHoldStatus(l).isActiveHold).length;
-      const converted = mine.filter((l) => l.stage === 'Converted' || l.convertedBy === exec).length;
-      const execSpeeds = mine
+      const converted = mine.filter((l) => l.stage === 'Converted');
+      const rev = converted.reduce((s, l) => s + (l.expectedFirstOrderValue || 0), 0);
+      const tgt =
+        monthTargets.find((t) => t.exec === exec)?.targetRevenue ?? 500000;
+      const speedList = mine
         .map((l) => getSpeedToLeadMinutes(l))
         .filter((m): m is number => m !== null);
       const avgSla =
-        execSpeeds.length > 0
-          ? Math.round(execSpeeds.reduce((a, b) => a + b, 0) / execSpeeds.length)
+        speedList.length > 0
+          ? Math.round(speedList.reduce((a, b) => a + b, 0) / speedList.length)
           : null;
       return {
         exec,
         assigned: mine.length,
         connectRate: attempts > 0 ? Math.round((connected / attempts) * 100) : 0,
         holds,
-        converted,
+        convertedCount: converted.length,
+        revenue: rev,
+        attainmentPct: tgt > 0 ? Math.round((rev / tgt) * 100) : 0,
         avgSla,
       };
     });
 
-    return {
-      activeCount: activeLeads.length,
-      activePipelineVal,
-      avgSpeedMins,
-      totalAttempts,
-      totalConnected,
-      connectRate,
-      monopolyHolds,
-      expiringSoonCount: expiringSoonHolds.length,
-      convertedCount: convertedLeads.length,
-      convRate,
-      cac,
-      funnelData,
-      callTrend,
-      triageQueue: triageQueue.slice(0, 12),
-      execLeaderboard,
-    };
-  }, [scopedLeads, leads, leadActivities, channelSpend, deliveredLeadIds]);
+    const monopolyHolds = execLeads.filter((l) => getMonopolyHoldStatus(l).isActiveHold);
+    const collateralAlerts = collateralShareEvents
+      .filter((ev) => ev.openCount > 0)
+      .map((ev) => ({
+        event: ev,
+        lead: execLeads.find((l) => l.id === ev.leadId) || null,
+        collateral: collaterals.find((c) => c.id === ev.collateralId) || null,
+      }))
+      .filter((item): item is { event: typeof item.event; lead: Lead; collateral: typeof item.collateral } =>
+        Boolean(item.lead),
+      )
+      .slice(0, 4);
 
-  const speedTone =
-    metrics.avgSpeedMins === 0
-      ? 'text-muted-foreground'
-      : metrics.avgSpeedMins <= 15
-      ? 'text-emerald-600 dark:text-emerald-400'
-      : metrics.avgSpeedMins <= 45
-      ? 'text-amber-600 dark:text-amber-400'
-      : 'text-rose-600 dark:text-rose-400';
+    return {
+      assignedTargetRevenue,
+      assignedTargetParties,
+      achievedRevenue,
+      convertedCount: convertedInPeriod.length,
+      attainmentPct,
+      pendingRevenue,
+      pendingParties,
+      requiredDailyRunRate,
+      openingOrderRevenue,
+      repeatBillingRevenue,
+      totalBusinessGenerated,
+      callsTodayCount: todayCalls.length,
+      followupsDoneToday,
+      totalFollowupsToday,
+      dailyAvgCalls,
+      avgTalkSeconds,
+      totalTalkSeconds,
+      workingDays,
+      convRate,
+      convDelta,
+      totalAllocatedLeads,
+      activePortfolioCount: allActiveLeads.length,
+      wonPortfolioCount: allConvertedLeads.length,
+      lostPortfolioCount: allLostLeads.length,
+      revenueTrendData,
+      stageDistribution,
+      scheduledQueue,
+      overdueCallsCount: scheduledQueue.filter((q) => q.isOverdue).length,
+      todayCallsDueCount: scheduledQueue.filter((q) => q.isToday).length,
+      execLeaderboard,
+      monopolyHolds,
+      collateralAlerts,
+    };
+  }, [
+    acquisitionTargets,
+    effectiveExecScope,
+    execLeads,
+    periodLeads,
+    dateRange,
+    activeRangeMeta.days,
+    repeatBillingByClientId,
+    leadActivities,
+    leads,
+    collateralShareEvents,
+    collaterals,
+  ]);
+
+  const filteredCallsQueue = useMemo(() => {
+    if (callQueueFilter === 'overdue') return metrics.scheduledQueue.filter((q) => q.isOverdue);
+    if (callQueueFilter === 'today') return metrics.scheduledQueue.filter((q) => q.isToday);
+    return metrics.scheduledQueue;
+  }, [metrics.scheduledQueue, callQueueFilter]);
+
+  // Task Hub Filtering by Scope / Actor
+  const activeActorForTasks =
+    effectiveExecScope === 'ALL' ? matchedOwnExec : effectiveExecScope;
+
+  const myTodayOverdueTasks = useMemo(() => {
+    const endOfTodayMs = new Date().setHours(23, 59, 59, 999);
+    return acquisitionTasks
+      .filter((t) => {
+        if (t.status === 'Completed') return false;
+        const matchActor =
+          effectiveExecScope === 'ALL'
+            ? true
+            : t.assignedTo.toLowerCase() === effectiveExecScope.toLowerCase();
+        if (!matchActor) return false;
+        const dueMs = new Date(t.dueAt).getTime();
+        return Number.isNaN(dueMs) || dueMs <= endOfTodayMs + 2 * 86_400_000;
+      })
+      .sort((a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime());
+  }, [acquisitionTasks, effectiveExecScope]);
+
+  const delegatedTasks = useMemo(
+    () =>
+      acquisitionTasks
+        .filter((t) =>
+          effectiveExecScope === 'ALL'
+            ? t.createdBy.toLowerCase() !== t.assignedTo.toLowerCase()
+            : t.createdBy.toLowerCase() === effectiveExecScope.toLowerCase(),
+        )
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
+    [acquisitionTasks, effectiveExecScope],
+  );
+
+  const escalationInboxTasks = useMemo(
+    () =>
+      acquisitionTasks
+        .filter((t) => {
+          if (isManager && effectiveExecScope === 'ALL') {
+            return (
+              t.assignedTo === 'Management' ||
+              t.assignedTo === 'Accounts' ||
+              t.status === 'Pending' ||
+              t.status === 'In Progress'
+            );
+          }
+          return (
+            t.assignedTo.toLowerCase() === activeActorForTasks.toLowerCase() ||
+            (isManager && t.assignedTo === 'Management')
+          );
+        })
+        .sort((a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime()),
+    [acquisitionTasks, isManager, effectiveExecScope, activeActorForTasks],
+  );
+
+  const handleQuickSnooze = async (leadId: string, iso: string, label: string) => {
+    try {
+      await rescheduleLeadFollowup(leadId, iso);
+      setSnoozeLeadId(null);
+      setSnoozeCustomIso('');
+      addToast(`Rescheduled follow-up to ${label}.`, 'success');
+    } catch (err: any) {
+      addToast(err?.message || 'Failed to reschedule', 'error');
+    }
+  };
+
+  const handleMarkTaskDone = async (task: AcquisitionTask) => {
+    try {
+      await replyOrUpdateAcquisitionTask({
+        taskId: task.id,
+        status: 'Completed',
+        assigneeResponse: task.assigneeResponse || `Completed by ${activeActorForTasks}.`,
+      });
+      addToast(`Marked "${task.title}" completed.`, 'success');
+    } catch (err: any) {
+      addToast(err?.message || 'Failed to update task', 'error');
+    }
+  };
+
+  const handleSubmitTaskReply = async (task: AcquisitionTask) => {
+    if (!replyDraft.trim() && replyStatus !== 'Completed') return;
+    try {
+      await replyOrUpdateAcquisitionTask({
+        taskId: task.id,
+        status: replyStatus,
+        assigneeResponse: replyDraft.trim() || task.assigneeResponse,
+      });
+      setReplyingTaskId(null);
+      setReplyDraft('');
+      addToast(`Response synced back to ${task.createdBy}.`, 'success');
+    } catch (err: any) {
+      addToast(err?.message || 'Failed to send task response', 'error');
+    }
+  };
+
+  const handleSendReminder = async (task: AcquisitionTask) => {
+    setRemindingTaskId(task.id);
+    try {
+      await sendTaskReminder(task.id);
+      addToast(`Reminded Just Now — Escalation alert sent to ${task.assignedTo}.`, 'success');
+    } catch (err: any) {
+      addToast(err?.message || 'Failed to send reminder', 'error');
+    } finally {
+      setRemindingTaskId(null);
+    }
+  };
+
+  const personalRow =
+    metrics.execLeaderboard.find(
+      (r) => r.exec.toLowerCase() === activeActorForTasks.toLowerCase(),
+    ) || metrics.execLeaderboard[0];
 
   return (
     <div className="space-y-5">
-      {/* Page Header & Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      {/* TOP STICKY CONTROL HEADER */}
+      <div className="sticky top-14 z-30 -mx-4 px-4 py-3 md:-mx-6 md:px-6 border-b border-border bg-card/95 backdrop-blur flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">Acquisition Command</h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            MNC-grade PCD inside-sales command: pipeline velocity, Speed-to-Lead SLA, Monopoly holds &amp; CAC
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
+              Acquisition Command
+            </h1>
+            {isManager ? (
+              <select
+                aria-label="Executive Scope Filter"
+                value={selectedExecScope}
+                onChange={(e) => setSelectedExecScope(e.target.value)}
+                className="rounded-lg border border-primary/40 bg-info-soft px-3 py-1 text-xs font-bold text-primary focus:outline-none cursor-pointer"
+              >
+                <option value="ALL">All Executives (Merged)</option>
+                {LEAD_EXECUTIVES.map((ex) => (
+                  <option key={ex} value={ex}>
+                    {ex}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                <UserCheck className="size-3.5" />
+                My Performance View ({matchedOwnExec})
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Target attainment, talk-time velocity, scheduled callbacks &amp; two-way delegation ({activeRangeMeta.subtitle})
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-lg border border-border bg-card p-1 text-xs">
+          <div className="flex flex-wrap rounded-lg border border-border bg-background p-1 text-xs">
             {DATE_RANGE_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
@@ -300,7 +721,7 @@ export const AcquisitionDashboardPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsAddOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer whitespace-nowrap"
           >
             <Plus className="size-3.5" />
             Add Lead
@@ -308,8 +729,17 @@ export const AcquisitionDashboardPage: React.FC = () => {
 
           <button
             type="button"
+            onClick={() => setIsTaskModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-50/75 dark:bg-amber-950/35 px-3 py-2 text-xs font-bold text-amber-800 dark:text-amber-200 hover:opacity-90 cursor-pointer whitespace-nowrap"
+          >
+            <BellRing className="size-3.5" />
+            Create &amp; Tag Task
+          </button>
+
+          <button
+            type="button"
             onClick={() => navigate('/leads/call-mode')}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-bold text-primary-foreground hover:bg-primary-hover cursor-pointer whitespace-nowrap"
           >
             <PhoneCall className="size-3.5" />
             Launch Call Mode
@@ -317,140 +747,326 @@ export const AcquisitionDashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* 5 Executive KPI Cards */}
+      {/* ROW 1 — TARGET ATTAINMENT & BUSINESS GENERATED (4 CARDS) */}
       <FadeIn>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+          {/* Card 1: Assigned Target */}
           <div className="card-base relative overflow-hidden p-4">
             <div className="absolute inset-x-0 top-0 h-[2px] bg-primary" />
-            <div className="flex items-start justify-between mb-2.5">
+            <div className="flex items-start justify-between mb-2">
               <span className="size-8 rounded-lg flex items-center justify-center bg-info-soft text-primary">
                 <Target className="size-4" />
               </span>
               <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[10px] font-bold text-foreground tabular-nums">
-                {metrics.activeCount} Active
+                {metrics.assignedTargetParties} New Parties
               </span>
             </div>
             <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-              Active Pipeline Value
+              Assigned Target
             </p>
             <h3 className="mt-1 text-2xl font-bold text-foreground leading-none tabular-nums">
-              {formatLakhs(metrics.activePipelineVal)}
+              {formatLakhs(metrics.assignedTargetRevenue)}
             </h3>
-            <p className="text-[11px] text-muted-foreground mt-1.5">Est. opening franchise indents</p>
-          </div>
-
-          <div className="card-base relative overflow-hidden p-4">
-            <div className="absolute inset-x-0 top-0 h-[2px] bg-amber-500" />
-            <div className="flex items-start justify-between mb-2.5">
-              <span className="size-8 rounded-lg flex items-center justify-center bg-amber-500/15 text-amber-600 dark:text-amber-400">
-                <Clock className="size-4" />
-              </span>
-              <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
-                Target ≤ 15m
-              </span>
-            </div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-              Avg Speed-to-Lead
+            <p className="text-[11px] text-muted-foreground mt-1.5">
+              {effectiveExecScope === 'ALL' ? 'Combined team monthly quota' : `${effectiveExecScope} monthly quota`}
             </p>
-            <h3 className={`mt-1 text-2xl font-bold leading-none tabular-nums ${speedTone}`}>
-              {metrics.avgSpeedMins > 0 ? `${metrics.avgSpeedMins} min` : '—'}
-            </h3>
-            <p className="text-[11px] text-muted-foreground mt-1.5">Lead capture to 1st call</p>
           </div>
 
-          <div className="card-base relative overflow-hidden p-4">
-            <div className="absolute inset-x-0 top-0 h-[2px] bg-cyan-500" />
-            <div className="flex items-start justify-between mb-2.5">
-              <span className="size-8 rounded-lg flex items-center justify-center bg-cyan-500/15 text-cyan-600 dark:text-cyan-400">
-                <PhoneCall className="size-4" />
-              </span>
-              <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[10px] font-bold text-foreground tabular-nums">
-                {metrics.totalConnected}/{metrics.totalAttempts}
-              </span>
-            </div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-              Call Connect Rate
-            </p>
-            <h3 className="mt-1 text-2xl font-bold text-foreground leading-none tabular-nums">
-              {metrics.connectRate}%
-            </h3>
-            <p className="text-[11px] text-muted-foreground mt-1.5">Connected vs. total dials</p>
-          </div>
-
-          <div className="card-base relative overflow-hidden p-4">
-            <div className="absolute inset-x-0 top-0 h-[2px] bg-purple-600" />
-            <div className="flex items-start justify-between mb-2.5">
-              <span className="size-8 rounded-lg flex items-center justify-center bg-purple-500/15 text-purple-600 dark:text-purple-400">
-                <Sparkles className="size-4" />
-              </span>
-              {metrics.expiringSoonCount > 0 && (
-                <span className="rounded-full border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200 tabular-nums">
-                  {metrics.expiringSoonCount} &lt;12h
-                </span>
-              )}
-            </div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-              Active Monopoly Soft-Locks
-            </p>
-            <h3 className="mt-1 text-2xl font-bold text-foreground leading-none tabular-nums">
-              {metrics.monopolyHolds.length}
-            </h3>
-            <p className="text-[11px] text-muted-foreground mt-1.5">72h district holds active</p>
-          </div>
-
+          {/* Card 2: Achieved Target */}
           <div className="card-base relative overflow-hidden p-4">
             <div className="absolute inset-x-0 top-0 h-[2px] bg-emerald-600" />
-            <div className="flex items-start justify-between mb-2.5">
-              <span className="size-8 rounded-lg flex items-center justify-center bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                <ShieldCheck className="size-4" />
+            <div className="flex items-start justify-between mb-2">
+              <span className="size-8 rounded-lg flex items-center justify-center bg-emerald-50/75 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300">
+                <Award className="size-4" />
               </span>
-              <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                {metrics.convRate}% Conv
+              <span className="rounded-full border border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                {metrics.attainmentPct}% Attained
               </span>
             </div>
             <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-              Converted Partners &amp; CAC
+              Achieved Target
+            </p>
+            <div className="mt-1 flex items-baseline justify-between gap-2">
+              <h3 className="text-2xl font-bold text-foreground leading-none tabular-nums">
+                {formatLakhs(metrics.achievedRevenue)}
+              </h3>
+              <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                {metrics.convertedCount} Parties Won
+              </span>
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-emerald-500 transition-all"
+                style={{ width: `${metrics.attainmentPct}%` }}
+              />
+            </div>
+          </div>
+
+          {/* Card 3: Pending Target & Ask Rate */}
+          <div className="card-base relative overflow-hidden p-4">
+            <div className="absolute inset-x-0 top-0 h-[2px] bg-amber-500" />
+            <div className="flex items-start justify-between mb-2">
+              <span className="size-8 rounded-lg flex items-center justify-center bg-amber-50/75 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300">
+                <Clock className="size-4" />
+              </span>
+              <span className="rounded-full border border-amber-500/35 bg-amber-50/75 dark:bg-amber-950/35 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300 tabular-nums">
+                {metrics.pendingParties} Parties Left
+              </span>
+            </div>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+              Pending Target &amp; Ask Rate
             </p>
             <h3 className="mt-1 text-2xl font-bold text-foreground leading-none tabular-nums">
-              {metrics.convertedCount} Partners
+              {formatLakhs(metrics.pendingRevenue)}
             </h3>
-            <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold mt-1.5 tabular-nums">
-              Avg CAC: {formatINR(metrics.cac)}
+            <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 mt-1.5 tabular-nums">
+              Required Daily Run-Rate: {formatINR(metrics.requiredDailyRunRate)}/day
+            </p>
+          </div>
+
+          {/* Card 4: Total Business Generated */}
+          <div className="card-base relative overflow-hidden p-4">
+            <div className="absolute inset-x-0 top-0 h-[2px] bg-purple-600" />
+            <div className="flex items-start justify-between mb-2">
+              <span className="size-8 rounded-lg flex items-center justify-center bg-sky-50/75 dark:bg-sky-950/35 text-sky-700 dark:text-sky-300">
+                <TrendingUp className="size-4" />
+              </span>
+              <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[10px] font-bold text-foreground tabular-nums">
+                {metrics.convertedCount} Sale Parties
+              </span>
+            </div>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+              Total Business Generated
+            </p>
+            <h3 className="mt-1 text-2xl font-bold text-foreground leading-none tabular-nums">
+              {formatLakhs(metrics.totalBusinessGenerated)}
+            </h3>
+            <p className="text-[11px] text-muted-foreground mt-1.5 truncate tabular-nums">
+              Opening {formatLakhs(metrics.openingOrderRevenue)} + Repeat {formatLakhs(metrics.repeatBillingRevenue)}
             </p>
           </div>
         </div>
       </FadeIn>
 
-      {/* 2 Visual Charts: 7-Stage Funnel & Outbound Calls vs. Connected Trend */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <section className="card-base p-5 space-y-3">
+      {/* ROW 2 — CALL VELOCITY, TALK-TIME & CONVERSION METRICS (5 CARDS) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+        <div className="card-base p-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <BarChart3 className="size-4 text-primary" />
-              <h2 className="text-sm font-bold text-foreground">7-Stage Conversion Funnel</h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => navigate('/leads/analytics')}
-              className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+            <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
+              Calls Made Today vs. Follow-Ups
+            </p>
+            <PhoneCall className="size-3.5 text-primary" />
+          </div>
+          <div className="mt-1.5 flex items-baseline justify-between gap-2">
+            <span className="text-xl font-bold text-foreground tabular-nums">
+              {metrics.callsTodayCount} Calls Today
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
+            {metrics.followupsDoneToday}/{metrics.totalFollowupsToday} Today&apos;s Follow-Ups Done
+          </p>
+        </div>
+
+        <div className="card-base p-4">
+          <div className="flex items-center justify-between">
+            <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
+              Daily Avg Calls
+            </p>
+            <Activity className="size-3.5 text-sky-600 dark:text-sky-400" />
+          </div>
+          <h3 className="mt-1.5 text-xl font-bold text-foreground tabular-nums">
+            {metrics.dailyAvgCalls} / day
+          </h3>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Across {metrics.workingDays}d ({activeRangeMeta.label})
+          </p>
+        </div>
+
+        <div className="card-base p-4">
+          <div className="flex items-center justify-between">
+            <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
+              Avg Talk-Time / Call
+            </p>
+            <Timer className="size-3.5 text-amber-600 dark:text-amber-400" />
+          </div>
+          <h3 className="mt-1.5 text-xl font-bold text-foreground tabular-nums font-mono">
+            {formatTalkTimeMinutes(metrics.avgTalkSeconds)}
+          </h3>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Per connected call ({activeRangeMeta.label})
+          </p>
+        </div>
+
+        <div className="card-base p-4">
+          <div className="flex items-center justify-between">
+            <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
+              Daily Avg Talk-Time
+            </p>
+            <Clock className="size-3.5 text-purple-600 dark:text-purple-400" />
+          </div>
+          <h3 className="mt-1.5 text-xl font-bold text-foreground tabular-nums">
+            {formatDailyAvgTalkTime(metrics.totalTalkSeconds, metrics.workingDays)}
+          </h3>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Total logged: {formatTalkTimeMinutes(metrics.totalTalkSeconds)}
+          </p>
+        </div>
+
+        <div className="card-base p-4">
+          <div className="flex items-center justify-between">
+            <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
+              Lead Conversion Rate
+            </p>
+            <ShieldCheck className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <h3 className="text-xl font-bold text-foreground tabular-nums">{metrics.convRate}%</h3>
+            <span
+              className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                metrics.convDelta >= 0
+                  ? 'bg-emerald-50/75 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-rose-50/75 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300'
+              }`}
             >
-              Deep Analytics →
-            </button>
+              {metrics.convDelta >= 0 ? `+${metrics.convDelta}%` : `${metrics.convDelta}%`} period delta
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] text-muted-foreground tabular-nums">
+            {metrics.wonPortfolioCount} Converted ÷ {metrics.totalAllocatedLeads} Allocated
+          </p>
+        </div>
+      </div>
+
+      {/* ROW 3 — EXECUTIVE CHARTS ROW (2 SIDE-BY-SIDE CARDS) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* Left: Business Generated & Parties Converted Over Time */}
+        <section className="card-base p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <TrendingUp className="size-4 text-emerald-600 dark:text-emerald-400" />
+              <h2 className="text-sm font-bold text-foreground">
+                Business Generated &amp; Parties Converted Over Time
+              </h2>
+            </div>
+            <span className="rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
+              {activeRangeMeta.subtitle}
+            </span>
           </div>
 
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart
+                data={metrics.revenueTrendData}
+                margin={{ top: 8, right: 12, left: -12, bottom: 4 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" vertical={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} />
+                <YAxis
+                  yAxisId="left"
+                  allowDecimals={false}
+                  tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+                />
+                <YAxis
+                  yAxisId="right"
+                  orientation="right"
+                  tickFormatter={(v) => `₹${Math.round(Number(v) / 100000)}L`}
+                  tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: 'var(--popover)',
+                    borderColor: 'var(--border)',
+                    borderRadius: '0.5rem',
+                    fontSize: '12px',
+                    color: 'var(--popover-foreground)',
+                  }}
+                  formatter={(value: any, name: any) =>
+                    name === 'Business Generated (₹)'
+                      ? [formatINR(Number(value) || 0), name]
+                      : [`${value} parties`, name]
+                  }
+                />
+                <Legend wrapperStyle={{ fontSize: '11px' }} />
+                <Bar
+                  yAxisId="left"
+                  dataKey="partiesConverted"
+                  name="Converted Parties"
+                  fill="#3b82f6"
+                  radius={[4, 4, 0, 0]}
+                />
+                <Line
+                  yAxisId="right"
+                  type="monotone"
+                  dataKey="businessGenerated"
+                  name="Business Generated (₹)"
+                  stroke="#10b981"
+                  strokeWidth={2.5}
+                  dot={{ r: 3.5 }}
+                />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+        </section>
+
+        {/* Right: Lead Portfolio Lifecycle & Stage Distribution */}
+        <section className="card-base p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <BarChart3 className="size-4 text-primary" />
+              <h2 className="text-sm font-bold text-foreground">
+                Lead Portfolio Lifecycle &amp; Stage Distribution
+              </h2>
+            </div>
+            <span className="rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
+              {activeRangeMeta.subtitle}
+            </span>
+          </div>
+
+          {/* Lifecycle Summary Pills */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <div className="rounded-lg border border-border bg-muted/40 px-2.5 py-1.5">
+              <p className="text-[10px] font-semibold text-muted-foreground">Total Allocated</p>
+              <p className="font-bold text-foreground tabular-nums">{metrics.totalAllocatedLeads}</p>
+            </div>
+            <div className="rounded-lg border border-sky-500/35 bg-sky-50/75 dark:bg-sky-950/35 px-2.5 py-1.5">
+              <p className="text-[10px] font-semibold text-sky-700 dark:text-sky-300">Active Pipeline</p>
+              <p className="font-bold text-sky-900 dark:text-sky-100 tabular-nums">
+                {metrics.activePortfolioCount}
+              </p>
+            </div>
+            <div className="rounded-lg border border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 px-2.5 py-1.5">
+              <p className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                Converted (Won)
+              </p>
+              <p className="font-bold text-emerald-900 dark:text-emerald-100 tabular-nums">
+                {metrics.wonPortfolioCount}
+              </p>
+            </div>
+            <div className="rounded-lg border border-rose-500/35 bg-rose-50/75 dark:bg-rose-950/35 px-2.5 py-1.5">
+              <p className="text-[10px] font-semibold text-rose-700 dark:text-rose-300">Dead / Lost</p>
+              <p className="font-bold text-rose-900 dark:text-rose-100 tabular-nums">
+                {metrics.lostPortfolioCount}
+              </p>
+            </div>
+          </div>
+
+          <div className="h-48 w-full">
+            <ResponsiveContainer width="100%" height="100%">
               <BarChart
-                data={metrics.funnelData}
+                data={metrics.stageDistribution}
                 layout="vertical"
-                margin={{ top: 4, right: 20, left: 10, bottom: 4 }}
+                margin={{ top: 2, right: 18, left: 6, bottom: 2 }}
               >
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" horizontal={false} />
-                <XAxis type="number" tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} />
+                <XAxis
+                  type="number"
+                  allowDecimals={false}
+                  tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+                />
                 <YAxis
                   type="category"
                   dataKey="stage"
-                  width={122}
+                  width={110}
                   tick={{ fontSize: 11, fill: 'var(--foreground)' }}
                 />
                 <Tooltip
@@ -462,14 +1078,14 @@ export const AcquisitionDashboardPage: React.FC = () => {
                     color: 'var(--popover-foreground)',
                   }}
                   formatter={(value: any, _name: any, props: any) => [
-                    `${value} leads (${props?.payload?.pctOfTotal ?? 0}% · ${formatINR(
+                    `${value} leads (${props?.payload?.pct ?? 0}% · ${formatINR(
                       props?.payload?.value ?? 0,
                     )})`,
                     props?.payload?.fullStage,
                   ]}
                 />
                 <Bar dataKey="count" radius={[0, 6, 6, 0]}>
-                  {metrics.funnelData.map((entry) => (
+                  {metrics.stageDistribution.map((entry) => (
                     <Cell key={entry.stage} fill={entry.color} />
                   ))}
                 </Bar>
@@ -477,143 +1093,228 @@ export const AcquisitionDashboardPage: React.FC = () => {
             </ResponsiveContainer>
           </div>
         </section>
-
-        <section className="card-base p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <TrendingUp className="size-4 text-emerald-600 dark:text-emerald-400" />
-              <h2 className="text-sm font-bold text-foreground">Daily Outbound Calls vs. Connected</h2>
-            </div>
-            <span className="text-xs text-muted-foreground">Last 7 Days</span>
-          </div>
-
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={metrics.callTrend} margin={{ top: 8, right: 12, left: -12, bottom: 4 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" vertical={false} />
-                <XAxis dataKey="day" tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: 'var(--popover)',
-                    borderColor: 'var(--border)',
-                    borderRadius: '0.5rem',
-                    fontSize: '12px',
-                    color: 'var(--popover-foreground)',
-                  }}
-                />
-                <Legend wrapperStyle={{ fontSize: '11px' }} />
-                <Bar dataKey="outbound" name="Outbound Dials" fill="#3b82f6" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="connected" name="Connected Calls" fill="#10b981" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </section>
       </div>
 
-      {/* Bounded Needs Attention SLA Triage Queue + Executive Leaderboard */}
+      {/* ROW 4 — TODAY'S SCHEDULED CALLS, OVERDUE CALLS & MONOPOLY HOLDS */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* Needs Attention Queue */}
+        {/* Left: Scheduled & Overdue Calls Queue (strict single-line Dial Now / Snooze action cell) */}
         <section className="card-base lg:col-span-2 overflow-hidden flex flex-col">
-          <div className="border-b border-border px-5 py-3.5 flex items-center justify-between">
+          <div className="border-b border-border px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <AlertTriangle className="size-4 text-amber-500" />
               <h2 className="text-sm font-bold text-foreground">
-                Needs Attention — SLA Triage &amp; Expiring Holds
+                Scheduled &amp; Overdue Calls Queue
               </h2>
             </div>
-            <span className="rounded-full bg-rose-500/15 px-2.5 py-0.5 text-[11px] font-bold text-rose-700 dark:text-rose-300 tabular-nums">
-              {metrics.triageQueue.length} Urgent
-            </span>
+
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              {[
+                { id: 'all', label: `All Due (${metrics.scheduledQueue.length})` },
+                { id: 'overdue', label: `Overdue (${metrics.overdueCallsCount})` },
+                { id: 'today', label: `Today (${metrics.todayCallsDueCount})` },
+              ].map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setCallQueueFilter(pill.id as CallQueueFilter)}
+                  className={`rounded-full border px-2.5 py-0.5 font-bold transition-colors cursor-pointer ${
+                    callQueueFilter === pill.id
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="max-h-[340px] overflow-y-auto divide-y divide-border custom-scrollbar">
-            {metrics.triageQueue.length === 0 ? (
+          <div className="max-h-[360px] overflow-y-auto divide-y divide-border custom-scrollbar">
+            {filteredCallsQueue.length === 0 ? (
               <div className="p-8 text-center text-xs text-muted-foreground">
-                Zero breached SLAs or expiring holds! All active prospects are on track.
+                Zero overdue or scheduled callbacks remaining in this scope. Launch Call Mode to prospect pipeline leads!
               </div>
             ) : (
-              metrics.triageQueue.map(({ lead, reason, severity }) => (
-                <div
-                  key={lead.id}
-                  className="px-5 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-muted/25"
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-2 flex-wrap">
+              filteredCallsQueue.map(({ lead, isOverdue, timeTag, collateralOpens }) => {
+                const avail = getDistrictAvailability(lead.state, lead.district);
+                const isSnoozing = snoozeLeadId === lead.id;
+                return (
+                  <div
+                    key={lead.id}
+                    className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-muted/25"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setDossierLeadId(lead.id)}
+                          className="text-sm font-bold text-foreground hover:text-primary cursor-pointer text-left truncate"
+                        >
+                          {lead.firmName}
+                        </button>
+                        <TerritoryStatusPill availability={avail} compact />
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                            isOverdue
+                              ? 'border-rose-500/35 bg-rose-50/75 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300'
+                              : 'border-amber-500/35 bg-amber-50/75 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300'
+                          }`}
+                        >
+                          {timeTag}
+                        </span>
+                        {collateralOpens > 0 && (
+                          <span className="rounded-full border border-sky-500/35 bg-sky-50/75 dark:bg-sky-950/35 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
+                            Collateral Viewed ({collateralOpens}x)
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-muted-foreground truncate">
+                        {lead.contactPerson} · <span className="font-mono">{lead.phoneNormalized}</span> ·{' '}
+                        {lead.district}, {lead.state} · Owner: {lead.assignedTo} ·{' '}
+                        <span className="font-mono font-semibold text-foreground">
+                          {formatINR(lead.expectedFirstOrderValue)}
+                        </span>
+                      </p>
+
+                      {isSnoozing && (
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/40 p-2 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleQuickSnooze(
+                                lead.id,
+                                new Date(Date.now() + 2 * 3_600_000).toISOString(),
+                                '+2 Hours',
+                              )
+                            }
+                            className="rounded border border-border bg-background px-2 py-0.5 font-semibold hover:bg-muted cursor-pointer"
+                          >
+                            +2 Hours
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const tmr = new Date();
+                              tmr.setDate(tmr.getDate() + 1);
+                              tmr.setHours(11, 0, 0, 0);
+                              void handleQuickSnooze(lead.id, tmr.toISOString(), 'Tomorrow 11 AM');
+                            }}
+                            className="rounded border border-border bg-background px-2 py-0.5 font-semibold hover:bg-muted cursor-pointer"
+                          >
+                            Tomorrow 11 AM
+                          </button>
+                          <input
+                            type="datetime-local"
+                            value={snoozeCustomIso}
+                            onChange={(e) => setSnoozeCustomIso(e.target.value)}
+                            className="rounded border border-input bg-background px-2 py-0.5 text-[11px]"
+                          />
+                          {snoozeCustomIso && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleQuickSnooze(
+                                  lead.id,
+                                  new Date(snoozeCustomIso).toISOString(),
+                                  'Custom Schedule',
+                                )
+                              }
+                              className="rounded bg-primary px-2 py-0.5 font-semibold text-primary-foreground cursor-pointer"
+                            >
+                              Save
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setSnoozeLeadId(null)}
+                            className="ml-auto text-muted-foreground hover:text-foreground cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Fixed right-aligned single-line action cell */}
+                    <div className="shrink-0 flex items-center gap-1.5 whitespace-nowrap">
                       <button
                         type="button"
-                        onClick={() => setDossierLeadId(lead.id)}
-                        className="text-sm font-bold text-foreground hover:text-primary cursor-pointer text-left"
+                        onClick={() => setSnoozeLeadId(isSnoozing ? null : lead.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer whitespace-nowrap"
                       >
-                        {lead.firmName}
+                        <Clock className="size-3.5" />
+                        Snooze
                       </button>
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                          severity === 'rose'
-                            ? 'border-rose-500/35 bg-rose-50/75 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300'
-                            : severity === 'amber'
-                            ? 'border-amber-500/35 bg-amber-50/75 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300'
-                            : severity === 'sky'
-                            ? 'border-sky-500/35 bg-sky-50/75 dark:bg-sky-950/35 text-sky-700 dark:text-sky-300'
-                            : 'border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300'
-                        }`}
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/leads/call-mode?leadId=${lead.id}`)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer whitespace-nowrap"
                       >
-                        {reason}
-                      </span>
+                        <PhoneCall className="size-3.5" />
+                        Dial Now
+                      </button>
                     </div>
-                    <p className="text-xs text-muted-foreground">
-                      {lead.contactPerson} · {lead.district}, {lead.state} · Owner: {lead.assignedTo} ·{' '}
-                      <span className="font-mono font-semibold text-foreground">
-                        {formatINR(lead.expectedFirstOrderValue)}
-                      </span>
-                    </p>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/leads/call-mode?leadId=${lead.id}`)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer shrink-0"
-                  >
-                    <PhoneCall className="size-3.5" />
-                    Dial Now
-                  </button>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </section>
 
-        {/* Executive Leaderboard & Expiring Holds */}
-        <section className="card-base overflow-hidden">
-          <div className="border-b border-border px-5 py-3.5 flex items-center gap-2">
-            <Users className="size-4 text-emerald-600 dark:text-emerald-400" />
-            <h2 className="text-sm font-bold text-foreground">Executive Leaderboard &amp; Holds</h2>
-          </div>
-          <div className="divide-y divide-border">
-            {metrics.execLeaderboard.map((row) => (
-              <div key={row.exec} className="px-5 py-3.5 flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-bold text-foreground">{row.exec}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {row.assigned} leads · {row.connectRate}% connect · {row.holds} holds
-                  </p>
-                </div>
-                <div className="text-right">
-                  <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                    {row.converted} Converted
-                  </span>
-                  <p className="mt-1 text-[11px] text-muted-foreground tabular-nums">
-                    Avg SLA: {row.avgSla !== null ? `${row.avgSla}m` : '—'}
-                  </p>
-                </div>
-              </div>
-            ))}
+        {/* Right: Executive Leaderboard (Merged) or Personal Pace + Active 72h Monopoly Holds */}
+        <section className="card-base overflow-hidden flex flex-col">
+          <div className="border-b border-border px-5 py-3.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Users className="size-4 text-emerald-600 dark:text-emerald-400" />
+              <h2 className="text-sm font-bold text-foreground">
+                {effectiveExecScope === 'ALL' ? 'Executive Leaderboard' : `${effectiveExecScope} Pace`}
+              </h2>
+            </div>
+            <span className="text-[11px] font-semibold text-muted-foreground">Monthly Quota</span>
           </div>
 
+          {effectiveExecScope === 'ALL' ? (
+            <div className="divide-y divide-border">
+              {metrics.execLeaderboard.map((row) => (
+                <div key={row.exec} className="px-5 py-3 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-bold text-foreground">{row.exec}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {row.assigned} leads · {row.connectRate}% connect · {row.holds} holds
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <span className="inline-flex items-center rounded-full border border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 px-2.5 py-0.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                      {row.convertedCount} Won · {row.attainmentPct}%
+                    </span>
+                    <p className="mt-1 text-[11px] text-muted-foreground tabular-nums">
+                      Avg SLA: {row.avgSla !== null ? `${row.avgSla}m` : '—'}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="p-5 space-y-3 text-xs">
+              <div className="rounded-xl border border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 p-3.5 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-foreground">Personal Quota Attainment</span>
+                  <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                    {personalRow.attainmentPct}%
+                  </span>
+                </div>
+                <p className="text-muted-foreground">
+                  {personalRow.convertedCount} partners converted · {personalRow.connectRate}% call connect rate · Avg first-touch SLA:{' '}
+                  {personalRow.avgSla !== null ? `${personalRow.avgSla}m` : '—'}
+                </p>
+              </div>
+            </div>
+          )}
+
           {metrics.monopolyHolds.length > 0 && (
-            <div className="border-t border-border bg-amber-50/50 dark:bg-amber-950/20 p-4 space-y-2">
+            <div className="border-t border-border bg-amber-50/55 dark:bg-amber-950/25 p-4 space-y-2 mt-auto">
               <p className="text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-                Active 72h Monopoly Holds
+                Active 72h Monopoly Holds ({metrics.monopolyHolds.length})
               </p>
               {metrics.monopolyHolds.map((l) => {
                 const hold = getMonopolyHoldStatus(l);
@@ -626,7 +1327,7 @@ export const AcquisitionDashboardPage: React.FC = () => {
                     >
                       {l.district}, {l.state} ({l.firmName})
                     </button>
-                    <span className="shrink-0 font-semibold text-amber-700 dark:text-amber-300">
+                    <span className="shrink-0 font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap">
                       {hold.label}
                     </span>
                   </div>
@@ -634,18 +1335,419 @@ export const AcquisitionDashboardPage: React.FC = () => {
               })}
             </div>
           )}
+
+          {metrics.collateralAlerts.length > 0 && (
+            <div className="border-t border-border bg-sky-50/55 dark:bg-sky-950/25 p-4 space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300 flex items-center gap-1">
+                <Sparkles className="size-3" /> Live Collateral Viewed Alerts
+              </p>
+              {metrics.collateralAlerts.map(({ event, lead, collateral }) => (
+                <div key={event.id} className="flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate text-foreground">
+                    <strong>{lead.firmName}</strong> opened {collateral?.title || 'Collateral'} ({event.openCount}x)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/leads/call-mode?leadId=${lead.id}`)}
+                    className="shrink-0 font-bold text-primary hover:underline cursor-pointer whitespace-nowrap"
+                  >
+                    Dial Now →
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       </div>
+
+      {/* ROW 5 — TWO-WAY TASK, DELEGATION & MANAGEMENT ESCALATION HUB */}
+      <section className="card-base overflow-hidden">
+        <div className="border-b border-border px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              {
+                id: 'my_tasks',
+                label: 'My Today & Overdue Tasks',
+                count: myTodayOverdueTasks.length,
+                icon: Clock,
+              },
+              {
+                id: 'delegated',
+                label: 'Tasks I Delegated / Escalated',
+                count: delegatedTasks.length,
+                icon: Send,
+              },
+              {
+                id: 'inbox',
+                label: 'Management & Team Escalation Inbox',
+                count: escalationInboxTasks.filter((t) => t.status !== 'Completed').length,
+                icon: Inbox,
+              },
+            ].map((t) => {
+              const Icon = t.icon;
+              const active = taskHubTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTaskHubTab(t.id as TaskHubTab)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
+                  }`}
+                >
+                  <Icon className="size-3.5" />
+                  <span>{t.label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                      active ? 'bg-white/20 text-white' : 'bg-background text-foreground'
+                    }`}
+                  >
+                    {t.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsTaskModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-info-soft px-3 py-1.5 text-xs font-semibold text-primary hover:opacity-90 cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="size-3.5" />
+            Create &amp; Tag Task
+          </button>
+        </div>
+
+        {/* Tab 1: My Today & Overdue Tasks */}
+        {taskHubTab === 'my_tasks' && (
+          <div className="divide-y divide-border">
+            {myTodayOverdueTasks.length === 0 ? (
+              <div className="p-8 text-center text-xs text-muted-foreground">
+                Zero overdue or pending tasks assigned to this scope.
+              </div>
+            ) : (
+              myTodayOverdueTasks.map((task) => {
+                const isOverdue = new Date(task.dueAt).getTime() < Date.now();
+                const isReplying = replyingTaskId === task.id;
+                return (
+                  <div
+                    key={task.id}
+                    className={`px-5 py-3.5 space-y-2 ${
+                      isOverdue
+                        ? 'bg-rose-50/55 dark:bg-rose-950/20'
+                        : 'bg-amber-50/40 dark:bg-amber-950/10'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-foreground">{task.title}</span>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${PRIORITY_BADGE[task.priority]}`}
+                          >
+                            {task.priority}
+                          </span>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                              isOverdue
+                                ? 'border-rose-500/35 bg-rose-50/75 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300'
+                                : 'border-amber-500/35 bg-amber-50/75 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300'
+                            }`}
+                          >
+                            {isOverdue ? 'Overdue' : 'Due Today'} ·{' '}
+                            {new Date(task.dueAt).toLocaleString('en-IN', {
+                              day: '2-digit',
+                              month: 'short',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                          {task.entityName && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (task.entityType === 'LEAD' && task.entityId) {
+                                  setDossierLeadId(task.entityId);
+                                } else {
+                                  addToast(`Partner ${task.entityName} (${task.entityPhone || 'Active'})`, 'info');
+                                }
+                              }}
+                              className="rounded-md border border-border bg-background px-2 py-0.5 text-[10px] font-semibold text-primary hover:underline cursor-pointer"
+                            >
+                              {task.entityType}: {task.entityName}
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {task.description} · Assigned to <strong>{task.assignedTo}</strong> (By {task.createdBy})
+                        </p>
+                      </div>
+
+                      <div className="shrink-0 flex items-center gap-1.5 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReplyingTaskId(isReplying ? null : task.id);
+                            setReplyDraft(task.assigneeResponse || '');
+                            setReplyStatus(task.status);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
+                        >
+                          <MessageSquareReply className="size-3.5" />
+                          Add Reply
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleMarkTaskDone(task)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                        >
+                          <CheckCircle2 className="size-3.5" />
+                          Mark Done
+                        </button>
+                      </div>
+                    </div>
+
+                    {isReplying && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-2.5 text-xs">
+                        <input
+                          type="text"
+                          value={replyDraft}
+                          onChange={(e) => setReplyDraft(e.target.value)}
+                          placeholder="Add progress note or reply..."
+                          className="flex-1 min-w-[200px] rounded border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
+                        />
+                        <select
+                          value={replyStatus}
+                          onChange={(e) => setReplyStatus(e.target.value as AcquisitionTaskStatus)}
+                          className="rounded border border-input bg-background px-2 py-1.5 text-xs font-semibold"
+                        >
+                          <option value="In Progress">In Progress</option>
+                          <option value="Replied / Approved">Replied / Approved</option>
+                          <option value="Completed">Completed</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => void handleSubmitTaskReply(task)}
+                          className="rounded bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground cursor-pointer"
+                        >
+                          Save Reply
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+
+        {/* Tab 2: Tasks I Delegated / Escalated */}
+        {taskHubTab === 'delegated' && (
+          <div className="overflow-x-auto">
+            {delegatedTasks.length === 0 ? (
+              <div className="p-8 text-center text-xs text-muted-foreground">
+                No tasks delegated yet. Use Create &amp; Tag Task to escalate scheme approvals or handoffs.
+              </div>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-border bg-muted/40 text-[10px] uppercase tracking-wider text-muted-foreground">
+                  <tr>
+                    <th className="px-4 py-2.5">Task Title</th>
+                    <th className="px-4 py-2.5">Attached Lead / Party</th>
+                    <th className="px-4 py-2.5">Tagged To</th>
+                    <th className="px-4 py-2.5">Due Date</th>
+                    <th className="px-4 py-2.5">Status &amp; Response</th>
+                    <th className="px-4 py-2.5 text-right">Follow-Up</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {delegatedTasks.map((task) => {
+                    const isSending = remindingTaskId === task.id;
+                    return (
+                      <tr key={task.id} className="hover:bg-muted/20">
+                        <td className="px-4 py-3 max-w-[260px]">
+                          <p className="font-bold text-foreground">{task.title}</p>
+                          <p className="text-[11px] text-muted-foreground line-clamp-1">{task.description}</p>
+                        </td>
+                        <td className="px-4 py-3">
+                          {task.entityName ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (task.entityType === 'LEAD' && task.entityId) {
+                                  setDossierLeadId(task.entityId);
+                                } else {
+                                  addToast(`Partner ${task.entityName} (${task.entityPhone || 'Active'})`, 'info');
+                                }
+                              }}
+                              className="font-semibold text-primary hover:underline text-left cursor-pointer"
+                            >
+                              {task.entityName}
+                            </button>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 font-semibold text-foreground whitespace-nowrap">
+                          {task.assignedTo}
+                        </td>
+                        <td className="px-4 py-3 text-muted-foreground whitespace-nowrap tabular-nums">
+                          {new Date(task.dueAt).toLocaleString('en-IN', {
+                            day: '2-digit',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </td>
+                        <td className="px-4 py-3 max-w-[280px]">
+                          <span
+                            className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-bold ${TASK_STATUS_BADGE[task.status]}`}
+                          >
+                            {task.status}
+                          </span>
+                          <p className="mt-1 text-[11px] text-muted-foreground">
+                            {task.assigneeResponse ? (
+                              <span className="text-foreground font-medium">{task.assigneeResponse}</span>
+                            ) : (
+                              <span className="italic">Awaiting Response</span>
+                            )}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          {task.status !== 'Completed' && (
+                            <button
+                              type="button"
+                              disabled={isSending}
+                              onClick={() => void handleSendReminder(task)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-50/75 dark:bg-amber-950/35 px-2.5 py-1.5 text-[11px] font-bold text-amber-800 dark:text-amber-200 hover:opacity-90 cursor-pointer"
+                            >
+                              <BellRing className="size-3" />
+                              Send Reminder
+                              {task.reminderCount > 0 ? ` (${task.reminderCount})` : ''}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+
+        {/* Tab 3: Management & Team Escalation Inbox */}
+        {taskHubTab === 'inbox' && (
+          <div className="divide-y divide-border">
+            {escalationInboxTasks.length === 0 ? (
+              <div className="p-8 text-center text-xs text-muted-foreground">
+                Escalation inbox is clear!
+              </div>
+            ) : (
+              escalationInboxTasks.map((task) => {
+                const isReplying = replyingTaskId === task.id;
+                return (
+                  <div key={task.id} className="px-5 py-3.5 space-y-2 hover:bg-muted/20">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-foreground">{task.title}</span>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${TASK_STATUS_BADGE[task.status]}`}
+                          >
+                            {task.status}
+                          </span>
+                          <span className="rounded bg-muted px-2 py-0.5 text-[10px] font-semibold text-foreground">
+                            From {task.createdBy} → {task.assignedTo}
+                          </span>
+                          {task.reminderCount > 0 && (
+                            <span className="rounded-full border border-rose-500/35 bg-rose-50/75 dark:bg-rose-950/35 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
+                              Reminded {task.reminderCount}x
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {task.description}
+                          {task.entityName ? ` · Party: ${task.entityName}` : ''}
+                        </p>
+                        {task.assigneeResponse && (
+                          <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                            Response: {task.assigneeResponse}
+                          </p>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReplyingTaskId(isReplying ? null : task.id);
+                          setReplyDraft(task.assigneeResponse || '');
+                          setReplyStatus('Replied / Approved');
+                        }}
+                        className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer whitespace-nowrap"
+                      >
+                        <MessageSquareReply className="size-3.5" />
+                        Reply &amp; Approve / Update Status
+                      </button>
+                    </div>
+
+                    {isReplying && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/35 p-3 text-xs">
+                        <input
+                          type="text"
+                          value={replyDraft}
+                          onChange={(e) => setReplyDraft(e.target.value)}
+                          placeholder="Write approval decision, discount allowance, or dispatch LR..."
+                          className="flex-1 min-w-[220px] rounded border border-input bg-background px-3 py-1.5 text-xs text-foreground"
+                        />
+                        <select
+                          value={replyStatus}
+                          onChange={(e) => setReplyStatus(e.target.value as AcquisitionTaskStatus)}
+                          className="rounded border border-input bg-background px-2.5 py-1.5 text-xs font-semibold"
+                        >
+                          <option value="In Progress">In Progress</option>
+                          <option value="Replied / Approved">Replied / Approved</option>
+                          <option value="Completed">Completed</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => void handleSubmitTaskReply(task)}
+                          className="rounded bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                        >
+                          Submit &amp; Sync
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+      </section>
 
       <AddLeadDrawer
         isOpen={isAddOpen}
         onClose={() => setIsAddOpen(false)}
         onOpenExistingLead={(id) => setDossierLeadId(id)}
       />
+      <CreateAndTagTaskModal
+        isOpen={isTaskModalOpen}
+        onClose={() => setIsTaskModalOpen(false)}
+        defaultCreator={activeActorForTasks}
+      />
       <LeadDossierDrawer
         leadId={dossierLeadId}
         onClose={() => setDossierLeadId(null)}
-        onOpenConvert={() => navigate('/leads/pipeline')}
+        onOpenConvert={(lead) => setConvertLead(lead)}
+      />
+      <ConvertLeadWizardModal
+        lead={convertLead}
+        isOpen={Boolean(convertLead)}
+        onClose={() => setConvertLead(null)}
       />
     </div>
   );

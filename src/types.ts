@@ -607,6 +607,8 @@ export interface LeadActivity {
   outcome?: string | null;
   notes?: string | null;
   performedBy: string;
+  durationSeconds?: number;
+  isConnected?: boolean;
   isDemo: boolean;
   createdAt: string;
 }
@@ -817,6 +819,57 @@ export interface PublicCollateralViewPayload {
   prospectFirm: string;
   district: string;
   state: string;
+}
+
+export interface AcquisitionTarget {
+  id: string;
+  monthKey: string;
+  executiveName: string;
+  targetRevenue: number;
+  targetConversions: number;
+  isDemo: boolean;
+  updatedAt?: string;
+}
+
+export type AcquisitionTaskPriority = 'High' | 'Medium' | 'Low';
+export type AcquisitionTaskStatus =
+  | 'Pending'
+  | 'In Progress'
+  | 'Replied / Approved'
+  | 'Completed';
+
+export interface AcquisitionTask {
+  id: string;
+  title: string;
+  description: string;
+  priority: AcquisitionTaskPriority;
+  dueAt: string;
+  status: AcquisitionTaskStatus;
+  createdBy: string;
+  assignedTo: string;
+  entityType?: 'LEAD' | 'CLIENT' | null;
+  entityId?: string | null;
+  entityName?: string | null;
+  entityPhone?: string | null;
+  assigneeResponse?: string | null;
+  respondedAt?: string | null;
+  reminderCount: number;
+  lastRemindedAt?: string | null;
+  isDemo: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UnifiedSearchPartyResult {
+  entityType: 'LEAD' | 'CLIENT';
+  id: string;
+  code: string;
+  firmName: string;
+  contactPerson: string;
+  phone: string;
+  district: string;
+  state: string;
+  stageOrStatus: string;
 }
 
 
