@@ -99,7 +99,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
             const extRes = await supabase
                 .from('user_roles')
-                .select('role, status, workspace_access, portal_access, enterprise_role, name, email')
+                .select('*')
                 .eq('user_id', userId)
                 .single();
 
@@ -109,7 +109,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             if (error && /column|schema cache|42703|PGRST204/i.test(String(error.message || error.code || ''))) {
                 const midRes = await supabase
                     .from('user_roles')
-                    .select('role, status, portal_access, enterprise_role, name, email')
+                    .select('role, status, email')
                     .eq('user_id', userId)
                     .single();
                 data = midRes.data;
@@ -118,7 +118,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 if (error && /column|schema cache|42703|PGRST204/i.test(String(error.message || error.code || ''))) {
                     const baseRes = await supabase
                         .from('user_roles')
-                        .select('role, status, name, email')
+                        .select('role, status')
                         .eq('user_id', userId)
                         .single();
                     data = baseRes.data;

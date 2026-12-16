@@ -572,8 +572,24 @@ export async function updateAdminUserProfile(
       .from('user_roles')
       .update(baseUpdate)
       .eq('id', targetUser.id);
-    if (baseError) throw baseError;
-    return { syncedExtendedColumns: false };
+    if (!baseError) {
+      return { syncedExtendedColumns: false };
+    }
+    const baseMsg = String(baseError.message || '').toLowerCase();
+    if (
+      baseMsg.includes('column') ||
+      baseMsg.includes('schema cache') ||
+      baseError.code === '42703' ||
+      baseError.code === 'PGRST204'
+    ) {
+      const { error: minErr } = await supabase
+        .from('user_roles')
+        .update({ role: legacyRole, status: nextStatus })
+        .eq('id', targetUser.id);
+      if (minErr) throw minErr;
+      return { syncedExtendedColumns: false };
+    }
+    throw baseError;
   }
 
   throw extError;
@@ -644,7 +660,27 @@ export async function provisionExtendedUserFields(
     })
     .eq('user_id', authUserId);
 
-  if (baseErr) throw baseErr;
+  if (!baseErr) return;
+
+  const baseMsg = String(baseErr.message || '').toLowerCase();
+  if (
+    baseMsg.includes('column') ||
+    baseMsg.includes('schema cache') ||
+    baseErr.code === '42703' ||
+    baseErr.code === 'PGRST204'
+  ) {
+    const { error: minErr } = await supabase
+      .from('user_roles')
+      .update({
+        role: legacyRole,
+        status: 'approved',
+      })
+      .eq('user_id', authUserId);
+    if (minErr) throw minErr;
+    return;
+  }
+
+  throw baseErr;
 }
 
 export async function fetchRolePermissionMatrix(): Promise<RolePermissionMatrix> {
