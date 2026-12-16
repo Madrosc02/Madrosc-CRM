@@ -16,6 +16,7 @@ import {
     Mail,
     MessageCircle,
     Pencil,
+    Phone,
     Plus,
     ShieldAlert,
     ShieldCheck,
@@ -642,6 +643,13 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                                     <div className="flex items-center gap-1 shrink-0">
                                         {person.phone && (
                                             <>
+                                                <a
+                                                    href={`tel:${person.phone.replace(/[^+\d]/g, '')}`}
+                                                    title={`Call ${person.name}`}
+                                                    className="rounded border border-primary/35 bg-primary/10 p-1 text-primary hover:bg-primary/20"
+                                                >
+                                                    <Phone className="h-3 w-3" />
+                                                </a>
                                                 <button
                                                     type="button"
                                                     onClick={() =>

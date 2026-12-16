@@ -46,6 +46,21 @@ const WEATHER_API_URL = 'https://api.open-meteo.com/v1/forecast';
 const THREE_HOURS_MS = 3 * 60 * 60 * 1000;
 const clientPulseCache = new Map<string, { expiresAtMs: number; data: AreaPulseData }>();
 
+export function decodeHtmlEntities(input: string): string {
+    if (!input) return '';
+    return input
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#0*39;|&apos;/gi, "'")
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec)))
+        .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => String.fromCharCode(parseInt(hex, 16)))
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
 function getWeatherCondition(code: number): string {
     if (code === 0) return 'Clear Sky';
     if (code >= 1 && code <= 3) return 'Partly Cloudy';
@@ -103,8 +118,8 @@ async function fetchRssQuery(query: string): Promise<NewsItem[]> {
         if (json?.status === 'ok' && Array.isArray(json.items) && json.items.length > 0) {
             return json.items.slice(0, 3).map((item: any, idx: number) => ({
                 id: `rss-${idx}-${item.guid || item.link || idx}`,
-                title: String(item.title || '').replace(/\s*-\s*[^-]+$/, '').trim(),
-                source: item.author || item.source || 'Google News',
+                title: decodeHtmlEntities(String(item.title || '').replace(/\s*-\s*[^-]+$/, '')),
+                source: decodeHtmlEntities(String(item.author || item.source || 'Google News')),
                 time: item.pubDate
                     ? new Date(item.pubDate).toLocaleDateString('en-IN', {
                           day: '2-digit',
@@ -282,7 +297,13 @@ export const locationService = {
                         weather: data.weather ?? null,
                         seasonalTip:
                             data.seasonalTip || buildPharmaSeasonalTip(areaLabel, data.weather ?? null),
-                        news: Array.isArray(data.news) ? data.news.slice(0, 3) : [],
+                        news: Array.isArray(data.news)
+                            ? data.news.slice(0, 3).map((it: any) => ({
+                                  ...it,
+                                  title: decodeHtmlEntities(String(it?.title || '')),
+                                  source: decodeHtmlEntities(String(it?.source || '')),
+                              }))
+                            : [],
                         newsScope: scope,
                         newsScopeLabel: formatScopeLabel(scope, areaLabel, state),
                         isFallbackWeather: Boolean(data.isFallbackWeather),

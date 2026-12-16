@@ -270,7 +270,7 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                                 type="button"
                                 onClick={handleCopyPrimaryPhone}
                                 title="Click to copy primary phone"
-                                className="inline-flex items-center gap-1.5 rounded-md border border-slate-600/80 bg-slate-800/80 px-2 py-0.5 font-mono text-xs font-semibold text-white hover:border-cyan-400/60 hover:bg-slate-700/80 transition-colors cursor-pointer"
+                                className="inline-flex items-center gap-1.5 rounded-full border border-slate-600/80 bg-slate-800/85 px-2.5 py-0.5 font-mono text-xs font-semibold text-white hover:border-cyan-400/60 hover:bg-slate-700/80 transition-colors cursor-pointer"
                             >
                                 <Phone className="h-3 w-3 text-emerald-400 shrink-0" />
                                 <span>{primaryPhone}</span>
@@ -306,14 +306,14 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                         )}
                     </div>
 
-                    {/* Single-Line Last Call Note from Interaction History */}
+                    {/* Highlighted Last Contact Summary */}
                     <div
-                        className="flex items-center gap-1.5 text-[11px] text-slate-300 min-w-0 pt-0.5"
+                        className="mt-1 inline-flex max-w-full items-center gap-1.5 rounded-md border border-amber-400/25 bg-amber-400/10 px-2.5 py-1 text-[11px] text-slate-200 min-w-0"
                         title={lastCallNoteText}
                     >
                         <MessageSquareText className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                        <span className="font-semibold text-amber-200 shrink-0">Last Call Note:</span>
-                        <span className="truncate text-slate-200">{lastCallNoteText}</span>
+                        <span className="font-semibold text-amber-200 shrink-0">Last contact:</span>
+                        <span className="truncate text-slate-100">{lastCallNoteText}</span>
                     </div>
                 </div>
 
@@ -347,7 +347,7 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                         }`}
                     >
                         <Phone className="h-3.5 w-3.5" />
-                        Call Now
+                        Call now
                     </button>
                 </div>
             </div>
@@ -361,17 +361,17 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                 }`}
             >
                 <div className="overflow-hidden">
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                        {/* 1. Overdue / Open Balance */}
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                        {/* 1. Open Balance */}
                         <div
-                            className={`rounded-lg border px-3 py-2 ${
+                            className={`rounded-lg border px-3 py-2.5 ${
                                 has31PlusOverdue
                                     ? 'border-rose-400/35 bg-rose-500/15'
                                     : 'border-emerald-400/30 bg-emerald-500/10'
                             }`}
                         >
                             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 block">
-                                Overdue / Open Balance
+                                Open Balance
                             </span>
                             <span
                                 className={`mt-0.5 block text-xs font-semibold tabular-nums ${
@@ -382,20 +382,59 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                             </span>
                         </div>
 
-                        {/* 2. Available Credit */}
-                        <div className="rounded-lg border border-slate-700/80 bg-slate-800/60 px-3 py-2">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 block">
-                                Available Credit
-                            </span>
+                        {/* 2. Available Credit + Visual Progress Bar */}
+                        <div className="rounded-lg border border-slate-700/80 bg-slate-800/60 px-3 py-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300">
+                                    Available Credit
+                                </span>
+                                <span className="text-[10px] font-mono font-semibold text-cyan-200 tabular-nums">
+                                    {partnerLedger.creditLimit > 0
+                                        ? `${Math.max(
+                                              0,
+                                              Math.min(
+                                                  100,
+                                                  Math.round(
+                                                      (partnerLedger.availableCredit /
+                                                          partnerLedger.creditLimit) *
+                                                          100,
+                                                  ),
+                                              ),
+                                          )}% free`
+                                        : '—'}
+                                </span>
+                            </div>
                             <span className="mt-0.5 block text-xs font-semibold tabular-nums text-white">
                                 {formatLakh(partnerLedger.availableCredit)} of{' '}
                                 {formatLakh(partnerLedger.creditLimit)} limit
                             </span>
+                            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-700/90">
+                                <div
+                                    className="h-full rounded-full bg-cyan-400 transition-all"
+                                    style={{
+                                        width: `${
+                                            partnerLedger.creditLimit > 0
+                                                ? Math.max(
+                                                      0,
+                                                      Math.min(
+                                                          100,
+                                                          Math.round(
+                                                              (partnerLedger.availableCredit /
+                                                                  partnerLedger.creditLimit) *
+                                                                  100,
+                                                          ),
+                                                      ),
+                                                  )
+                                                : 0
+                                        }%`,
+                                    }}
+                                />
+                            </div>
                         </div>
 
                         {/* 3. Dispatch Eligibility */}
                         <div
-                            className={`rounded-lg border px-3 py-2 ${
+                            className={`rounded-lg border px-3 py-2.5 ${
                                 allFourStatutoryVerified
                                     ? 'border-emerald-400/30 bg-emerald-500/10'
                                     : 'border-amber-400/35 bg-amber-500/15'

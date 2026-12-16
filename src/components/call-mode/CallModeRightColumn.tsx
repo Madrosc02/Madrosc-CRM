@@ -35,7 +35,11 @@ interface CallModeRightColumnProps {
     callDuration: number;
     textareaRef?: React.RefObject<HTMLTextAreaElement>;
     onNoteSaved?: () => void;
+    variant?: 'compact' | 'full';
+    onOpenFullActivityTab?: () => void;
 }
+
+type ActivityFeedFilter = 'all' | 'Call' | 'WhatsApp' | 'Order' | 'Payment';
 
 const DISPOSITIONS: {
     value: ActivityOutcome;
@@ -104,6 +108,8 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
     callDuration,
     textareaRef,
     onNoteSaved,
+    variant = 'compact',
+    onOpenFullActivityTab,
 }) => {
     const { addRemark, addTask, parseRemarkAndExtract } = useApp();
     const { addToast } = useToast();
@@ -113,6 +119,7 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
     const [followUpDate, setFollowUpDate] = useState(() => addDaysLocalIso(5));
     const [isSaving, setIsSaving] = useState(false);
     const [isRecording, setIsRecording] = useState(false);
+    const [feedFilter, setFeedFilter] = useState<ActivityFeedFilter>('all');
     const recognitionRef = useRef<any>(null);
 
     useEffect(() => {
@@ -310,153 +317,198 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
         return items.sort((a, b) => b.timestampMs - a.timestampMs);
     }, [customerRemarks, customerInvoices, customerPayments]);
 
+    const filteredFeed = useMemo(() => {
+        if (feedFilter === 'all') return unifiedFeed;
+        return unifiedFeed.filter((item) => item.kind === feedFilter);
+    }, [unifiedFeed, feedFilter]);
+
     const firmLabel = customer.firmName || customer.name;
     const plus2hIso = new Date(Date.now() + 2 * 3600 * 1000).toISOString().slice(0, 19);
 
-    return (
-        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2 items-stretch text-foreground">
-            {/* 1. Omnichannel Call Log + 1-Click Speed Dispositions */}
-            <section className="rounded-xl border border-border bg-card shadow-sm flex flex-col overflow-hidden">
-                <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-blue-50/50 dark:bg-blue-950/30 px-4 py-2.5">
-                    <h3 className="text-sm font-bold text-foreground">Omnichannel Call Log</h3>
+    const logCallCard = (
+        <section className="rounded-xl border border-border bg-card shadow-sm flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-blue-50/50 dark:bg-blue-950/30 px-4 py-2.5">
+                <h3 className="text-sm font-bold text-foreground">Log a call</h3>
+                <button
+                    type="button"
+                    onClick={handleVoiceRecord}
+                    title={isRecording ? 'Stop dictation' : 'Voice dictation'}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                        isRecording
+                            ? 'border-red-500/50 bg-red-500/15 text-red-700 dark:text-red-300 animate-pulse'
+                            : 'border-border bg-card/80 text-foreground hover:bg-muted'
+                    }`}
+                >
+                    {isRecording ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
+                    {isRecording ? 'Listening…' : 'Voice note'}
+                </button>
+            </div>
+
+            <form onSubmit={handleSave} className="flex flex-1 flex-col justify-between gap-3 p-4">
+                {/* 1-Click Speed Dispositions */}
+                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/35 px-2.5 py-2 text-[10px]">
+                    <span className="inline-flex items-center gap-1 font-bold uppercase tracking-wider text-muted-foreground mr-1">
+                        <Zap className="h-3 w-3 text-amber-500" />
+                        1-Click Log:
+                    </span>
                     <button
                         type="button"
-                        onClick={handleVoiceRecord}
-                        title={isRecording ? 'Stop dictation' : 'Voice dictation'}
-                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                            isRecording
-                                ? 'border-red-500/50 bg-red-500/15 text-red-700 dark:text-red-300 animate-pulse'
-                                : 'border-border bg-card/80 text-foreground hover:bg-muted'
-                        }`}
+                        disabled={isSaving}
+                        onClick={() =>
+                            void handleSpeedDisposition({
+                                outcome: 'NoAnswer',
+                                note: 'Dialed partner — no answer / ringing. Retry tomorrow.',
+                                taskTitle: `Retry Call (No Answer): ${firmLabel}`,
+                                dueIso: `${addDaysLocalIso(1)}T10:00:00`,
+                                label: 'No Answer +1d',
+                            })
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-0.5 font-semibold text-foreground hover:border-primary hover:text-primary cursor-pointer"
                     >
-                        {isRecording ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
-                        {isRecording ? 'Listening…' : 'Voice'}
+                        No Answer · +1d
+                    </button>
+                    <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() =>
+                            void handleSpeedDisposition({
+                                outcome: 'Connected',
+                                note: 'Line busy / asked to call back in 2 hours.',
+                                taskTitle: `Callback Busy Line: ${firmLabel}`,
+                                dueIso: plus2hIso,
+                                label: 'Busy +2h',
+                            })
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-0.5 font-semibold text-foreground hover:border-primary hover:text-primary cursor-pointer"
+                    >
+                        <Clock className="h-2.5 w-2.5" />
+                        Busy · +2h
                     </button>
                 </div>
 
-                <form onSubmit={handleSave} className="flex flex-1 flex-col justify-between gap-3 p-4">
-
-                    {/* 1-Click Speed Dispositions */}
-                    <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/35 px-2.5 py-2 text-[10px]">
-                        <span className="inline-flex items-center gap-1 font-bold uppercase tracking-wider text-muted-foreground mr-1">
-                            <Zap className="h-3 w-3 text-amber-500" />
-                            1-Click Log:
-                        </span>
+                {/* Disposition Chips */}
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Call disposition">
+                    {DISPOSITIONS.map((opt) => (
                         <button
+                            key={opt.value}
                             type="button"
-                            disabled={isSaving}
-                            onClick={() =>
-                                void handleSpeedDisposition({
-                                    outcome: 'NoAnswer',
-                                    note: 'Dialed partner — no answer / ringing. Retry tomorrow.',
-                                    taskTitle: `Retry Call (No Answer): ${firmLabel}`,
-                                    dueIso: `${addDaysLocalIso(1)}T10:00:00`,
-                                    label: 'No Answer +1d',
-                                })
-                            }
-                            className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-0.5 font-semibold text-foreground hover:border-primary hover:text-primary cursor-pointer"
+                            onClick={() => handleDispositionSelect(opt)}
+                            className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                                disposition === opt.value
+                                    ? 'border-primary bg-primary/15 text-primary font-semibold'
+                                    : 'border-border bg-muted/40 text-muted-foreground hover:text-foreground'
+                            }`}
                         >
-                            No Answer · +1d
+                            {opt.label}
                         </button>
-                        <button
-                            type="button"
-                            disabled={isSaving}
-                            onClick={() =>
-                                void handleSpeedDisposition({
-                                    outcome: 'Connected',
-                                    note: 'Line busy / asked to call back in 2 hours.',
-                                    taskTitle: `Callback Busy Line: ${firmLabel}`,
-                                    dueIso: plus2hIso,
-                                    label: 'Busy +2h',
-                                })
-                            }
-                            className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-0.5 font-semibold text-foreground hover:border-primary hover:text-primary cursor-pointer"
-                        >
-                            <Clock className="h-2.5 w-2.5" />
-                            Busy · +2h
-                        </button>
-                    </div>
+                    ))}
+                </div>
 
-                    {/* Disposition Chips */}
-                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Call disposition">
-                        {DISPOSITIONS.map((opt) => (
-                            <button
-                                key={opt.value}
-                                type="button"
-                                onClick={() => handleDispositionSelect(opt)}
-                                className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                                    disposition === opt.value
-                                        ? 'border-primary bg-primary/15 text-primary font-semibold'
-                                        : 'border-border bg-muted/40 text-muted-foreground hover:text-foreground'
-                                }`}
-                            >
-                                {opt.label}
-                            </button>
-                        ))}
-                    </div>
+                <textarea
+                    ref={textareaRef}
+                    rows={variant === 'full' ? 4 : 3}
+                    value={remarkText}
+                    onChange={(e) => setRemarkText(e.target.value)}
+                    placeholder="Log call outcome, promised UTR date, scheme feedback, or order indent…"
+                    className="w-full resize-none rounded-lg border border-border bg-background p-3 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/40"
+                />
 
-                    <textarea
-                        ref={textareaRef}
-                        rows={3}
-                        value={remarkText}
-                        onChange={(e) => setRemarkText(e.target.value)}
-                        placeholder="Log call outcome, promised UTR date, scheme feedback, or order indent…"
-                        className="w-full resize-none rounded-lg border border-border bg-background p-3 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/40"
-                    />
-
-                    {/* Auto-suggested Follow-Up Task Date */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
-                        <label className="inline-flex items-center gap-2 text-foreground cursor-pointer">
+                {/* Auto-suggested Follow-Up Task Date */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
+                    <label className="inline-flex items-center gap-2 text-foreground cursor-pointer">
+                        <input
+                            type="checkbox"
+                            checked={scheduleFollowUp}
+                            onChange={(e) => setScheduleFollowUp(e.target.checked)}
+                            className="h-3.5 w-3.5 rounded border-border bg-card text-primary focus:ring-primary"
+                        />
+                        <span>Auto-schedule follow-up</span>
+                    </label>
+                    {scheduleFollowUp && (
+                        <div className="inline-flex items-center gap-1.5">
+                            <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
                             <input
-                                type="checkbox"
-                                checked={scheduleFollowUp}
-                                onChange={(e) => setScheduleFollowUp(e.target.checked)}
-                                className="h-3.5 w-3.5 rounded border-border bg-card text-primary focus:ring-primary"
+                                type="date"
+                                aria-label="Suggested follow-up date"
+                                value={followUpDate}
+                                onChange={(e) => setFollowUpDate(e.target.value)}
+                                className="rounded border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground focus:border-primary focus:outline-none"
                             />
-                            <span>Auto-schedule follow-up</span>
-                        </label>
-                        {scheduleFollowUp && (
-                            <div className="inline-flex items-center gap-1.5">
-                                <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
-                                <input
-                                    type="date"
-                                    aria-label="Suggested follow-up date"
-                                    value={followUpDate}
-                                    onChange={(e) => setFollowUpDate(e.target.value)}
-                                    className="rounded border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground focus:border-primary focus:outline-none"
-                                />
-                            </div>
-                        )}
-                    </div>
+                        </div>
+                    )}
+                </div>
 
-                    <button
-                        type="submit"
-                        disabled={!remarkText.trim() || isSaving}
-                        className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-opacity"
-                    >
-                        <Send className="h-3.5 w-3.5" />
-                        {isSaving ? 'Saving Log…' : 'Save Interaction Log'}
-                    </button>
-                </form>
-            </section>
+                <button
+                    type="submit"
+                    disabled={!remarkText.trim() || isSaving}
+                    className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-opacity"
+                >
+                    <Send className="h-3.5 w-3.5" />
+                    {isSaving ? 'Saving Log…' : 'Save Interaction Log'}
+                </button>
+            </form>
+        </section>
+    );
 
-            {/* 2. Unified Omnichannel Interaction History Feed */}
-            <section className="flex flex-col rounded-xl border border-border bg-card shadow-sm overflow-hidden">
-                <div className="flex items-center justify-between border-b border-border bg-slate-50/60 dark:bg-slate-800/30 px-4 py-2.5">
-                    <h3 className="text-sm font-bold text-foreground">Interaction History</h3>
+    const activityCard = (
+        <section className="flex flex-col rounded-xl border border-border bg-card shadow-sm overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-slate-50/60 dark:bg-slate-800/30 px-4 py-2.5">
+                <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-bold text-foreground">Account activity</h3>
                     <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
-                        {unifiedFeed.length} events
+                        {filteredFeed.length} events
                     </span>
                 </div>
+                {variant === 'compact' && onOpenFullActivityTab && (
+                    <button
+                        type="button"
+                        onClick={onOpenFullActivityTab}
+                        className="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+                    >
+                        Full timeline →
+                    </button>
+                )}
+            </div>
 
-                <div className="p-4 flex-1">
-                {unifiedFeed.length === 0 ? (
+            {variant === 'full' && (
+                <div className="flex flex-wrap items-center gap-1.5 border-b border-border/70 bg-muted/25 px-4 py-2 text-[11px]">
+                    {(
+                        [
+                            { id: 'all', label: 'All activity' },
+                            { id: 'Call', label: 'Calls' },
+                            { id: 'WhatsApp', label: 'WhatsApp' },
+                            { id: 'Order', label: 'Invoices' },
+                            { id: 'Payment', label: 'Payments' },
+                        ] as const
+                    ).map((f) => (
+                        <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setFeedFilter(f.id)}
+                            className={`rounded-full border px-2.5 py-0.5 font-semibold transition-colors cursor-pointer ${
+                                feedFilter === f.id
+                                    ? 'border-primary bg-primary text-primary-foreground'
+                                    : 'border-border bg-card text-muted-foreground hover:text-foreground'
+                            }`}
+                        >
+                            {f.label}
+                        </button>
+                    ))}
+                </div>
+            )}
+
+            <div className="p-4 flex-1">
+                {filteredFeed.length === 0 ? (
                     <p className="py-6 text-center text-xs text-muted-foreground">
-                        No calls, WhatsApp messages, orders, or payments recorded yet.
+                        No calls, WhatsApp messages, orders, or payments recorded for this filter.
                     </p>
                 ) : (
-                    <ul className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
-                        {unifiedFeed.map((item) => (
+                    <ul
+                        className={`space-y-2.5 overflow-y-auto pr-1 ${
+                            variant === 'full' ? 'max-h-[540px]' : 'max-h-[275px]'
+                        }`}
+                    >
+                        {(variant === 'full' ? filteredFeed : filteredFeed.slice(0, 8)).map((item) => (
                             <li
                                 key={item.id}
                                 className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/35 p-2.5 text-xs"
@@ -481,8 +533,23 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                         ))}
                     </ul>
                 )}
-                </div>
-            </section>
+            </div>
+        </section>
+    );
+
+    if (variant === 'full') {
+        return (
+            <div className="mx-auto grid w-full max-w-[1680px] grid-cols-1 gap-4 lg:grid-cols-12 items-start text-foreground">
+                <div className="lg:col-span-7">{activityCard}</div>
+                <div className="lg:col-span-5">{logCallCard}</div>
+            </div>
+        );
+    }
+
+    return (
+        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2 items-stretch text-foreground">
+            {activityCard}
+            {logCallCard}
         </div>
     );
 };

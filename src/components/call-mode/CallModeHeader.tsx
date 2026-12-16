@@ -142,31 +142,31 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
                             </div>
                         </div>
 
-                        {/* Queue Label + Sequential < Prev / Next > Stepper */}
+                        {/* Queue Label + Compact Count Pill & < > Stepper */}
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                            <span className="font-medium truncate">
-                                {queueLabel} ({queuePosition}/{totalCustomers})
+                            <span className="font-medium truncate">{queueLabel}</span>
+                            <span className="rounded-full border border-border bg-muted/70 px-2 py-0.2 font-mono text-[10px] font-bold text-foreground tabular-nums">
+                                {queuePosition} of {totalCustomers}
                             </span>
-                            <div className="inline-flex items-center gap-1 shrink-0">
+                            <div className="inline-flex items-center rounded-md border border-border bg-muted/50 overflow-hidden shrink-0">
                                 <button
                                     type="button"
                                     onClick={handlePrevious}
                                     disabled={currentIndex <= 0}
                                     aria-label="Previous partner in queue"
-                                    className="inline-flex h-5 items-center gap-0.5 rounded border border-border bg-muted/70 px-1.5 text-[10px] font-semibold text-foreground hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                                    className="inline-flex h-5 w-5 items-center justify-center text-foreground hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
                                 >
-                                    <ChevronLeft className="h-3 w-3" />
-                                    Prev
+                                    <ChevronLeft className="h-3.5 w-3.5" />
                                 </button>
+                                <span className="h-3.5 w-px bg-border" />
                                 <button
                                     type="button"
                                     onClick={handleNext}
                                     disabled={currentIndex >= totalCustomers - 1}
                                     aria-label="Next partner in queue"
-                                    className="inline-flex h-5 items-center gap-0.5 rounded border border-border bg-muted/70 px-1.5 text-[10px] font-semibold text-foreground hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                                    className="inline-flex h-5 w-5 items-center justify-center text-foreground hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
                                 >
-                                    Next
-                                    <ChevronRight className="h-3 w-3" />
+                                    <ChevronRight className="h-3.5 w-3.5" />
                                 </button>
                             </div>
                         </div>
@@ -175,9 +175,9 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
 
                 {/* Right: Single-Row Workspace Controls (No duplicate WhatsApp/Email/Call Now) */}
                 <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5">
-                    {/* Manual 3-State Call Timer */}
+                    {/* Manual 3-State Call Timer Pill */}
                     <div
-                        className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium shrink-0 ${
+                        className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium shrink-0 ${
                             callState === 'live'
                                 ? 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-200'
                                 : callState === 'wrapup'
@@ -203,7 +203,7 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
                             <button
                                 type="button"
                                 onClick={onStartCall}
-                                className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-emerald-500 cursor-pointer"
                             >
                                 <Play className="h-2.5 w-2.5 fill-current" />
                                 Start

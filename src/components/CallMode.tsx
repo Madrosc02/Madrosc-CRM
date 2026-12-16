@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { LayoutGrid, MapPin, PhoneCall } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -40,6 +41,8 @@ import {
     indianStatesAndDistricts,
     resolveMasterStateName,
 } from '../data/indianStatesAndDistricts';
+
+type CallWorkspaceTab = 'overview' | 'activity' | 'territory';
 
 const QUEUE_LABELS: Record<string, string> = {
     All: 'Overdue & Reorder Queue',
@@ -88,6 +91,7 @@ const CallMode: React.FC = () => {
     const [templateSlugOverride, setTemplateSlugOverride] = useState<string | undefined>(undefined);
     const [templateBodyOverride, setTemplateBodyOverride] = useState<string | undefined>(undefined);
     const [remarkText, setRemarkText] = useState('');
+    const [activeTab, setActiveTab] = useState<CallWorkspaceTab>('overview');
     const [isHeroCompact, setIsHeroCompact] = useState(false);
     const [quoteLines, setQuoteLines] = useState<DrawerQuoteLine[]>([]);
     const [isQuoteDrawerOpen, setIsQuoteDrawerOpen] = useState(false);
@@ -278,10 +282,11 @@ const CallMode: React.FC = () => {
                 prev.trim() ? `${prev.trim()}\n${prefillText}` : prefillText,
             );
         }
-        executionRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setActiveTab((prev) => (prev === 'territory' ? 'overview' : prev));
         setTimeout(() => {
+            executionRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             remarkTextareaRef.current?.focus();
-        }, 280);
+        }, 120);
     }, []);
 
     const handleNext = useCallback(() => {
@@ -646,59 +651,172 @@ const CallMode: React.FC = () => {
                     </div>
                 )}
 
-                <div
-                    className={`mx-auto grid w-full max-w-[1680px] lg:flex-1 lg:min-h-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(320px,32%)_minmax(0,1fr)] items-start transition-all duration-200 ${
-                        isAnimating ? 'opacity-0 translate-x-3' : 'opacity-100 translate-x-0'
-                    }`}
-                >
-                    {/* Left Column (32%): Independent Desktop Scroll Dossier */}
+                {/* 3-Tab Workspace Switcher */}
+                <div className="mx-auto w-full max-w-[1680px] shrink-0">
                     <div
-                        ref={leftScrollRef}
-                        onScroll={(e) => handlePaneScroll('left', e.currentTarget.scrollTop)}
-                        className="min-w-0 lg:h-full lg:overflow-y-auto lg:overflow-x-hidden lg:pr-1.5 pb-4"
+                        role="tablist"
+                        aria-label="Call Mode workspace sections"
+                        className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-card/90 p-1 shadow-xs"
                     >
-                        <CallModeLeftColumn
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={activeTab === 'overview'}
+                            onClick={() => setActiveTab('overview')}
+                            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                                activeTab === 'overview'
+                                    ? 'bg-primary text-primary-foreground shadow-xs'
+                                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                            }`}
+                        >
+                            <LayoutGrid className="h-3.5 w-3.5" />
+                            Account overview
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={activeTab === 'activity'}
+                            onClick={() => setActiveTab('activity')}
+                            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                                activeTab === 'activity'
+                                    ? 'bg-primary text-primary-foreground shadow-xs'
+                                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                            }`}
+                        >
+                            <PhoneCall className="h-3.5 w-3.5" />
+                            Activity &amp; call log
+                            <span
+                                className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                                    activeTab === 'activity'
+                                        ? 'bg-white/20 text-white'
+                                        : 'bg-muted text-foreground'
+                                }`}
+                            >
+                                {customerRemarks.length + customerInvoices.length + customerPayments.length}
+                            </span>
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={activeTab === 'territory'}
+                            onClick={() => setActiveTab('territory')}
+                            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                                activeTab === 'territory'
+                                    ? 'bg-primary text-primary-foreground shadow-xs'
+                                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                            }`}
+                        >
+                            <MapPin className="h-3.5 w-3.5" />
+                            Territory context
+                            <span
+                                className={`hidden sm:inline rounded-full px-1.5 py-0.2 text-[10px] font-medium ${
+                                    activeTab === 'territory'
+                                        ? 'bg-white/20 text-white'
+                                        : 'bg-muted text-muted-foreground'
+                                }`}
+                            >
+                                {normalizeTerritoryPart(currentCustomer.district) ||
+                                    normalizeTerritoryPart(currentCustomer.state) ||
+                                    'India'}
+                            </span>
+                        </button>
+                    </div>
+                </div>
+
+                {activeTab === 'overview' && (
+                    <div
+                        className={`mx-auto grid w-full max-w-[1680px] lg:flex-1 lg:min-h-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(320px,32%)_minmax(0,1fr)] items-start transition-all duration-200 ${
+                            isAnimating ? 'opacity-0 translate-x-3' : 'opacity-100 translate-x-0'
+                        }`}
+                    >
+                        {/* Left Column (32%): Independent Desktop Scroll Dossier */}
+                        <div
+                            ref={leftScrollRef}
+                            onScroll={(e) => handlePaneScroll('left', e.currentTarget.scrollTop)}
+                            className="min-w-0 lg:h-full lg:overflow-y-auto lg:overflow-x-hidden lg:pr-1.5 pb-4"
+                        >
+                            <CallModeLeftColumn
+                                customer={currentCustomer}
+                                customerSales={customerSales}
+                                customerInvoices={customerInvoices}
+                                customerPayments={customerPayments}
+                                customerRemarks={customerRemarks}
+                                customerTasks={customerTasks}
+                                onOpenFullProfile={() => openDetailModal(currentCustomer, 'overview')}
+                                onOpenInvoiceScan={() => setIsInvoiceModalOpen(true)}
+                                onQuickPitchDivision={(division) =>
+                                    jumpToCallLog(`Untapped Division Cross-Sell Pitch (${division}): `)
+                                }
+                                onRemindUnpaidBill={handleRemindUnpaidBill}
+                            />
+                        </div>
+
+                        {/* Right-Center Wide Stage (68%): Independent Desktop Scroll */}
+                        <div
+                            ref={rightScrollRef}
+                            onScroll={(e) => handlePaneScroll('right', e.currentTarget.scrollTop)}
+                            className="flex min-w-0 flex-col gap-3.5 lg:h-full lg:overflow-y-auto lg:pr-1.5 pb-4"
+                        >
+                            <SalesPerformanceChart
+                                customer={currentCustomer}
+                                customerSales={customerSales}
+                                customerPayments={customerPayments}
+                                onLogZeroOrderGap={(periodLabel) =>
+                                    jumpToCallLog(`Zero-Order Gap Review (${periodLabel}): `)
+                                }
+                            />
+
+                            <ProductIntelligenceGrid
+                                customer={currentCustomer}
+                                customerInvoices={customerInvoices}
+                                customerSales={customerSales}
+                                quoteLines={quoteLines}
+                                savedQuoteCount={customerQuotes.length}
+                                onAddToQuote={handleAddToQuote}
+                                onOpenQuoteDrawer={() => setIsQuoteDrawerOpen(true)}
+                            />
+
+                            <div id="call-mode-execution-row" ref={executionRowRef}>
+                                <CallModeRightColumn
+                                    customer={currentCustomer}
+                                    customerRemarks={customerRemarks}
+                                    customerInvoices={customerInvoices}
+                                    customerPayments={customerPayments}
+                                    remarkText={remarkText}
+                                    setRemarkText={setRemarkText}
+                                    callDuration={callDuration}
+                                    textareaRef={remarkTextareaRef}
+                                    onNoteSaved={handleNoteSaved}
+                                    variant="compact"
+                                    onOpenFullActivityTab={() => setActiveTab('activity')}
+                                />
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {activeTab === 'activity' && (
+                    <div
+                        ref={executionRowRef}
+                        className="flex-1 min-h-0 lg:overflow-y-auto pb-4"
+                    >
+                        <CallModeRightColumn
                             customer={currentCustomer}
-                            customerSales={customerSales}
+                            customerRemarks={customerRemarks}
                             customerInvoices={customerInvoices}
                             customerPayments={customerPayments}
-                            customerRemarks={customerRemarks}
-                            customerTasks={customerTasks}
-                            onOpenFullProfile={() => openDetailModal(currentCustomer, 'overview')}
-                            onOpenInvoiceScan={() => setIsInvoiceModalOpen(true)}
-                            onQuickPitchDivision={(division) =>
-                                jumpToCallLog(`Untapped Division Cross-Sell Pitch (${division}): `)
-                            }
-                            onRemindUnpaidBill={handleRemindUnpaidBill}
+                            remarkText={remarkText}
+                            setRemarkText={setRemarkText}
+                            callDuration={callDuration}
+                            textareaRef={remarkTextareaRef}
+                            onNoteSaved={handleNoteSaved}
+                            variant="full"
                         />
                     </div>
+                )}
 
-                    {/* Right-Center Wide Stage (68%): Independent Desktop Scroll */}
-                    <div
-                        ref={rightScrollRef}
-                        onScroll={(e) => handlePaneScroll('right', e.currentTarget.scrollTop)}
-                        className="flex min-w-0 flex-col gap-3.5 lg:h-full lg:overflow-y-auto lg:pr-1.5 pb-4"
-                    >
-                        <SalesPerformanceChart
-                            customer={currentCustomer}
-                            customerSales={customerSales}
-                            customerPayments={customerPayments}
-                            onLogZeroOrderGap={(periodLabel) =>
-                                jumpToCallLog(`Zero-Order Gap Review (${periodLabel}): `)
-                            }
-                        />
-
-                        <ProductIntelligenceGrid
-                            customer={currentCustomer}
-                            customerInvoices={customerInvoices}
-                            customerSales={customerSales}
-                            quoteLines={quoteLines}
-                            savedQuoteCount={customerQuotes.length}
-                            onAddToQuote={handleAddToQuote}
-                            onOpenQuoteDrawer={() => setIsQuoteDrawerOpen(true)}
-                        />
-
-                        {/* Territory Weather & Regional News Pulse */}
+                {activeTab === 'territory' && (
+                    <div className="mx-auto w-full max-w-[1680px] flex-1 min-h-0 lg:overflow-y-auto pb-4">
                         <LocalAreaPulseCard
                             customerId={currentCustomer.id}
                             city={partnerMeta?.city}
@@ -708,22 +826,8 @@ const CallMode: React.FC = () => {
                             latitude={currentCustomer.latitude}
                             longitude={currentCustomer.longitude}
                         />
-
-                        <div id="call-mode-execution-row" ref={executionRowRef}>
-                            <CallModeRightColumn
-                                customer={currentCustomer}
-                                customerRemarks={customerRemarks}
-                                customerInvoices={customerInvoices}
-                                customerPayments={customerPayments}
-                                remarkText={remarkText}
-                                setRemarkText={setRemarkText}
-                                callDuration={callDuration}
-                                textareaRef={remarkTextareaRef}
-                                onNoteSaved={handleNoteSaved}
-                            />
-                        </div>
                     </div>
-                </div>
+                )}
             </main>
 
             <LiveCallQuoteTray

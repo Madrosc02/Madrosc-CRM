@@ -336,8 +336,12 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
         const mtdBilled = monthTotals.get(currentMonthKey) ?? Number(customer.salesThisMonth) ?? 0;
         const baseline3m =
             trajectory.rolling3mAvg > 0 ? trajectory.rolling3mAvg : Number(customer.avg6MoSales) || 0;
-        const mtdVsAvgPct =
-            baseline3m > 0 ? Math.round(((mtdBilled - baseline3m) / baseline3m) * 1000) / 10 : null;
+        const monthlyGoal = Math.max(
+            Number(customer.monthlyPotential) || 0,
+            Math.round(baseline3m * 1.15),
+        );
+        const mtdVsGoalPct =
+            monthlyGoal > 0 ? Math.round((mtdBilled / monthlyGoal) * 100) : null;
 
         let peakPoint = points[0];
         for (const p of points) {
@@ -382,7 +386,12 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                 monthlyAvg,
                 mtdBilled,
                 baseline3m,
-                mtdVsAvgPct,
+                monthlyGoal,
+                mtdVsGoalPct,
+                mtdVsAvgPct:
+                    baseline3m > 0
+                        ? Math.round(((mtdBilled - baseline3m) / baseline3m) * 1000) / 10
+                        : null,
                 peakMonthLabel: peakPoint && peakPoint.currentAmount > 0 ? peakPoint.label : '—',
                 peakMonthValue: peakPoint?.currentAmount ?? 0,
                 growthPct,
@@ -412,11 +421,21 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2.5 mb-3.5">
                 <div className="flex flex-wrap items-center gap-2">
                     <BarChart3 className="h-4 w-4 text-primary" />
-                    <h3 className="text-sm font-bold text-foreground">Sales Performance Trajectory</h3>
+                    <h3 className="text-sm font-bold text-foreground">Sales performance</h3>
                     <span className="rounded border border-border bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
                         {windowSubtitle}
                     </span>
-                    {kpis.baseline3m > 0 && (
+                    {kpis.monthlyGoal > 0 ? (
+                        <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                (kpis.mtdVsGoalPct ?? 0) >= 85
+                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                    : 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                            }`}
+                        >
+                            MTD {formatLakh(kpis.mtdBilled)} vs. {formatLakh(kpis.monthlyGoal)} Goal ({kpis.mtdVsGoalPct ?? 0}%)
+                        </span>
+                    ) : kpis.baseline3m > 0 ? (
                         <span
                             className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
                                 (kpis.mtdVsAvgPct ?? 0) >= 0
@@ -428,7 +447,7 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                             {(kpis.mtdVsAvgPct ?? 0) >= 0 ? '+' : ''}
                             {kpis.mtdVsAvgPct}%)
                         </span>
-                    )}
+                    ) : null}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -641,6 +660,8 @@ export const SalesPerformanceChart: React.FC<SalesPerformanceChartProps> = ({
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" vertical={false} />
                         <XAxis
                             dataKey="label"
+                            interval={chartData.length <= 12 ? 0 : 'preserveStartEnd'}
+                            minTickGap={12}
                             tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
                             axisLine={{ stroke: 'var(--border)' }}
                             tickLine={false}

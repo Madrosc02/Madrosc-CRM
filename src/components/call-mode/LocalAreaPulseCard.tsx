@@ -17,7 +17,7 @@ import {
     Wind,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
-import { locationService, type AreaPulseData } from '../../services/locationService';
+import { decodeHtmlEntities, locationService, type AreaPulseData } from '../../services/locationService';
 
 interface LocalAreaPulseCardProps {
     customerId?: string;
@@ -301,12 +301,12 @@ export const LocalAreaPulseCard: React.FC<LocalAreaPulseCardProps> = ({
                                         rel="noopener noreferrer"
                                         className="group flex items-start justify-between gap-2 font-semibold text-foreground hover:text-primary"
                                     >
-                                        <span className="line-clamp-2 leading-snug">{item.title}</span>
+                                        <span className="line-clamp-2 leading-snug">{decodeHtmlEntities(item.title)}</span>
                                         <ExternalLink className="h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-primary mt-0.5" />
                                     </a>
                                     <div className="mt-1 flex items-center justify-between text-[10px] text-muted-foreground">
                                         <span className="rounded bg-muted px-1.5 py-0.2 font-medium text-foreground/80">
-                                            {item.source}
+                                            {decodeHtmlEntities(item.source)}
                                         </span>
                                         <span>{item.time}</span>
                                     </div>
