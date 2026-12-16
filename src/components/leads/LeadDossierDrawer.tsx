@@ -1,11 +1,14 @@
 import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
+  Award,
   CheckCircle2,
   Clock,
   Lock,
   MessageSquare,
   Package,
   Phone,
+  PhoneCall,
   Send,
   ShieldCheck,
   Sparkles,
@@ -64,10 +67,12 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
   onClose,
   onOpenConvert,
 }) => {
+  const navigate = useNavigate();
   const {
     leads,
     leadActivities,
     sampleDispatches,
+    companyPitchAssets,
     getDistrictAvailability,
     logLeadCall,
     logLeadWhatsApp,
@@ -285,6 +290,17 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  onClick={() => {
+                    onClose();
+                    navigate(`/leads/call-mode?leadId=${lead.id}`);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-info-soft px-3 py-1.5 text-xs font-semibold text-primary hover:opacity-90 cursor-pointer"
+                >
+                  <PhoneCall className="size-3.5" />
+                  Dial in Call Mode
+                </button>
+                <button
+                  type="button"
                   disabled={isUpdatingLock}
                   onClick={handleToggleMonopolyLock}
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
@@ -340,6 +356,57 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
         <div className="flex-1 overflow-y-auto p-6 space-y-5">
           {activeTab === 'timeline' && (
             <>
+              {/* Demanding Molecules, Readiness Score & Admin Company USPs */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-xl border border-border bg-muted/25 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold uppercase tracking-wider text-muted-foreground">
+                      Demanded Molecules
+                    </span>
+                    <span className="rounded-full bg-info-soft px-2 py-0.5 text-[10px] font-bold text-primary tabular-nums">
+                      Readiness {lead.readinessScore}/100
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {lead.demandedMolecules.length === 0 ? (
+                      <span className="text-[11px] text-muted-foreground">
+                        {lead.interestedSegments.join(', ') || 'General'}
+                      </span>
+                    ) : (
+                      lead.demandedMolecules.map((mol) => (
+                        <span
+                          key={mol}
+                          className="rounded-full border border-primary/30 bg-info-soft px-2 py-0.5 text-[10px] font-semibold text-primary"
+                        >
+                          {mol}
+                        </span>
+                      ))
+                    )}
+                  </div>
+                  {lead.demandNotes && (
+                    <p className="text-[11px] text-muted-foreground">{lead.demandNotes}</p>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-border bg-muted/25 p-3.5 space-y-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    <Award className="size-3.5 text-indigo-500" />
+                    Madrosc USPs ({companyPitchAssets.filter((a) => a.isActive && a.assetType === 'USP').length})
+                  </span>
+                  <ul className="space-y-1 text-[11px]">
+                    {companyPitchAssets
+                      .filter((a) => a.isActive && a.assetType === 'USP')
+                      .slice(0, 4)
+                      .map((u) => (
+                        <li key={u.id} className="flex items-center gap-1.5 text-foreground">
+                          <CheckCircle2 className="size-3 shrink-0 text-emerald-500" />
+                          <span className="truncate font-medium">{u.title}</span>
+                        </li>
+                      ))}
+                  </ul>
+                </div>
+              </div>
+
               {!isConverted && (
                 <div className="rounded-xl border border-border bg-muted/25 p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">

@@ -5,6 +5,7 @@ import {
   UNION_TERRITORIES,
 } from '../data/indianStatesAndDistricts';
 import {
+  CompanyPitchAsset,
   Customer,
   DistrictAvailabilityInfo,
   Lead,
@@ -13,6 +14,7 @@ import {
   LeadLicenseReadiness,
   LeadSource,
   LeadStage,
+  PitchCatalogProduct,
 } from '../types';
 import { getCustomerAllocations, normalizeDistrictKey, resolveMasterDistrictName } from './territoryIntelligence';
 
@@ -499,3 +501,189 @@ export function renderLeadWhatsAppTemplate(rawBody: string, lead: Lead, execOver
     .replace(/\{\{\s*owner_name\s*\}\}/gi, execName)
     .replace(/\{\{\s*segments\s*\}\}/gi, segments);
 }
+
+const SEGMENT_SYNONYMS: Record<string, string[]> = {
+  ortho: ['ortho', 'orthopedics', 'orthopaedic', 'pain', 'diclofenac', 'aceclofenac'],
+  gastro: ['gastro', 'gastroenterology', 'ppi', 'pantoprazole', 'rabeprazole', 'domperidone'],
+  cardio: ['cardio', 'cardiology', 'cardiac', 'telmisartan', 'amlodipine'],
+  diabetic: ['diab', 'diabetology', 'diabetic', 'glimepiride', 'metformin'],
+  derma: ['derma', 'dermatology', 'cream', 'gel', 'itraconazole', 'fungal'],
+  pediatric: ['pedia', 'pediatric', 'paediatric', 'suspension', 'syrup'],
+  antibiotics: ['antibio', 'cefixime', 'azithromycin', 'ofloxacin', 'anti-infective'],
+  general: ['general', 'nutra', 'nutraceutical', 'multivitamin', 'lycopene'],
+};
+
+const STOP_MOLECULE_TOKENS = new Set([
+  'mg',
+  'ml',
+  'gm',
+  'sr',
+  'ip',
+  'tablets',
+  'tablet',
+  'tab',
+  'capsules',
+  'capsule',
+  'cap',
+  'syrup',
+  'oral',
+  'suspension',
+  'gel',
+  'cream',
+  'softgels',
+  'softgel',
+  'dispersible',
+  'with',
+  'and',
+]);
+
+function extractMoleculeTokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(/\s+/)
+    .filter((tok) => tok.length >= 4 && !STOP_MOLECULE_TOKENS.has(tok) && !/^\d+$/.test(tok));
+}
+
+export interface MatchedCatalogItem {
+  product: PitchCatalogProduct;
+  matchScore: number;
+  matchReason: 'Matches Demanded Salt' | 'Matches Segment' | null;
+  matchedMolecule?: string;
+}
+
+export function matchProductsToProspectDemand(
+  lead: Lead | null,
+  catalog: PitchCatalogProduct[],
+): MatchedCatalogItem[] {
+  if (!lead) {
+    return catalog.map((product) => ({ product, matchScore: 0, matchReason: null }));
+  }
+
+  const demandedList = lead.demandedMolecules || [];
+  const segList = (lead.interestedSegments || []).map((s) => s.toLowerCase());
+
+  return catalog
+    .map((product) => {
+      const haystack = `${product.brandName} ${product.composition} ${product.segment}`.toLowerCase();
+      let matchScore = 0;
+      let matchReason: MatchedCatalogItem['matchReason'] = null;
+      let matchedMolecule: string | undefined;
+
+      for (const mol of demandedList) {
+        const tokens = extractMoleculeTokens(mol);
+        const hits = tokens.filter((t) => haystack.includes(t));
+        if (hits.length > 0) {
+          matchScore += 50 + hits.length * 15;
+          matchReason = 'Matches Demanded Salt';
+          matchedMolecule = mol;
+          break;
+        }
+      }
+
+      if (!matchReason && segList.length > 0) {
+        for (const seg of segList) {
+          const directHit = haystack.includes(seg);
+          const synKeys = Object.keys(SEGMENT_SYNONYMS).filter((k) => seg.includes(k));
+          const synHit = synKeys.some((k) => SEGMENT_SYNONYMS[k].some((term) => haystack.includes(term)));
+          if (directHit || synHit) {
+            matchScore += 25;
+            matchReason = 'Matches Segment';
+            break;
+          }
+        }
+      }
+
+      return { product, matchScore, matchReason, matchedMolecule };
+    })
+    .sort((a, b) => b.matchScore - a.matchScore || a.product.brandName.localeCompare(b.product.brandName));
+}
+
+export const DIALER_DISPOSITIONS = [
+  'Connected — High Interest',
+  'Connected — Price List Sent',
+  'Connected — Sample Requested',
+  'Connected — DL Under Process',
+  'Callback Requested',
+  'Busy / No Answer (Auto-Retry +2h)',
+  'Not Qualified / Lost',
+] as const;
+
+export function isConnectedDisposition(disposition: string): boolean {
+  return disposition.startsWith('Connected');
+}
+
+export function computeNextReadinessScore(lead: Lead, disposition: string): number {
+  let score = Number.isFinite(lead.readinessScore) ? lead.readinessScore : 50;
+  if (disposition === 'Connected — High Interest') score = Math.max(score + 12, 82);
+  else if (disposition === 'Connected — Price List Sent') score = Math.max(score + 6, 70);
+  else if (disposition === 'Connected — Sample Requested') score = Math.max(score + 10, 78);
+  else if (disposition === 'Connected — DL Under Process') score = Math.max(score + 5, 72);
+  else if (disposition === 'Callback Requested') score = Math.min(95, score + 2);
+  else if (disposition.startsWith('Busy')) score = Math.max(25, score - 3);
+  else if (disposition === 'Not Qualified / Lost') score = 15;
+
+  if (lead.licenseReadiness === 'Verified 20B/21B + GST') score = Math.min(100, Math.max(score, 75));
+  return Math.max(0, Math.min(100, Math.round(score)));
+}
+
+export function buildWhatsAppPitchMessage(params: {
+  lead: Lead;
+  execName: string;
+  selectedSkus: PitchCatalogProduct[];
+  selectedAssets: CompanyPitchAsset[];
+  customNote?: string;
+}): string {
+  const { lead, execName, selectedSkus, selectedAssets, customNote } = params;
+  const usps = selectedAssets.filter((a) => a.assetType === 'USP');
+  const offers = selectedAssets.filter((a) => a.assetType === 'FRANCHISE_OFFER');
+
+  const lines: string[] = [
+    `Namaste *${lead.contactPerson}* ji (${lead.firmName}, ${lead.district}),`,
+    `This is *${execName}* from *Madrosc Pharma*. Sharing our curated PCD Franchise Proposal for *${lead.district}, ${lead.state}*:`,
+  ];
+
+  if (selectedSkus.length > 0) {
+    lines.push('', '*📋 Curated Product Rate & Scheme Sheet (WHO-GMP):*');
+    selectedSkus.forEach((p, idx) => {
+      lines.push(
+        `${idx + 1}. *${p.brandName}* (${p.composition}) | Pack: ${p.packing} | MRP: ₹${p.mrp} | PTR: ₹${p.ptr} | PTS: ₹${p.pts} | Scheme: *${p.schemeLabel}*`,
+      );
+    });
+  }
+
+  if (usps.length > 0) {
+    lines.push('', '*🛡️ Why Partner With Madrosc Pharma:*');
+    usps.forEach((u) => {
+      lines.push(u.whatsappSnippet || `• *${u.title}* — ${u.description}`);
+    });
+  }
+
+  if (offers.length > 0) {
+    lines.push('', '*🎁 Active Franchise Onboarding Offers:*');
+    offers.forEach((o) => {
+      lines.push(o.whatsappSnippet || `• *${o.title}*`);
+    });
+  }
+
+  if (customNote && customNote.trim()) {
+    lines.push('', customNote.trim());
+  }
+
+  lines.push(
+    '',
+    `Reply *"LOCK ${lead.district.toUpperCase()}"* or share your Form 20B/21B & GSTIN to reserve *${lead.district}* Monopoly rights & dispatch your Visual Aid + Sample Kit today.`,
+  );
+
+  return lines.join('\n');
+}
+
+export const STAGE_PROBABILITY_WEIGHTS: Record<LeadStage, number> = {
+  New: 0.1,
+  Qualified: 0.25,
+  'Price List / Sample Kit Sent': 0.45,
+  'Pitching & Negotiation': 0.65,
+  'Monopoly Reserved': 0.85,
+  Converted: 1,
+  Lost: 0,
+};

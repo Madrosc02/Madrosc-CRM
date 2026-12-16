@@ -8,10 +8,12 @@ import React, {
 } from 'react';
 import { useAuth } from './AuthContext';
 import { useApp } from './AppContext';
-import { createDemoLeadsDataset } from '../data/mockLeads';
+import { createDefaultPitchAssets, createDemoLeadsDataset } from '../data/mockLeads';
 import {
   buildDistrictAvailabilityMap,
   checkDuplicateLocally,
+  computeNextReadinessScore,
+  isConnectedDisposition,
   lookupDistrictAvailability,
   matchMasterStateAndDistrict,
   normalizeGstinCode,
@@ -21,6 +23,9 @@ import { inferDosageForm, loadPcdProductOverrides } from '../lib/pcdUnitEconomic
 import { upsertStructuredTag } from '../lib/partnerMetadata';
 import * as leadsApi from '../services/leadsApi';
 import {
+  AcquisitionChannelSpend,
+  AcquisitionSequence,
+  CompanyPitchAsset,
   ConvertLeadPayload,
   DistrictAvailabilityInfo,
   Lead,
@@ -31,11 +36,13 @@ import {
   LeadKitType,
   LeadLostReason,
   LeadSampleDispatch,
+  LeadSource,
   LeadStage,
+  PitchAssetType,
   PitchCatalogProduct,
 } from '../types';
 
-const DEMO_LEADS_STORAGE_KEY = 'madrosc_demo_leads_bundle_v1';
+const DEMO_LEADS_STORAGE_KEY = 'madrosc_demo_leads_bundle_v2';
 
 interface LeadsContextType {
   leads: Lead[];
@@ -43,6 +50,9 @@ interface LeadsContextType {
   sampleDispatches: LeadSampleDispatch[];
   districtAvailabilityMap: Map<string, DistrictAvailabilityInfo>;
   pitchCatalogProducts: PitchCatalogProduct[];
+  companyPitchAssets: CompanyPitchAsset[];
+  sequences: AcquisitionSequence[];
+  channelSpend: AcquisitionChannelSpend[];
   leadsLoading: boolean;
   refreshLeads: () => Promise<void>;
   getDistrictAvailability: (state?: string | null, district?: string | null) => DistrictAvailabilityInfo | null;
@@ -51,6 +61,39 @@ interface LeadsContextType {
   bulkImportLeads: (forms: LeadFormData[]) => Promise<Lead[]>;
   updateLeadStage: (leadId: string, stage: LeadStage, lostReason?: LeadLostReason | null) => Promise<Lead>;
   reassignLeads: (leadIds: string[], assignedTo: string) => Promise<void>;
+  addDemandedMolecule: (leadId: string, molecule: string) => Promise<void>;
+  removeDemandedMolecule: (leadId: string, molecule: string) => Promise<void>;
+  updateLeadDemandNotes: (leadId: string, demandNotes: string) => Promise<void>;
+  createPitchAsset: (input: {
+    assetType: PitchAssetType;
+    title: string;
+    description: string;
+    badgeTag: string;
+    whatsappSnippet: string;
+    isActive?: boolean;
+  }) => Promise<CompanyPitchAsset>;
+  updatePitchAsset: (
+    id: string,
+    patch: Partial<{
+      assetType: PitchAssetType;
+      title: string;
+      description: string;
+      badgeTag: string;
+      whatsappSnippet: string;
+      sortOrder: number;
+      isActive: boolean;
+    }>,
+  ) => Promise<void>;
+  reorderPitchAsset: (id: string, direction: 'up' | 'down') => Promise<void>;
+  deletePitchAsset: (id: string) => Promise<void>;
+  enrollLeadsInSequence: (leadIds: string[], sequenceId: string) => Promise<void>;
+  advanceLeadSequenceStep: (leadId: string) => Promise<void>;
+  createSequence: (input: {
+    name: string;
+    targetProfile: string;
+    steps: AcquisitionSequence['steps'];
+  }) => Promise<AcquisitionSequence>;
+  upsertChannelSpend: (monthKey: string, source: LeadSource, spendAmount: number) => Promise<void>;
   logLeadCall: (params: {
     leadId: string;
     outcome: string;
@@ -92,10 +135,20 @@ function loadDemoBundle() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed?.leads)) {
+        const defaults = createDemoLeadsDataset();
         return {
           leads: parsed.leads as Lead[],
           activities: (parsed.activities || []) as LeadActivity[],
           dispatches: (parsed.dispatches || []) as LeadSampleDispatch[],
+          pitchAssets: Array.isArray(parsed.pitchAssets) && parsed.pitchAssets.length > 0
+            ? (parsed.pitchAssets as CompanyPitchAsset[])
+            : defaults.pitchAssets,
+          sequences: Array.isArray(parsed.sequences) && parsed.sequences.length > 0
+            ? (parsed.sequences as AcquisitionSequence[])
+            : defaults.sequences,
+          channelSpend: Array.isArray(parsed.channelSpend) && parsed.channelSpend.length > 0
+            ? (parsed.channelSpend as AcquisitionChannelSpend[])
+            : defaults.channelSpend,
         };
       }
     }
@@ -105,7 +158,14 @@ function loadDemoBundle() {
   return createDemoLeadsDataset();
 }
 
-function saveDemoBundle(bundle: { leads: Lead[]; activities: LeadActivity[]; dispatches: LeadSampleDispatch[] }) {
+function saveDemoBundle(bundle: {
+  leads: Lead[];
+  activities: LeadActivity[];
+  dispatches: LeadSampleDispatch[];
+  pitchAssets: CompanyPitchAsset[];
+  sequences: AcquisitionSequence[];
+  channelSpend: AcquisitionChannelSpend[];
+}) {
   try {
     sessionStorage.setItem(DEMO_LEADS_STORAGE_KEY, JSON.stringify(bundle));
   } catch {
@@ -127,6 +187,11 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [leads, setLeads] = useState<Lead[]>([]);
   const [leadActivities, setLeadActivities] = useState<LeadActivity[]>([]);
   const [sampleDispatches, setSampleDispatches] = useState<LeadSampleDispatch[]>([]);
+  const [companyPitchAssets, setCompanyPitchAssets] = useState<CompanyPitchAsset[]>(() =>
+    createDefaultPitchAssets(true),
+  );
+  const [sequences, setSequences] = useState<AcquisitionSequence[]>([]);
+  const [channelSpend, setChannelSpend] = useState<AcquisitionChannelSpend[]>([]);
   const [dbAvailabilityRows, setDbAvailabilityRows] = useState<DistrictAvailabilityInfo[]>([]);
   const [livePitchProducts, setLivePitchProducts] = useState<PitchCatalogProduct[]>([]);
   const [leadsLoading, setLeadsLoading] = useState(false);
@@ -139,6 +204,9 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setLeads(fresh.leads);
     setLeadActivities(fresh.activities);
     setSampleDispatches(fresh.dispatches);
+    setCompanyPitchAssets(fresh.pitchAssets);
+    setSequences(fresh.sequences);
+    setChannelSpend(fresh.channelSpend);
     setDbAvailabilityRows([]);
   }, []);
 
@@ -148,6 +216,9 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setLeads(bundle.leads);
       setLeadActivities(bundle.activities);
       setSampleDispatches(bundle.dispatches);
+      setCompanyPitchAssets(bundle.pitchAssets);
+      setSequences(bundle.sequences);
+      setChannelSpend(bundle.channelSpend);
       setDbAvailabilityRows([]);
       setLeadsLoading(false);
       return;
@@ -157,6 +228,9 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setLeads([]);
       setLeadActivities([]);
       setSampleDispatches([]);
+      setCompanyPitchAssets(createDefaultPitchAssets(false));
+      setSequences([]);
+      setChannelSpend([]);
       setDbAvailabilityRows([]);
       setLivePitchProducts([]);
       setLeadsLoading(false);
@@ -168,20 +242,31 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const canFetchPitchCatalog =
         workspaceAccess === 'leads_acquisition' || workspaceAccess === 'both';
 
-      const [leadsRes, actsRes, dispRes, availRes, pitchRes] = await Promise.all([
-        leadsApi.fetchLeadsFromDb(false).catch(() => []),
-        leadsApi.fetchLeadActivitiesFromDb(false).catch(() => []),
-        leadsApi.fetchSampleDispatchesFromDb(false).catch(() => []),
-        leadsApi.fetchDistrictAvailabilityView().catch(() => []),
-        canFetchPitchCatalog
-          ? leadsApi.fetchPitchCatalogProductsFromDb().catch(() => [])
-          : Promise.resolve([]),
-      ]);
+      const [leadsRes, actsRes, dispRes, availRes, pitchRes, assetsRes, seqRes, spendRes] =
+        await Promise.all([
+          leadsApi.fetchLeadsFromDb(false).catch(() => []),
+          leadsApi.fetchLeadActivitiesFromDb(false).catch(() => []),
+          leadsApi.fetchSampleDispatchesFromDb(false).catch(() => []),
+          leadsApi.fetchDistrictAvailabilityView().catch(() => []),
+          canFetchPitchCatalog
+            ? leadsApi.fetchPitchCatalogProductsFromDb().catch(() => [])
+            : Promise.resolve([]),
+          leadsApi.fetchCompanyPitchAssetsFromDb(false).catch(() => []),
+          canFetchPitchCatalog
+            ? leadsApi.fetchAcquisitionSequencesFromDb(false).catch(() => [])
+            : Promise.resolve([]),
+          canFetchPitchCatalog
+            ? leadsApi.fetchChannelSpendFromDb(false).catch(() => [])
+            : Promise.resolve([]),
+        ]);
 
       setLeads(leadsRes);
       setLeadActivities(actsRes);
       setSampleDispatches(dispRes);
       setDbAvailabilityRows(availRes);
+      setCompanyPitchAssets(assetsRes.length > 0 ? assetsRes : createDefaultPitchAssets(false));
+      setSequences(seqRes);
+      setChannelSpend(spendRes);
       if (canFetchPitchCatalog) {
         setLivePitchProducts(pitchRes);
       }
@@ -211,9 +296,12 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         leads,
         activities: leadActivities,
         dispatches: sampleDispatches,
+        pitchAssets: companyPitchAssets,
+        sequences,
+        channelSpend,
       });
     }
-  }, [isDemoMode, leads, leadActivities, sampleDispatches]);
+  }, [isDemoMode, leads, leadActivities, sampleDispatches, companyPitchAssets, sequences, channelSpend]);
 
   // Build masked Pitch Catalog in Demo Mode from appProducts (strictly stripping landing cost, vendor, manufacturer)
   const pitchCatalogProducts = useMemo<PitchCatalogProduct[]>(() => {
@@ -347,6 +435,15 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           dl21bExpiry: canonicalForm.dl21bExpiry || null,
           expectedFirstOrderValue: Number(canonicalForm.expectedFirstOrderValue) || 0,
           interestedSegments: canonicalForm.interestedSegments || [],
+          demandedMolecules: canonicalForm.demandedMolecules || [],
+          demandNotes: canonicalForm.demandNotes?.trim() || null,
+          readinessScore: canonicalForm.licenseReadiness === 'Verified 20B/21B + GST' ? 75 : 55,
+          callAttempts: 0,
+          callsConnected: 0,
+          lastCallDisposition: null,
+          sequenceId: null,
+          sequenceStep: 0,
+          nextBestAction: 'First-touch dial within 15m SLA window',
           stage: 'New',
           assignedTo: canonicalForm.assignedTo || 'Sneha M.',
           assignedAt: nowIso,
@@ -423,6 +520,15 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           gstin: f.gstin ? normalizeGstinCode(f.gstin) : null,
           expectedFirstOrderValue: Number(f.expectedFirstOrderValue) || 85000,
           interestedSegments: f.interestedSegments || ['General'],
+          demandedMolecules: f.demandedMolecules || [],
+          demandNotes: f.demandNotes?.trim() || null,
+          readinessScore: 55,
+          callAttempts: 0,
+          callsConnected: 0,
+          lastCallDisposition: null,
+          sequenceId: null,
+          sequenceStep: 0,
+          nextBestAction: 'First-touch dial within 15m SLA window',
           stage: 'New',
           assignedTo: f.assignedTo || 'Sneha M.',
           assignedAt: nowIso,
@@ -522,6 +628,354 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [isDemoMode],
   );
 
+  const addDemandedMolecule = useCallback(
+    async (leadId: string, molecule: string) => {
+      const clean = molecule.trim();
+      if (!clean) return;
+      const target = leads.find((l) => l.id === leadId);
+      if (!target) return;
+      const exists = (target.demandedMolecules || []).some(
+        (m) => m.toLowerCase() === clean.toLowerCase(),
+      );
+      if (exists) return;
+      const nextList = [...(target.demandedMolecules || []), clean];
+
+      if (isDemoMode) {
+        setLeads((prev) =>
+          prev.map((l) =>
+            l.id === leadId ? { ...l, demandedMolecules: nextList, updatedAt: new Date().toISOString() } : l,
+          ),
+        );
+        return;
+      }
+
+      const updated = await leadsApi.updateLeadInDb(leadId, { demandedMolecules: nextList });
+      setLeads((prev) =>
+        prev.map((l) => (l.id === leadId ? { ...updated, demandedMolecules: nextList } : l)),
+      );
+    },
+    [leads, isDemoMode],
+  );
+
+  const removeDemandedMolecule = useCallback(
+    async (leadId: string, molecule: string) => {
+      const target = leads.find((l) => l.id === leadId);
+      if (!target) return;
+      const nextList = (target.demandedMolecules || []).filter((m) => m !== molecule);
+
+      if (isDemoMode) {
+        setLeads((prev) =>
+          prev.map((l) =>
+            l.id === leadId ? { ...l, demandedMolecules: nextList, updatedAt: new Date().toISOString() } : l,
+          ),
+        );
+        return;
+      }
+
+      const updated = await leadsApi.updateLeadInDb(leadId, { demandedMolecules: nextList });
+      setLeads((prev) =>
+        prev.map((l) => (l.id === leadId ? { ...updated, demandedMolecules: nextList } : l)),
+      );
+    },
+    [leads, isDemoMode],
+  );
+
+  const updateLeadDemandNotes = useCallback(
+    async (leadId: string, demandNotes: string) => {
+      const clean = demandNotes.trim() || null;
+      if (isDemoMode) {
+        setLeads((prev) =>
+          prev.map((l) =>
+            l.id === leadId ? { ...l, demandNotes: clean, updatedAt: new Date().toISOString() } : l,
+          ),
+        );
+        return;
+      }
+      const updated = await leadsApi.updateLeadInDb(leadId, { demandNotes: clean });
+      setLeads((prev) =>
+        prev.map((l) => (l.id === leadId ? { ...updated, demandNotes: clean } : l)),
+      );
+    },
+    [isDemoMode],
+  );
+
+  const createPitchAsset = useCallback(
+    async (input: {
+      assetType: PitchAssetType;
+      title: string;
+      description: string;
+      badgeTag: string;
+      whatsappSnippet: string;
+      isActive?: boolean;
+    }): Promise<CompanyPitchAsset> => {
+      const sameType = companyPitchAssets.filter((a) => a.assetType === input.assetType);
+      const nextOrder = sameType.length > 0 ? Math.max(...sameType.map((a) => a.sortOrder)) + 1 : 1;
+      const nowIso = new Date().toISOString();
+
+      if (isDemoMode) {
+        const created: CompanyPitchAsset = {
+          id: `demo-asset-${Date.now()}`,
+          assetType: input.assetType,
+          title: input.title.trim(),
+          description: input.description.trim(),
+          badgeTag: input.badgeTag.trim(),
+          whatsappSnippet: input.whatsappSnippet.trim() || `• *${input.title.trim()}*`,
+          sortOrder: nextOrder,
+          isActive: input.isActive ?? true,
+          isDemo: true,
+          updatedBy: actorName,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        setCompanyPitchAssets((prev) => [...prev, created]);
+        return created;
+      }
+
+      const created = await leadsApi.createCompanyPitchAssetInDb({
+        assetType: input.assetType,
+        title: input.title,
+        description: input.description,
+        badgeTag: input.badgeTag,
+        whatsappSnippet: input.whatsappSnippet,
+        sortOrder: nextOrder,
+        isActive: input.isActive ?? true,
+        isDemo: false,
+        updatedBy: actorName,
+      });
+      setCompanyPitchAssets((prev) => [...prev, created]);
+      return created;
+    },
+    [companyPitchAssets, isDemoMode, actorName],
+  );
+
+  const updatePitchAsset = useCallback(
+    async (
+      id: string,
+      patch: Partial<{
+        assetType: PitchAssetType;
+        title: string;
+        description: string;
+        badgeTag: string;
+        whatsappSnippet: string;
+        sortOrder: number;
+        isActive: boolean;
+      }>,
+    ) => {
+      const nowIso = new Date().toISOString();
+      if (isDemoMode) {
+        setCompanyPitchAssets((prev) =>
+          prev.map((a) =>
+            a.id === id ? { ...a, ...patch, updatedBy: actorName, updatedAt: nowIso } : a,
+          ),
+        );
+        return;
+      }
+      const updated = await leadsApi.updateCompanyPitchAssetInDb(id, {
+        ...patch,
+        updatedBy: actorName,
+      });
+      setCompanyPitchAssets((prev) => prev.map((a) => (a.id === id ? updated : a)));
+    },
+    [isDemoMode, actorName],
+  );
+
+  const reorderPitchAsset = useCallback(
+    async (id: string, direction: 'up' | 'down') => {
+      const target = companyPitchAssets.find((a) => a.id === id);
+      if (!target) return;
+      const siblings = companyPitchAssets
+        .filter((a) => a.assetType === target.assetType)
+        .sort((a, b) => a.sortOrder - b.sortOrder);
+      const idx = siblings.findIndex((a) => a.id === id);
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= siblings.length) return;
+      const other = siblings[swapIdx];
+
+      if (isDemoMode) {
+        setCompanyPitchAssets((prev) =>
+          prev.map((a) => {
+            if (a.id === target.id) return { ...a, sortOrder: other.sortOrder };
+            if (a.id === other.id) return { ...a, sortOrder: target.sortOrder };
+            return a;
+          }),
+        );
+        return;
+      }
+
+      await Promise.all([
+        leadsApi.updateCompanyPitchAssetInDb(target.id, {
+          sortOrder: other.sortOrder,
+          updatedBy: actorName,
+        }),
+        leadsApi.updateCompanyPitchAssetInDb(other.id, {
+          sortOrder: target.sortOrder,
+          updatedBy: actorName,
+        }),
+      ]);
+      setCompanyPitchAssets((prev) =>
+        prev.map((a) => {
+          if (a.id === target.id) return { ...a, sortOrder: other.sortOrder };
+          if (a.id === other.id) return { ...a, sortOrder: target.sortOrder };
+          return a;
+        }),
+      );
+    },
+    [companyPitchAssets, isDemoMode, actorName],
+  );
+
+  const deletePitchAsset = useCallback(
+    async (id: string) => {
+      if (isDemoMode) {
+        setCompanyPitchAssets((prev) => prev.filter((a) => a.id !== id));
+        return;
+      }
+      await leadsApi.deleteCompanyPitchAssetInDb(id);
+      setCompanyPitchAssets((prev) => prev.filter((a) => a.id !== id));
+    },
+    [isDemoMode],
+  );
+
+  const enrollLeadsInSequence = useCallback(
+    async (leadIds: string[], sequenceId: string) => {
+      if (leadIds.length === 0) return;
+      const seq = sequences.find((s) => s.id === sequenceId);
+      const nextAction = seq?.steps?.[0]?.title || 'Sequence Step 1';
+      if (isDemoMode) {
+        const idSet = new Set(leadIds);
+        setLeads((prev) =>
+          prev.map((l) =>
+            idSet.has(l.id) && l.stage !== 'Converted'
+              ? {
+                  ...l,
+                  sequenceId,
+                  sequenceStep: 1,
+                  nextBestAction: nextAction,
+                  updatedAt: new Date().toISOString(),
+                }
+              : l,
+          ),
+        );
+        return;
+      }
+      await Promise.all(
+        leadIds.map((id) =>
+          leadsApi.updateLeadInDb(id, {
+            sequenceId,
+            sequenceStep: 1,
+            nextBestAction: nextAction,
+          }),
+        ),
+      );
+      setLeads((prev) =>
+        prev.map((l) =>
+          leadIds.includes(l.id) && l.stage !== 'Converted'
+            ? { ...l, sequenceId, sequenceStep: 1, nextBestAction: nextAction }
+            : l,
+        ),
+      );
+    },
+    [sequences, isDemoMode],
+  );
+
+  const advanceLeadSequenceStep = useCallback(
+    async (leadId: string) => {
+      const target = leads.find((l) => l.id === leadId);
+      if (!target || !target.sequenceId) return;
+      const seq = sequences.find((s) => s.id === target.sequenceId);
+      const total = seq?.steps?.length || 5;
+      const nextStep = Math.min(total, (target.sequenceStep || 0) + 1);
+      const stepObj = seq?.steps?.find((s) => s.step === nextStep);
+      const nextAction = stepObj?.title || `Step ${nextStep} of ${total}`;
+
+      if (isDemoMode) {
+        setLeads((prev) =>
+          prev.map((l) =>
+            l.id === leadId
+              ? {
+                  ...l,
+                  sequenceStep: nextStep,
+                  nextBestAction: nextAction,
+                  updatedAt: new Date().toISOString(),
+                }
+              : l,
+          ),
+        );
+        return;
+      }
+      const updated = await leadsApi.updateLeadInDb(leadId, {
+        sequenceStep: nextStep,
+        nextBestAction: nextAction,
+      });
+      setLeads((prev) => prev.map((l) => (l.id === leadId ? updated : l)));
+    },
+    [leads, sequences, isDemoMode],
+  );
+
+  const createSequence = useCallback(
+    async (input: {
+      name: string;
+      targetProfile: string;
+      steps: AcquisitionSequence['steps'];
+    }): Promise<AcquisitionSequence> => {
+      if (isDemoMode) {
+        const created: AcquisitionSequence = {
+          id: `demo-seq-${Date.now()}`,
+          name: input.name.trim(),
+          targetProfile: input.targetProfile.trim(),
+          steps: input.steps,
+          isActive: true,
+          isDemo: true,
+          createdAt: new Date().toISOString(),
+        };
+        setSequences((prev) => [...prev, created]);
+        return created;
+      }
+      const created = await leadsApi.createAcquisitionSequenceInDb({
+        ...input,
+        isDemo: false,
+      });
+      setSequences((prev) => [...prev, created]);
+      return created;
+    },
+    [isDemoMode],
+  );
+
+  const upsertChannelSpend = useCallback(
+    async (monthKey: string, source: LeadSource, spendAmount: number) => {
+      if (isDemoMode) {
+        setChannelSpend((prev) => {
+          const idx = prev.findIndex((c) => c.monthKey === monthKey && c.source === source);
+          if (idx >= 0) {
+            return prev.map((c, i) => (i === idx ? { ...c, spendAmount } : c));
+          }
+          return [
+            ...prev,
+            {
+              id: `demo-sp-${Date.now()}`,
+              monthKey,
+              source,
+              spendAmount,
+              isDemo: true,
+            },
+          ];
+        });
+        return;
+      }
+      const saved = await leadsApi.upsertChannelSpendInDb({
+        monthKey,
+        source,
+        spendAmount,
+        isDemo: false,
+      });
+      setChannelSpend((prev) => {
+        const idx = prev.findIndex((c) => c.monthKey === monthKey && c.source === source);
+        if (idx >= 0) return prev.map((c, i) => (i === idx ? saved : c));
+        return [...prev, saved];
+      });
+    },
+    [isDemoMode],
+  );
+
   const logLeadCall = useCallback(
     async (params: {
       leadId: string;
@@ -535,17 +989,41 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       const nowIso = new Date().toISOString();
       const firstContactedAt = target.firstContactedAt || nowIso;
-      const elapsedMins = Math.round((new Date(firstContactedAt).getTime() - new Date(target.createdAt).getTime()) / 60_000);
-      const nextStage =
-        params.nextStage || (target.stage === 'New' ? 'Qualified' : target.stage);
+      const elapsedMins = Math.round(
+        (new Date(firstContactedAt).getTime() - new Date(target.createdAt).getTime()) / 60_000,
+      );
+      const connected = isConnectedDisposition(params.outcome);
+      const nextAttempts = (target.callAttempts || 0) + 1;
+      const nextConnected = (target.callsConnected || 0) + (connected ? 1 : 0);
+      const nextReadiness = computeNextReadinessScore(target, params.outcome);
+
+      let resolvedStage = params.nextStage;
+      if (!resolvedStage) {
+        if (params.outcome === 'Not Qualified / Lost') resolvedStage = 'Lost';
+        else if (params.outcome === 'Connected — Price List Sent' && target.stage === 'New')
+          resolvedStage = 'Price List / Sample Kit Sent';
+        else if (target.stage === 'New' && connected) resolvedStage = 'Qualified';
+        else resolvedStage = target.stage;
+      }
+
+      const resolvedFollowup =
+        params.nextFollowupAt !== undefined
+          ? params.nextFollowupAt
+          : params.outcome.startsWith('Busy')
+          ? new Date(Date.now() + 2 * 3_600_000).toISOString()
+          : target.nextFollowupAt;
 
       if (isDemoMode) {
         const updated: Lead = {
           ...target,
           firstContactedAt,
           slaBreached: target.firstContactedAt ? target.slaBreached : elapsedMins > 15,
-          nextFollowupAt: params.nextFollowupAt !== undefined ? params.nextFollowupAt : target.nextFollowupAt,
-          stage: nextStage,
+          nextFollowupAt: resolvedFollowup,
+          stage: resolvedStage,
+          callAttempts: nextAttempts,
+          callsConnected: nextConnected,
+          lastCallDisposition: params.outcome,
+          readinessScore: nextReadiness,
           updatedAt: nowIso,
         };
         const act: LeadActivity = {
@@ -566,8 +1044,12 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const updated = await leadsApi.updateLeadInDb(target.id, {
         firstContactedAt,
         slaBreached: target.firstContactedAt ? target.slaBreached : elapsedMins > 15,
-        nextFollowupAt: params.nextFollowupAt !== undefined ? params.nextFollowupAt : target.nextFollowupAt,
-        stage: nextStage,
+        nextFollowupAt: resolvedFollowup,
+        stage: resolvedStage,
+        callAttempts: nextAttempts,
+        callsConnected: nextConnected,
+        lastCallDisposition: params.outcome,
+        readinessScore: nextReadiness,
       });
       const act = await leadsApi.logLeadActivityInDb({
         leadId: target.id,
@@ -577,7 +1059,19 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         performedBy: actorName,
         isDemo: false,
       });
-      setLeads((prev) => prev.map((l) => (l.id === target.id ? updated : l)));
+      setLeads((prev) =>
+        prev.map((l) =>
+          l.id === target.id
+            ? {
+                ...updated,
+                callAttempts: nextAttempts,
+                callsConnected: nextConnected,
+                lastCallDisposition: params.outcome,
+                readinessScore: nextReadiness,
+              }
+            : l,
+        ),
+      );
       setLeadActivities((prev) => [act, ...prev]);
     },
     [leads, isDemoMode, actorName],
@@ -958,6 +1452,9 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       sampleDispatches,
       districtAvailabilityMap,
       pitchCatalogProducts,
+      companyPitchAssets,
+      sequences,
+      channelSpend,
       leadsLoading,
       refreshLeads,
       getDistrictAvailability,
@@ -966,6 +1463,17 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       bulkImportLeads,
       updateLeadStage,
       reassignLeads,
+      addDemandedMolecule,
+      removeDemandedMolecule,
+      updateLeadDemandNotes,
+      createPitchAsset,
+      updatePitchAsset,
+      reorderPitchAsset,
+      deletePitchAsset,
+      enrollLeadsInSequence,
+      advanceLeadSequenceStep,
+      createSequence,
+      upsertChannelSpend,
       logLeadCall,
       logLeadWhatsApp,
       reserveLeadMonopoly,
@@ -981,6 +1489,9 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       sampleDispatches,
       districtAvailabilityMap,
       pitchCatalogProducts,
+      companyPitchAssets,
+      sequences,
+      channelSpend,
       leadsLoading,
       refreshLeads,
       getDistrictAvailability,
@@ -989,6 +1500,17 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       bulkImportLeads,
       updateLeadStage,
       reassignLeads,
+      addDemandedMolecule,
+      removeDemandedMolecule,
+      updateLeadDemandNotes,
+      createPitchAsset,
+      updatePitchAsset,
+      reorderPitchAsset,
+      deletePitchAsset,
+      enrollLeadsInSequence,
+      advanceLeadSequenceStep,
+      createSequence,
+      upsertChannelSpend,
       logLeadCall,
       logLeadWhatsApp,
       reserveLeadMonopoly,

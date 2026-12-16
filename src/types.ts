@@ -537,6 +537,15 @@ export interface Lead {
   dl21bExpiry?: string | null;
   expectedFirstOrderValue: number;
   interestedSegments: string[];
+  demandedMolecules: string[];
+  demandNotes?: string | null;
+  readinessScore: number;
+  callAttempts: number;
+  callsConnected: number;
+  lastCallDisposition?: string | null;
+  sequenceId?: string | null;
+  sequenceStep: number;
+  nextBestAction?: string | null;
   stage: LeadStage;
   lostReason?: LeadLostReason | null;
   assignedTo: string;
@@ -576,6 +585,8 @@ export interface LeadFormData {
   dl21bExpiry?: string;
   expectedFirstOrderValue: number;
   interestedSegments: string[];
+  demandedMolecules?: string[];
+  demandNotes?: string;
   assignedTo: string;
   nextFollowupAt?: string;
 }
@@ -658,10 +669,55 @@ export interface PitchCatalogProduct {
   hsnCode?: string;
   gstPercentage: number;
   schemeLabel: string;
+  isNewLaunch?: boolean;
+  isSlowMovingOffer?: boolean;
   clinicalUses: string[];
   lifecycleTag: ProductLifecycleTag;
   peakSeasonMonths: string[];
   status: 'Active' | 'Inactive';
+}
+
+export type PitchAssetType = 'USP' | 'FRANCHISE_OFFER';
+
+export interface CompanyPitchAsset {
+  id: string;
+  assetType: PitchAssetType;
+  title: string;
+  description: string;
+  badgeTag: string;
+  whatsappSnippet: string;
+  sortOrder: number;
+  isActive: boolean;
+  isDemo: boolean;
+  updatedBy?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AcquisitionSequenceStep {
+  step: number;
+  day: number;
+  channel: 'Call' | 'WhatsApp' | 'Sample Kit';
+  title: string;
+  goal: string;
+}
+
+export interface AcquisitionSequence {
+  id: string;
+  name: string;
+  targetProfile: string;
+  steps: AcquisitionSequenceStep[];
+  isActive: boolean;
+  isDemo: boolean;
+  createdAt: string;
+}
+
+export interface AcquisitionChannelSpend {
+  id: string;
+  monthKey: string;
+  source: LeadSource;
+  spendAmount: number;
+  isDemo: boolean;
 }
 
 

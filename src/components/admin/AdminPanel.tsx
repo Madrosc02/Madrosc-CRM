@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   ClipboardCheck,
   DatabaseBackup,
   History,
   Lock,
+  Megaphone,
   RefreshCw,
   Shield,
   ShieldCheck,
@@ -51,8 +53,9 @@ import { AuditLogsTab } from './AuditLogsTab';
 import { DataVaultSecurityTab } from './DataVaultSecurityTab';
 import { RolePermissionMatrixTab } from './RolePermissionMatrixTab';
 import { TeamAccessTab } from './TeamAccessTab';
+import { CompanyPitchAssetsTab } from './CompanyPitchAssetsTab';
 
-type AdminTabId = 'team' | 'matrix' | 'approvals' | 'audit' | 'security';
+type AdminTabId = 'team' | 'matrix' | 'approvals' | 'usps' | 'audit' | 'security';
 
 const TABS: {
   id: AdminTabId;
@@ -62,6 +65,7 @@ const TABS: {
   { id: 'team', label: 'Team & Access', icon: Users },
   { id: 'matrix', label: 'Role Permission Matrix', icon: SlidersHorizontal },
   { id: 'approvals', label: 'Approvals Queue', icon: ClipboardCheck },
+  { id: 'usps', label: 'Company USPs & Pitch Offers', icon: Megaphone },
   { id: 'audit', label: 'Audit & Security Logs', icon: History },
   { id: 'security', label: 'Data Vault & Security', icon: DatabaseBackup },
 ];
@@ -84,7 +88,18 @@ const AdminPanel: React.FC = () => {
   } = useApp();
   const { addToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState<AdminTabId>('team');
+  const [searchParams] = useSearchParams();
+  const initialTab = (searchParams.get('tab') as AdminTabId) || 'team';
+  const [activeTab, setActiveTab] = useState<AdminTabId>(
+    TABS.some((t) => t.id === initialTab) ? initialTab : 'team',
+  );
+
+  useEffect(() => {
+    const t = searchParams.get('tab') as AdminTabId | null;
+    if (t && TABS.some((tab) => tab.id === t)) {
+      setActiveTab(t);
+    }
+  }, [searchParams]);
   const [users, setUsers] = useState<AdminUserRecord[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
@@ -710,6 +725,17 @@ const AdminPanel: React.FC = () => {
           customers={customers}
           onResolveApproval={handleResolveApproval}
           onCreateApproval={handleCreateApproval}
+        />
+      )}
+
+      {activeTab === 'usps' && (
+        <CompanyPitchAssetsTab
+          onAuditLog={(entry) =>
+            recordAudit({
+              category: 'Approvals',
+              ...entry,
+            })
+          }
         />
       )}
 

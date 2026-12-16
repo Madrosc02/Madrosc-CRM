@@ -1,10 +1,13 @@
 import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Clock,
   FileSpreadsheet,
+  Layers,
   LayoutGrid,
   MessageSquare,
   Phone,
+  PhoneCall,
   Plus,
   Search,
   ShieldCheck,
@@ -52,11 +55,14 @@ const STAGE_BADGE_STYLES: Record<LeadStage, string> = {
 };
 
 export const LeadsHubPage: React.FC = () => {
+  const navigate = useNavigate();
   const {
     leads,
+    sequences,
     getDistrictAvailability,
     updateLeadStage,
     reassignLeads,
+    enrollLeadsInSequence,
     reserveLeadMonopoly,
   } = useLeads();
   const { addToast } = useToast();
@@ -72,6 +78,8 @@ export const LeadsHubPage: React.FC = () => {
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkExec, setBulkExec] = useState<string>(LEAD_EXECUTIVES[0]);
+  const [bulkStage, setBulkStage] = useState<LeadStage>('Qualified');
+  const [bulkSeqId, setBulkSeqId] = useState<string>('');
 
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isCsvOpen, setIsCsvOpen] = useState(false);
@@ -167,6 +175,24 @@ export const LeadsHubPage: React.FC = () => {
     setSelectedIds(new Set());
   };
 
+  const handleBulkStage = async () => {
+    if (selectedIds.size === 0) return;
+    const ids = Array.from(selectedIds);
+    for (const id of ids) {
+      await updateLeadStage(id, bulkStage).catch(() => {});
+    }
+    addToast(`Updated stage to ${bulkStage} for ${ids.length} lead(s)`, 'success');
+    setSelectedIds(new Set());
+  };
+
+  const handleBulkEnrollSequence = async () => {
+    const seqTarget = bulkSeqId || sequences[0]?.id;
+    if (selectedIds.size === 0 || !seqTarget) return;
+    await enrollLeadsInSequence(Array.from(selectedIds), seqTarget);
+    addToast(`Enrolled ${selectedIds.size} lead(s) into sequence`, 'success');
+    setSelectedIds(new Set());
+  };
+
   return (
     <div className="space-y-5">
       {/* Header & Action Buttons */}
@@ -179,6 +205,14 @@ export const LeadsHubPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => navigate('/leads/call-mode')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-info-soft px-3 py-2 text-xs font-semibold text-primary hover:opacity-90 cursor-pointer"
+          >
+            <PhoneCall className="size-3.5" />
+            Call Mode
+          </button>
           <button
             type="button"
             onClick={() => setIsWebhookOpen(true)}
@@ -378,7 +412,20 @@ export const LeadsHubPage: React.FC = () => {
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
-                              <p className="text-[11px] font-mono text-muted-foreground">{lead.leadCode}</p>
+                              <div className="flex items-center gap-1.5">
+                                <p className="text-[11px] font-mono text-muted-foreground">{lead.leadCode}</p>
+                                <span
+                                  className={`rounded-full px-1.5 py-0.2 text-[9px] font-bold tabular-nums ${
+                                    lead.readinessScore >= 80
+                                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                      : lead.readinessScore >= 60
+                                      ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                                      : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                                  }`}
+                                >
+                                  Score {lead.readinessScore}
+                                </span>
+                              </div>
                               <h3 className="text-sm font-bold text-foreground leading-snug truncate">
                                 {lead.firmName}
                               </h3>
@@ -397,6 +444,16 @@ export const LeadsHubPage: React.FC = () => {
                                 ? 'DL Applied'
                                 : '3rd-Party Billing'}
                             </span>
+                            {lead.demandedMolecules[0] && (
+                              <span className="rounded-full border border-primary/30 bg-info-soft px-2 py-0.5 text-[10px] font-semibold text-primary truncate max-w-[180px]">
+                                {lead.demandedMolecules[0]}
+                              </span>
+                            )}
+                            {lead.sequenceStep > 0 && (
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-purple-500/15 px-2 py-0.5 text-[10px] font-bold text-purple-700 dark:text-purple-300">
+                                <Layers className="size-2.5" /> Step {lead.sequenceStep}
+                              </span>
+                            )}
                           </div>
 
                           <div className="flex items-center justify-between text-[11px]">
@@ -412,6 +469,9 @@ export const LeadsHubPage: React.FC = () => {
                               }`}
                             >
                               {hold.isActiveHold ? `Monopoly: ${hold.label}` : sla.label}
+                            </span>
+                            <span className="text-[10px] text-muted-foreground tabular-nums">
+                              Dials: {lead.callsConnected}/{lead.callAttempts}
                             </span>
                             <span className="font-mono font-bold text-foreground">
                               {formatINR(lead.expectedFirstOrderValue)}
@@ -430,13 +490,14 @@ export const LeadsHubPage: React.FC = () => {
                             </span>
 
                             <div className="flex items-center gap-1">
-                              <a
-                                href={`tel:+91${lead.phoneNormalized}`}
-                                title="Call Prospect"
-                                className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-primary"
+                              <button
+                                type="button"
+                                onClick={() => navigate(`/leads/call-mode?leadId=${lead.id}`)}
+                                title="Open in Acquisition Call Mode"
+                                className="rounded p-1.5 text-primary hover:bg-info-soft cursor-pointer"
                               >
                                 <Phone className="size-3.5" />
-                              </a>
+                              </button>
                               <a
                                 href={buildWhatsAppUrl(lead.whatsappNumber || lead.phoneNormalized) || '#'}
                                 target="_blank"
@@ -475,25 +536,71 @@ export const LeadsHubPage: React.FC = () => {
           {selectedIds.size > 0 && (
             <div className="border-b border-border bg-info-soft/50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-foreground">{selectedIds.size} lead(s) selected</span>
-              <div className="flex items-center gap-2">
-                <select
-                  value={bulkExec}
-                  onChange={(e) => setBulkExec(e.target.value)}
-                  className="rounded border border-input bg-background px-2.5 py-1 text-xs"
-                >
-                  {LEAD_EXECUTIVES.map((ex) => (
-                    <option key={ex} value={ex}>
-                      {ex}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={handleBulkReassign}
-                  className="rounded bg-primary px-3 py-1 font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer"
-                >
-                  Bulk Reassign
-                </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {sequences.length > 0 && (
+                  <div className="flex items-center gap-1">
+                    <select
+                      value={bulkSeqId || sequences[0]?.id || ''}
+                      onChange={(e) => setBulkSeqId(e.target.value)}
+                      className="rounded border border-input bg-background px-2 py-1 text-xs"
+                    >
+                      {sequences.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleBulkEnrollSequence}
+                      className="rounded bg-purple-600 px-2.5 py-1 font-semibold text-white hover:bg-purple-700 cursor-pointer"
+                    >
+                      Enroll Sequence
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-1">
+                  <select
+                    value={bulkStage}
+                    onChange={(e) => setBulkStage(e.target.value as LeadStage)}
+                    className="rounded border border-input bg-background px-2 py-1 text-xs"
+                  >
+                    {LEAD_STAGES.filter((s) => s !== 'Converted' && s !== 'Lost').map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleBulkStage}
+                    className="rounded border border-border bg-card px-2.5 py-1 font-semibold text-foreground hover:bg-muted cursor-pointer"
+                  >
+                    Change Stage
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <select
+                    value={bulkExec}
+                    onChange={(e) => setBulkExec(e.target.value)}
+                    className="rounded border border-input bg-background px-2.5 py-1 text-xs"
+                  >
+                    {LEAD_EXECUTIVES.map((ex) => (
+                      <option key={ex} value={ex}>
+                        {ex}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleBulkReassign}
+                    className="rounded bg-primary px-3 py-1 font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer"
+                  >
+                    Reassign
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -515,9 +622,10 @@ export const LeadsHubPage: React.FC = () => {
                     />
                   </th>
                   <th className="px-3 py-3">Firm &amp; Lead Code</th>
+                  <th className="px-3 py-3">Demand &amp; Readiness</th>
                   <th className="px-3 py-3">District &amp; Availability</th>
-                  <th className="px-3 py-3">Stage</th>
-                  <th className="px-3 py-3">SLA / Monopoly Timer</th>
+                  <th className="px-3 py-3">Stage &amp; Sequence</th>
+                  <th className="px-3 py-3">SLA / Dials</th>
                   <th className="px-3 py-3">Executive</th>
                   <th className="px-3 py-3 text-right">Est. Order</th>
                   <th className="px-3 py-3 text-right">Actions</th>
@@ -549,21 +657,44 @@ export const LeadsHubPage: React.FC = () => {
                         </p>
                       </td>
                       <td className="px-3 py-3 space-y-1">
+                        <span
+                          className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                            lead.readinessScore >= 80
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : lead.readinessScore >= 60
+                              ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                              : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                          }`}
+                        >
+                          Score {lead.readinessScore}/100
+                        </span>
+                        {lead.demandedMolecules[0] && (
+                          <p className="text-[10px] font-medium text-primary truncate max-w-[175px]">
+                            {lead.demandedMolecules[0]}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 space-y-1">
                         <p className="font-medium text-foreground">
                           {lead.district}, {lead.state}
                         </p>
                         <TerritoryStatusPill availability={avail} compact />
                       </td>
-                      <td className="px-3 py-3">
+                      <td className="px-3 py-3 space-y-1">
                         <span
                           className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-bold ${STAGE_BADGE_STYLES[lead.stage]}`}
                         >
                           {lead.stage}
                         </span>
+                        {lead.sequenceStep > 0 && (
+                          <p className="text-[10px] font-semibold text-purple-700 dark:text-purple-300">
+                            Sequence Step {lead.sequenceStep}
+                          </p>
+                        )}
                       </td>
                       <td className="px-3 py-3">
                         <span
-                          className={`font-semibold ${
+                          className={`block font-semibold ${
                             hold.isActiveHold
                               ? 'text-amber-700 dark:text-amber-300'
                               : sla.tone === 'rose'
@@ -575,6 +706,9 @@ export const LeadsHubPage: React.FC = () => {
                         >
                           {hold.isActiveHold ? `Monopoly: ${hold.label}` : sla.label}
                         </span>
+                        <span className="text-[10px] text-muted-foreground tabular-nums">
+                          {lead.callsConnected}/{lead.callAttempts} connected
+                        </span>
                       </td>
                       <td className="px-3 py-3 font-medium">{lead.assignedTo}</td>
                       <td className="px-3 py-3 text-right font-mono font-semibold">
@@ -582,6 +716,14 @@ export const LeadsHubPage: React.FC = () => {
                       </td>
                       <td className="px-3 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/leads/call-mode?leadId=${lead.id}`)}
+                            title="Dial in Acquisition Call Mode"
+                            className="rounded border border-primary/35 bg-info-soft p-1 text-primary hover:opacity-90 cursor-pointer"
+                          >
+                            <Phone className="size-3.5" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => setActiveDossierLeadId(lead.id)}

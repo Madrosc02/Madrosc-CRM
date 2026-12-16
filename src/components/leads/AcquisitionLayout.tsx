@@ -2,16 +2,20 @@ import React, { useMemo, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeftRight,
+  BarChart3,
   BookOpen,
   ChevronDown,
   FlaskConical,
+  Layers,
   LayoutGrid,
   LogOut,
   MapPin,
   Menu,
   Moon,
   Package,
+  PhoneCall,
   RotateCcw,
+  Settings2,
   Sun,
   Target,
   X,
@@ -31,7 +35,10 @@ import { cn } from '@/lib/utils';
 
 const ROUTE_TITLES: Record<string, string> = {
   '/leads/dashboard': 'Acquisition Command',
-  '/leads/pipeline': 'Leads & Follow-Up Hub',
+  '/leads/call-mode': 'Acquisition Call Mode',
+  '/leads/pipeline': 'Leads & Pipeline Hub',
+  '/leads/sequences': 'Smart Sequences',
+  '/leads/analytics': 'Acquisition Analytics',
   '/leads/territory': 'Territory Availability Radar',
   '/leads/samples': 'Sample Kit & Courier Tracker',
   '/leads/catalog': 'Product Pitch Catalog',
@@ -60,11 +67,14 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
   const navItems = [
     { path: '/leads/dashboard', label: 'Acquisition Command', icon: LayoutGrid },
     {
-      path: '/leads/pipeline',
-      label: 'Leads & Follow-Up Hub',
-      icon: Target,
+      path: '/leads/call-mode',
+      label: 'Acquisition Call Mode',
+      icon: PhoneCall,
       badge: urgentLeadsCount > 0 ? urgentLeadsCount : undefined,
     },
+    { path: '/leads/pipeline', label: 'Leads & Pipeline Hub', icon: Target },
+    { path: '/leads/sequences', label: 'Smart Sequences', icon: Layers },
+    { path: '/leads/analytics', label: 'Acquisition Analytics', icon: BarChart3 },
     { path: '/leads/territory', label: 'Territory Radar', icon: MapPin },
     { path: '/leads/samples', label: 'Sample Kit Tracker', icon: Package },
     { path: '/leads/catalog', label: 'Product Pitch Catalog', icon: BookOpen },
@@ -166,6 +176,19 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
         </nav>
 
         <div className="border-t border-sidebar-border px-3 py-3 flex flex-col gap-1">
+          {enterpriseRole === 'super_admin' && (
+            <button
+              type="button"
+              onClick={() => {
+                selectWorkspace('partner_crm');
+                navigate('/admin?tab=usps');
+              }}
+              className="flex items-center gap-2.5 rounded-md px-3 py-2 text-xs font-medium text-emerald-300 hover:bg-sidebar-accent/60 transition-colors cursor-pointer"
+            >
+              <Settings2 className="size-4 text-emerald-400" />
+              Admin: USPs &amp; Offers
+            </button>
+          )}
           <button
             type="button"
             onClick={toggleTheme}

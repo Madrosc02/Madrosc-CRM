@@ -1,5 +1,8 @@
 import { supabase } from '../lib/supabase';
 import {
+  AcquisitionChannelSpend,
+  AcquisitionSequence,
+  CompanyPitchAsset,
   ConvertLeadPayload,
   DistrictAvailabilityInfo,
   Lead,
@@ -11,7 +14,9 @@ import {
   LeadKitType,
   LeadLostReason,
   LeadSampleDispatch,
+  LeadSource,
   LeadStage,
+  PitchAssetType,
   PitchCatalogProduct,
 } from '../types';
 import { inferDosageForm, loadPcdProductOverrides } from '../lib/pcdUnitEconomics';
@@ -41,6 +46,15 @@ const mapLead = (r: any): Lead => ({
   dl21bExpiry: r.dl_21b_expiry ?? null,
   expectedFirstOrderValue: Number(r.expected_first_order_value) || 0,
   interestedSegments: Array.isArray(r.interested_segments) ? r.interested_segments : [],
+  demandedMolecules: Array.isArray(r.demanded_molecules) ? r.demanded_molecules : [],
+  demandNotes: r.demand_notes ?? null,
+  readinessScore: Number.isFinite(Number(r.readiness_score)) ? Number(r.readiness_score) : 50,
+  callAttempts: Number(r.call_attempts) || 0,
+  callsConnected: Number(r.calls_connected) || 0,
+  lastCallDisposition: r.last_call_disposition ?? null,
+  sequenceId: r.sequence_id ?? null,
+  sequenceStep: Number(r.sequence_step) || 0,
+  nextBestAction: r.next_best_action ?? null,
   stage: r.stage || 'New',
   lostReason: r.lost_reason ?? null,
   assignedTo: r.assigned_to || 'Sneha M.',
@@ -278,6 +292,15 @@ export async function updateLeadInDb(
     dl21bNumber: string | null;
     dl21bExpiry: string | null;
     licenseReadiness: Lead['licenseReadiness'];
+    demandedMolecules: string[];
+    demandNotes: string | null;
+    readinessScore: number;
+    callAttempts: number;
+    callsConnected: number;
+    lastCallDisposition: string | null;
+    sequenceId: string | null;
+    sequenceStep: number;
+    nextBestAction: string | null;
   }>,
 ): Promise<Lead> {
   await ensureAuthenticatedSession();
@@ -296,6 +319,15 @@ export async function updateLeadInDb(
   if (patch.dl21bNumber !== undefined) dbPatch.dl_21b_number = patch.dl21bNumber;
   if (patch.dl21bExpiry !== undefined) dbPatch.dl_21b_expiry = patch.dl21bExpiry;
   if (patch.licenseReadiness !== undefined) dbPatch.license_readiness = patch.licenseReadiness;
+  if (patch.demandedMolecules !== undefined) dbPatch.demanded_molecules = patch.demandedMolecules;
+  if (patch.demandNotes !== undefined) dbPatch.demand_notes = patch.demandNotes;
+  if (patch.readinessScore !== undefined) dbPatch.readiness_score = patch.readinessScore;
+  if (patch.callAttempts !== undefined) dbPatch.call_attempts = patch.callAttempts;
+  if (patch.callsConnected !== undefined) dbPatch.calls_connected = patch.callsConnected;
+  if (patch.lastCallDisposition !== undefined) dbPatch.last_call_disposition = patch.lastCallDisposition;
+  if (patch.sequenceId !== undefined) dbPatch.sequence_id = patch.sequenceId;
+  if (patch.sequenceStep !== undefined) dbPatch.sequence_step = patch.sequenceStep;
+  if (patch.nextBestAction !== undefined) dbPatch.next_best_action = patch.nextBestAction;
 
   const { data, error } = await supabase
     .from('leads')
@@ -303,7 +335,30 @@ export async function updateLeadInDb(
     .eq('id', leadId)
     .select()
     .single();
-  if (error) throw error;
+  if (error) {
+    // Graceful fallback if Phase 2B columns haven't been migrated in DB yet
+    if (/column|schema cache|PGRST204|42703/i.test(error.message || '')) {
+      const legacyPatch = { ...dbPatch };
+      delete legacyPatch.demanded_molecules;
+      delete legacyPatch.demand_notes;
+      delete legacyPatch.readiness_score;
+      delete legacyPatch.call_attempts;
+      delete legacyPatch.calls_connected;
+      delete legacyPatch.last_call_disposition;
+      delete legacyPatch.sequence_id;
+      delete legacyPatch.sequence_step;
+      delete legacyPatch.next_best_action;
+      if (Object.keys(legacyPatch).length === 0) {
+        const existing = await supabase.from('leads').select('*').eq('id', leadId).single();
+        if (existing.error) throw existing.error;
+        return mapLead(existing.data);
+      }
+      const retry = await supabase.from('leads').update(legacyPatch).eq('id', leadId).select().single();
+      if (retry.error) throw retry.error;
+      return mapLead(retry.data);
+    }
+    throw error;
+  }
   return mapLead(data);
 }
 
@@ -430,8 +485,18 @@ export async function fetchPitchCatalogProductsFromDb(): Promise<PitchCatalogPro
   const safeMap = (r: any): PitchCatalogProduct => {
     const ov = overrides[r.id];
     const mrp = Number(r.mrp) || 0;
-    const ptr = ov?.ptr && ov.ptr > 0 ? ov.ptr : Math.round(mrp * 0.714 * 100) / 100;
-    const pts = ov?.pts && ov.pts > 0 ? ov.pts : Math.round(ptr * 0.9 * 100) / 100;
+    const ptr =
+      ov?.ptr && ov.ptr > 0
+        ? ov.ptr
+        : Number(r.ptr) > 0
+        ? Number(r.ptr)
+        : Math.round(mrp * 0.714 * 100) / 100;
+    const pts =
+      ov?.pts && ov.pts > 0
+        ? ov.pts
+        : Number(r.pts) > 0
+        ? Number(r.pts)
+        : Math.round(ptr * 0.9 * 100) / 100;
     const dosage = inferDosageForm({
       brandName: r.brand_name,
       composition: r.composition || '',
@@ -440,6 +505,15 @@ export async function fetchPitchCatalogProductsFromDb(): Promise<PitchCatalogPro
     });
     const defaultScheme =
       dosage === 'Injectables' || dosage === 'Syrups' ? '10+1' : dosage === 'Ointments' ? '10+2' : '10+1';
+    const schemeLabel = ov?.schemeLabel || r.scheme_text || defaultScheme;
+    const medicalUses =
+      ov?.clinicalUses ||
+      (Array.isArray(r.medical_uses)
+        ? r.medical_uses
+        : Array.isArray(r.clinical_uses)
+        ? r.clinical_uses
+        : []);
+    const lifecycleTag = ov?.lifecycleTag || r.lifecycle_tag || (r.is_new_launch ? 'New Launch' : 'Standard');
     return {
       id: r.id,
       brandName: r.brand_name,
@@ -451,9 +525,11 @@ export async function fetchPitchCatalogProductsFromDb(): Promise<PitchCatalogPro
       segment: r.segment || 'General',
       hsnCode: r.hsn_code || '3004',
       gstPercentage: Number(r.gst_percentage) || 12,
-      schemeLabel: ov?.schemeLabel || defaultScheme,
-      clinicalUses: ov?.clinicalUses || (Array.isArray(r.clinical_uses) ? r.clinical_uses : []),
-      lifecycleTag: ov?.lifecycleTag || r.lifecycle_tag || 'Standard',
+      schemeLabel,
+      isNewLaunch: Boolean(r.is_new_launch) || lifecycleTag === 'New Launch',
+      isSlowMovingOffer: Boolean(r.is_slow_moving_offer) || /(10\+2|5\+1|20\+3)/.test(schemeLabel),
+      clinicalUses: medicalUses,
+      lifecycleTag,
       peakSeasonMonths: ov?.peakSeasonMonths || (Array.isArray(r.peak_season_months) ? r.peak_season_months : []),
       status: r.status === 'Inactive' ? 'Inactive' : 'Active',
     };
@@ -484,4 +560,223 @@ export async function fetchPitchCatalogProductsFromDb(): Promise<PitchCatalogPro
   }
 
   return (data || []).map(safeMap);
+}
+
+// ============================================================================
+// COMPANY PITCH ASSETS (USPs & FRANCHISE OFFERS)
+// ============================================================================
+
+const mapPitchAsset = (r: any): CompanyPitchAsset => ({
+  id: r.id,
+  assetType: r.asset_type === 'FRANCHISE_OFFER' ? 'FRANCHISE_OFFER' : 'USP',
+  title: r.title,
+  description: r.description || '',
+  badgeTag: r.badge_tag || '',
+  whatsappSnippet: r.whatsapp_snippet || r.title,
+  sortOrder: Number(r.sort_order) || 0,
+  isActive: Boolean(r.is_active),
+  isDemo: Boolean(r.is_demo),
+  updatedBy: r.updated_by ?? null,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+export async function fetchCompanyPitchAssetsFromDb(isDemo: boolean): Promise<CompanyPitchAsset[]> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('company_pitch_assets')
+    .select('*')
+    .eq('is_demo', isDemo)
+    .order('sort_order', { ascending: true })
+    .order('created_at', { ascending: true });
+
+  if (error) {
+    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+    throw error;
+  }
+  return (data || []).map(mapPitchAsset);
+}
+
+export async function createCompanyPitchAssetInDb(input: {
+  assetType: PitchAssetType;
+  title: string;
+  description: string;
+  badgeTag: string;
+  whatsappSnippet: string;
+  sortOrder: number;
+  isActive: boolean;
+  isDemo: boolean;
+  updatedBy: string;
+}): Promise<CompanyPitchAsset> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('company_pitch_assets')
+    .insert([
+      {
+        asset_type: input.assetType,
+        title: input.title.trim(),
+        description: input.description.trim(),
+        badge_tag: input.badgeTag.trim(),
+        whatsapp_snippet: input.whatsappSnippet.trim() || `• *${input.title.trim()}*`,
+        sort_order: input.sortOrder,
+        is_active: input.isActive,
+        is_demo: input.isDemo,
+        updated_by: input.updatedBy,
+      },
+    ])
+    .select()
+    .single();
+  if (error) throw error;
+  return mapPitchAsset(data);
+}
+
+export async function updateCompanyPitchAssetInDb(
+  id: string,
+  patch: Partial<{
+    assetType: PitchAssetType;
+    title: string;
+    description: string;
+    badgeTag: string;
+    whatsappSnippet: string;
+    sortOrder: number;
+    isActive: boolean;
+    updatedBy: string;
+  }>,
+): Promise<CompanyPitchAsset> {
+  await ensureAuthenticatedSession();
+  const dbPatch: Record<string, any> = { updated_at: new Date().toISOString() };
+  if (patch.assetType !== undefined) dbPatch.asset_type = patch.assetType;
+  if (patch.title !== undefined) dbPatch.title = patch.title.trim();
+  if (patch.description !== undefined) dbPatch.description = patch.description.trim();
+  if (patch.badgeTag !== undefined) dbPatch.badge_tag = patch.badgeTag.trim();
+  if (patch.whatsappSnippet !== undefined) dbPatch.whatsapp_snippet = patch.whatsappSnippet.trim();
+  if (patch.sortOrder !== undefined) dbPatch.sort_order = patch.sortOrder;
+  if (patch.isActive !== undefined) dbPatch.is_active = patch.isActive;
+  if (patch.updatedBy !== undefined) dbPatch.updated_by = patch.updatedBy;
+
+  const { data, error } = await supabase
+    .from('company_pitch_assets')
+    .update(dbPatch)
+    .eq('id', id)
+    .select()
+    .single();
+  if (error) throw error;
+  return mapPitchAsset(data);
+}
+
+export async function deleteCompanyPitchAssetInDb(id: string): Promise<void> {
+  await ensureAuthenticatedSession();
+  const { error } = await supabase.from('company_pitch_assets').delete().eq('id', id);
+  if (error) throw error;
+}
+
+// ============================================================================
+// ACQUISITION SEQUENCES & CHANNEL SPEND
+// ============================================================================
+
+export async function fetchAcquisitionSequencesFromDb(isDemo: boolean): Promise<AcquisitionSequence[]> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('acquisition_sequences')
+    .select('*')
+    .eq('is_demo', isDemo)
+    .order('created_at', { ascending: true });
+
+  if (error) {
+    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+    throw error;
+  }
+  return (data || []).map((r: any) => ({
+    id: r.id,
+    name: r.name,
+    targetProfile: r.target_profile || 'All Profiles',
+    steps: Array.isArray(r.steps_json) ? r.steps_json : [],
+    isActive: Boolean(r.is_active),
+    isDemo: Boolean(r.is_demo),
+    createdAt: r.created_at,
+  }));
+}
+
+export async function createAcquisitionSequenceInDb(input: {
+  name: string;
+  targetProfile: string;
+  steps: AcquisitionSequence['steps'];
+  isDemo: boolean;
+}): Promise<AcquisitionSequence> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('acquisition_sequences')
+    .insert([
+      {
+        name: input.name.trim(),
+        target_profile: input.targetProfile.trim(),
+        steps_json: input.steps,
+        is_active: true,
+        is_demo: input.isDemo,
+      },
+    ])
+    .select()
+    .single();
+  if (error) throw error;
+  return {
+    id: data.id,
+    name: data.name,
+    targetProfile: data.target_profile,
+    steps: Array.isArray(data.steps_json) ? data.steps_json : [],
+    isActive: Boolean(data.is_active),
+    isDemo: Boolean(data.is_demo),
+    createdAt: data.created_at,
+  };
+}
+
+export async function fetchChannelSpendFromDb(isDemo: boolean): Promise<AcquisitionChannelSpend[]> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('acquisition_channel_spend')
+    .select('*')
+    .eq('is_demo', isDemo)
+    .order('month_key', { ascending: false });
+
+  if (error) {
+    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+    throw error;
+  }
+  return (data || []).map((r: any) => ({
+    id: r.id,
+    monthKey: r.month_key,
+    source: r.source as LeadSource,
+    spendAmount: Number(r.spend_amount) || 0,
+    isDemo: Boolean(r.is_demo),
+  }));
+}
+
+export async function upsertChannelSpendInDb(input: {
+  monthKey: string;
+  source: LeadSource;
+  spendAmount: number;
+  isDemo: boolean;
+}): Promise<AcquisitionChannelSpend> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('acquisition_channel_spend')
+    .upsert(
+      {
+        month_key: input.monthKey,
+        source: input.source,
+        spend_amount: Math.max(0, Number(input.spendAmount) || 0),
+        is_demo: input.isDemo,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'month_key,source,is_demo' },
+    )
+    .select()
+    .single();
+  if (error) throw error;
+  return {
+    id: data.id,
+    monthKey: data.month_key,
+    source: data.source as LeadSource,
+    spendAmount: Number(data.spend_amount) || 0,
+    isDemo: Boolean(data.is_demo),
+  };
 }

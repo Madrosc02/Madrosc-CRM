@@ -22,7 +22,10 @@ const CallMode = React.lazy(() => import('./components/CallMode'));
 
 // Lazy load Growth & Acquisition (Phase 2) pages
 const AcquisitionDashboardPage = React.lazy(() => import('./pages/leads/AcquisitionDashboardPage'));
+const AcquisitionCallModePage = React.lazy(() => import('./pages/leads/AcquisitionCallModePage'));
 const LeadsHubPage = React.lazy(() => import('./pages/leads/LeadsHubPage'));
+const SmartSequencesPage = React.lazy(() => import('./pages/leads/SmartSequencesPage'));
+const AcquisitionAnalyticsPage = React.lazy(() => import('./pages/leads/AcquisitionAnalyticsPage'));
 const TerritoryRadarPage = React.lazy(() => import('./pages/leads/TerritoryRadarPage'));
 const SampleTrackerPage = React.lazy(() => import('./pages/leads/SampleTrackerPage'));
 const PitchCatalogPage = React.lazy(() => import('./pages/leads/PitchCatalogPage'));
@@ -171,7 +174,10 @@ const AcquisitionWorkspaceShell: React.FC = () => {
                 <Routes>
                     <Route path="/" element={<Navigate to="/leads/dashboard" replace />} />
                     <Route path="/dashboard" element={<AcquisitionDashboardPage />} />
+                    <Route path="/call-mode" element={<AcquisitionCallModePage />} />
                     <Route path="/pipeline" element={<LeadsHubPage />} />
+                    <Route path="/sequences" element={<SmartSequencesPage />} />
+                    <Route path="/analytics" element={<AcquisitionAnalyticsPage />} />
                     <Route path="/territory" element={<TerritoryRadarPage />} />
                     <Route path="/samples" element={<SampleTrackerPage />} />
                     <Route path="/catalog" element={<PitchCatalogPage />} />
