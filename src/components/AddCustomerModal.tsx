@@ -1,6 +1,7 @@
 // src/components/AddCustomerModal.tsx
 import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../contexts/AppContext';
+import { useLeads } from '../contexts/LeadsContext';
 import { useToast } from '../contexts/ToastContext';
 import { CustomerFormData } from '../types';
 import { indianStates, indianStatesAndDistricts } from '../data/indianStatesAndDistricts';
@@ -13,6 +14,7 @@ const DEFAULT_EXECUTIVES = ['Sneha M.', 'Arjun V.', 'Rajesh K.'];
 
 const AddCustomerModal: React.FC = () => {
     const { closeAddCustomerModal, addCustomer, customers, addCustomerInitialData } = useApp();
+    const { getDistrictAvailability } = useLeads();
     const { addToast } = useToast();
     const [formData, setFormData] = useState<CustomerFormData>({
         firmName: '',
@@ -88,6 +90,11 @@ const AddCustomerModal: React.FC = () => {
         formData.monopolyStatus === 'Monopoly'
             ? monopolyDistrict || formData.district
             : '';
+
+    const selectedDistrictAvailability = useMemo(
+        () => getDistrictAvailability(formData.state, effectiveMonopolyDistrict || formData.district),
+        [getDistrictAvailability, formData.state, effectiveMonopolyDistrict, formData.district],
+    );
 
     // Strict Validation Guard for monopoly territory conflicts (must match both state AND district)
     useEffect(() => {
@@ -333,6 +340,39 @@ const AddCustomerModal: React.FC = () => {
                                 {errors.district && <p className="text-red-500 text-xs mt-1">{errors.district}</p>}
                             </div>
                         </div>
+
+                        {/* Live Acquisition Hold / District Availability Banner */}
+                        {selectedDistrictAvailability && formData.state && formData.district && (
+                            <div
+                                className={`p-3 rounded-lg border text-xs flex items-center justify-between gap-2 ${
+                                    selectedDistrictAvailability.availabilityStatus === 'Monopoly Reserved'
+                                        ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200'
+                                        : selectedDistrictAvailability.availabilityStatus === 'Locked'
+                                        ? 'bg-purple-50 dark:bg-purple-950/30 border-purple-200 dark:border-purple-800 text-purple-900 dark:text-purple-200'
+                                        : 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                                }`}
+                            >
+                                <span>
+                                    {selectedDistrictAvailability.availabilityStatus === 'Monopoly Reserved' ? (
+                                        <>
+                                            <strong>
+                                                Monopoly Reserved (Acquisition Hold - Expires in{' '}
+                                                {Math.max(1, Math.ceil(selectedDistrictAvailability.hoursRemaining ?? 72))}h)
+                                            </strong>{' '}
+                                            · Held by {selectedDistrictAvailability.lockedByName} ({selectedDistrictAvailability.assignedTo})
+                                        </>
+                                    ) : selectedDistrictAvailability.availabilityStatus === 'Locked' ? (
+                                        <>
+                                            <strong>District Locked</strong> · {selectedDistrictAvailability.lockedByName} holds Monopoly
+                                        </>
+                                    ) : (
+                                        <>
+                                            <strong>{selectedDistrictAvailability.availabilityStatus}</strong> in {formData.district}, {formData.state}
+                                        </>
+                                    )}
+                                </span>
+                            </div>
+                        )}
 
                         {/* Tier, Territory Status & Monopoly District */}
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

@@ -449,5 +449,221 @@ export interface SalesTimeseriesPoint {
   orderCount: number;
 }
 
+// ============================================================================
+// PHASE 2: LEADS & GROWTH ACQUISITION TYPES
+// ============================================================================
+
+export type LeadSource =
+  | 'Meta Ads'
+  | 'IndiaMART'
+  | 'PharmaHopers'
+  | 'TradeIndia'
+  | 'Website'
+  | 'Referral'
+  | 'Walk-In / Direct'
+  | 'Bulk CSV';
+
+export type LeadBusinessProfile =
+  | 'Existing Pharma Distributor'
+  | 'Retail Chemist Upgrading'
+  | 'Experienced MR Starting PCD'
+  | 'Hospital Supplier'
+  | 'Other';
+
+export type LeadLicenseReadiness =
+  | 'Verified 20B/21B + GST'
+  | 'Applied / Under Process'
+  | 'Third-Party Billing Tie-Up';
+
+export type LeadStage =
+  | 'New'
+  | 'Qualified'
+  | 'Price List / Sample Kit Sent'
+  | 'Pitching & Negotiation'
+  | 'Monopoly Reserved'
+  | 'Converted'
+  | 'Lost';
+
+export type LeadLostReason =
+  | 'District Locked'
+  | 'Price / Margin Mismatch'
+  | 'No Drug License'
+  | 'Competitor Chosen'
+  | 'Unresponsive'
+  | 'Other';
+
+export type LeadActivityType =
+  | 'Call'
+  | 'WhatsApp Pitch'
+  | 'Price List Shared'
+  | 'Sample Kit Dispatched'
+  | 'Monopoly Reserved'
+  | 'Stage Change'
+  | 'Note';
+
+export type LeadKitType =
+  | 'Product Catalogue & Price List'
+  | 'Visual Aid + Product Samples'
+  | 'Complete PCD Starter Kit';
+
+export type LeadDeliveryStatus = 'Packed' | 'In Transit' | 'Delivered' | 'RTO';
+
+export type DistrictAvailabilityStatus =
+  | 'Locked'
+  | 'Monopoly Reserved'
+  | 'Non-Monopoly Open'
+  | 'Vacant - Monopoly Available';
+
+export interface Lead {
+  id: string;
+  leadCode: string;
+  firmName: string;
+  contactPerson: string;
+  phoneNormalized: string;
+  alternatePhone?: string | null;
+  whatsappNumber?: string | null;
+  email?: string | null;
+  state: string;
+  district: string;
+  cityTown?: string | null;
+  source: LeadSource;
+  campaignName?: string | null;
+  businessProfile: LeadBusinessProfile;
+  licenseReadiness: LeadLicenseReadiness;
+  gstin?: string | null;
+  dl20bNumber?: string | null;
+  dl20bExpiry?: string | null;
+  dl21bNumber?: string | null;
+  dl21bExpiry?: string | null;
+  expectedFirstOrderValue: number;
+  interestedSegments: string[];
+  stage: LeadStage;
+  lostReason?: LeadLostReason | null;
+  assignedTo: string;
+  assignedAt: string;
+  firstContactedAt?: string | null;
+  nextFollowupAt?: string | null;
+  slaBreached: boolean;
+  territoryLockType?: MonopolyStatus | null;
+  monopolyReservedUntil?: string | null;
+  convertedClientId?: string | null;
+  convertedAt?: string | null;
+  convertedBy?: string | null;
+  allocatedCrmExecutive?: string | null;
+  isDemo: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LeadFormData {
+  firmName: string;
+  contactPerson: string;
+  phoneNormalized: string;
+  alternatePhone?: string;
+  whatsappNumber?: string;
+  email?: string;
+  state: string;
+  district: string;
+  cityTown?: string;
+  source: LeadSource;
+  campaignName?: string;
+  businessProfile: LeadBusinessProfile;
+  licenseReadiness: LeadLicenseReadiness;
+  gstin?: string;
+  dl20bNumber?: string;
+  dl20bExpiry?: string;
+  dl21bNumber?: string;
+  dl21bExpiry?: string;
+  expectedFirstOrderValue: number;
+  interestedSegments: string[];
+  assignedTo: string;
+  nextFollowupAt?: string;
+}
+
+export interface LeadActivity {
+  id: string;
+  leadId: string;
+  activityType: LeadActivityType;
+  outcome?: string | null;
+  notes?: string | null;
+  performedBy: string;
+  isDemo: boolean;
+  createdAt: string;
+}
+
+export interface LeadSampleDispatch {
+  id: string;
+  leadId: string;
+  kitType: LeadKitType;
+  courierPartner: string;
+  awbNumber?: string | null;
+  dispatchDate: string;
+  deliveryStatus: LeadDeliveryStatus;
+  isDemo: boolean;
+  createdAt: string;
+}
+
+export interface DistrictAvailabilityInfo {
+  state: string;
+  district: string;
+  isUt?: boolean;
+  availabilityStatus: DistrictAvailabilityStatus;
+  lockedByName?: string | null;
+  entityType?: 'Client' | 'Lead' | null;
+  assignedTo?: string | null;
+  reservedUntil?: string | null;
+  hoursRemaining?: number | null;
+  nonMonopolyCount: number;
+}
+
+export interface LeadDuplicateMatch {
+  matchType: 'CLIENT' | 'LEAD' | 'NONE';
+  id?: string;
+  name?: string;
+  status?: string;
+  district?: string;
+  state?: string;
+  leadCode?: string;
+  firmName?: string;
+  stage?: LeadStage;
+  assignedTo?: string;
+}
+
+export interface ConvertLeadPayload {
+  leadId: string;
+  gstin: string;
+  dl20bNumber: string;
+  dl20bExpiry: string;
+  dl21bNumber: string;
+  dl21bExpiry: string;
+  state: string;
+  district: string;
+  territoryLockType: MonopolyStatus;
+  creditLimit: number;
+  creditDays: number;
+  paymentTerms: string;
+  allocatedCrmExecutive: string;
+  adminOverride: boolean;
+}
+
+export interface PitchCatalogProduct {
+  id: string;
+  brandName: string;
+  composition: string;
+  mrp: number;
+  ptr: number;
+  pts: number;
+  packing: string;
+  segment: string;
+  hsnCode?: string;
+  gstPercentage: number;
+  schemeLabel: string;
+  clinicalUses: string[];
+  lifecycleTag: ProductLifecycleTag;
+  peakSeasonMonths: string[];
+  status: 'Active' | 'Inactive';
+}
+
+
 
 

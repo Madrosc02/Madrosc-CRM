@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { AppProvider } from './contexts/AppContext';
+import { LeadsProvider } from './contexts/LeadsContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { AuthProvider } from './contexts/AuthContext';
@@ -23,7 +24,9 @@ root.render(
         <ToastProvider>
           <AuthProvider>
             <AppProvider>
-              <App />
+              <LeadsProvider>
+                <App />
+              </LeadsProvider>
             </AppProvider>
           </AuthProvider>
         </ToastProvider>

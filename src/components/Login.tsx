@@ -1,15 +1,11 @@
 import React, { useState } from 'react';
 import { supabase } from '../lib/supabase';
-import {
-    PORTAL_ACCESS_DENIED_MESSAGE,
-    resolvePortalAccess,
-    useAuth,
-} from '../contexts/AuthContext';
+import { useAuth } from '../contexts/AuthContext';
 import { Navigate } from 'react-router-dom';
 import { Building2, ShieldCheck, ArrowRight, Lock, Mail } from 'lucide-react';
 
 const Login: React.FC = () => {
-    const { user, portalAccess, portalAccessDeniedMessage, clearPortalAccessError } = useAuth();
+    const { user, workspaceAccess, activeWorkspace } = useAuth();
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [loading, setLoading] = useState(false);
@@ -17,8 +13,22 @@ const Login: React.FC = () => {
     const [mode, setMode] = useState<'signin' | 'signup'>('signin');
     const [message, setMessage] = useState<string | null>(null);
 
-    if (user && portalAccess && portalAccess !== 'acquisition_portal') {
-        return <Navigate to="/dashboard" replace />;
+    if (user && workspaceAccess) {
+        if (workspaceAccess === 'leads_acquisition') {
+            return <Navigate to="/leads/dashboard" replace />;
+        }
+        if (workspaceAccess === 'partner_crm') {
+            return <Navigate to="/dashboard" replace />;
+        }
+        if (workspaceAccess === 'both') {
+            if (activeWorkspace === 'leads_acquisition') {
+                return <Navigate to="/leads/dashboard" replace />;
+            }
+            if (activeWorkspace === 'partner_crm') {
+                return <Navigate to="/dashboard" replace />;
+            }
+            return <Navigate to="/workspace-selector" replace />;
+        }
     }
 
     const handleAuth = async (e: React.FormEvent) => {
@@ -26,39 +36,21 @@ const Login: React.FC = () => {
         setLoading(true);
         setError(null);
         setMessage(null);
-        clearPortalAccessError();
 
         try {
             if (mode === 'signin') {
-                const { data, error } = await supabase.auth.signInWithPassword({
+                const { error } = await supabase.auth.signInWithPassword({
                     email,
                     password,
                 });
                 if (error) throw error;
-
-                if (data.user) {
-                    const roleRes = await supabase
-                        .from('user_roles')
-                        .select('portal_access, enterprise_role, role, email')
-                        .eq('user_id', data.user.id)
-                        .maybeSingle();
-
-                    if (!roleRes.error && roleRes.data) {
-                        const resolved = resolvePortalAccess(roleRes.data, data.user.email);
-                        if (resolved === 'acquisition_portal') {
-                            await supabase.auth.signOut().catch(() => {});
-                            setError(PORTAL_ACCESS_DENIED_MESSAGE);
-                            return;
-                        }
-                    }
-                }
             } else {
                 const { error } = await supabase.auth.signUp({
                     email,
                     password,
                 });
                 if (error) throw error;
-                setMessage('Account created! An administrator must approve your account before you can access the CRM.');
+                setMessage('Account created! An administrator must approve your account before you can access the workspace.');
             }
         } catch (err: any) {
             setError(err.message || 'An error occurred');
@@ -66,8 +58,6 @@ const Login: React.FC = () => {
             setLoading(false);
         }
     };
-
-    const displayedError = error || portalAccessDeniedMessage;
 
     return (
         <div className="min-h-screen flex bg-[#060A13] text-slate-100 relative overflow-hidden">
@@ -89,29 +79,29 @@ const Login: React.FC = () => {
                     </div>
                     <div>
                         <span className="font-bold text-lg tracking-tight text-white">Madrosc Enterprise</span>
-                        <p className="text-xs text-slate-400">Madrosc Pharma Distribution Intelligence</p>
+                        <p className="text-xs text-slate-400">Madrosc Pharma Multi-Workspace Suite</p>
                     </div>
                 </div>
 
                 <div className="max-w-lg space-y-6">
                     <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-400/20 text-blue-300 text-xs font-semibold">
                         <ShieldCheck className="w-3.5 h-3.5" />
-                        Enterprise Revenue Operations Platform
+                        Unified Revenue &amp; Franchise Acquisition Platform
                     </div>
                     <h1 className="text-4xl font-bold tracking-tight text-white leading-tight">
-                        Precision control over regional sales, receivables &amp; territory growth.
+                        Precision control over franchise acquisition, territory locks &amp; partner revenue.
                     </h1>
                     <p className="text-slate-400 text-base leading-relaxed">
-                        Real-time franchise telemetry, AI-assisted call mode, and automated invoice reconciliation built for high-velocity pharmaceutical teams.
+                        Role-scoped access automatically routes your team into Madrosc Partner CRM or Madrosc Growth &amp; Acquisition from one corporate login.
                     </p>
                     <div className="grid grid-cols-3 gap-4 pt-4">
                         <div className="bg-slate-900/65 border border-slate-800/90 rounded-xl p-4">
                             <p className="text-xs text-slate-400 font-medium">Territories</p>
-                            <p className="text-lg font-bold text-white mt-1">Pan-India</p>
+                            <p className="text-lg font-bold text-white mt-1">36 States/UTs</p>
                         </div>
                         <div className="bg-slate-900/65 border border-slate-800/90 rounded-xl p-4">
-                            <p className="text-xs text-slate-400 font-medium">Intelligence</p>
-                            <p className="text-lg font-bold text-white mt-1">AI Copilot</p>
+                            <p className="text-xs text-slate-400 font-medium">Workspaces</p>
+                            <p className="text-lg font-bold text-white mt-1">2 Isolated</p>
                         </div>
                         <div className="bg-slate-900/65 border border-slate-800/90 rounded-xl p-4">
                             <p className="text-xs text-slate-400 font-medium">Security</p>
@@ -144,7 +134,7 @@ const Login: React.FC = () => {
                         </h2>
                         <p className="mt-1.5 text-sm text-slate-400">
                             {mode === 'signin'
-                                ? 'Sign in with your corporate credentials to continue.'
+                                ? 'Sign in with your corporate credentials to enter your assigned workspace.'
                                 : 'Register your work email. Admin approval is required before access.'}
                         </p>
                     </div>
@@ -190,9 +180,9 @@ const Login: React.FC = () => {
                             </div>
                         </div>
 
-                        {displayedError && (
+                        {error && (
                             <div role="alert" className="text-red-300 text-xs bg-red-950/50 border border-red-800/60 p-3 rounded-xl">
-                                {displayedError}
+                                {error}
                             </div>
                         )}
 
@@ -219,7 +209,6 @@ const Login: React.FC = () => {
                                 setMode(mode === 'signin' ? 'signup' : 'signin');
                                 setError(null);
                                 setMessage(null);
-                                clearPortalAccessError();
                             }}
                             className="text-xs font-medium text-sky-400 hover:text-sky-300 transition-colors cursor-pointer"
                         >

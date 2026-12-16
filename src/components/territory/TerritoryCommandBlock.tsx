@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { useLeads } from '../../contexts/LeadsContext';
 import { useToast } from '../../contexts/ToastContext';
 import { formatINR, formatLakhs } from '../../lib/currencyFormat';
 import {
@@ -45,6 +46,7 @@ export const TerritoryCommandBlock: React.FC<TerritoryCommandBlockProps> = ({
     openDetailModal,
     openAddCustomerModal,
   } = useApp();
+  const { getDistrictAvailability } = useLeads();
   const { addToast } = useToast();
 
   const [internalScope, setInternalScope] = useState<'priority' | 'all36'>('all36');
@@ -567,10 +569,16 @@ export const TerritoryCommandBlock: React.FC<TerritoryCommandBlockProps> = ({
               }
 
               if (cell.occupancyType === 'Non-Monopoly') {
+                const holdInfo = getDistrictAvailability(cell.state, cell.district);
+                const hasAcquisitionHold = holdInfo?.availabilityStatus === 'Monopoly Reserved';
                 return (
                   <div
                     key={cell.district}
-                    className="rounded-xl border border-teal-300/90 dark:border-teal-700/70 bg-teal-50/90 dark:bg-teal-950/35 p-3 flex flex-col justify-between gap-2"
+                    className={`rounded-xl border p-3 flex flex-col justify-between gap-2 ${
+                      hasAcquisitionHold
+                        ? 'border-amber-300/90 dark:border-amber-700/70 bg-amber-50/70 dark:bg-amber-950/25'
+                        : 'border-teal-300/90 dark:border-teal-700/70 bg-teal-50/90 dark:bg-teal-950/35'
+                    }`}
                   >
                     <div>
                       <div className="flex items-start justify-between gap-2">
@@ -581,6 +589,12 @@ export const TerritoryCommandBlock: React.FC<TerritoryCommandBlockProps> = ({
                           Non-Monopoly
                         </span>
                       </div>
+                      {hasAcquisitionHold && (
+                        <div className="mt-1.5 rounded-md border border-amber-300 dark:border-amber-700/70 bg-amber-100/80 dark:bg-amber-950/60 px-2 py-1 text-[10px] font-semibold text-amber-900 dark:text-amber-200">
+                          Monopoly Reserved (Acquisition Hold - Expires in {Math.max(1, Math.ceil(holdInfo?.hoursRemaining ?? 72))}h)
+                          {holdInfo?.lockedByName ? ` · ${holdInfo.lockedByName}` : ''}
+                        </div>
+                      )}
                       <p className="text-xs font-semibold text-teal-900 dark:text-teal-200 mt-1.5 tabular-nums">
                         {cell.nonMonopolyPartners.length} Partner{cell.nonMonopolyPartners.length === 1 ? '' : 's'} ·{' '}
                         <span className="font-mono font-bold">{formatINR(cell.nonMonopolyBusiness)}</span>
@@ -609,22 +623,36 @@ export const TerritoryCommandBlock: React.FC<TerritoryCommandBlockProps> = ({
                 );
               }
 
+              const holdInfo = getDistrictAvailability(cell.state, cell.district);
+              const hasAcquisitionHold = holdInfo?.availabilityStatus === 'Monopoly Reserved';
               return (
                 <div
                   key={cell.district}
-                  className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/60 p-3 flex flex-col justify-between gap-2.5"
+                  className={`rounded-xl border p-3 flex flex-col justify-between gap-2.5 ${
+                    hasAcquisitionHold
+                      ? 'border-amber-300 dark:border-amber-700/70 bg-amber-50/80 dark:bg-amber-950/30'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/60'
+                  }`}
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <span className="font-semibold text-xs text-slate-800 dark:text-slate-200 leading-tight">
                         {cell.district}
                       </span>
-                      <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300">
-                        Vacant
-                      </span>
+                      {hasAcquisitionHold ? (
+                        <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-800 border border-amber-400/50 dark:text-amber-200">
+                          Monopoly Reserved (Acquisition Hold - Expires in {Math.max(1, Math.ceil(holdInfo?.hoursRemaining ?? 72))}h)
+                        </span>
+                      ) : (
+                        <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300">
+                          Vacant
+                        </span>
+                      )}
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                      Open for Monopoly or Non-Monopoly appointment
+                      {hasAcquisitionHold
+                        ? `Soft-locked by ${holdInfo?.lockedByName || 'Prospect'} (${holdInfo?.assignedTo || 'Acquisition'})`
+                        : 'Open for Monopoly or Non-Monopoly appointment'}
                     </p>
                   </div>
                   <button

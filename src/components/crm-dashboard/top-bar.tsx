@@ -29,6 +29,9 @@ interface TopBarProps {
   pendingTasks: Task[]
   overdueCount: number
   customers: Customer[]
+  canSwitchWorkspace?: boolean
+  currentWorkspace?: 'partner_crm' | 'leads_acquisition'
+  onSwitchWorkspace?: () => void
   onSearchChange: (query: string) => void
   onOpenCommandPalette: () => void
   onToggleDemo: () => void
@@ -47,6 +50,9 @@ export function TopBar({
   pendingTasks,
   overdueCount,
   customers,
+  canSwitchWorkspace = false,
+  currentWorkspace = 'partner_crm',
+  onSwitchWorkspace,
   onSearchChange,
   onOpenCommandPalette,
   onToggleDemo,
@@ -93,6 +99,22 @@ export function TopBar({
         </nav>
 
         <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-2">
+          {canSwitchWorkspace && onSwitchWorkspace && (
+            <button
+              type="button"
+              onClick={onSwitchWorkspace}
+              title={
+                currentWorkspace === 'partner_crm'
+                  ? 'Switch to Madrosc Growth & Acquisition'
+                  : 'Switch to Madrosc Partner CRM'
+              }
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-primary/30 bg-info-soft px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeftRight className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden md:inline">Switch Workspace</span>
+              <span className="md:hidden">Switch</span>
+            </button>
+          )}
           <div role="search" className="relative min-w-0 flex-1 max-w-60">
             <label htmlFor="global-search" className="sr-only">
               Search accounts or products

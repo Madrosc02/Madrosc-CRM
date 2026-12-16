@@ -1073,9 +1073,18 @@ const Dashboard: React.FC = () => {
         pushBadge('Renewal Due', 'warning');
       }
 
+      const hasNewHandoverTask = parsedTasks.some((pt) =>
+        /new partner onboarded|welcome call & first order setup/i.test(pt.raw.task),
+      );
+      const hasNewHandoverTag = tagsLower.some((t) => t.startsWith('newpartnerhandover:'));
+      if (hasNewHandoverTask || hasNewHandoverTag) {
+        pushBadge('New Partner Onboarded', 'info');
+      }
+
       for (const pt of parsedTasks) {
         if (pt.meta.taskType === 'Payment Collection' || pt.meta.taskType === 'DL 20B/21B Renewal') continue;
         if (pt.meta.taskType === 'Monopoly Target Review') continue;
+        if (/new partner onboarded|welcome call & first order setup/i.test(pt.raw.task)) continue;
         const isHighTask = pt.meta.priority === 'High' || getOverdueFollowUpDays(pt.raw.dueDate) > 0;
         pushBadge(pt.meta.taskType, isHighTask ? 'critical' : 'warning');
       }
@@ -1124,6 +1133,9 @@ const Dashboard: React.FC = () => {
         detailParts.push(`${partner.daysSinceLastOrder}d since last order`);
       } else if (partner.isSilentChurnRisk && partner.momDeltaPct !== null) {
         detailParts.push(`${partner.momDeltaPct}% MoM · 3M avg ${formatLakh(partner.rolling3mAvg)}/mo`);
+      }
+      if (hasNewHandoverTask || hasNewHandoverTag) {
+        detailParts.push('Welcome Call & First Order Setup');
       }
       if (parsedTasks.length > 0) {
         const extraTasksNote = parsedTasks.length > 1 ? ` (+${parsedTasks.length - 1} more task)` : '';

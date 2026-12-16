@@ -261,7 +261,7 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
                 <th className="px-5 py-3.5 font-semibold">Team Member</th>
                 <th className="px-4 py-3.5 font-semibold">Email & Contact</th>
                 <th className="px-4 py-3.5 font-semibold">Pharma Role</th>
-                <th className="px-4 py-3.5 font-semibold">Portal Access</th>
+                <th className="px-4 py-3.5 font-semibold">Workspace Access</th>
                 <th className="px-4 py-3.5 font-semibold">Assigned Territories</th>
                 <th className="px-4 py-3.5 font-semibold">Status</th>
                 <th className="px-4 py-3.5 font-semibold">Last Login</th>
@@ -675,7 +675,7 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
 
                 <div>
                   <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Portal Access
+                    Workspace Access
                   </label>
                   <select
                     disabled={editingUser.isProtectedOwner}
@@ -889,7 +889,7 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
 
               <div>
                 <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Portal Access *
+                  Workspace Access *
                 </label>
                 <select
                   value={newPortalAccess}

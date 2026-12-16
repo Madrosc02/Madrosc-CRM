@@ -139,6 +139,9 @@ export const useCrmData = () => {
   const resetDemoData = useCallback(() => {
     if (isDemoMode) {
       applyDemoDataset();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('madrosc:demo-reset'));
+      }
     }
   }, [isDemoMode, applyDemoDataset]);
 

@@ -4,6 +4,7 @@ import { indianStatesAndDistricts } from '../data/indianStatesAndDistricts';
 import { fetchTerritoriesForCustomer, addTerritory, deleteTerritory } from '../services/api';
 import { findMonopolyDistrictConflict } from '../lib/territoryIntelligence';
 import { useApp } from '../contexts/AppContext';
+import { useLeads } from '../contexts/LeadsContext';
 import { useToast } from '../contexts/ToastContext';
 import Spinner from './ui/Spinner';
 
@@ -16,6 +17,7 @@ interface ManageTerritoriesModalProps {
 
 const ManageTerritoriesModal: React.FC<ManageTerritoriesModalProps> = ({ customer, isOpen, onClose, allCustomers }) => {
     const { isDemoMode } = useApp();
+    const { getDistrictAvailability } = useLeads();
     const { addToast } = useToast();
     const [territories, setTerritories] = useState<CustomerTerritory[]>([]);
     const [isLoading, setIsLoading] = useState(true);
@@ -218,6 +220,20 @@ const ManageTerritoriesModal: React.FC<ManageTerritoriesModalProps> = ({ custome
                             {/* Add New Territory */}
                             <div className="border-t border-gray-200 dark:border-gray-700 pt-6">
                                 <h3 className="text-lg font-semibold mb-3 text-gray-900 dark:text-white">Add New Territory</h3>
+
+                                {newTerritory.state && newTerritory.district && (() => {
+                                    const hold = getDistrictAvailability(newTerritory.state, newTerritory.district);
+                                    if (hold?.availabilityStatus !== 'Monopoly Reserved') return null;
+                                    return (
+                                        <div className="mb-3 p-3 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 text-xs">
+                                            <strong>
+                                                Monopoly Reserved (Acquisition Hold - Expires in{' '}
+                                                {Math.max(1, Math.ceil(hold.hoursRemaining ?? 72))}h)
+                                            </strong>{' '}
+                                            · Prospect {hold.lockedByName} ({hold.assignedTo}) holds soft-lock in {newTerritory.district}.
+                                        </div>
+                                    );
+                                })()}
 
                                 {warning && (
                                     <div className="mb-4 p-3 bg-rose-50 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-700 rounded-lg text-rose-800 dark:text-rose-200 text-sm flex items-center justify-between gap-2">

@@ -10,7 +10,8 @@ export type PharmaRoleId =
   | 'inside_sales_executive'
   | 'accounts_compliance';
 
-export type PortalAccess = 'partner_crm' | 'acquisition_portal' | 'both';
+export type PortalAccess = 'partner_crm' | 'leads_acquisition' | 'both';
+export type WorkspaceAccess = PortalAccess;
 
 export interface PortalAccessMeta {
   id: PortalAccess;
@@ -30,18 +31,18 @@ export const PORTAL_ACCESS_OPTIONS: PortalAccessMeta[] = [
       'bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800/70',
   },
   {
-    id: 'acquisition_portal',
-    label: 'Acquisition Portal Only',
-    shortLabel: 'Acquisition Portal',
-    description: 'Access restricted to Leads & Growth Portal (leads.madrosc-crm.pages.dev).',
+    id: 'leads_acquisition',
+    label: 'Leads & Acquisition Only',
+    shortLabel: 'Leads & Acquisition',
+    description: 'Access restricted to Madrosc Growth & Acquisition workspace.',
     badgeClass:
       'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/70',
   },
   {
     id: 'both',
-    label: 'Both Portals',
-    shortLabel: 'Both Portals',
-    description: 'Full access to both Partner CRM and Acquisition Portal.',
+    label: 'Both Workspaces',
+    shortLabel: 'Both Workspaces',
+    description: 'Full access to both Partner CRM and Growth & Acquisition.',
     badgeClass:
       'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70',
   },
@@ -56,10 +57,13 @@ export function normalizePortalAccess(
   if (isProtectedOwnerEmail(email)) return 'both';
   if (
     portalAccess === 'partner_crm' ||
-    portalAccess === 'acquisition_portal' ||
+    portalAccess === 'leads_acquisition' ||
     portalAccess === 'both'
   ) {
     return portalAccess;
+  }
+  if (portalAccess === 'acquisition_portal') {
+    return 'leads_acquisition';
   }
   if (enterpriseRole === 'super_admin' || legacyRole === 'admin') {
     return 'both';
@@ -380,7 +384,7 @@ export function mapRawUserRoleRow(
     email,
   );
   const portalAccess = normalizePortalAccess(
-    row.portal_access || localPatch.portalAccess,
+    row.workspace_access || row.portal_access || localPatch.portalAccess,
     enterpriseRole,
     row.role,
     email,
@@ -508,12 +512,16 @@ export async function updateAdminUserProfile(
     assignedTerritories: nextTerritories,
   });
 
+  const legacyPortalValue =
+    nextPortalAccess === 'leads_acquisition' ? 'acquisition_portal' : nextPortalAccess;
+
   const extendedUpdate: Record<string, any> = {
     name: trimmedName,
     role: legacyRole,
     status: nextStatus,
     enterprise_role: nextEnterpriseRole,
-    portal_access: nextPortalAccess,
+    workspace_access: nextPortalAccess,
+    portal_access: legacyPortalValue,
     designation: nextDesignation || null,
     mobile: nextMobile || null,
     assigned_states: nextStates,
@@ -529,7 +537,7 @@ export async function updateAdminUserProfile(
     return { syncedExtendedColumns: true };
   }
 
-  // Graceful fallback if migration_admin_governance.sql / phase2_portal_access.sql hasn't added extended columns yet
+  // Graceful fallback if migration_admin_governance.sql / phase2_workspace_isolation.sql hasn't added extended columns yet
   const msg = String(extError.message || '').toLowerCase();
   if (
     msg.includes('column') ||
@@ -537,7 +545,16 @@ export async function updateAdminUserProfile(
     extError.code === '42703' ||
     extError.code === 'PGRST204'
   ) {
-    const { portal_access: _omitPortal, ...withoutPortalUpdate } = extendedUpdate;
+    const { workspace_access: _omitWs, ...withPortalOnly } = extendedUpdate;
+    const { error: portalOnlyErr } = await supabase
+      .from('user_roles')
+      .update(withPortalOnly)
+      .eq('id', targetUser.id);
+    if (!portalOnlyErr) {
+      return { syncedExtendedColumns: false };
+    }
+
+    const { portal_access: _omitPortal, ...withoutPortalUpdate } = withPortalOnly;
     const { error: noPortalErr } = await supabase
       .from('user_roles')
       .update(withoutPortalUpdate)
@@ -583,6 +600,9 @@ export async function provisionExtendedUserFields(
     assignedStates: payload.assignedStates,
   });
 
+  const legacyPortalValue =
+    payload.portalAccess === 'leads_acquisition' ? 'acquisition_portal' : payload.portalAccess;
+
   const { error: extErr } = await supabase
     .from('user_roles')
     .update({
@@ -590,7 +610,8 @@ export async function provisionExtendedUserFields(
       role: legacyRole,
       status: 'approved',
       enterprise_role: payload.enterpriseRole,
-      portal_access: payload.portalAccess,
+      workspace_access: payload.portalAccess,
+      portal_access: legacyPortalValue,
       designation: payload.designation.trim() || null,
       mobile: payload.mobile.trim() || null,
       assigned_states: payload.assignedStates,

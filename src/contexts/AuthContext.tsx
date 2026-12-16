@@ -2,31 +2,56 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { User, Session } from '@supabase/supabase-js';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
-export type PortalAccess = 'partner_crm' | 'acquisition_portal' | 'both';
+export type WorkspaceAccess = 'partner_crm' | 'leads_acquisition' | 'both';
+export type ActiveWorkspace = 'partner_crm' | 'leads_acquisition';
 
-export const PORTAL_ACCESS_DENIED_MESSAGE =
-    'Your account is assigned to the Madrosc Growth & Acquisition Portal. Please log in at leads.madrosc-crm.pages.dev.';
-
-const PORTAL_ERROR_STORAGE_KEY = 'madrosc_portal_access_error';
+const ACTIVE_WORKSPACE_KEY = 'madrosc_active_workspace';
 const PROTECTED_OWNER_EMAIL = 'mirmehrajahmad31@gmail.com';
 
-export function resolvePortalAccess(
-    row: { portal_access?: string | null; enterprise_role?: string | null; role?: string | null; email?: string | null } | null | undefined,
+export function resolveWorkspaceAccess(
+    row: {
+        workspace_access?: string | null;
+        portal_access?: string | null;
+        enterprise_role?: string | null;
+        role?: string | null;
+        email?: string | null;
+    } | null | undefined,
     fallbackEmail?: string | null,
-): PortalAccess {
+): WorkspaceAccess {
     const email = (row?.email || fallbackEmail || '').trim().toLowerCase();
     if (email === PROTECTED_OWNER_EMAIL) return 'both';
+
     if (
-        row?.portal_access === 'partner_crm' ||
-        row?.portal_access === 'acquisition_portal' ||
-        row?.portal_access === 'both'
+        row?.workspace_access === 'partner_crm' ||
+        row?.workspace_access === 'leads_acquisition' ||
+        row?.workspace_access === 'both'
     ) {
-        return row.portal_access;
+        return row.workspace_access;
     }
-    if (row?.enterprise_role === 'super_admin' || row?.role === 'admin') {
-        return 'both';
-    }
+    if (row?.portal_access === 'acquisition_portal') return 'leads_acquisition';
+    if (row?.portal_access === 'both') return 'both';
+    if (row?.portal_access === 'partner_crm') return 'partner_crm';
+    if (row?.enterprise_role === 'super_admin' || row?.role === 'admin') return 'both';
     return 'partner_crm';
+}
+
+function readStoredWorkspace(): ActiveWorkspace | null {
+    try {
+        const raw = sessionStorage.getItem(ACTIVE_WORKSPACE_KEY);
+        if (raw === 'partner_crm' || raw === 'leads_acquisition') return raw;
+    } catch {
+        // Ignore storage errors
+    }
+    return null;
+}
+
+function writeStoredWorkspace(ws: ActiveWorkspace | null) {
+    try {
+        if (ws) sessionStorage.setItem(ACTIVE_WORKSPACE_KEY, ws);
+        else sessionStorage.removeItem(ACTIVE_WORKSPACE_KEY);
+    } catch {
+        // Ignore storage errors
+    }
 }
 
 interface AuthContextType {
@@ -34,11 +59,13 @@ interface AuthContextType {
     session: Session | null;
     loading: boolean;
     userRole: string | null;
+    enterpriseRole: string | null;
+    userDisplayName: string | null;
     userStatus: string | null;
-    portalAccess: PortalAccess | null;
-    portalAccessDeniedMessage: string | null;
+    workspaceAccess: WorkspaceAccess | null;
+    activeWorkspace: ActiveWorkspace | null;
     authError: string | null;
-    clearPortalAccessError: () => void;
+    selectWorkspace: (ws: ActiveWorkspace | null) => void;
     refreshAuthSession: () => Promise<Session | null>;
     signOut: () => Promise<void>;
 }
@@ -50,62 +77,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const [session, setSession] = useState<Session | null>(null);
     const [loading, setLoading] = useState(true);
     const [userRole, setUserRole] = useState<string | null>(null);
+    const [enterpriseRole, setEnterpriseRole] = useState<string | null>(null);
+    const [userDisplayName, setUserDisplayName] = useState<string | null>(null);
     const [userStatus, setUserStatus] = useState<string | null>(null);
-    const [portalAccess, setPortalAccess] = useState<PortalAccess | null>(null);
-    const [portalAccessDeniedMessage, setPortalAccessDeniedMessage] = useState<string | null>(() => {
-        try {
-            return sessionStorage.getItem(PORTAL_ERROR_STORAGE_KEY);
-        } catch {
-            return null;
-        }
-    });
+    const [workspaceAccess, setWorkspaceAccess] = useState<WorkspaceAccess | null>(null);
+    const [activeWorkspace, setActiveWorkspace] = useState<ActiveWorkspace | null>(() => readStoredWorkspace());
     const [authError, setAuthError] = useState<string | null>(null);
     const activeUserIdRef = useRef<string | null>(null);
     const isMountedRef = useRef(true);
 
-    const clearPortalAccessError = useCallback(() => {
-        setPortalAccessDeniedMessage(null);
-        try {
-            sessionStorage.removeItem(PORTAL_ERROR_STORAGE_KEY);
-        } catch {
-            // Ignore storage errors
-        }
+    const selectWorkspace = useCallback((ws: ActiveWorkspace | null) => {
+        setActiveWorkspace(ws);
+        writeStoredWorkspace(ws);
     }, []);
-
-    const purgeSupabaseTokens = useCallback(() => {
-        const keysToRemove: string[] = [];
-        for (let i = 0; i < localStorage.length; i++) {
-            const key = localStorage.key(i);
-            if (key && (key.startsWith('sb-') || key.startsWith('supabase'))) {
-                keysToRemove.push(key);
-            }
-        }
-        keysToRemove.forEach((key) => localStorage.removeItem(key));
-    }, []);
-
-    const enforceAcquisitionPortalSignOut = useCallback(async () => {
-        try {
-            sessionStorage.setItem(PORTAL_ERROR_STORAGE_KEY, PORTAL_ACCESS_DENIED_MESSAGE);
-        } catch {
-            // Ignore storage errors
-        }
-        activeUserIdRef.current = null;
-        if (isMountedRef.current) {
-            setUser(null);
-            setSession(null);
-            setUserRole(null);
-            setUserStatus(null);
-            setPortalAccess(null);
-            setPortalAccessDeniedMessage(PORTAL_ACCESS_DENIED_MESSAGE);
-            setAuthError(null);
-        }
-        try {
-            await supabase.auth.signOut();
-        } catch (err) {
-            console.error('Error signing out acquisition-only user:', err);
-        }
-        purgeSupabaseTokens();
-    }, [purgeSupabaseTokens]);
 
     const fetchUserRole = useCallback(async (userId: string, userEmail?: string | null, retries = 3) => {
         if (!isMountedRef.current || activeUserIdRef.current !== userId) return;
@@ -115,7 +99,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
             const extRes = await supabase
                 .from('user_roles')
-                .select('role, status, portal_access, enterprise_role, email')
+                .select('role, status, workspace_access, portal_access, enterprise_role, name, email')
                 .eq('user_id', userId)
                 .single();
 
@@ -123,23 +107,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             error = extRes.error;
 
             if (error && /column|schema cache|42703|PGRST204/i.test(String(error.message || error.code || ''))) {
-                const baseRes = await supabase
+                const midRes = await supabase
                     .from('user_roles')
-                    .select('role, status, email')
+                    .select('role, status, portal_access, enterprise_role, name, email')
                     .eq('user_id', userId)
                     .single();
-                data = baseRes.data;
-                error = baseRes.error;
+                data = midRes.data;
+                error = midRes.error;
+
+                if (error && /column|schema cache|42703|PGRST204/i.test(String(error.message || error.code || ''))) {
+                    const baseRes = await supabase
+                        .from('user_roles')
+                        .select('role, status, name, email')
+                        .eq('user_id', userId)
+                        .single();
+                    data = baseRes.data;
+                    error = baseRes.error;
+                }
             }
 
             if (!isMountedRef.current || activeUserIdRef.current !== userId) return;
 
             if (error) {
-                // PGRST116 = no rows found. Legacy users without a role row are treated as approved regular users.
                 if (error.code === 'PGRST116') {
-                    setUserRole('user');
+                    const isOwner = (userEmail || '').trim().toLowerCase() === PROTECTED_OWNER_EMAIL;
+                    const fallbackAccess: WorkspaceAccess = isOwner ? 'both' : 'partner_crm';
+                    setUserRole(isOwner ? 'admin' : 'user');
+                    setEnterpriseRole(isOwner ? 'super_admin' : 'inside_sales_executive');
+                    setUserDisplayName(userEmail?.split('@')[0] || 'Executive');
                     setUserStatus('approved');
-                    setPortalAccess('partner_crm');
+                    setWorkspaceAccess(fallbackAccess);
+                    if (fallbackAccess !== 'both') {
+                        selectWorkspace('partner_crm');
+                    }
                     setAuthError(null);
                     return;
                 }
@@ -147,33 +147,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
 
             if (data) {
-                const resolvedPortal = resolvePortalAccess(data, userEmail);
-                if (resolvedPortal === 'acquisition_portal') {
-                    await enforceAcquisitionPortalSignOut();
-                    return;
-                }
-                clearPortalAccessError();
-                setUserRole(data.role || 'user');
+                const resolvedAccess = resolveWorkspaceAccess(data, userEmail);
+                const resolvedRole = data.role || 'user';
+                const resolvedEnterprise =
+                    data.enterprise_role ||
+                    (resolvedRole === 'admin' ? 'super_admin' : 'inside_sales_executive');
+                const resolvedName =
+                    (data.name && String(data.name).trim()) ||
+                    (data.email || userEmail || '').split('@')[0] ||
+                    'Executive';
+
+                setUserRole(resolvedRole);
+                setEnterpriseRole(resolvedEnterprise);
+                setUserDisplayName(resolvedName);
                 setUserStatus(data.status || 'approved');
-                setPortalAccess(resolvedPortal);
+                setWorkspaceAccess(resolvedAccess);
+
+                if (resolvedAccess === 'partner_crm') {
+                    selectWorkspace('partner_crm');
+                } else if (resolvedAccess === 'leads_acquisition') {
+                    selectWorkspace('leads_acquisition');
+                } else {
+                    const stored = readStoredWorkspace();
+                    setActiveWorkspace(stored);
+                }
                 setAuthError(null);
             }
         } catch (e: any) {
             if (!isMountedRef.current || activeUserIdRef.current !== userId) return;
             console.error(`Error fetching user role (${retries} retries left):`, e);
             if (retries > 0) {
-                await new Promise(resolve => setTimeout(resolve, 500));
+                await new Promise((resolve) => setTimeout(resolve, 500));
                 if (!isMountedRef.current || activeUserIdRef.current !== userId) return;
                 await fetchUserRole(userId, userEmail, retries - 1);
             } else {
-                console.warn('Failed to fetch user role after all retries.');
-                setUserRole(prev => prev ?? 'user');
-                setUserStatus(prev => prev ?? 'pending');
-                setPortalAccess(prev => prev ?? 'partner_crm');
+                const isOwner = (userEmail || '').trim().toLowerCase() === PROTECTED_OWNER_EMAIL;
+                setUserRole((prev) => prev ?? (isOwner ? 'admin' : 'user'));
+                setEnterpriseRole((prev) => prev ?? (isOwner ? 'super_admin' : 'inside_sales_executive'));
+                setUserStatus((prev) => prev ?? (isOwner ? 'approved' : 'pending'));
+                setWorkspaceAccess((prev) => prev ?? (isOwner ? 'both' : 'partner_crm'));
                 setAuthError(e.message || JSON.stringify(e));
             }
         }
-    }, [clearPortalAccessError, enforceAcquisitionPortalSignOut]);
+    }, [selectWorkspace]);
 
     useEffect(() => {
         isMountedRef.current = true;
@@ -196,70 +212,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
             if (!nextUserId) {
                 setUserRole(null);
+                setEnterpriseRole(null);
+                setUserDisplayName(null);
                 setUserStatus(null);
-                setPortalAccess(null);
+                setWorkspaceAccess(null);
                 setAuthError(null);
             }
         };
 
-        // Safety fallback: give slow connections 10s before unlocking UI
         const timer = setTimeout(() => {
             if (isMountedRef.current && !resolved) {
-                console.warn('⚠️ Supabase auth check timed out after 10s. Forcing load to finish.');
                 setLoading(false);
             }
         }, 10000);
 
-        // Keep onAuthStateChange synchronous — never await supabase.from() inside this callback
-        // because GoTrueClient holds navigator.locks while notifying listeners, which deadlocks DB calls.
-        const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
+        const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
             if (!isMountedRef.current) return;
-            console.log('🔐 Auth state change:', event, nextSession?.user?.email || 'no user');
-
             applySession(nextSession);
             resolved = true;
             clearTimeout(timer);
             setLoading(false);
-
-            if (event === 'TOKEN_REFRESHED') {
-                console.log('🔄 Token refreshed successfully');
-            }
-            if (event === 'SIGNED_OUT') {
-                console.warn('⚠️ User signed out (event received)');
-            }
         });
 
-        // Initial session bootstrap (also handles expired-token refresh cleanly)
         supabase.auth.getSession()
-            .then(async ({ data: { session: initialSession }, error }) => {
+            .then(async ({ data: { session: initialSession } }) => {
                 if (!isMountedRef.current) return;
-
-                if (error) {
-                    console.error('❌ Initial getSession error:', error.message);
-                }
-
-                // If cached access token is already expired or within 30s of expiry, force a refresh now
                 let activeSession = initialSession;
                 if (activeSession?.expires_at && activeSession.expires_at * 1000 <= Date.now() + 30_000) {
-                    console.log('🔄 Initial access token expired or expiring soon — refreshing session...');
                     const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession();
                     if (!isMountedRef.current) return;
-                    if (refreshErr) {
-                        console.error('❌ Session refresh failed:', refreshErr.message);
-                        activeSession = null;
-                    } else {
-                        activeSession = refreshed.session;
-                    }
+                    activeSession = refreshErr ? null : refreshed.session;
                 }
-
-                console.log('🔐 Initial session:', activeSession ? `✅ ${activeSession.user.email}` : '❌ no active session');
                 applySession(activeSession);
                 resolved = true;
                 clearTimeout(timer);
                 setLoading(false);
             })
-            .catch((err) => {
-                console.error('❌ Failed to get session:', err);
+            .catch(() => {
                 resolved = true;
                 clearTimeout(timer);
                 if (isMountedRef.current) setLoading(false);
@@ -272,7 +261,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
     }, []);
 
-    // Fetch role safely outside the auth lock whenever user/token changes
     const userId = user?.id ?? null;
     const userEmail = user?.email ?? null;
     const accessToken = session?.access_token ?? null;
@@ -284,15 +272,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const refreshAuthSession = useCallback(async (): Promise<Session | null> => {
         const { data, error } = await supabase.auth.refreshSession();
         if (error) {
-            console.error('❌ Manual session refresh failed:', error.message);
             const { data: fallback } = await supabase.auth.getSession();
             if (!fallback.session?.access_token && isMountedRef.current) {
                 activeUserIdRef.current = null;
                 setSession(null);
                 setUser(null);
                 setUserRole(null);
+                setEnterpriseRole(null);
                 setUserStatus(null);
-                setPortalAccess(null);
+                setWorkspaceAccess(null);
             }
             return fallback.session ?? null;
         }
@@ -315,27 +303,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setUser(null);
             setSession(null);
             setUserRole(null);
+            setEnterpriseRole(null);
+            setUserDisplayName(null);
             setUserStatus(null);
-            setPortalAccess(null);
-            clearPortalAccessError();
+            setWorkspaceAccess(null);
+            selectWorkspace(null);
 
-            purgeSupabaseTokens();
+            const keysToRemove: string[] = [];
+            for (let i = 0; i < localStorage.length; i++) {
+                const key = localStorage.key(i);
+                if (key && (key.startsWith('sb-') || key.startsWith('supabase'))) {
+                    keysToRemove.push(key);
+                }
+            }
+            keysToRemove.forEach((key) => localStorage.removeItem(key));
             sessionStorage.clear();
-
             window.location.href = '/login';
         }
     };
 
-    const value = {
+    const value: AuthContextType = {
         user,
         session,
         loading,
         userRole,
+        enterpriseRole,
+        userDisplayName,
         userStatus,
-        portalAccess,
-        portalAccessDeniedMessage,
+        workspaceAccess,
+        activeWorkspace,
         authError,
-        clearPortalAccessError,
+        selectWorkspace,
         refreshAuthSession,
         signOut,
     };

@@ -205,7 +205,7 @@ const AdminPanel: React.FC = () => {
         (payload.portalAccess && payload.portalAccess !== 'both'))
     ) {
       addToast(
-        `Protected owner account (${PRIMARY_OWNER_EMAIL}) cannot be revoked, demoted, or restricted from either portal.`,
+        `Protected owner account (${PRIMARY_OWNER_EMAIL}) cannot be revoked, demoted, or restricted from either workspace.`,
         'error',
       );
       return;
@@ -244,7 +244,7 @@ const AdminPanel: React.FC = () => {
           ? `Role="${getPharmaRoleMeta(payload.enterpriseRole).label}"`
           : null,
         payload.portalAccess
-          ? `Portal="${getPortalAccessMeta(payload.portalAccess).label}"`
+          ? `Workspace="${getPortalAccessMeta(payload.portalAccess).label}"`
           : null,
         payload.status ? `Status="${payload.status}"` : null,
         payload.assignedStates ? `States=${payload.assignedStates.length || 'All India'}` : null,
@@ -258,7 +258,7 @@ const AdminPanel: React.FC = () => {
           payload.status === 'rejected'
             ? 'User Access Revoked'
             : payload.portalAccess && !payload.enterpriseRole
-            ? 'Portal Access Updated'
+            ? 'Workspace Access Updated'
             : payload.enterpriseRole
             ? 'User Role / Profile Updated'
             : 'Team Member Profile Updated',

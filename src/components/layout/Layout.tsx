@@ -41,7 +41,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       window.removeEventListener('storage', syncBranding);
     };
   }, []);
-  const { user, userRole, signOut } = useAuth();
+  const { user, userRole, workspaceAccess, selectWorkspace, signOut } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const {
     isDemoMode,
@@ -114,6 +114,12 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
             breadcrumbs={['Workspace', pageTitle]}
             searchQuery={searchQuery}
             isDemo={isDemoMode}
+            canSwitchWorkspace={workspaceAccess === 'both'}
+            currentWorkspace="partner_crm"
+            onSwitchWorkspace={() => {
+              selectWorkspace('leads_acquisition');
+              navigate('/leads/dashboard');
+            }}
             user={{
               id: user?.id || 'user',
               name: username,

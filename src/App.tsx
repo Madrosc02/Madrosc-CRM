@@ -3,21 +3,31 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import { useAuth } from './contexts/AuthContext';
 import { isSupabaseConfigured } from './lib/supabase';
 import Layout from './components/layout/Layout';
+import { AcquisitionLayout } from './components/leads/AcquisitionLayout';
 import Login from './components/Login';
+import WorkspaceSelector from './components/WorkspaceSelector';
 import { useApp } from './contexts/AppContext';
 import Spinner from './components/ui/Spinner';
 import PendingApproval from './components/PendingApproval';
 import AdminPanel from './components/admin/AdminPanel';
 
-// Lazy load main pages
+// Lazy load Partner CRM (Phase 1) pages
 const Dashboard = React.lazy(() => import('./components/Dashboard'));
 const AnalyticsPage = React.lazy(() => import('./components/analytics/AnalyticsPage'));
 const ClientsPage = React.lazy(() => import('./components/ClientsPage'));
 const ProductsPage = React.lazy(() => import('./components/products/ProductsPage'));
 const ReportsPage = React.lazy(() => import('./components/ReportsPage'));
 const SettingsPage = React.lazy(() => import('./components/SettingsPage'));
+const CallMode = React.lazy(() => import('./components/CallMode'));
 
-// Lazy load heavy modals
+// Lazy load Growth & Acquisition (Phase 2) pages
+const AcquisitionDashboardPage = React.lazy(() => import('./pages/leads/AcquisitionDashboardPage'));
+const LeadsHubPage = React.lazy(() => import('./pages/leads/LeadsHubPage'));
+const TerritoryRadarPage = React.lazy(() => import('./pages/leads/TerritoryRadarPage'));
+const SampleTrackerPage = React.lazy(() => import('./pages/leads/SampleTrackerPage'));
+const PitchCatalogPage = React.lazy(() => import('./pages/leads/PitchCatalogPage'));
+
+// Lazy load Partner CRM heavy modals
 const CustomerDetailDrawer = React.lazy(() => import('./components/CustomerDetailDrawer'));
 const AddCustomerModal = React.lazy(() => import('./components/AddCustomerModal'));
 const BulkImportModal = React.lazy(() => import('./components/BulkImportModal'));
@@ -26,11 +36,9 @@ const BulkImportProductsModal = React.lazy(() => import('./components/products/B
 const AddTaskModal = React.lazy(() => import('./components/AddTaskModal'));
 const PartnerQuickActionModals = React.lazy(() => import('./components/customer/PartnerQuickActionModals'));
 const CommandPalette = React.lazy(() => import('./components/command/CommandPalette'));
-const CallMode = React.lazy(() => import('./components/CallMode'));
-
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-    const { user, loading, userStatus, userRole, portalAccess } = useAuth();
+    const { user, loading, userStatus, userRole, workspaceAccess } = useAuth();
     if (!isSupabaseConfigured) {
         return (
             <div className="flex h-screen items-center justify-center bg-slate-50 p-6">
@@ -43,14 +51,11 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
             </div>
         );
     }
-    if (loading || (user && portalAccess === null)) {
-        return <div className="flex h-screen items-center justify-center">Loading...</div>;
+    if (loading || (user && workspaceAccess === null)) {
+        return <div className="flex h-screen items-center justify-center"><Spinner className="w-8 h-8" /></div>;
     }
-    if (!user || portalAccess === 'acquisition_portal') return <Navigate to="/login" replace />;
-    // Admins always get through regardless of status
+    if (!user) return <Navigate to="/login" replace />;
     if (userRole === 'admin') return <>{children}</>;
-    // Block non-admins if explicitly pending or rejected
-    // null/undefined means role hasn't loaded yet — let them through
     if (userStatus === 'pending' || userStatus === 'rejected') return <PendingApproval />;
     return <>{children}</>;
 };
@@ -64,7 +69,36 @@ const AdminRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     return <>{children}</>;
 };
 
-const AuthenticatedApp: React.FC = () => {
+const WorkspaceHomeRedirect: React.FC = () => {
+    const { workspaceAccess, activeWorkspace } = useAuth();
+    if (workspaceAccess === 'leads_acquisition') {
+        return <Navigate to="/leads/dashboard" replace />;
+    }
+    if (workspaceAccess === 'partner_crm') {
+        return <Navigate to="/dashboard" replace />;
+    }
+    if (activeWorkspace === 'leads_acquisition') {
+        return <Navigate to="/leads/dashboard" replace />;
+    }
+    if (activeWorkspace === 'partner_crm') {
+        return <Navigate to="/dashboard" replace />;
+    }
+    return <Navigate to="/workspace-selector" replace />;
+};
+
+const WorkspaceLauncherRoute: React.FC = () => {
+    const { workspaceAccess } = useAuth();
+    if (workspaceAccess === 'partner_crm') {
+        return <Navigate to="/dashboard" replace />;
+    }
+    if (workspaceAccess === 'leads_acquisition') {
+        return <Navigate to="/leads/dashboard" replace />;
+    }
+    return <WorkspaceSelector />;
+};
+
+const PartnerWorkspaceShell: React.FC = () => {
+    const { workspaceAccess } = useAuth();
     const {
         isDetailModalOpen,
         isAddCustomerModalOpen,
@@ -87,11 +121,15 @@ const AuthenticatedApp: React.FC = () => {
         return () => window.removeEventListener('keydown', handleKeyDown);
     }, [openCommandPalette]);
 
+    // Strict Route-Level Firewall: block acquisition-only users from Partner CRM routes
+    if (workspaceAccess === 'leads_acquisition') {
+        return <Navigate to="/leads/dashboard" replace />;
+    }
+
     return (
         <Layout>
             <Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner className="w-8 h-8" /></div>}>
                 <Routes>
-                    <Route path="/" element={<Navigate to="/dashboard" replace />} />
                     <Route path="/dashboard" element={<Dashboard />} />
                     <Route path="/analytics" element={<AnalyticsPage />} />
                     <Route path="/call-mode" element={<CallMode />} />
@@ -100,11 +138,11 @@ const AuthenticatedApp: React.FC = () => {
                     <Route path="/reports" element={<ReportsPage />} />
                     <Route path="/settings" element={<SettingsPage />} />
                     <Route path="/admin" element={<AdminRoute><AdminPanel /></AdminRoute>} />
-                    <Route path="*" element={<Navigate to="/" replace />} />
+                    <Route path="*" element={<Navigate to="/dashboard" replace />} />
                 </Routes>
             </Suspense>
 
-            {/* Modals & Overlays - Lazy Loaded */}
+            {/* Partner CRM Modals & Overlays */}
             <Suspense fallback={null}>
                 {isDetailModalOpen && <CustomerDetailDrawer />}
                 {isAddCustomerModalOpen && <AddCustomerModal />}
@@ -119,20 +157,71 @@ const AuthenticatedApp: React.FC = () => {
     );
 };
 
+const AcquisitionWorkspaceShell: React.FC = () => {
+    const { workspaceAccess } = useAuth();
+
+    // Strict Route-Level Firewall: block partner-only users from Growth & Acquisition routes
+    if (workspaceAccess === 'partner_crm') {
+        return <Navigate to="/dashboard" replace />;
+    }
+
+    return (
+        <AcquisitionLayout>
+            <Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner className="w-8 h-8" /></div>}>
+                <Routes>
+                    <Route path="/" element={<Navigate to="/leads/dashboard" replace />} />
+                    <Route path="/dashboard" element={<AcquisitionDashboardPage />} />
+                    <Route path="/pipeline" element={<LeadsHubPage />} />
+                    <Route path="/territory" element={<TerritoryRadarPage />} />
+                    <Route path="/samples" element={<SampleTrackerPage />} />
+                    <Route path="/catalog" element={<PitchCatalogPage />} />
+                    <Route path="*" element={<Navigate to="/leads/dashboard" replace />} />
+                </Routes>
+            </Suspense>
+        </AcquisitionLayout>
+    );
+};
+
 const App: React.FC = () => {
     return (
         <Router>
             <Routes>
                 <Route path="/login" element={<Login />} />
-                <Route path="/*" element={
-                    <ProtectedRoute>
-                        <AuthenticatedApp />
-                    </ProtectedRoute>
-                } />
+                <Route
+                    path="/workspace-selector"
+                    element={
+                        <ProtectedRoute>
+                            <WorkspaceLauncherRoute />
+                        </ProtectedRoute>
+                    }
+                />
+                <Route
+                    path="/leads/*"
+                    element={
+                        <ProtectedRoute>
+                            <AcquisitionWorkspaceShell />
+                        </ProtectedRoute>
+                    }
+                />
+                <Route
+                    path="/"
+                    element={
+                        <ProtectedRoute>
+                            <WorkspaceHomeRedirect />
+                        </ProtectedRoute>
+                    }
+                />
+                <Route
+                    path="/*"
+                    element={
+                        <ProtectedRoute>
+                            <PartnerWorkspaceShell />
+                        </ProtectedRoute>
+                    }
+                />
             </Routes>
         </Router>
     );
 };
 
 export default App;
-
