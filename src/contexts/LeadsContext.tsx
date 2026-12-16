@@ -8,9 +8,16 @@ import React, {
 } from 'react';
 import { useAuth } from './AuthContext';
 import { useApp } from './AppContext';
-import { createDefaultPitchAssets, createDemoLeadsDataset } from '../data/mockLeads';
+import {
+  createDefaultBattlecards,
+  createDefaultCollaterals,
+  createDefaultPitchAssets,
+  createDefaultShareEvents,
+  createDemoLeadsDataset,
+} from '../data/mockLeads';
 import {
   buildDistrictAvailabilityMap,
+  buildTerritoryWhitespaceList,
   checkDuplicateLocally,
   computeNextReadinessScore,
   isConnectedDisposition,
@@ -23,8 +30,13 @@ import { inferDosageForm, loadPcdProductOverrides } from '../lib/pcdUnitEconomic
 import { upsertStructuredTag } from '../lib/partnerMetadata';
 import * as leadsApi from '../services/leadsApi';
 import {
+  AcquisitionBattlecard,
   AcquisitionChannelSpend,
+  AcquisitionCollateral,
   AcquisitionSequence,
+  BattlecardCategory,
+  CollateralShareEvent,
+  CollateralType,
   CompanyPitchAsset,
   ConvertLeadPayload,
   DistrictAvailabilityInfo,
@@ -40,17 +52,22 @@ import {
   LeadStage,
   PitchAssetType,
   PitchCatalogProduct,
+  TerritoryWhitespaceInfo,
 } from '../types';
 
-const DEMO_LEADS_STORAGE_KEY = 'madrosc_demo_leads_bundle_v2';
+const DEMO_LEADS_STORAGE_KEY = 'madrosc_demo_leads_bundle_v3';
 
 interface LeadsContextType {
   leads: Lead[];
   leadActivities: LeadActivity[];
   sampleDispatches: LeadSampleDispatch[];
   districtAvailabilityMap: Map<string, DistrictAvailabilityInfo>;
+  territoryWhitespaceList: TerritoryWhitespaceInfo[];
   pitchCatalogProducts: PitchCatalogProduct[];
   companyPitchAssets: CompanyPitchAsset[];
+  battlecards: AcquisitionBattlecard[];
+  collaterals: AcquisitionCollateral[];
+  collateralShareEvents: CollateralShareEvent[];
   sequences: AcquisitionSequence[];
   channelSpend: AcquisitionChannelSpend[];
   leadsLoading: boolean;
@@ -59,6 +76,13 @@ interface LeadsContextType {
   checkDuplicate: (phone?: string | null, gstin?: string | null, excludeLeadId?: string) => Promise<LeadDuplicateMatch>;
   addLead: (form: LeadFormData) => Promise<Lead>;
   bulkImportLeads: (forms: LeadFormData[]) => Promise<Lead[]>;
+  mergeDuplicateLead: (params: {
+    existingLeadId: string;
+    newMolecules: string[];
+    newSource?: string;
+    newNotes?: string;
+  }) => Promise<Lead>;
+  toggleLeadDndOptOut: (leadId: string, doNotDisturb: boolean, optOutReason?: string | null) => Promise<Lead>;
   updateLeadStage: (leadId: string, stage: LeadStage, lostReason?: LeadLostReason | null) => Promise<Lead>;
   reassignLeads: (leadIds: string[], assignedTo: string) => Promise<void>;
   addDemandedMolecule: (leadId: string, molecule: string) => Promise<void>;
@@ -86,6 +110,56 @@ interface LeadsContextType {
   ) => Promise<void>;
   reorderPitchAsset: (id: string, direction: 'up' | 'down') => Promise<void>;
   deletePitchAsset: (id: string) => Promise<void>;
+  createBattlecard: (input: {
+    category: BattlecardCategory;
+    objectionTrigger: string;
+    counterTalkingPoints: string[];
+    commercialProof: string;
+    whatsappProofSnippet: string;
+    isActive?: boolean;
+  }) => Promise<AcquisitionBattlecard>;
+  updateBattlecard: (
+    id: string,
+    patch: Partial<{
+      category: BattlecardCategory;
+      objectionTrigger: string;
+      counterTalkingPoints: string[];
+      commercialProof: string;
+      whatsappProofSnippet: string;
+      sortOrder: number;
+      isActive: boolean;
+    }>,
+  ) => Promise<void>;
+  reorderBattlecard: (id: string, direction: 'up' | 'down') => Promise<void>;
+  deleteBattlecard: (id: string) => Promise<void>;
+  createCollateral: (input: {
+    title: string;
+    collateralType: CollateralType;
+    segment: string;
+    fileUrl: string;
+    summaryNote: string;
+    whatsappCaption: string;
+    isActive?: boolean;
+  }) => Promise<AcquisitionCollateral>;
+  updateCollateral: (
+    id: string,
+    patch: Partial<{
+      title: string;
+      collateralType: CollateralType;
+      segment: string;
+      fileUrl: string;
+      summaryNote: string;
+      whatsappCaption: string;
+      isActive: boolean;
+    }>,
+  ) => Promise<void>;
+  deleteCollateral: (id: string) => Promise<void>;
+  shareCollateralWithLead: (params: {
+    collateralId: string;
+    leadId: string;
+    sharedVia: 'WhatsApp' | 'Email' | 'Link Copy';
+  }) => Promise<{ event: CollateralShareEvent; shareUrl: string }>;
+  recordDemoCollateralView: (token: string) => CollateralShareEvent | null;
   enrollLeadsInSequence: (leadIds: string[], sequenceId: string) => Promise<void>;
   advanceLeadSequenceStep: (leadId: string) => Promise<void>;
   createSequence: (input: {
@@ -149,6 +223,15 @@ function loadDemoBundle() {
           channelSpend: Array.isArray(parsed.channelSpend) && parsed.channelSpend.length > 0
             ? (parsed.channelSpend as AcquisitionChannelSpend[])
             : defaults.channelSpend,
+          battlecards: Array.isArray(parsed.battlecards) && parsed.battlecards.length > 0
+            ? (parsed.battlecards as AcquisitionBattlecard[])
+            : defaults.battlecards,
+          collaterals: Array.isArray(parsed.collaterals) && parsed.collaterals.length > 0
+            ? (parsed.collaterals as AcquisitionCollateral[])
+            : defaults.collaterals,
+          shareEvents: Array.isArray(parsed.shareEvents)
+            ? (parsed.shareEvents as CollateralShareEvent[])
+            : defaults.shareEvents,
         };
       }
     }
@@ -165,6 +248,9 @@ function saveDemoBundle(bundle: {
   pitchAssets: CompanyPitchAsset[];
   sequences: AcquisitionSequence[];
   channelSpend: AcquisitionChannelSpend[];
+  battlecards: AcquisitionBattlecard[];
+  collaterals: AcquisitionCollateral[];
+  shareEvents: CollateralShareEvent[];
 }) {
   try {
     sessionStorage.setItem(DEMO_LEADS_STORAGE_KEY, JSON.stringify(bundle));
@@ -190,9 +276,19 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [companyPitchAssets, setCompanyPitchAssets] = useState<CompanyPitchAsset[]>(() =>
     createDefaultPitchAssets(true),
   );
+  const [battlecards, setBattlecards] = useState<AcquisitionBattlecard[]>(() =>
+    createDefaultBattlecards(true),
+  );
+  const [collaterals, setCollaterals] = useState<AcquisitionCollateral[]>(() =>
+    createDefaultCollaterals(true),
+  );
+  const [collateralShareEvents, setCollateralShareEvents] = useState<CollateralShareEvent[]>(() =>
+    createDefaultShareEvents(),
+  );
   const [sequences, setSequences] = useState<AcquisitionSequence[]>([]);
   const [channelSpend, setChannelSpend] = useState<AcquisitionChannelSpend[]>([]);
   const [dbAvailabilityRows, setDbAvailabilityRows] = useState<DistrictAvailabilityInfo[]>([]);
+  const [dbWhitespaceRows, setDbWhitespaceRows] = useState<TerritoryWhitespaceInfo[]>([]);
   const [livePitchProducts, setLivePitchProducts] = useState<PitchCatalogProduct[]>([]);
   const [leadsLoading, setLeadsLoading] = useState(false);
 
@@ -205,9 +301,13 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setLeadActivities(fresh.activities);
     setSampleDispatches(fresh.dispatches);
     setCompanyPitchAssets(fresh.pitchAssets);
+    setBattlecards(fresh.battlecards);
+    setCollaterals(fresh.collaterals);
+    setCollateralShareEvents(fresh.shareEvents);
     setSequences(fresh.sequences);
     setChannelSpend(fresh.channelSpend);
     setDbAvailabilityRows([]);
+    setDbWhitespaceRows([]);
   }, []);
 
   const refreshLeads = useCallback(async () => {
@@ -217,9 +317,13 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setLeadActivities(bundle.activities);
       setSampleDispatches(bundle.dispatches);
       setCompanyPitchAssets(bundle.pitchAssets);
+      setBattlecards(bundle.battlecards);
+      setCollaterals(bundle.collaterals);
+      setCollateralShareEvents(bundle.shareEvents);
       setSequences(bundle.sequences);
       setChannelSpend(bundle.channelSpend);
       setDbAvailabilityRows([]);
+      setDbWhitespaceRows([]);
       setLeadsLoading(false);
       return;
     }
@@ -229,9 +333,13 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setLeadActivities([]);
       setSampleDispatches([]);
       setCompanyPitchAssets(createDefaultPitchAssets(false));
+      setBattlecards(createDefaultBattlecards(false));
+      setCollaterals(createDefaultCollaterals(false));
+      setCollateralShareEvents([]);
       setSequences([]);
       setChannelSpend([]);
       setDbAvailabilityRows([]);
+      setDbWhitespaceRows([]);
       setLivePitchProducts([]);
       setLeadsLoading(false);
       return;
@@ -242,29 +350,51 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const canFetchPitchCatalog =
         workspaceAccess === 'leads_acquisition' || workspaceAccess === 'both';
 
-      const [leadsRes, actsRes, dispRes, availRes, pitchRes, assetsRes, seqRes, spendRes] =
-        await Promise.all([
-          leadsApi.fetchLeadsFromDb(false).catch(() => []),
-          leadsApi.fetchLeadActivitiesFromDb(false).catch(() => []),
-          leadsApi.fetchSampleDispatchesFromDb(false).catch(() => []),
-          leadsApi.fetchDistrictAvailabilityView().catch(() => []),
-          canFetchPitchCatalog
-            ? leadsApi.fetchPitchCatalogProductsFromDb().catch(() => [])
-            : Promise.resolve([]),
-          leadsApi.fetchCompanyPitchAssetsFromDb(false).catch(() => []),
-          canFetchPitchCatalog
-            ? leadsApi.fetchAcquisitionSequencesFromDb(false).catch(() => [])
-            : Promise.resolve([]),
-          canFetchPitchCatalog
-            ? leadsApi.fetchChannelSpendFromDb(false).catch(() => [])
-            : Promise.resolve([]),
-        ]);
+      const [
+        leadsRes,
+        actsRes,
+        dispRes,
+        availRes,
+        wsRes,
+        pitchRes,
+        assetsRes,
+        bcRes,
+        colRes,
+        shareRes,
+        seqRes,
+        spendRes,
+      ] = await Promise.all([
+        leadsApi.fetchLeadsFromDb(false).catch(() => []),
+        leadsApi.fetchLeadActivitiesFromDb(false).catch(() => []),
+        leadsApi.fetchSampleDispatchesFromDb(false).catch(() => []),
+        leadsApi.fetchDistrictAvailabilityView().catch(() => []),
+        leadsApi.fetchTerritoryWhitespaceView().catch(() => []),
+        canFetchPitchCatalog
+          ? leadsApi.fetchPitchCatalogProductsFromDb().catch(() => [])
+          : Promise.resolve([]),
+        leadsApi.fetchCompanyPitchAssetsFromDb(false).catch(() => []),
+        leadsApi.fetchBattlecardsFromDb(false).catch(() => []),
+        leadsApi.fetchCollateralsFromDb(false).catch(() => []),
+        canFetchPitchCatalog
+          ? leadsApi.fetchCollateralShareEventsFromDb(false).catch(() => [])
+          : Promise.resolve([]),
+        canFetchPitchCatalog
+          ? leadsApi.fetchAcquisitionSequencesFromDb(false).catch(() => [])
+          : Promise.resolve([]),
+        canFetchPitchCatalog
+          ? leadsApi.fetchChannelSpendFromDb(false).catch(() => [])
+          : Promise.resolve([]),
+      ]);
 
       setLeads(leadsRes);
       setLeadActivities(actsRes);
       setSampleDispatches(dispRes);
       setDbAvailabilityRows(availRes);
+      setDbWhitespaceRows(wsRes);
       setCompanyPitchAssets(assetsRes.length > 0 ? assetsRes : createDefaultPitchAssets(false));
+      setBattlecards(bcRes.length > 0 ? bcRes : createDefaultBattlecards(false));
+      setCollaterals(colRes.length > 0 ? colRes : createDefaultCollaterals(false));
+      setCollateralShareEvents(shareRes);
       setSequences(seqRes);
       setChannelSpend(spendRes);
       if (canFetchPitchCatalog) {
@@ -299,9 +429,23 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         pitchAssets: companyPitchAssets,
         sequences,
         channelSpend,
+        battlecards,
+        collaterals,
+        shareEvents: collateralShareEvents,
       });
     }
-  }, [isDemoMode, leads, leadActivities, sampleDispatches, companyPitchAssets, sequences, channelSpend]);
+  }, [
+    isDemoMode,
+    leads,
+    leadActivities,
+    sampleDispatches,
+    companyPitchAssets,
+    sequences,
+    channelSpend,
+    battlecards,
+    collaterals,
+    collateralShareEvents,
+  ]);
 
   // Build masked Pitch Catalog in Demo Mode from appProducts (strictly stripping landing cost, vendor, manufacturer)
   const pitchCatalogProducts = useMemo<PitchCatalogProduct[]>(() => {
@@ -352,6 +496,18 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         dbRows: dbAvailabilityRows,
       }),
     [customers, leads, isDemoMode, dbAvailabilityRows, workspaceAccess],
+  );
+
+  const territoryWhitespaceList = useMemo(
+    () =>
+      buildTerritoryWhitespaceList({
+        availabilityMap: districtAvailabilityMap,
+        leads,
+        customers: isDemoMode || workspaceAccess !== 'leads_acquisition' ? customers : [],
+        isDemoMode,
+        dbRows: dbWhitespaceRows,
+      }),
+    [districtAvailabilityMap, leads, customers, isDemoMode, workspaceAccess, dbWhitespaceRows],
   );
 
   const getDistrictAvailability = useCallback(
@@ -450,6 +606,11 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           firstContactedAt: null,
           nextFollowupAt: canonicalForm.nextFollowupAt || new Date(Date.now() + 15 * 60_000).toISOString(),
           slaBreached: false,
+          whatsappOptIn: canonicalForm.whatsappOptIn ?? true,
+          consentSource: canonicalForm.consentSource || canonicalForm.source || 'Manual Entry',
+          consentCapturedAt: nowIso,
+          doNotDisturb: false,
+          optOutReason: null,
           isDemo: true,
           createdAt: nowIso,
           updatedAt: nowIso,
@@ -534,6 +695,11 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           assignedAt: nowIso,
           nextFollowupAt: new Date(Date.now() + 15 * 60_000).toISOString(),
           slaBreached: false,
+          whatsappOptIn: f.whatsappOptIn ?? true,
+          consentSource: f.consentSource || 'Bulk CSV',
+          consentCapturedAt: nowIso,
+          doNotDisturb: false,
+          optOutReason: null,
           isDemo: true,
           createdAt: nowIso,
           updatedAt: nowIso,
@@ -1445,14 +1611,401 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     ],
   );
 
+  const mergeDuplicateLead = useCallback(
+    async (params: {
+      existingLeadId: string;
+      newMolecules: string[];
+      newSource?: string;
+      newNotes?: string;
+    }): Promise<Lead> => {
+      const target = leads.find((l) => l.id === params.existingLeadId);
+      if (!target) throw new Error('Existing lead not found');
+      if (target.stage === 'Converted') throw new Error('Lead is already an active Partner CRM client.');
+
+      const nowIso = new Date().toISOString();
+      const nextFollowup = new Date(Date.now() + 15 * 60_000).toISOString();
+
+      if (isDemoMode) {
+        const mergedMols = Array.from(
+          new Set([
+            ...(target.demandedMolecules || []),
+            ...(params.newMolecules || []).map((m) => m.trim()).filter(Boolean),
+          ]),
+        );
+        const mergedNotes = params.newNotes?.trim()
+          ? target.demandNotes
+            ? `${target.demandNotes}\n[Re-Inquiry] ${params.newNotes.trim()}`
+            : params.newNotes.trim()
+          : target.demandNotes;
+        const nextScore = Math.min(100, (target.readinessScore || 50) + 10);
+        const updated: Lead = {
+          ...target,
+          demandedMolecules: mergedMols,
+          demandNotes: mergedNotes,
+          readinessScore: nextScore,
+          nextFollowupAt: nextFollowup,
+          slaBreached: false,
+          nextBestAction: `HOT RE-INQUIRY (${params.newSource || target.source}): Call within 15m SLA`,
+          updatedAt: nowIso,
+        };
+        const act: LeadActivity = {
+          id: `demo-la-${Date.now()}`,
+          leadId: target.id,
+          activityType: 'Re-Inquiry Merged',
+          outcome: params.newSource || 'Duplicate Inquiry',
+          notes: `Merged repeat inquiry. Added molecules: ${params.newMolecules.join(', ') || 'None'}. Readiness bumped to ${nextScore}/100; 15m SLA reset.`,
+          performedBy: actorName,
+          isDemo: true,
+          createdAt: nowIso,
+        };
+        setLeads((prev) => prev.map((l) => (l.id === target.id ? updated : l)));
+        setLeadActivities((prev) => [act, ...prev]);
+        return updated;
+      }
+
+      const updated = await leadsApi.mergeDuplicateLeadInDb({
+        existingLeadId: params.existingLeadId,
+        newMolecules: params.newMolecules,
+        newSource: params.newSource,
+        newNotes: params.newNotes,
+        performedBy: actorName,
+      });
+      await refreshLeads();
+      return updated;
+    },
+    [leads, isDemoMode, actorName, refreshLeads],
+  );
+
+  const toggleLeadDndOptOut = useCallback(
+    async (leadId: string, doNotDisturb: boolean, optOutReason?: string | null): Promise<Lead> => {
+      const target = leads.find((l) => l.id === leadId);
+      if (!target) throw new Error('Lead not found');
+      const nowIso = new Date().toISOString();
+      const reason = doNotDisturb
+        ? optOutReason?.trim() || 'Marked Do Not Disturb / WhatsApp Opt-Out per DPDP policy'
+        : null;
+
+      if (isDemoMode) {
+        const updated: Lead = {
+          ...target,
+          doNotDisturb,
+          whatsappOptIn: !doNotDisturb,
+          optOutReason: reason,
+          updatedAt: nowIso,
+        };
+        const act: LeadActivity = {
+          id: `demo-la-${Date.now()}`,
+          leadId,
+          activityType: 'Note',
+          outcome: doNotDisturb ? 'DPDP Opt-Out / DND' : 'DPDP Opt-In Restored',
+          notes: reason || 'Prospect WhatsApp Opt-In restored.',
+          performedBy: actorName,
+          isDemo: true,
+          createdAt: nowIso,
+        };
+        setLeads((prev) => prev.map((l) => (l.id === leadId ? updated : l)));
+        setLeadActivities((prev) => [act, ...prev]);
+        return updated;
+      }
+
+      const updated = await leadsApi.updateLeadInDb(leadId, {
+        doNotDisturb,
+        whatsappOptIn: !doNotDisturb,
+        optOutReason: reason,
+      });
+      await leadsApi
+        .logLeadActivityInDb({
+          leadId,
+          activityType: 'Note',
+          outcome: doNotDisturb ? 'DPDP Opt-Out / DND' : 'DPDP Opt-In Restored',
+          notes: reason || 'Prospect WhatsApp Opt-In restored.',
+          performedBy: actorName,
+          isDemo: false,
+        })
+        .catch(() => null);
+      setLeads((prev) => prev.map((l) => (l.id === leadId ? updated : l)));
+      return updated;
+    },
+    [leads, isDemoMode, actorName],
+  );
+
+  const createBattlecard = useCallback(
+    async (input: {
+      category: BattlecardCategory;
+      objectionTrigger: string;
+      counterTalkingPoints: string[];
+      commercialProof: string;
+      whatsappProofSnippet: string;
+      isActive?: boolean;
+    }): Promise<AcquisitionBattlecard> => {
+      const nextOrder =
+        battlecards.length > 0 ? Math.max(...battlecards.map((b) => b.sortOrder)) + 1 : 1;
+      const nowIso = new Date().toISOString();
+      if (isDemoMode) {
+        const created: AcquisitionBattlecard = {
+          id: `demo-bc-${Date.now()}`,
+          category: input.category,
+          objectionTrigger: input.objectionTrigger.trim(),
+          counterTalkingPoints: input.counterTalkingPoints,
+          commercialProof: input.commercialProof.trim(),
+          whatsappProofSnippet: input.whatsappProofSnippet.trim(),
+          sortOrder: nextOrder,
+          isActive: input.isActive ?? true,
+          isDemo: true,
+          updatedBy: actorName,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        setBattlecards((prev) => [...prev, created]);
+        return created;
+      }
+      const created = await leadsApi.createBattlecardInDb({
+        ...input,
+        sortOrder: nextOrder,
+        isActive: input.isActive ?? true,
+        isDemo: false,
+        updatedBy: actorName,
+      });
+      setBattlecards((prev) => [...prev, created]);
+      return created;
+    },
+    [battlecards, isDemoMode, actorName],
+  );
+
+  const updateBattlecard = useCallback(
+    async (
+      id: string,
+      patch: Partial<{
+        category: BattlecardCategory;
+        objectionTrigger: string;
+        counterTalkingPoints: string[];
+        commercialProof: string;
+        whatsappProofSnippet: string;
+        sortOrder: number;
+        isActive: boolean;
+      }>,
+    ) => {
+      const nowIso = new Date().toISOString();
+      if (isDemoMode) {
+        setBattlecards((prev) =>
+          prev.map((b) =>
+            b.id === id ? { ...b, ...patch, updatedBy: actorName, updatedAt: nowIso } : b,
+          ),
+        );
+        return;
+      }
+      const updated = await leadsApi.updateBattlecardInDb(id, { ...patch, updatedBy: actorName });
+      setBattlecards((prev) => prev.map((b) => (b.id === id ? updated : b)));
+    },
+    [isDemoMode, actorName],
+  );
+
+  const reorderBattlecard = useCallback(
+    async (id: string, direction: 'up' | 'down') => {
+      const sorted = [...battlecards].sort((a, b) => a.sortOrder - b.sortOrder);
+      const idx = sorted.findIndex((b) => b.id === id);
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= sorted.length) return;
+      const target = sorted[idx];
+      const other = sorted[swapIdx];
+
+      if (!isDemoMode) {
+        await Promise.all([
+          leadsApi.updateBattlecardInDb(target.id, { sortOrder: other.sortOrder, updatedBy: actorName }),
+          leadsApi.updateBattlecardInDb(other.id, { sortOrder: target.sortOrder, updatedBy: actorName }),
+        ]);
+      }
+      setBattlecards((prev) =>
+        prev.map((b) => {
+          if (b.id === target.id) return { ...b, sortOrder: other.sortOrder };
+          if (b.id === other.id) return { ...b, sortOrder: target.sortOrder };
+          return b;
+        }),
+      );
+    },
+    [battlecards, isDemoMode, actorName],
+  );
+
+  const deleteBattlecard = useCallback(
+    async (id: string) => {
+      if (!isDemoMode) {
+        await leadsApi.deleteBattlecardInDb(id);
+      }
+      setBattlecards((prev) => prev.filter((b) => b.id !== id));
+    },
+    [isDemoMode],
+  );
+
+  const createCollateral = useCallback(
+    async (input: {
+      title: string;
+      collateralType: CollateralType;
+      segment: string;
+      fileUrl: string;
+      summaryNote: string;
+      whatsappCaption: string;
+      isActive?: boolean;
+    }): Promise<AcquisitionCollateral> => {
+      const nowIso = new Date().toISOString();
+      if (isDemoMode) {
+        const created: AcquisitionCollateral = {
+          id: `demo-col-${Date.now()}`,
+          title: input.title.trim(),
+          collateralType: input.collateralType,
+          segment: input.segment.trim() || 'All',
+          fileUrl: input.fileUrl.trim(),
+          summaryNote: input.summaryNote.trim(),
+          whatsappCaption: input.whatsappCaption.trim(),
+          isActive: input.isActive ?? true,
+          isDemo: true,
+          createdAt: nowIso,
+        };
+        setCollaterals((prev) => [created, ...prev]);
+        return created;
+      }
+      const created = await leadsApi.createCollateralInDb({
+        ...input,
+        isActive: input.isActive ?? true,
+        isDemo: false,
+      });
+      setCollaterals((prev) => [created, ...prev]);
+      return created;
+    },
+    [isDemoMode],
+  );
+
+  const updateCollateral = useCallback(
+    async (
+      id: string,
+      patch: Partial<{
+        title: string;
+        collateralType: CollateralType;
+        segment: string;
+        fileUrl: string;
+        summaryNote: string;
+        whatsappCaption: string;
+        isActive: boolean;
+      }>,
+    ) => {
+      if (isDemoMode) {
+        setCollaterals((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+        return;
+      }
+      const updated = await leadsApi.updateCollateralInDb(id, patch);
+      setCollaterals((prev) => prev.map((c) => (c.id === id ? updated : c)));
+    },
+    [isDemoMode],
+  );
+
+  const deleteCollateral = useCallback(
+    async (id: string) => {
+      if (!isDemoMode) {
+        await leadsApi.deleteCollateralInDb(id);
+      }
+      setCollaterals((prev) => prev.filter((c) => c.id !== id));
+    },
+    [isDemoMode],
+  );
+
+  const shareCollateralWithLead = useCallback(
+    async (params: {
+      collateralId: string;
+      leadId: string;
+      sharedVia: 'WhatsApp' | 'Email' | 'Link Copy';
+    }): Promise<{ event: CollateralShareEvent; shareUrl: string }> => {
+      const col = collaterals.find((c) => c.id === params.collateralId);
+      const lead = leads.find((l) => l.id === params.leadId);
+      if (!col || !lead) throw new Error('Collateral or lead not found');
+
+      const token = `${isDemoMode ? 'demo' : 'trk'}-${Date.now().toString(36)}-${Math.random()
+        .toString(36)
+        .slice(2, 7)}`;
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const shareUrl = `${origin}/share/collateral/${token}`;
+      const nowIso = new Date().toISOString();
+
+      if (isDemoMode) {
+        const event: CollateralShareEvent = {
+          id: `demo-share-${Date.now()}`,
+          collateralId: col.id,
+          leadId: lead.id,
+          sharedBy: actorName,
+          sharedVia: params.sharedVia,
+          shareToken: token,
+          openedAt: null,
+          openCount: 0,
+          isDemo: true,
+          createdAt: nowIso,
+        };
+        const act: LeadActivity = {
+          id: `demo-la-${Date.now()}`,
+          leadId: lead.id,
+          activityType: 'Collateral Shared',
+          outcome: `${col.collateralType} (${params.sharedVia})`,
+          notes: `Shared "${col.title}" (${shareUrl})`,
+          performedBy: actorName,
+          isDemo: true,
+          createdAt: nowIso,
+        };
+        setCollateralShareEvents((prev) => [event, ...prev]);
+        setLeadActivities((prev) => [act, ...prev]);
+        return { event, shareUrl };
+      }
+
+      const event = await leadsApi.createCollateralShareEventInDb({
+        collateralId: col.id,
+        leadId: lead.id,
+        sharedBy: actorName,
+        sharedVia: params.sharedVia,
+        shareToken: token,
+        isDemo: false,
+      });
+      const act = await leadsApi
+        .logLeadActivityInDb({
+          leadId: lead.id,
+          activityType: 'Collateral Shared',
+          outcome: `${col.collateralType} (${params.sharedVia})`,
+          notes: `Shared "${col.title}" (${shareUrl})`,
+          performedBy: actorName,
+          isDemo: false,
+        })
+        .catch(() => null);
+      setCollateralShareEvents((prev) => [event, ...prev]);
+      if (act) setLeadActivities((prev) => [act, ...prev]);
+      return { event, shareUrl };
+    },
+    [collaterals, leads, isDemoMode, actorName],
+  );
+
+  const recordDemoCollateralView = useCallback(
+    (token: string): CollateralShareEvent | null => {
+      const target = collateralShareEvents.find((e) => e.shareToken === token);
+      if (!target) return null;
+      const updated: CollateralShareEvent = {
+        ...target,
+        openedAt: target.openedAt || new Date().toISOString(),
+        openCount: (target.openCount || 0) + 1,
+      };
+      setCollateralShareEvents((prev) =>
+        prev.map((e) => (e.shareToken === token ? updated : e)),
+      );
+      return updated;
+    },
+    [collateralShareEvents],
+  );
+
   const value = useMemo<LeadsContextType>(
     () => ({
       leads,
       leadActivities,
       sampleDispatches,
       districtAvailabilityMap,
+      territoryWhitespaceList,
       pitchCatalogProducts,
       companyPitchAssets,
+      battlecards,
+      collaterals,
+      collateralShareEvents,
       sequences,
       channelSpend,
       leadsLoading,
@@ -1461,6 +2014,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       checkDuplicate,
       addLead,
       bulkImportLeads,
+      mergeDuplicateLead,
+      toggleLeadDndOptOut,
       updateLeadStage,
       reassignLeads,
       addDemandedMolecule,
@@ -1470,6 +2025,15 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       updatePitchAsset,
       reorderPitchAsset,
       deletePitchAsset,
+      createBattlecard,
+      updateBattlecard,
+      reorderBattlecard,
+      deleteBattlecard,
+      createCollateral,
+      updateCollateral,
+      deleteCollateral,
+      shareCollateralWithLead,
+      recordDemoCollateralView,
       enrollLeadsInSequence,
       advanceLeadSequenceStep,
       createSequence,
@@ -1488,8 +2052,12 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       leadActivities,
       sampleDispatches,
       districtAvailabilityMap,
+      territoryWhitespaceList,
       pitchCatalogProducts,
       companyPitchAssets,
+      battlecards,
+      collaterals,
+      collateralShareEvents,
       sequences,
       channelSpend,
       leadsLoading,
@@ -1498,6 +2066,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       checkDuplicate,
       addLead,
       bulkImportLeads,
+      mergeDuplicateLead,
+      toggleLeadDndOptOut,
       updateLeadStage,
       reassignLeads,
       addDemandedMolecule,
@@ -1507,6 +2077,15 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       updatePitchAsset,
       reorderPitchAsset,
       deletePitchAsset,
+      createBattlecard,
+      updateBattlecard,
+      reorderBattlecard,
+      deleteBattlecard,
+      createCollateral,
+      updateCollateral,
+      deleteCollateral,
+      shareCollateralWithLead,
+      recordDemoCollateralView,
       enrollLeadsInSequence,
       advanceLeadSequenceStep,
       createSequence,

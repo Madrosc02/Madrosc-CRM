@@ -499,7 +499,9 @@ export type LeadActivityType =
   | 'Sample Kit Dispatched'
   | 'Monopoly Reserved'
   | 'Stage Change'
-  | 'Note';
+  | 'Note'
+  | 'Re-Inquiry Merged'
+  | 'Collateral Shared';
 
 export type LeadKitType =
   | 'Product Catalogue & Price List'
@@ -559,6 +561,11 @@ export interface Lead {
   convertedAt?: string | null;
   convertedBy?: string | null;
   allocatedCrmExecutive?: string | null;
+  whatsappOptIn: boolean;
+  consentSource: string;
+  consentCapturedAt: string;
+  doNotDisturb: boolean;
+  optOutReason?: string | null;
   isDemo: boolean;
   createdAt: string;
   updatedAt: string;
@@ -589,6 +596,8 @@ export interface LeadFormData {
   demandNotes?: string;
   assignedTo: string;
   nextFollowupAt?: string;
+  whatsappOptIn?: boolean;
+  consentSource?: string;
 }
 
 export interface LeadActivity {
@@ -718,6 +727,96 @@ export interface AcquisitionChannelSpend {
   source: LeadSource;
   spendAmount: number;
   isDemo: boolean;
+}
+
+export type BattlecardCategory =
+  | 'Price / Rate Comparison'
+  | 'Credit Terms Demand'
+  | 'Competitor Brand Switch'
+  | 'Drug License / GST Delay'
+  | 'Monopoly Territory Query';
+
+export interface AcquisitionBattlecard {
+  id: string;
+  category: BattlecardCategory;
+  objectionTrigger: string;
+  counterTalkingPoints: string[];
+  commercialProof: string;
+  whatsappProofSnippet: string;
+  sortOrder: number;
+  isActive: boolean;
+  isDemo: boolean;
+  updatedBy?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CollateralType =
+  | 'Segment Visual Aid'
+  | 'Product Price List'
+  | 'WHO-GMP / ISO Certificate'
+  | 'Sample Box Showcase'
+  | 'Company Profile Deck';
+
+export interface AcquisitionCollateral {
+  id: string;
+  title: string;
+  collateralType: CollateralType;
+  segment: string;
+  fileUrl: string;
+  summaryNote: string;
+  whatsappCaption: string;
+  isActive: boolean;
+  isDemo: boolean;
+  createdAt: string;
+}
+
+export interface CollateralShareEvent {
+  id: string;
+  collateralId: string;
+  leadId: string;
+  sharedBy: string;
+  sharedVia: 'WhatsApp' | 'Email' | 'Link Copy';
+  shareToken: string;
+  openedAt?: string | null;
+  openCount: number;
+  isDemo: boolean;
+  createdAt: string;
+}
+
+export type WhitespaceOpportunityTier =
+  | 'High-Priority Expansion'
+  | 'Active Demand'
+  | 'Saturated / Locked'
+  | 'Monitor';
+
+export interface TerritoryWhitespaceInfo extends DistrictAvailabilityInfo {
+  inquiryCount30d: number;
+  pipelineValue30d: number;
+  statePartnerCount: number;
+  stateSalesMtd: number;
+  whitespaceScore: number;
+  opportunityTier: WhitespaceOpportunityTier;
+}
+
+export interface PublicCollateralViewPayload {
+  eventId: string;
+  shareToken: string;
+  sharedBy: string;
+  sharedVia: string;
+  openedAt?: string | null;
+  openCount: number;
+  sharedAt: string;
+  collateralId: string;
+  title: string;
+  collateralType: CollateralType;
+  segment: string;
+  fileUrl: string;
+  summaryNote: string;
+  whatsappCaption: string;
+  prospectFirm: string;
+  district: string;
+  state: string;
 }
 
 

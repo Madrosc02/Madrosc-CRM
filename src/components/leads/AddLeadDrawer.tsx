@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Building2, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, Building2, GitMerge, ShieldAlert, X } from 'lucide-react';
 import { indianStates, indianStatesAndDistricts } from '../../data/indianStatesAndDistricts';
 import { useLeads } from '../../contexts/LeadsContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -20,6 +20,7 @@ import type {
   LeadSource,
 } from '../../types';
 import { TerritoryStatusPill } from './TerritoryStatusPill';
+import { DuplicateMergeModal } from './DuplicateMergeModal';
 import Spinner from '../ui/Spinner';
 
 interface AddLeadDrawerProps {
@@ -33,7 +34,7 @@ export const AddLeadDrawer: React.FC<AddLeadDrawerProps> = ({
   onClose,
   onOpenExistingLead,
 }) => {
-  const { addLead, checkDuplicate, getDistrictAvailability } = useLeads();
+  const { leads, addLead, checkDuplicate, getDistrictAvailability } = useLeads();
   const { addToast } = useToast();
 
   const [firmName, setFirmName] = useState('');
@@ -56,6 +57,16 @@ export const AddLeadDrawer: React.FC<AddLeadDrawerProps> = ({
   const [dupMatch, setDupMatch] = useState<LeadDuplicateMatch>({ matchType: 'NONE' });
   const [isCheckingDup, setIsCheckingDup] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isMergeOpen, setIsMergeOpen] = useState(false);
+  const [whatsappOptIn, setWhatsappOptIn] = useState(true);
+
+  const matchedExistingLead = useMemo(
+    () =>
+      dupMatch.matchType === 'LEAD' && dupMatch.id
+        ? leads.find((l) => l.id === dupMatch.id) || null
+        : null,
+    [dupMatch, leads],
+  );
 
   const districts = useMemo(
     () => (state && indianStatesAndDistricts[state] ? [...indianStatesAndDistricts[state]].sort() : []),
@@ -170,6 +181,8 @@ export const AddLeadDrawer: React.FC<AddLeadDrawerProps> = ({
         expectedFirstOrderValue: Number(expectedOrder) || 0,
         interestedSegments: segments,
         assignedTo,
+        whatsappOptIn,
+        consentSource: source,
       });
 
       addToast(`Lead ${created.leadCode} created & assigned to ${created.assignedTo}`, 'success');
@@ -222,7 +235,7 @@ export const AddLeadDrawer: React.FC<AddLeadDrawerProps> = ({
             )}
 
             {dupMatch.matchType === 'LEAD' && (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200 flex items-start justify-between gap-2.5">
+              <div className="rounded-xl border border-amber-300 bg-amber-50/75 p-3.5 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950/35 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex items-start gap-2">
                   <AlertTriangle className="size-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                   <div>
@@ -232,18 +245,30 @@ export const AddLeadDrawer: React.FC<AddLeadDrawerProps> = ({
                     </p>
                   </div>
                 </div>
-                {dupMatch.id && onOpenExistingLead && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenExistingLead(dupMatch.id!);
-                    }}
-                    className="shrink-0 rounded-md bg-amber-600 px-2.5 py-1 font-semibold text-white hover:bg-amber-700 cursor-pointer"
-                  >
-                    Open Dossier
-                  </button>
-                )}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {matchedExistingLead && (
+                    <button
+                      type="button"
+                      onClick={() => setIsMergeOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-md bg-amber-600 px-2.5 py-1 font-semibold text-white hover:bg-amber-700 cursor-pointer"
+                    >
+                      <GitMerge className="size-3" />
+                      Compare &amp; Merge
+                    </button>
+                  )}
+                  {dupMatch.id && onOpenExistingLead && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenExistingLead(dupMatch.id!);
+                      }}
+                      className="rounded-md border border-amber-500/40 bg-background/80 px-2.5 py-1 font-semibold text-foreground hover:bg-background cursor-pointer"
+                    >
+                      Open Dossier
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -509,6 +534,17 @@ export const AddLeadDrawer: React.FC<AddLeadDrawerProps> = ({
                 })}
               </div>
             </div>
+
+            <label className="flex items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-foreground cursor-pointer">
+              <input
+                type="checkbox"
+                checked={whatsappOptIn}
+                onChange={(e) => setWhatsappOptIn(e.target.checked)}
+              />
+              <span>
+                <strong>DPDP WhatsApp Opt-In Verified</strong> (Consent source recorded as {source})
+              </span>
+            </label>
           </div>
 
           <div className="flex items-center justify-end gap-2.5 border-t border-border bg-muted/40 px-6 py-4">
@@ -530,6 +566,26 @@ export const AddLeadDrawer: React.FC<AddLeadDrawerProps> = ({
           </div>
         </form>
       </div>
+
+      <DuplicateMergeModal
+        isOpen={isMergeOpen}
+        onClose={() => setIsMergeOpen(false)}
+        existingLead={matchedExistingLead}
+        newInquiry={{
+          firmName,
+          contactPerson,
+          phone,
+          source,
+          district,
+          state,
+          segments,
+          notes: campaignName ? `Campaign: ${campaignName}` : undefined,
+        }}
+        onMerged={() => {
+          resetForm();
+          onClose();
+        }}
+      />
     </div>
   );
 };

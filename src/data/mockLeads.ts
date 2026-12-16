@@ -1,6 +1,9 @@
 import {
+  AcquisitionBattlecard,
   AcquisitionChannelSpend,
+  AcquisitionCollateral,
   AcquisitionSequence,
+  CollateralShareEvent,
   CompanyPitchAsset,
   Lead,
   LeadActivity,
@@ -20,6 +23,265 @@ export interface DemoLeadsBundle {
   pitchAssets: CompanyPitchAsset[];
   sequences: AcquisitionSequence[];
   channelSpend: AcquisitionChannelSpend[];
+  battlecards: AcquisitionBattlecard[];
+  collaterals: AcquisitionCollateral[];
+  shareEvents: CollateralShareEvent[];
+}
+
+export function createDefaultBattlecards(isDemo: boolean): AcquisitionBattlecard[] {
+  const now = new Date().toISOString();
+  const suffix = isDemo ? 'demo' : 'live';
+  return [
+    {
+      id: `${suffix}-bc-1`,
+      category: 'Price / Rate Comparison',
+      objectionTrigger: 'Competitor is quoting ₹4–₹6 lower PTS rate on Gastro / Antibiotics',
+      counterTalkingPoints: [
+        'Compare effective net landing rate after Madrosc 10+2 / 20+3 free-goods schemes — net box cost drops 16.7% below bare rate.',
+        'Point out WHO-GMP alu-alu blister quality & DCGI batch COA that avoids chemist returns and doctor complaints.',
+        'Include free Visual Aid, MR Bag, LBLs & Reminder Cards worth ₹8,500+ which bare-rate suppliers bill separately.',
+      ],
+      commercialProof: '10+2 scheme reduces effective net PTS by 16.7% + zero hidden promo kit charges.',
+      whatsappProofSnippet:
+        '📊 *Net Landing Cost Proof:* On our 10+2 slab, your effective per-strip cost drops by *16.7%* — plus free Visual Aid & MR Bag included with zero hidden billing.',
+      sortOrder: 1,
+      isActive: true,
+      isDemo,
+      updatedBy: 'Super Admin',
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: `${suffix}-bc-2`,
+      category: 'Credit Terms Demand',
+      objectionTrigger: 'Prospect demands 30–45 days open credit on the very first order',
+      counterTalkingPoints: [
+        'Explain that Phase 1 opening order is NEFT/RTGS advance to unlock exclusive written Monopoly rights & priority dispatch.',
+        'Offer the ₹50,000 Starter Slab with 5% extra bonus stock so their working capital turns faster on cash-and-carry.',
+        'Reassure that post 3 regular billing cycles & verified GST/DL history, partner becomes eligible for 30-day credit review.',
+      ],
+      commercialProof:
+        'Opening cash indent earns 5% introductory bonus stock + instant district lock; 30-day credit unlocks after 3 clean cycles.',
+      whatsappProofSnippet:
+        '💡 *Working Capital Advantage:* Opening NEFT/RTGS orders qualify for *5% Bonus Stock + Immediate Written District Lock*. Post 3 billing cycles, structured credit limits open automatically.',
+      sortOrder: 2,
+      isActive: true,
+      isDemo,
+      updatedBy: 'Super Admin',
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: `${suffix}-bc-3`,
+      category: 'Competitor Brand Switch',
+      objectionTrigger: 'Already working with another PCD company in the same district',
+      counterTalkingPoints: [
+        'Position Madrosc as a High-Margin Specialty Division (Ortho, Gastro, Cardio-Diabetic) without cannibalizing existing lines.',
+        'Highlight Same-Day Dispatch from Chandigarh Hub vs. 5–7 day stockout delays from legacy suppliers.',
+        'Emphasize zero rigid monthly target pressure for the first 90 days while doctors shift prescriptions.',
+      ],
+      commercialProof:
+        'Zero 90-day quota pressure + same-day 4 PM dispatch eliminates lost chemist sales.',
+      whatsappProofSnippet:
+        '🚀 *Zero-Risk Add-On Division:* Keep your existing range while adding Madrosc WHO-GMP Specialty SKUs with *Same-Day Chandigarh Dispatch* and *Zero Target Pressure for 90 Days*.',
+      sortOrder: 3,
+      isActive: true,
+      isDemo,
+      updatedBy: 'Super Admin',
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: `${suffix}-bc-4`,
+      category: 'Drug License / GST Delay',
+      objectionTrigger: 'Drug License 20B/21B is still under renewal or applied with Drug Inspector',
+      counterTalkingPoints: [
+        'Reserve their district via a 72-hour Monopoly Soft-Lock immediately so no rival distributor takes the territory.',
+        'Review Third-Party / Sister-Concern compliant wholesale billing options if legally permissible until Form 20B/21B arrives.',
+        'Courier the Visual Aid & Product Catalogue right now so they can start doctor detailing while awaiting certificate.',
+      ],
+      commercialProof:
+        '48-Hr Fast-Track onboarding + 72h Soft-Lock protects district during DL issuance.',
+      whatsappProofSnippet:
+        '⚡ *Protect Your District Today:* Share your DL application receipt to activate a *72-Hour Monopoly Soft-Lock* while we courier your Visual Aid Kit so you lose zero field days.',
+      sortOrder: 4,
+      isActive: true,
+      isDemo,
+      updatedBy: 'Super Admin',
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: `${suffix}-bc-5`,
+      category: 'Monopoly Territory Query',
+      objectionTrigger: 'Prospect worries company might appoint another distributor in adjacent tehsil',
+      counterTalkingPoints: [
+        'Confirm Madrosc issues a written, stamped District Monopoly Agreement listing exact covered divisions & PIN codes.',
+        'Show that our CRM enforces a database-level Monopoly Conflict Guard blocking duplicate billing in locked districts.',
+        'Clarify Non-Monopoly vs. Monopoly upgrade path clearly before invoice generation.',
+      ],
+      commercialProof: 'Written District Monopoly Agreement backed by system-enforced CRM territory lock.',
+      whatsappProofSnippet:
+        '🛡️ *Written Monopoly Guarantee:* Every Monopoly partner receives a signed Territory Allocation Agreement + CRM-locked district protection against intra-district overlap.',
+      sortOrder: 5,
+      isActive: true,
+      isDemo,
+      updatedBy: 'Super Admin',
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: `${suffix}-bc-6`,
+      category: 'Price / Rate Comparison',
+      objectionTrigger: 'Chemist asks for higher retail margin to push new brand over established MNCs',
+      counterTalkingPoints: [
+        'Walk through the PTR-to-MRP spread (28%+ standard chemist margin) plus 10+1 / 10+2 retailer pull schemes.',
+        'Highlight attractive alu-alu / softgel packaging that earns repeat prescriptions from orthopedic & physician clinics.',
+        'Offer custom sample strips inside the starter kit for top 10 prescribing doctors in their district.',
+      ],
+      commercialProof: '28%+ retailer margin + doctor sample support accelerates first-month secondary rotation.',
+      whatsappProofSnippet:
+        '💊 *Chemist & Doctor Pull:* Madrosc brands deliver *28%+ chemist margin* with premium Alu-Alu packs and complimentary doctor sample strips for rapid prescription pull.',
+      sortOrder: 6,
+      isActive: true,
+      isDemo,
+      updatedBy: 'Super Admin',
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+}
+
+export function createDefaultCollaterals(isDemo: boolean): AcquisitionCollateral[] {
+  const now = new Date().toISOString();
+  const suffix = isDemo ? 'demo' : 'live';
+  return [
+    {
+      id: `${suffix}-col-1`,
+      title: 'Madrosc Ortho & Pain Management Visual Aid (2026 Edition)',
+      collateralType: 'Segment Visual Aid',
+      segment: 'Ortho',
+      fileUrl: 'https://madroscpharma.in/vault/ortho-visual-aid-2026.pdf',
+      summaryNote:
+        '24-page luxury detailing deck covering Aceclofenac-SP, Diclofenac Gel, Calcium-D3 & Neuropathic combinations.',
+      whatsappCaption:
+        '📘 *Madrosc Ortho & Pain Visual Aid:* Explore our high-margin orthopedic detailing deck & doctor clinical highlights:',
+      isActive: true,
+      isDemo,
+      createdAt: now,
+    },
+    {
+      id: `${suffix}-col-2`,
+      title: 'WHO-GMP & ISO 9001:2015 Quality Assurance Dossier',
+      collateralType: 'WHO-GMP / ISO Certificate',
+      segment: 'All',
+      fileUrl: 'https://madroscpharma.in/vault/who-gmp-iso-certificates.pdf',
+      summaryNote:
+        'Verified plant compliance certificates, DCGI approval overview & batch COA quality standards.',
+      whatsappCaption:
+        '🛡️ *WHO-GMP & ISO 9001:2015 Credentials:* Verified manufacturing quality dossier for your hospital & chemist pitch:',
+      isActive: true,
+      isDemo,
+      createdAt: now,
+    },
+    {
+      id: `${suffix}-col-3`,
+      title: 'Complete PCD Starter Kit & Sample Box Showcase',
+      collateralType: 'Sample Box Showcase',
+      segment: 'All',
+      fileUrl: 'https://madroscpharma.in/vault/pcd-starter-sample-kit.pdf',
+      summaryNote:
+        'Photos of Visual Aid binder, MR detailing bag, LBL cards, Rx pads & physical sample box contents.',
+      whatsappCaption:
+        '🎁 *Madrosc Free Promotional & Sample Kit:* Preview the Visual Aid, MR Bag & Sample Box shipped with your opening order:',
+      isActive: true,
+      isDemo,
+      createdAt: now,
+    },
+    {
+      id: `${suffix}-col-4`,
+      title: 'Gastro & PPI Core Range Price List (MRP / PTR / PTS)',
+      collateralType: 'Product Price List',
+      segment: 'Gastro',
+      fileUrl: 'https://madroscpharma.in/vault/gastro-rate-card-q4.pdf',
+      summaryNote:
+        'Updated Q4 rate card for PANMAD-DSR, Rabeprazole DSR, Enzymatic syrups & probiotics with 10+1 / 10+2 slabs.',
+      whatsappCaption:
+        '📋 *Gastro & PPI Rate Card:* Check MRP, PTR, PTS & active 10+2 scheme slabs here:',
+      isActive: true,
+      isDemo,
+      createdAt: now,
+    },
+    {
+      id: `${suffix}-col-5`,
+      title: 'Cardiac-Diabetic Chronic Care Portfolio Deck',
+      collateralType: 'Segment Visual Aid',
+      segment: 'Cardiac-Diabetic',
+      fileUrl: 'https://madroscpharma.in/vault/cardio-diabetic-portfolio.pdf',
+      summaryNote:
+        'Chronic refill portfolio featuring CARDIOMAD-AM, GLUCOMAD-M1, Telmisartan & Rosuvastatin SKUs.',
+      whatsappCaption:
+        '❤️ *Cardio-Diabetic Chronic Care Deck:* Build steady 30-day repeat chemist billing with our chronic range:',
+      isActive: true,
+      isDemo,
+      createdAt: now,
+    },
+    {
+      id: `${suffix}-col-6`,
+      title: 'Madrosc Pharma Corporate Franchise Profile 2026',
+      collateralType: 'Company Profile Deck',
+      segment: 'All',
+      fileUrl: 'https://madroscpharma.in/vault/madrosc-corporate-profile.pdf',
+      summaryNote:
+        'Chandigarh dispatch hub overview, 350+ SKU portfolio, monopoly policy & partner onboarding roadmap.',
+      whatsappCaption:
+        '🏢 *Madrosc Pharma Corporate Profile:* Overview of our Chandigarh hub, monopoly policy & 350+ WHO-GMP formulations:',
+      isActive: true,
+      isDemo,
+      createdAt: now,
+    },
+  ];
+}
+
+export function createDefaultShareEvents(): CollateralShareEvent[] {
+  return [
+    {
+      id: 'demo-share-1',
+      collateralId: 'demo-col-1',
+      leadId: 'demo-lead-2',
+      sharedBy: 'Arjun V.',
+      sharedVia: 'WhatsApp',
+      shareToken: 'demo-tok-doaba-ortho',
+      openedAt: minsAgoIso(18),
+      openCount: 3,
+      isDemo: true,
+      createdAt: hoursAgoIso(2),
+    },
+    {
+      id: 'demo-share-2',
+      collateralId: 'demo-col-2',
+      leadId: 'demo-lead-1',
+      sharedBy: 'Sneha M.',
+      sharedVia: 'WhatsApp',
+      shareToken: 'demo-tok-balaji-gmp',
+      openedAt: minsAgoIso(42),
+      openCount: 2,
+      isDemo: true,
+      createdAt: hoursAgoIso(5),
+    },
+    {
+      id: 'demo-share-3',
+      collateralId: 'demo-col-3',
+      leadId: 'demo-lead-5',
+      sharedBy: 'Arjun V.',
+      sharedVia: 'Link Copy',
+      shareToken: 'demo-tok-sahyadri-kit',
+      openedAt: minsAgoIso(12),
+      openCount: 4,
+      isDemo: true,
+      createdAt: hoursAgoIso(3),
+    },
+  ];
 }
 
 export function createDefaultPitchAssets(isDemo: boolean): CompanyPitchAsset[] {
@@ -326,7 +588,10 @@ export function createDemoLeadsDataset(): DemoLeadsBundle {
     { id: 'demo-sp-8', monthKey, source: 'Bulk CSV', spendAmount: 4000, isDemo: true },
   ];
 
-  const leads: Lead[] = [
+  const rawLeads: Omit<
+    Lead,
+    'whatsappOptIn' | 'consentSource' | 'consentCapturedAt' | 'doNotDisturb' | 'optOutReason'
+  >[] = [
     {
       id: 'demo-lead-1',
       leadCode: 'LD-2026-0101',
@@ -1017,6 +1282,23 @@ export function createDemoLeadsDataset(): DemoLeadsBundle {
     },
   ];
 
+  const leads: Lead[] = rawLeads.map((l) => ({
+    ...l,
+    whatsappOptIn: l.id !== 'demo-lead-12',
+    consentSource:
+      l.source === 'Meta Ads'
+        ? 'Meta Lead Form'
+        : l.source === 'IndiaMART'
+        ? 'IndiaMART Inquiry'
+        : l.source === 'Website'
+        ? 'Website Form'
+        : 'Inbound Phone Call',
+    consentCapturedAt: l.createdAt,
+    doNotDisturb: l.id === 'demo-lead-12',
+    optOutReason:
+      l.id === 'demo-lead-12' ? 'District Locked — prospect requested pause on outreach' : null,
+  }));
+
   return {
     leads,
     activities,
@@ -1024,5 +1306,8 @@ export function createDemoLeadsDataset(): DemoLeadsBundle {
     pitchAssets: createDefaultPitchAssets(true),
     sequences,
     channelSpend,
+    battlecards: createDefaultBattlecards(true),
+    collaterals: createDefaultCollaterals(true),
+    shareEvents: createDefaultShareEvents(),
   };
 }

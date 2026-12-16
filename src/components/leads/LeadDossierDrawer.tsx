@@ -10,6 +10,7 @@ import {
   Phone,
   PhoneCall,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Truck,
@@ -81,6 +82,7 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
     releaseLeadMonopoly,
     dispatchSampleKit,
     updateSampleDispatchStatus,
+    toggleLeadDndOptOut,
   } = useLeads();
   const { addToast } = useToast();
 
@@ -91,6 +93,7 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
   const [lostReason, setLostReason] = useState<LeadLostReason>('Price / Margin Mismatch');
   const [isLoggingCall, setIsLoggingCall] = useState(false);
   const [isUpdatingLock, setIsUpdatingLock] = useState(false);
+  const [isTogglingDnd, setIsTogglingDnd] = useState(false);
 
   const [selectedTplId, setSelectedTplId] = useState<string>(LEAD_WHATSAPP_TEMPLATES[0].id);
   const [customWaMessage, setCustomWaMessage] = useState<string>('');
@@ -179,7 +182,36 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
     }
   };
 
+  const whatsappBlocked = lead.doNotDisturb || !lead.whatsappOptIn;
+
+  const handleToggleDnd = async () => {
+    if (isTogglingDnd) return;
+    setIsTogglingDnd(true);
+    try {
+      const nextDnd = !lead.doNotDisturb;
+      await toggleLeadDndOptOut(
+        lead.id,
+        nextDnd,
+        nextDnd ? 'Marked Opt-Out / DND from 360 Dossier' : null,
+      );
+      addToast(
+        nextDnd
+          ? `${lead.firmName} marked Do Not Disturb. WhatsApp locked.`
+          : `WhatsApp opt-in restored for ${lead.firmName}.`,
+        nextDnd ? 'info' : 'success',
+      );
+    } catch (err: any) {
+      addToast(err?.message || 'Unable to update consent status', 'error');
+    } finally {
+      setIsTogglingDnd(false);
+    }
+  };
+
   const handleSendWhatsApp = async () => {
+    if (whatsappBlocked) {
+      addToast('WhatsApp blocked: prospect opted out / Do Not Disturb (DPDP policy).', 'error');
+      return;
+    }
     const url = buildWhatsAppUrl(lead.whatsappNumber || lead.phoneNormalized, previewWaBody);
     if (!url) {
       addToast('Valid mobile number required for WhatsApp.', 'error');
@@ -238,6 +270,27 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
                   {lead.stage}
                 </span>
                 <TerritoryStatusPill availability={availability} />
+                <span
+                  title={`Consent via ${lead.consentSource} (${new Date(lead.consentCapturedAt).toLocaleDateString('en-IN')})`}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                    whatsappBlocked
+                      ? 'border-rose-500/35 bg-rose-50/75 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300'
+                      : 'border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300'
+                  }`}
+                >
+                  {whatsappBlocked ? <ShieldAlert className="size-3" /> : <ShieldCheck className="size-3" />}
+                  {whatsappBlocked ? 'Opt-Out / DND' : `DPDP Opt-In · ${lead.consentSource}`}
+                </span>
+                {!isConverted && (
+                  <button
+                    type="button"
+                    disabled={isTogglingDnd}
+                    onClick={handleToggleDnd}
+                    className="rounded-full border border-border bg-background px-2 py-0.5 text-[10px] font-semibold text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+                  >
+                    {whatsappBlocked ? 'Restore Opt-In' : 'Mark DND'}
+                  </button>
+                )}
               </div>
               <h2 className="mt-1.5 text-xl font-bold text-foreground truncate">{lead.firmName}</h2>
               <p className="text-xs text-muted-foreground">
@@ -519,6 +572,15 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
 
           {activeTab === 'whatsapp' && (
             <div className="space-y-4">
+              {whatsappBlocked && (
+                <div className="rounded-xl border border-rose-500/35 bg-rose-50/75 dark:bg-rose-950/35 p-3 text-xs text-rose-800 dark:text-rose-200 flex items-center gap-2">
+                  <ShieldAlert className="size-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                  <span>
+                    <strong>Prospect opted out</strong> — WhatsApp marketing blocked per DPDP &amp; Meta policy.
+                  </span>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {LEAD_WHATSAPP_TEMPLATES.map((tpl) => {
                   const active = tpl.id === selectedTplId;
@@ -564,8 +626,9 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
                 </span>
                 <button
                   type="button"
+                  disabled={whatsappBlocked}
                   onClick={handleSendWhatsApp}
-                  className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                  className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <Send className="size-3.5" />
                   Send via WhatsApp &amp; Auto-Log

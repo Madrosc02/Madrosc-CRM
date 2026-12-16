@@ -78,7 +78,14 @@ const FUNNEL_COLORS = [
 
 export const AcquisitionDashboardPage: React.FC = () => {
   const navigate = useNavigate();
-  const { leads, leadActivities, sampleDispatches, channelSpend } = useLeads();
+  const {
+    leads,
+    leadActivities,
+    sampleDispatches,
+    channelSpend,
+    collateralShareEvents,
+    collaterals,
+  } = useLeads();
 
   const [dateRange, setDateRange] = useState<DateRangePreset>('30d');
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -175,18 +182,36 @@ export const AcquisitionDashboardPage: React.FC = () => {
       });
     }
 
-    // Needs Attention SLA Triage Queue
-    const triageQueue: { lead: Lead; reason: string; severity: 'rose' | 'amber' | 'emerald' }[] = [];
+    // Needs Attention SLA + Real-Time Collateral Viewed Triage Queue
+    const viewedByLeadId = new Map<string, { title: string; opens: number }>();
+    for (const ev of collateralShareEvents) {
+      if (ev.openCount <= 0) continue;
+      const col = collaterals.find((c) => c.id === ev.collateralId);
+      const existing = viewedByLeadId.get(ev.leadId);
+      viewedByLeadId.set(ev.leadId, {
+        title: existing?.title || col?.title || 'Collateral Asset',
+        opens: (existing?.opens || 0) + ev.openCount,
+      });
+    }
+
+    const triageQueue: { lead: Lead; reason: string; severity: 'rose' | 'amber' | 'sky' | 'emerald' }[] = [];
     for (const l of leads) {
       if (l.stage === 'Converted' || l.stage === 'Lost') continue;
       const sla = getSlaStatus(l);
       const hold = getMonopolyHoldStatus(l);
-      if (sla.isSlaBreached) {
+      const colView = viewedByLeadId.get(l.id);
+      if (colView) {
+        triageQueue.push({
+          lead: l,
+          reason: `Collateral Viewed (${colView.opens}x): ${colView.title} — Call Now`,
+          severity: 'sky',
+        });
+      } else if (sla.isSlaBreached) {
         triageQueue.push({ lead: l, reason: sla.label, severity: 'rose' });
       } else if (hold.isActiveHold && hold.isExpiringSoon) {
         triageQueue.push({ lead: l, reason: `Monopoly ${hold.label}`, severity: 'amber' });
       } else if (deliveredLeadIds.has(l.id)) {
-        triageQueue.push({ lead: l, reason: 'Sample Delivered · Closing Call Due', severity: 'emerald' });
+        triageQueue.push({ lead: l, reason: 'Sample Delivered · Closing Call Due', severity: 'sky' });
       } else if (l.stage === 'New') {
         triageQueue.push({ lead: l, reason: sla.label, severity: 'amber' });
       }
@@ -523,12 +548,14 @@ export const AcquisitionDashboardPage: React.FC = () => {
                         {lead.firmName}
                       </button>
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
                           severity === 'rose'
-                            ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            ? 'border-rose-500/35 bg-rose-50/75 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300'
                             : severity === 'amber'
-                            ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-                            : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            ? 'border-amber-500/35 bg-amber-50/75 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300'
+                            : severity === 'sky'
+                            ? 'border-sky-500/35 bg-sky-50/75 dark:bg-sky-950/35 text-sky-700 dark:text-sky-300'
+                            : 'border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300'
                         }`}
                       >
                         {reason}

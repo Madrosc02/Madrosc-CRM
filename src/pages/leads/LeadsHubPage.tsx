@@ -10,6 +10,7 @@ import {
   PhoneCall,
   Plus,
   Search,
+  ShieldAlert,
   ShieldCheck,
   Table2,
   Webhook,
@@ -45,13 +46,13 @@ import { LeadFocusDialer } from '../../components/leads/LeadFocusDialer';
 type HubViewMode = 'kanban' | 'table' | 'dialer';
 
 const STAGE_BADGE_STYLES: Record<LeadStage, string> = {
-  New: 'border-blue-300 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-200',
-  Qualified: 'border-indigo-300 bg-indigo-50 text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200',
-  'Price List / Sample Kit Sent': 'border-cyan-300 bg-cyan-50 text-cyan-800 dark:border-cyan-800 dark:bg-cyan-950/60 dark:text-cyan-200',
-  'Pitching & Negotiation': 'border-violet-300 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950/60 dark:text-violet-200',
-  'Monopoly Reserved': 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200',
-  Converted: 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200',
-  Lost: 'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
+  New: 'border-sky-300/70 bg-sky-50/75 text-sky-800 dark:border-sky-800/60 dark:bg-sky-950/35 dark:text-sky-200',
+  Qualified: 'border-indigo-300/70 bg-indigo-50/75 text-indigo-800 dark:border-indigo-800/60 dark:bg-indigo-950/35 dark:text-indigo-200',
+  'Price List / Sample Kit Sent': 'border-cyan-300/70 bg-cyan-50/75 text-cyan-800 dark:border-cyan-800/60 dark:bg-cyan-950/35 dark:text-cyan-200',
+  'Pitching & Negotiation': 'border-violet-300/70 bg-violet-50/75 text-violet-800 dark:border-violet-800/60 dark:bg-violet-950/35 dark:text-violet-200',
+  'Monopoly Reserved': 'border-amber-300/70 bg-amber-50/75 text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/35 dark:text-amber-200',
+  Converted: 'border-emerald-300/70 bg-emerald-50/75 text-emerald-800 dark:border-emerald-800/60 dark:bg-emerald-950/35 dark:text-emerald-200',
+  Lost: 'border-rose-300/60 bg-rose-50/65 text-rose-800 dark:border-rose-800/50 dark:bg-rose-950/30 dark:text-rose-200',
 };
 
 export const LeadsHubPage: React.FC = () => {
@@ -188,8 +189,25 @@ export const LeadsHubPage: React.FC = () => {
   const handleBulkEnrollSequence = async () => {
     const seqTarget = bulkSeqId || sequences[0]?.id;
     if (selectedIds.size === 0 || !seqTarget) return;
-    await enrollLeadsInSequence(Array.from(selectedIds), seqTarget);
-    addToast(`Enrolled ${selectedIds.size} lead(s) into sequence`, 'success');
+    const selectedLeadsList = leads.filter((l) => selectedIds.has(l.id));
+    const eligibleIds = selectedLeadsList
+      .filter((l) => !l.doNotDisturb && l.whatsappOptIn)
+      .map((l) => l.id);
+    const skippedCount = selectedLeadsList.length - eligibleIds.length;
+    if (eligibleIds.length === 0) {
+      addToast(
+        `Skipped all ${skippedCount} selected contact(s): Do Not Disturb / WhatsApp opt-out under DPDP policy.`,
+        'info',
+      );
+      return;
+    }
+    await enrollLeadsInSequence(eligibleIds, seqTarget);
+    addToast(
+      skippedCount > 0
+        ? `Enrolled ${eligibleIds.length} lead(s) into sequence (${skippedCount} opted-out / DND skipped).`
+        : `Enrolled ${eligibleIds.length} lead(s) into sequence`,
+      skippedCount > 0 ? 'info' : 'success',
+    );
     setSelectedIds(new Set());
   };
 
@@ -498,15 +516,24 @@ export const LeadsHubPage: React.FC = () => {
                               >
                                 <Phone className="size-3.5" />
                               </button>
-                              <a
-                                href={buildWhatsAppUrl(lead.whatsappNumber || lead.phoneNormalized) || '#'}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title="Open WhatsApp"
-                                className="rounded p-1.5 text-muted-foreground hover:bg-emerald-500/15 hover:text-emerald-600"
-                              >
-                                <MessageSquare className="size-3.5" />
-                              </a>
+                              {lead.doNotDisturb || !lead.whatsappOptIn ? (
+                                <span
+                                  title="WhatsApp blocked: Opted Out / DND"
+                                  className="inline-flex items-center gap-0.5 rounded px-1.5 py-1 text-[10px] font-semibold bg-rose-50/75 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300"
+                                >
+                                  <ShieldAlert className="size-3" /> DND
+                                </span>
+                              ) : (
+                                <a
+                                  href={buildWhatsAppUrl(lead.whatsappNumber || lead.phoneNormalized) || '#'}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Open WhatsApp"
+                                  className="rounded p-1.5 text-muted-foreground hover:bg-emerald-500/15 hover:text-emerald-600"
+                                >
+                                  <MessageSquare className="size-3.5" />
+                                </a>
+                              )}
                               {lead.stage !== 'Converted' && (
                                 <button
                                   type="button"
@@ -650,7 +677,14 @@ export const LeadsHubPage: React.FC = () => {
                         />
                       </td>
                       <td className="px-3 py-3">
-                        <p className="font-bold text-foreground">{lead.firmName}</p>
+                        <div className="flex items-center gap-1.5">
+                          <p className="font-bold text-foreground">{lead.firmName}</p>
+                          {(lead.doNotDisturb || !lead.whatsappOptIn) && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full border border-rose-500/35 bg-rose-50/75 dark:bg-rose-950/35 px-1.5 py-0.2 text-[9px] font-bold text-rose-700 dark:text-rose-300">
+                              <ShieldAlert className="size-2.5" /> DND
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[11px] text-muted-foreground">
                           <span className="font-mono">{lead.leadCode}</span> · {lead.contactPerson} ·{' '}
                           <span className="font-mono">{lead.phoneNormalized}</span>

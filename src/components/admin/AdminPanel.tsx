@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import {
   ClipboardCheck,
   DatabaseBackup,
+  FolderKanban,
   History,
   Lock,
   Megaphone,
@@ -10,6 +11,7 @@ import {
   Shield,
   ShieldCheck,
   SlidersHorizontal,
+  Swords,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -54,8 +56,18 @@ import { DataVaultSecurityTab } from './DataVaultSecurityTab';
 import { RolePermissionMatrixTab } from './RolePermissionMatrixTab';
 import { TeamAccessTab } from './TeamAccessTab';
 import { CompanyPitchAssetsTab } from './CompanyPitchAssetsTab';
+import { BattlecardsManagerTab } from './BattlecardsManagerTab';
+import { CollateralVaultManagerTab } from './CollateralVaultManagerTab';
 
-type AdminTabId = 'team' | 'matrix' | 'approvals' | 'usps' | 'audit' | 'security';
+type AdminTabId =
+  | 'team'
+  | 'matrix'
+  | 'approvals'
+  | 'usps'
+  | 'battlecards'
+  | 'collaterals'
+  | 'audit'
+  | 'security';
 
 const TABS: {
   id: AdminTabId;
@@ -66,6 +78,8 @@ const TABS: {
   { id: 'matrix', label: 'Role Permission Matrix', icon: SlidersHorizontal },
   { id: 'approvals', label: 'Approvals Queue', icon: ClipboardCheck },
   { id: 'usps', label: 'Company USPs & Pitch Offers', icon: Megaphone },
+  { id: 'battlecards', label: 'Objection Battlecards', icon: Swords },
+  { id: 'collaterals', label: 'Collateral Vault', icon: FolderKanban },
   { id: 'audit', label: 'Audit & Security Logs', icon: History },
   { id: 'security', label: 'Data Vault & Security', icon: DatabaseBackup },
 ];
@@ -730,6 +744,28 @@ const AdminPanel: React.FC = () => {
 
       {activeTab === 'usps' && (
         <CompanyPitchAssetsTab
+          onAuditLog={(entry) =>
+            recordAudit({
+              category: 'Approvals',
+              ...entry,
+            })
+          }
+        />
+      )}
+
+      {activeTab === 'battlecards' && (
+        <BattlecardsManagerTab
+          onAuditLog={(entry) =>
+            recordAudit({
+              category: 'Approvals',
+              ...entry,
+            })
+          }
+        />
+      )}
+
+      {activeTab === 'collaterals' && (
+        <CollateralVaultManagerTab
           onAuditLog={(entry) =>
             recordAudit({
               category: 'Approvals',

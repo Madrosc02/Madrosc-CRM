@@ -5,6 +5,8 @@ import {
   UNION_TERRITORIES,
 } from '../data/indianStatesAndDistricts';
 import {
+  BattlecardCategory,
+  CollateralType,
   CompanyPitchAsset,
   Customer,
   DistrictAvailabilityInfo,
@@ -15,6 +17,8 @@ import {
   LeadSource,
   LeadStage,
   PitchCatalogProduct,
+  TerritoryWhitespaceInfo,
+  WhitespaceOpportunityTier,
 } from '../types';
 import { getCustomerAllocations, normalizeDistrictKey, resolveMasterDistrictName } from './territoryIntelligence';
 
@@ -687,3 +691,183 @@ export const STAGE_PROBABILITY_WEIGHTS: Record<LeadStage, number> = {
   Converted: 1,
   Lost: 0,
 };
+
+export const BATTLECARD_CATEGORIES: BattlecardCategory[] = [
+  'Price / Rate Comparison',
+  'Credit Terms Demand',
+  'Competitor Brand Switch',
+  'Drug License / GST Delay',
+  'Monopoly Territory Query',
+];
+
+export const COLLATERAL_TYPES: CollateralType[] = [
+  'Segment Visual Aid',
+  'Product Price List',
+  'WHO-GMP / ISO Certificate',
+  'Sample Box Showcase',
+  'Company Profile Deck',
+];
+
+export type MarginSegmentMix = 'ortho_gastro_general' | 'cardio_derma_specialty';
+export type MarginSchemeOption = '10+1' | '10+2' | '20+3';
+
+export interface DistributorMarginSimulation {
+  orderValue: number;
+  segmentMixLabel: string;
+  schemeLabel: string;
+  schemeBonusPct: number;
+  bonusGoodsValue: number;
+  ptrSaleValue: number;
+  mrpRetailValue: number;
+  stockistTradeMargin: number;
+  stockistMarginPct: number;
+  retailerMarginAmount: number;
+  retailerMarginPct: number;
+  totalDistributorProfit: number;
+  effectiveRoiPct: number;
+}
+
+export function simulateDistributorMargin(params: {
+  orderValue: number;
+  segmentMix: MarginSegmentMix;
+  scheme: MarginSchemeOption;
+}): DistributorMarginSimulation {
+  const orderValue = Math.max(10000, Number(params.orderValue) || 100000);
+
+  // Standard Indian PCD Pharma spread:
+  // Ortho/Gastro/General: PTS is ~80% of PTR (20% stockist margin), PTR is ~71.4% of MRP (28.6% retailer margin)
+  // Cardiac-Diabetic/Derma Specialty: higher gross spread (22% stockist margin, 30% retailer margin)
+  const stockistMarginPct = params.segmentMix === 'cardio_derma_specialty' ? 22 : 20;
+  const retailerMarginPct = params.segmentMix === 'cardio_derma_specialty' ? 30 : 28.6;
+
+  const schemeBonusPct =
+    params.scheme === '10+2' ? 16.7 : params.scheme === '20+3' ? 13.0 : 9.1;
+  const freeMultiplier =
+    params.scheme === '10+2' ? 2 / 12 : params.scheme === '20+3' ? 3 / 23 : 1 / 11;
+
+  // Distributor pays orderValue at PTS; PTR resale value on paid stock + free scheme goods
+  const ptrOnPaid = Math.round(orderValue / (1 - stockistMarginPct / 100));
+  const bonusGoodsPtrValue = Math.round(ptrOnPaid * freeMultiplier * 1.1);
+  const totalPtrSaleValue = ptrOnPaid + bonusGoodsPtrValue;
+  const mrpRetailValue = Math.round(totalPtrSaleValue / (1 - retailerMarginPct / 100));
+
+  const stockistTradeMargin = ptrOnPaid - orderValue;
+  const totalDistributorProfit = totalPtrSaleValue - orderValue;
+  const retailerMarginAmount = mrpRetailValue - totalPtrSaleValue;
+  const effectiveRoiPct = Math.round((totalDistributorProfit / orderValue) * 1000) / 10;
+
+  return {
+    orderValue,
+    segmentMixLabel:
+      params.segmentMix === 'cardio_derma_specialty'
+        ? 'Cardiac-Diabetic & Derma Specialty'
+        : 'Ortho, Gastro & General Core',
+    schemeLabel:
+      params.scheme === '10+2'
+        ? '10+2 (16.7% Bonus)'
+        : params.scheme === '20+3'
+        ? '20+3 (13.0% Bonus)'
+        : '10+1 (9.1% Bonus)',
+    schemeBonusPct,
+    bonusGoodsValue: bonusGoodsPtrValue,
+    ptrSaleValue: totalPtrSaleValue,
+    mrpRetailValue,
+    stockistTradeMargin,
+    stockistMarginPct,
+    retailerMarginAmount,
+    retailerMarginPct,
+    totalDistributorProfit,
+    effectiveRoiPct,
+  };
+}
+
+export function buildTerritoryWhitespaceList(params: {
+  availabilityMap: Map<string, DistrictAvailabilityInfo>;
+  leads: Lead[];
+  customers: Customer[];
+  isDemoMode: boolean;
+  dbRows?: TerritoryWhitespaceInfo[];
+}): TerritoryWhitespaceInfo[] {
+  const { availabilityMap, leads, customers, isDemoMode, dbRows = [] } = params;
+
+  if (!isDemoMode && dbRows.length > 0) {
+    return dbRows;
+  }
+
+  const thirtyDaysAgoMs = Date.now() - 30 * 86_400_000;
+  const leadDemandMap = new Map<string, { count: number; value: number }>();
+  for (const l of leads) {
+    if (l.isDemo !== isDemoMode) continue;
+    const createdMs = new Date(l.createdAt).getTime();
+    if (!Number.isNaN(createdMs) && createdMs < thirtyDaysAgoMs) continue;
+    const key = buildDistrictKey(l.state, l.district);
+    const cur = leadDemandMap.get(key) || { count: 0, value: 0 };
+    leadDemandMap.set(key, {
+      count: cur.count + 1,
+      value: cur.value + (l.expectedFirstOrderValue || 0),
+    });
+  }
+
+  const stateCommercialMap = new Map<string, { partners: number; salesMtd: number }>();
+  for (const c of customers) {
+    if (c.tier === 'Dead' || !c.state) continue;
+    const stKey = c.state.trim().toLowerCase();
+    const cur = stateCommercialMap.get(stKey) || { partners: 0, salesMtd: 0 };
+    stateCommercialMap.set(stKey, {
+      partners: cur.partners + 1,
+      salesMtd: cur.salesMtd + (c.salesThisMonth || 0),
+    });
+  }
+
+  const rows: TerritoryWhitespaceInfo[] = [];
+  for (const cell of availabilityMap.values()) {
+    const key = buildDistrictKey(cell.state, cell.district);
+    const demand = leadDemandMap.get(key) || { count: 0, value: 0 };
+    const stStats = stateCommercialMap.get(cell.state.trim().toLowerCase()) || {
+      partners: 0,
+      salesMtd: 0,
+    };
+
+    const baseScore =
+      cell.availabilityStatus === 'Vacant - Monopoly Available'
+        ? 55
+        : cell.availabilityStatus === 'Non-Monopoly Open'
+        ? 38
+        : cell.availabilityStatus === 'Monopoly Reserved'
+        ? 32
+        : 12;
+
+    const whitespaceScore =
+      cell.availabilityStatus === 'Locked'
+        ? 12
+        : Math.min(
+            100,
+            Math.max(15, baseScore + Math.min(30, demand.count * 12) + Math.min(15, stStats.partners * 3)),
+          );
+
+    let opportunityTier: WhitespaceOpportunityTier = 'Monitor';
+    if (cell.availabilityStatus === 'Locked') opportunityTier = 'Saturated / Locked';
+    else if (cell.availabilityStatus === 'Vacant - Monopoly Available' && whitespaceScore >= 65)
+      opportunityTier = 'High-Priority Expansion';
+    else if (demand.count > 0 || cell.availabilityStatus === 'Monopoly Reserved')
+      opportunityTier = 'Active Demand';
+
+    rows.push({
+      ...cell,
+      inquiryCount30d: demand.count,
+      pipelineValue30d: demand.value,
+      statePartnerCount: stStats.partners,
+      stateSalesMtd: stStats.salesMtd,
+      whitespaceScore,
+      opportunityTier,
+    });
+  }
+
+  return rows.sort(
+    (a, b) =>
+      b.whitespaceScore - a.whitespaceScore ||
+      b.inquiryCount30d - a.inquiryCount30d ||
+      a.state.localeCompare(b.state) ||
+      a.district.localeCompare(b.district),
+  );
+}

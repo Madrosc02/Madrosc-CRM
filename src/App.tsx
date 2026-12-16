@@ -29,6 +29,8 @@ const AcquisitionAnalyticsPage = React.lazy(() => import('./pages/leads/Acquisit
 const TerritoryRadarPage = React.lazy(() => import('./pages/leads/TerritoryRadarPage'));
 const SampleTrackerPage = React.lazy(() => import('./pages/leads/SampleTrackerPage'));
 const PitchCatalogPage = React.lazy(() => import('./pages/leads/PitchCatalogPage'));
+const CollateralVaultPage = React.lazy(() => import('./pages/leads/CollateralVaultPage'));
+const CollateralShareViewerPage = React.lazy(() => import('./pages/leads/CollateralShareViewerPage'));
 
 // Lazy load Partner CRM heavy modals
 const CustomerDetailDrawer = React.lazy(() => import('./components/CustomerDetailDrawer'));
@@ -179,6 +181,7 @@ const AcquisitionWorkspaceShell: React.FC = () => {
                     <Route path="/sequences" element={<SmartSequencesPage />} />
                     <Route path="/analytics" element={<AcquisitionAnalyticsPage />} />
                     <Route path="/territory" element={<TerritoryRadarPage />} />
+                    <Route path="/vault" element={<CollateralVaultPage />} />
                     <Route path="/samples" element={<SampleTrackerPage />} />
                     <Route path="/catalog" element={<PitchCatalogPage />} />
                     <Route path="*" element={<Navigate to="/leads/dashboard" replace />} />
@@ -193,6 +196,14 @@ const App: React.FC = () => {
         <Router>
             <Routes>
                 <Route path="/login" element={<Login />} />
+                <Route
+                    path="/share/collateral/:token"
+                    element={
+                        <Suspense fallback={<div className="flex h-screen items-center justify-center"><Spinner className="w-8 h-8" /></div>}>
+                            <CollateralShareViewerPage />
+                        </Suspense>
+                    }
+                />
                 <Route
                     path="/workspace-selector"
                     element={

@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   Award,
+  Calculator,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -15,10 +16,13 @@ import {
   Copy,
   Droplets,
   ExternalLink,
+  FolderKanban,
   Gift,
   Info,
   Layers,
   MessageSquare,
+  Mic,
+  MicOff,
   Newspaper,
   Package,
   Phone,
@@ -28,6 +32,7 @@ import {
   Search,
   Send,
   Settings2,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Sun,
@@ -59,6 +64,11 @@ import type {
 import { TerritoryStatusPill } from '../../components/leads/TerritoryStatusPill';
 import { LeadDossierDrawer } from '../../components/leads/LeadDossierDrawer';
 import { ConvertLeadWizardModal } from '../../components/leads/ConvertLeadWizardModal';
+import { MarginSimulatorModal } from '../../components/leads/MarginSimulatorModal';
+import {
+  CallModeBattlecardsPanel,
+  QuickCollateralDrawer,
+} from '../../components/leads/CallModeBattlecardsAndVaultDrawer';
 import Spinner from '../../components/ui/Spinner';
 
 type QueueFilterId =
@@ -157,6 +167,7 @@ export const AcquisitionCallModePage: React.FC = () => {
     pitchCatalogProducts,
     companyPitchAssets,
     sequences,
+    collateralShareEvents,
     getDistrictAvailability,
     addDemandedMolecule,
     removeDemandedMolecule,
@@ -167,6 +178,7 @@ export const AcquisitionCallModePage: React.FC = () => {
     releaseLeadMonopoly,
     dispatchSampleKit,
     advanceLeadSequenceStep,
+    toggleLeadDndOptOut,
   } = useLeads();
   const { addToast } = useToast();
 
@@ -196,6 +208,8 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [dossierLeadId, setDossierLeadId] = useState<string | null>(null);
   const [convertLead, setConvertLead] = useState<Lead | null>(null);
   const [sampleModalOpen, setSampleModalOpen] = useState(false);
+  const [marginModalOpen, setMarginModalOpen] = useState(false);
+  const [collateralDrawerOpen, setCollateralDrawerOpen] = useState(false);
   const [kitType, setKitType] = useState<LeadKitType>('Visual Aid + Product Samples');
   const [courierPartner, setCourierPartner] = useState<string>('Blue Dart');
   const [awbNumber, setAwbNumber] = useState('');
@@ -208,6 +222,14 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [callNotes, setCallNotes] = useState('');
   const [isLoggingCall, setIsLoggingCall] = useState(false);
   const [isTogglingHold, setIsTogglingHold] = useState(false);
+  const [isTogglingDnd, setIsTogglingDnd] = useState(false);
+
+  // Voice-to-Text Dictation state
+  const [isListening, setIsListening] = useState(false);
+  const recognitionRef = useRef<any>(null);
+  const speechSupported =
+    typeof window !== 'undefined' &&
+    Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
 
   // Weather & News state
   const [areaPulse, setAreaPulse] = useState<AreaPulseData | null>(null);
@@ -441,8 +463,97 @@ export const AcquisitionCallModePage: React.FC = () => {
     }
   };
 
+  const appendSnippetToPitch = (snippet: string, label = 'Snippet') => {
+    const clean = snippet.trim();
+    if (!clean) return;
+    setCustomPitchBody((prev) => {
+      const base = (prev !== null ? prev : compiledPitchText).trim();
+      return base ? `${base}\n\n${clean}` : clean;
+    });
+    addToast(`${label} added to WhatsApp Pitch Tray.`, 'success');
+  };
+
+  const toggleVoiceDictation = () => {
+    if (!speechSupported) {
+      addToast('Voice dictation is not supported in this browser. Type notes directly.', 'info');
+      return;
+    }
+    if (isListening && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // ignore stop errors
+      }
+      setIsListening(false);
+      return;
+    }
+    try {
+      const SpeechCtor =
+        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      const rec = new SpeechCtor();
+      rec.lang = 'en-IN';
+      rec.interimResults = false;
+      rec.continuous = true;
+      rec.onresult = (event: any) => {
+        let transcript = '';
+        for (let i = event.resultIndex; i < event.results.length; i += 1) {
+          if (event.results[i]?.isFinal) {
+            transcript += `${event.results[i][0]?.transcript || ''} `;
+          }
+        }
+        const cleaned = transcript.trim();
+        if (cleaned) {
+          setCallNotes((prev) => (prev.trim() ? `${prev.trim()} ${cleaned}` : cleaned));
+        }
+      };
+      rec.onerror = () => {
+        setIsListening(false);
+        addToast('Microphone dictation stopped or permission denied.', 'error');
+      };
+      rec.onend = () => {
+        setIsListening(false);
+      };
+      recognitionRef.current = rec;
+      rec.start();
+      setIsListening(true);
+    } catch {
+      setIsListening(false);
+      addToast('Unable to start browser voice recognition.', 'error');
+    }
+  };
+
+  const handleToggleDnd = async () => {
+    if (!currentLead || isTogglingDnd) return;
+    setIsTogglingDnd(true);
+    try {
+      const nextDnd = !currentLead.doNotDisturb;
+      await toggleLeadDndOptOut(
+        currentLead.id,
+        nextDnd,
+        nextDnd ? 'Marked Opt-Out / DND during call' : null,
+      );
+      addToast(
+        nextDnd
+          ? `${currentLead.firmName} marked Do Not Disturb. WhatsApp marketing locked.`
+          : `WhatsApp opt-in restored for ${currentLead.firmName}.`,
+        nextDnd ? 'info' : 'success',
+      );
+    } catch (err: any) {
+      addToast(err?.message || 'Unable to update DPDP consent status', 'error');
+    } finally {
+      setIsTogglingDnd(false);
+    }
+  };
+
   const handleSendWhatsAppPitch = async () => {
     if (!currentLead) return;
+    if (currentLead.doNotDisturb || !currentLead.whatsappOptIn) {
+      addToast(
+        'WhatsApp outreach blocked: prospect opted out / Do Not Disturb under DPDP policy.',
+        'error',
+      );
+      return;
+    }
     const url = buildWhatsAppUrl(
       currentLead.whatsappNumber || currentLead.phoneNormalized,
       compiledPitchText,
@@ -581,6 +692,16 @@ export const AcquisitionCallModePage: React.FC = () => {
   const seasonalCue = currentLead
     ? deriveSeasonalPharmaCue(areaPulse?.weather ?? null, currentLead.district)
     : '';
+  const leadCollateralAlerts = useMemo(
+    () =>
+      currentLead
+        ? collateralShareEvents.filter((ev) => ev.leadId === currentLead.id && ev.openCount > 0)
+        : [],
+    [collateralShareEvents, currentLead],
+  );
+  const whatsappBlocked = Boolean(
+    currentLead && (currentLead.doNotDisturb || !currentLead.whatsappOptIn),
+  );
 
   return (
     <div className="space-y-4">
@@ -651,6 +772,22 @@ export const AcquisitionCallModePage: React.FC = () => {
 
           {currentLead && (
             <>
+              <button
+                type="button"
+                onClick={() => setMarginModalOpen(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:opacity-90 cursor-pointer"
+              >
+                <Calculator className="size-3.5" />
+                Margin &amp; ROI
+              </button>
+              <button
+                type="button"
+                onClick={() => setCollateralDrawerOpen(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-50/75 dark:bg-sky-950/35 px-2.5 py-1.5 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:opacity-90 cursor-pointer"
+              >
+                <FolderKanban className="size-3.5" />
+                Collaterals
+              </button>
               <button
                 type="button"
                 onClick={() => setDossierLeadId(currentLead.id)}
@@ -785,14 +922,14 @@ export const AcquisitionCallModePage: React.FC = () => {
                   )}
                 </div>
 
-                {/* Bottom Identity Strip: License, Order Value & 1-Click 72h Monopoly Hold */}
+                {/* Bottom Identity Strip: License, DPDP Consent, Collateral Alert & 1-Click 72h Monopoly Hold */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-semibold ${
                         currentLead.licenseReadiness === 'Verified 20B/21B + GST'
-                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                          : 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                          ? 'border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300'
+                          : 'border-amber-500/35 bg-amber-50/75 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300'
                       }`}
                     >
                       <ShieldCheck className="size-3.5" />
@@ -802,9 +939,42 @@ export const AcquisitionCallModePage: React.FC = () => {
                       Est. 1st Order:{' '}
                       <strong className="font-mono">{formatINR(currentLead.expectedFirstOrderValue)}</strong>
                     </span>
-                    <span className="rounded-md border border-border bg-muted/40 px-2.5 py-1 text-muted-foreground">
-                      Source: <strong className="text-foreground">{currentLead.source}</strong>
+                    <span
+                      title={`Consent captured via ${currentLead.consentSource} on ${new Date(currentLead.consentCapturedAt).toLocaleDateString('en-IN')}`}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-semibold ${
+                        whatsappBlocked
+                          ? 'border-rose-500/35 bg-rose-50/75 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300'
+                          : 'border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      {whatsappBlocked ? (
+                        <ShieldAlert className="size-3.5" />
+                      ) : (
+                        <ShieldCheck className="size-3.5" />
+                      )}
+                      {whatsappBlocked
+                        ? 'Opt-Out / DND'
+                        : `DPDP Opt-In · ${currentLead.consentSource}`}
                     </span>
+                    <button
+                      type="button"
+                      disabled={isTogglingDnd}
+                      onClick={handleToggleDnd}
+                      className="rounded-md border border-border bg-background px-2 py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+                    >
+                      {whatsappBlocked ? 'Restore Opt-In' : 'Mark Opt-Out / DND'}
+                    </button>
+                    {leadCollateralAlerts.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setCollateralDrawerOpen(true)}
+                        className="inline-flex items-center gap-1 rounded-md border border-sky-500/35 bg-sky-50/75 dark:bg-sky-950/35 px-2.5 py-1 text-[11px] font-bold text-sky-700 dark:text-sky-300 cursor-pointer"
+                      >
+                        <Sparkles className="size-3" />
+                        Collateral Viewed (
+                        {leadCollateralAlerts.reduce((sum, ev) => sum + ev.openCount, 0)}x) — Call Now
+                      </button>
+                    )}
                   </div>
 
                   <button
@@ -813,7 +983,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                     onClick={handleToggleMonopolyHold}
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                       hold?.isActiveHold
-                        ? 'border-amber-500/50 bg-amber-500/15 text-amber-800 dark:text-amber-200 hover:bg-amber-500/25'
+                        ? 'border-amber-500/45 bg-amber-50/75 dark:bg-amber-950/35 text-amber-800 dark:text-amber-200 hover:opacity-90'
                         : 'border-primary/40 bg-info-soft text-primary hover:opacity-90'
                     }`}
                   >
@@ -1408,10 +1578,28 @@ export const AcquisitionCallModePage: React.FC = () => {
                     <MessageSquare className="size-3.5 text-emerald-600 dark:text-emerald-400" />
                     WhatsApp Pitch &amp; Rate Sheet Tray
                   </h2>
-                  <span className="text-[11px] font-semibold text-muted-foreground tabular-nums">
-                    {selectedSkus.length} SKUs · {selectedAssets.length} USPs/Offers
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setMarginModalOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:opacity-90 cursor-pointer"
+                    >
+                      <Calculator className="size-3" /> + Margin ROI
+                    </button>
+                    <span className="text-[11px] font-semibold text-muted-foreground tabular-nums">
+                      {selectedSkus.length} SKUs · {selectedAssets.length} USPs/Offers
+                    </span>
+                  </div>
                 </div>
+
+                {whatsappBlocked && (
+                  <div className="rounded-xl border border-rose-500/35 bg-rose-50/75 dark:bg-rose-950/35 p-3 text-xs text-rose-800 dark:text-rose-200 flex items-center gap-2">
+                    <ShieldAlert className="size-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                    <span>
+                      <strong>Prospect opted out</strong> — WhatsApp marketing blocked per DPDP &amp; Meta policy.
+                    </span>
+                  </div>
+                )}
 
                 <textarea
                   rows={6}
@@ -1432,8 +1620,9 @@ export const AcquisitionCallModePage: React.FC = () => {
 
                   <button
                     type="button"
+                    disabled={whatsappBlocked}
                     onClick={() => void handleSendWhatsAppPitch()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                   >
                     <Send className="size-3.5" />
                     Send on WhatsApp &amp; Log
@@ -1549,11 +1738,32 @@ export const AcquisitionCallModePage: React.FC = () => {
                   />
                 </div>
 
-                {/* Call Summary Notes */}
+                {/* Call Summary Notes + Hands-Free Voice Dictation */}
                 <div>
-                  <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                    Call Summary &amp; Closing Notes
-                  </label>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                      Call Summary &amp; Closing Notes
+                    </label>
+                    <button
+                      type="button"
+                      onClick={toggleVoiceDictation}
+                      title={
+                        speechSupported
+                          ? 'Dictate call summary hands-free via browser Speech Recognition'
+                          : 'Voice dictation unsupported in this browser'
+                      }
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                        isListening
+                          ? 'border-rose-500/45 bg-rose-50/75 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300 animate-pulse'
+                          : speechSupported
+                          ? 'border-border bg-background text-foreground hover:bg-muted'
+                          : 'border-border bg-muted/40 text-muted-foreground opacity-70'
+                      }`}
+                    >
+                      {isListening ? <MicOff className="size-3" /> : <Mic className="size-3" />}
+                      {isListening ? 'Stop Dictation' : 'Dictate Note'}
+                    </button>
+                  </div>
                   <textarea
                     rows={3}
                     value={callNotes}
@@ -1584,6 +1794,11 @@ export const AcquisitionCallModePage: React.FC = () => {
                   </button>
                 </div>
               </section>
+
+              {/* Live Competitor & Objection Battlecards */}
+              <CallModeBattlecardsPanel
+                onAddProofToPitch={(snippet) => appendSnippetToPitch(snippet, 'Objection proof')}
+              />
             </div>
           </div>
         </>
@@ -1707,7 +1922,7 @@ export const AcquisitionCallModePage: React.FC = () => {
         </div>
       )}
 
-      {/* 360° Lead Dossier & Conversion Wizard */}
+      {/* 360° Lead Dossier, Margin Simulator, Quick Collateral Drawer & Conversion Wizard */}
       <LeadDossierDrawer
         leadId={dossierLeadId}
         onClose={() => setDossierLeadId(null)}
@@ -1717,6 +1932,20 @@ export const AcquisitionCallModePage: React.FC = () => {
         lead={convertLead}
         isOpen={Boolean(convertLead)}
         onClose={() => setConvertLead(null)}
+      />
+      <MarginSimulatorModal
+        isOpen={marginModalOpen}
+        onClose={() => setMarginModalOpen(false)}
+        prospectFirm={currentLead?.firmName}
+        initialOrderValue={currentLead?.expectedFirstOrderValue || 100_000}
+        onInsertIntoPitch={(summaryText) =>
+          appendSnippetToPitch(summaryText, 'Margin & ROI projection')
+        }
+      />
+      <QuickCollateralDrawer
+        isOpen={collateralDrawerOpen}
+        onClose={() => setCollateralDrawerOpen(false)}
+        lead={currentLead}
       />
     </div>
   );

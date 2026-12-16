@@ -1,7 +1,12 @@
 import { supabase } from '../lib/supabase';
 import {
+  AcquisitionBattlecard,
   AcquisitionChannelSpend,
+  AcquisitionCollateral,
   AcquisitionSequence,
+  BattlecardCategory,
+  CollateralShareEvent,
+  CollateralType,
   CompanyPitchAsset,
   ConvertLeadPayload,
   DistrictAvailabilityInfo,
@@ -18,6 +23,8 @@ import {
   LeadStage,
   PitchAssetType,
   PitchCatalogProduct,
+  PublicCollateralViewPayload,
+  TerritoryWhitespaceInfo,
 } from '../types';
 import { inferDosageForm, loadPcdProductOverrides } from '../lib/pcdUnitEconomics';
 import { ensureAuthenticatedSession } from './api';
@@ -68,6 +75,11 @@ const mapLead = (r: any): Lead => ({
   convertedAt: r.converted_at ?? null,
   convertedBy: r.converted_by ?? null,
   allocatedCrmExecutive: r.allocated_crm_executive ?? null,
+  whatsappOptIn: r.whatsapp_opt_in !== undefined ? Boolean(r.whatsapp_opt_in) : true,
+  consentSource: r.consent_source || 'Manual Entry',
+  consentCapturedAt: r.consent_captured_at || r.created_at,
+  doNotDisturb: Boolean(r.do_not_disturb),
+  optOutReason: r.opt_out_reason ?? null,
   isDemo: Boolean(r.is_demo),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -229,10 +241,18 @@ export async function createLeadInDb(form: LeadFormData, isDemo: boolean): Promi
     assigned_to: form.assignedTo || 'Sneha M.',
     assigned_at: nowIso,
     next_followup_at: nextFollowup,
+    whatsapp_opt_in: form.whatsappOptIn ?? true,
+    consent_source: form.consentSource || form.source || 'Manual Entry',
     is_demo: isDemo,
   };
 
-  const { data, error } = await supabase.from('leads').insert([row]).select().single();
+  let { data, error } = await supabase.from('leads').insert([row]).select().single();
+  if (error && /column .* does not exist|schema cache/i.test(error.message || '')) {
+    const { whatsapp_opt_in: _w, consent_source: _c, ...legacyRow } = row;
+    const retry = await supabase.from('leads').insert([legacyRow]).select().single();
+    data = retry.data;
+    error = retry.error;
+  }
   if (error) throw error;
   return mapLead(data);
 }
@@ -266,11 +286,19 @@ export async function bulkCreateLeadsInDb(forms: LeadFormData[], isDemo: boolean
       assigned_to: form.assignedTo || 'Sneha M.',
       assigned_at: nowIso,
       next_followup_at: nextFollowup,
+      whatsapp_opt_in: form.whatsappOptIn ?? true,
+      consent_source: form.consentSource || form.source || 'Bulk CSV',
       is_demo: isDemo,
     };
   });
 
-  const { data, error } = await supabase.from('leads').insert(rows).select();
+  let { data, error } = await supabase.from('leads').insert(rows).select();
+  if (error && /column .* does not exist|schema cache/i.test(error.message || '')) {
+    const legacyRows = rows.map(({ whatsapp_opt_in: _w, consent_source: _c, ...rest }) => rest);
+    const retry = await supabase.from('leads').insert(legacyRows).select();
+    data = retry.data;
+    error = retry.error;
+  }
   if (error) throw error;
   return (data || []).map(mapLead);
 }
@@ -301,6 +329,10 @@ export async function updateLeadInDb(
     sequenceId: string | null;
     sequenceStep: number;
     nextBestAction: string | null;
+    whatsappOptIn: boolean;
+    consentSource: string;
+    doNotDisturb: boolean;
+    optOutReason: string | null;
   }>,
 ): Promise<Lead> {
   await ensureAuthenticatedSession();
@@ -328,6 +360,10 @@ export async function updateLeadInDb(
   if (patch.sequenceId !== undefined) dbPatch.sequence_id = patch.sequenceId;
   if (patch.sequenceStep !== undefined) dbPatch.sequence_step = patch.sequenceStep;
   if (patch.nextBestAction !== undefined) dbPatch.next_best_action = patch.nextBestAction;
+  if (patch.whatsappOptIn !== undefined) dbPatch.whatsapp_opt_in = patch.whatsappOptIn;
+  if (patch.consentSource !== undefined) dbPatch.consent_source = patch.consentSource;
+  if (patch.doNotDisturb !== undefined) dbPatch.do_not_disturb = patch.doNotDisturb;
+  if (patch.optOutReason !== undefined) dbPatch.opt_out_reason = patch.optOutReason;
 
   const { data, error } = await supabase
     .from('leads')
@@ -336,7 +372,7 @@ export async function updateLeadInDb(
     .select()
     .single();
   if (error) {
-    // Graceful fallback if Phase 2B columns haven't been migrated in DB yet
+    // Graceful fallback if Phase 2B/2C columns haven't been migrated in DB yet
     if (/column|schema cache|PGRST204|42703/i.test(error.message || '')) {
       const legacyPatch = { ...dbPatch };
       delete legacyPatch.demanded_molecules;
@@ -348,6 +384,10 @@ export async function updateLeadInDb(
       delete legacyPatch.sequence_id;
       delete legacyPatch.sequence_step;
       delete legacyPatch.next_best_action;
+      delete legacyPatch.whatsapp_opt_in;
+      delete legacyPatch.consent_source;
+      delete legacyPatch.do_not_disturb;
+      delete legacyPatch.opt_out_reason;
       if (Object.keys(legacyPatch).length === 0) {
         const existing = await supabase.from('leads').select('*').eq('id', leadId).single();
         if (existing.error) throw existing.error;
@@ -779,4 +819,341 @@ export async function upsertChannelSpendInDb(input: {
     spendAmount: Number(data.spend_amount) || 0,
     isDemo: Boolean(data.is_demo),
   };
+}
+
+// ============================================================================
+// OBJECTION BATTLECARDS, COLLATERAL VAULT, DUPLICATE MERGE & WHITESPACE
+// ============================================================================
+
+const mapBattlecard = (r: any): AcquisitionBattlecard => ({
+  id: r.id,
+  category: r.category as BattlecardCategory,
+  objectionTrigger: r.objection_trigger,
+  counterTalkingPoints: Array.isArray(r.counter_talking_points) ? r.counter_talking_points : [],
+  commercialProof: r.commercial_proof || '',
+  whatsappProofSnippet: r.whatsapp_proof_snippet || '',
+  sortOrder: Number(r.sort_order) || 0,
+  isActive: Boolean(r.is_active),
+  isDemo: Boolean(r.is_demo),
+  updatedBy: r.updated_by ?? null,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+export async function fetchBattlecardsFromDb(isDemo: boolean): Promise<AcquisitionBattlecard[]> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('acquisition_battlecards')
+    .select('*')
+    .eq('is_demo', isDemo)
+    .order('sort_order', { ascending: true })
+    .order('created_at', { ascending: true });
+  if (error) {
+    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+    throw error;
+  }
+  return (data || []).map(mapBattlecard);
+}
+
+export async function createBattlecardInDb(input: {
+  category: BattlecardCategory;
+  objectionTrigger: string;
+  counterTalkingPoints: string[];
+  commercialProof: string;
+  whatsappProofSnippet: string;
+  sortOrder: number;
+  isActive: boolean;
+  isDemo: boolean;
+  updatedBy: string;
+}): Promise<AcquisitionBattlecard> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('acquisition_battlecards')
+    .insert([
+      {
+        category: input.category,
+        objection_trigger: input.objectionTrigger.trim(),
+        counter_talking_points: input.counterTalkingPoints,
+        commercial_proof: input.commercialProof.trim(),
+        whatsapp_proof_snippet: input.whatsappProofSnippet.trim(),
+        sort_order: input.sortOrder,
+        is_active: input.isActive,
+        is_demo: input.isDemo,
+        updated_by: input.updatedBy,
+      },
+    ])
+    .select()
+    .single();
+  if (error) throw error;
+  return mapBattlecard(data);
+}
+
+export async function updateBattlecardInDb(
+  id: string,
+  patch: Partial<{
+    category: BattlecardCategory;
+    objectionTrigger: string;
+    counterTalkingPoints: string[];
+    commercialProof: string;
+    whatsappProofSnippet: string;
+    sortOrder: number;
+    isActive: boolean;
+    updatedBy: string;
+  }>,
+): Promise<AcquisitionBattlecard> {
+  await ensureAuthenticatedSession();
+  const dbPatch: Record<string, any> = { updated_at: new Date().toISOString() };
+  if (patch.category !== undefined) dbPatch.category = patch.category;
+  if (patch.objectionTrigger !== undefined) dbPatch.objection_trigger = patch.objectionTrigger.trim();
+  if (patch.counterTalkingPoints !== undefined) dbPatch.counter_talking_points = patch.counterTalkingPoints;
+  if (patch.commercialProof !== undefined) dbPatch.commercial_proof = patch.commercialProof.trim();
+  if (patch.whatsappProofSnippet !== undefined) dbPatch.whatsapp_proof_snippet = patch.whatsappProofSnippet.trim();
+  if (patch.sortOrder !== undefined) dbPatch.sort_order = patch.sortOrder;
+  if (patch.isActive !== undefined) dbPatch.is_active = patch.isActive;
+  if (patch.updatedBy !== undefined) dbPatch.updated_by = patch.updatedBy;
+
+  const { data, error } = await supabase
+    .from('acquisition_battlecards')
+    .update(dbPatch)
+    .eq('id', id)
+    .select()
+    .single();
+  if (error) throw error;
+  return mapBattlecard(data);
+}
+
+export async function deleteBattlecardInDb(id: string): Promise<void> {
+  await ensureAuthenticatedSession();
+  const { error } = await supabase.from('acquisition_battlecards').delete().eq('id', id);
+  if (error) throw error;
+}
+
+const mapCollateral = (r: any): AcquisitionCollateral => ({
+  id: r.id,
+  title: r.title,
+  collateralType: r.collateral_type as CollateralType,
+  segment: r.segment || 'All',
+  fileUrl: r.file_url,
+  summaryNote: r.summary_note || '',
+  whatsappCaption: r.whatsapp_caption || '',
+  isActive: Boolean(r.is_active),
+  isDemo: Boolean(r.is_demo),
+  createdAt: r.created_at,
+});
+
+export async function fetchCollateralsFromDb(isDemo: boolean): Promise<AcquisitionCollateral[]> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('acquisition_collaterals')
+    .select('*')
+    .eq('is_demo', isDemo)
+    .order('created_at', { ascending: false });
+  if (error) {
+    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+    throw error;
+  }
+  return (data || []).map(mapCollateral);
+}
+
+export async function createCollateralInDb(input: {
+  title: string;
+  collateralType: CollateralType;
+  segment: string;
+  fileUrl: string;
+  summaryNote: string;
+  whatsappCaption: string;
+  isActive: boolean;
+  isDemo: boolean;
+}): Promise<AcquisitionCollateral> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('acquisition_collaterals')
+    .insert([
+      {
+        title: input.title.trim(),
+        collateral_type: input.collateralType,
+        segment: input.segment.trim() || 'All',
+        file_url: input.fileUrl.trim(),
+        summary_note: input.summaryNote.trim(),
+        whatsapp_caption: input.whatsappCaption.trim(),
+        is_active: input.isActive,
+        is_demo: input.isDemo,
+      },
+    ])
+    .select()
+    .single();
+  if (error) throw error;
+  return mapCollateral(data);
+}
+
+export async function updateCollateralInDb(
+  id: string,
+  patch: Partial<{
+    title: string;
+    collateralType: CollateralType;
+    segment: string;
+    fileUrl: string;
+    summaryNote: string;
+    whatsappCaption: string;
+    isActive: boolean;
+  }>,
+): Promise<AcquisitionCollateral> {
+  await ensureAuthenticatedSession();
+  const dbPatch: Record<string, any> = {};
+  if (patch.title !== undefined) dbPatch.title = patch.title.trim();
+  if (patch.collateralType !== undefined) dbPatch.collateral_type = patch.collateralType;
+  if (patch.segment !== undefined) dbPatch.segment = patch.segment.trim();
+  if (patch.fileUrl !== undefined) dbPatch.file_url = patch.fileUrl.trim();
+  if (patch.summaryNote !== undefined) dbPatch.summary_note = patch.summaryNote.trim();
+  if (patch.whatsappCaption !== undefined) dbPatch.whatsapp_caption = patch.whatsappCaption.trim();
+  if (patch.isActive !== undefined) dbPatch.is_active = patch.isActive;
+
+  const { data, error } = await supabase
+    .from('acquisition_collaterals')
+    .update(dbPatch)
+    .eq('id', id)
+    .select()
+    .single();
+  if (error) throw error;
+  return mapCollateral(data);
+}
+
+export async function deleteCollateralInDb(id: string): Promise<void> {
+  await ensureAuthenticatedSession();
+  const { error } = await supabase.from('acquisition_collaterals').delete().eq('id', id);
+  if (error) throw error;
+}
+
+const mapShareEvent = (r: any): CollateralShareEvent => ({
+  id: r.id,
+  collateralId: r.collateral_id,
+  leadId: r.lead_id,
+  sharedBy: r.shared_by,
+  sharedVia: r.shared_via,
+  shareToken: r.share_token,
+  openedAt: r.opened_at ?? null,
+  openCount: Number(r.open_count) || 0,
+  isDemo: Boolean(r.is_demo),
+  createdAt: r.created_at,
+});
+
+export async function fetchCollateralShareEventsFromDb(isDemo: boolean): Promise<CollateralShareEvent[]> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('collateral_share_events')
+    .select('*')
+    .eq('is_demo', isDemo)
+    .order('created_at', { ascending: false })
+    .limit(200);
+  if (error) {
+    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+    throw error;
+  }
+  return (data || []).map(mapShareEvent);
+}
+
+export async function createCollateralShareEventInDb(input: {
+  collateralId: string;
+  leadId: string;
+  sharedBy: string;
+  sharedVia: 'WhatsApp' | 'Email' | 'Link Copy';
+  shareToken: string;
+  isDemo: boolean;
+}): Promise<CollateralShareEvent> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('collateral_share_events')
+    .insert([
+      {
+        collateral_id: input.collateralId,
+        lead_id: input.leadId,
+        shared_by: input.sharedBy,
+        shared_via: input.sharedVia,
+        share_token: input.shareToken,
+        is_demo: input.isDemo,
+      },
+    ])
+    .select()
+    .single();
+  if (error) throw error;
+  return mapShareEvent(data);
+}
+
+export async function getCollateralByTokenInDb(token: string): Promise<PublicCollateralViewPayload | null> {
+  const { data, error } = await supabase.rpc('get_collateral_by_token', { p_token: token });
+  if (error || !data) return null;
+  return {
+    eventId: data.event_id,
+    shareToken: data.share_token,
+    sharedBy: data.shared_by,
+    sharedVia: data.shared_via,
+    openedAt: data.opened_at ?? null,
+    openCount: Number(data.open_count) || 0,
+    sharedAt: data.shared_at,
+    collateralId: data.collateral_id,
+    title: data.title,
+    collateralType: data.collateral_type,
+    segment: data.segment || 'All',
+    fileUrl: data.file_url,
+    summaryNote: data.summary_note || '',
+    whatsappCaption: data.whatsapp_caption || '',
+    prospectFirm: data.prospect_firm || 'Franchise Partner',
+    district: data.district || '',
+    state: data.state || '',
+  };
+}
+
+export async function recordCollateralViewInDb(token: string): Promise<{ openedAt?: string; openCount?: number } | null> {
+  const { data, error } = await supabase.rpc('record_collateral_view', { p_token: token });
+  if (error || !data?.found) return null;
+  return {
+    openedAt: data.opened_at,
+    openCount: Number(data.open_count) || 1,
+  };
+}
+
+export async function mergeDuplicateLeadInDb(params: {
+  existingLeadId: string;
+  newMolecules: string[];
+  newSource?: string;
+  newNotes?: string;
+  performedBy: string;
+}): Promise<Lead> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase.rpc('merge_duplicate_lead', {
+    p_existing_lead_id: params.existingLeadId,
+    p_new_molecules: params.newMolecules,
+    p_new_source: params.newSource || null,
+    p_new_notes: params.newNotes || null,
+    p_performed_by: params.performedBy,
+  });
+  if (error) throw error;
+  return mapLead(data);
+}
+
+export async function fetchTerritoryWhitespaceView(): Promise<TerritoryWhitespaceInfo[]> {
+  try {
+    await ensureAuthenticatedSession();
+    const { data, error } = await supabase.from('v_territory_whitespace').select('*');
+    if (error || !Array.isArray(data)) return [];
+    return data.map((r: any) => ({
+      state: r.state,
+      district: r.district,
+      isUt: Boolean(r.is_ut),
+      availabilityStatus: r.availability_status,
+      lockedByName: r.locked_by_name ?? null,
+      entityType: r.entity_type ?? null,
+      assignedTo: r.assigned_to ?? null,
+      reservedUntil: r.reserved_until ?? null,
+      nonMonopolyCount: Number(r.non_monopoly_count) || 0,
+      inquiryCount30d: Number(r.inquiry_count_30d) || 0,
+      pipelineValue30d: Number(r.pipeline_value_30d) || 0,
+      statePartnerCount: Number(r.state_partner_count) || 0,
+      stateSalesMtd: Number(r.state_sales_mtd) || 0,
+      whitespaceScore: Number(r.whitespace_score) || 0,
+      opportunityTier: r.opportunity_tier || 'Monitor',
+    }));
+  } catch {
+    return [];
+  }
 }

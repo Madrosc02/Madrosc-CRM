@@ -6,6 +6,7 @@ import {
   BookOpen,
   ChevronDown,
   FlaskConical,
+  FolderKanban,
   Layers,
   LayoutGrid,
   LogOut,
@@ -15,6 +16,7 @@ import {
   Package,
   PhoneCall,
   RotateCcw,
+  Search,
   Settings2,
   Sun,
   Target,
@@ -32,6 +34,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+import { GrowthCommandBar } from './GrowthCommandBar';
 
 const ROUTE_TITLES: Record<string, string> = {
   '/leads/dashboard': 'Acquisition Command',
@@ -39,13 +42,15 @@ const ROUTE_TITLES: Record<string, string> = {
   '/leads/pipeline': 'Leads & Pipeline Hub',
   '/leads/sequences': 'Smart Sequences',
   '/leads/analytics': 'Acquisition Analytics',
-  '/leads/territory': 'Territory Availability Radar',
+  '/leads/territory': 'Territory Whitespace War-Room',
   '/leads/samples': 'Sample Kit & Courier Tracker',
   '/leads/catalog': 'Product Pitch Catalog',
+  '/leads/vault': 'Brand & Collateral Vault',
 };
 
 export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isMobileOpen, setIsMobileOpen] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -76,6 +81,7 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
     { path: '/leads/sequences', label: 'Smart Sequences', icon: Layers },
     { path: '/leads/analytics', label: 'Acquisition Analytics', icon: BarChart3 },
     { path: '/leads/territory', label: 'Territory Radar', icon: MapPin },
+    { path: '/leads/vault', label: 'Collateral Vault', icon: FolderKanban },
     { path: '/leads/samples', label: 'Sample Kit Tracker', icon: Package },
     { path: '/leads/catalog', label: 'Product Pitch Catalog', icon: BookOpen },
   ];
@@ -242,6 +248,25 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
             </nav>
 
             <div className="ml-auto flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setCmdOpen(true)}
+                className="hidden lg:inline-flex items-center gap-2 rounded-full border border-border bg-background/80 px-3 py-1.5 text-xs text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors cursor-pointer"
+              >
+                <Search className="size-3.5 text-primary" />
+                <span>Search lead, phone, molecule, district...</span>
+                <kbd className="rounded border border-border bg-muted px-1.5 py-0.2 font-mono text-[10px] font-semibold text-foreground">
+                  Ctrl+K
+                </kbd>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCmdOpen(true)}
+                title="Quick Command Search (Ctrl+K)"
+                className="lg:hidden inline-flex items-center justify-center rounded-full border border-border bg-background p-1.5 text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                <Search className="size-4" />
+              </button>
               {workspaceAccess === 'both' && (
                 <button
                   type="button"
@@ -310,6 +335,7 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
           {children}
         </main>
       </div>
+      <GrowthCommandBar isOpen={cmdOpen} onOpenChange={setCmdOpen} />
     </div>
   );
 };

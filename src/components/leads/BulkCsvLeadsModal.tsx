@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Download, Upload, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, GitMerge, Upload, X } from 'lucide-react';
 import { indianStates, indianStatesAndDistricts } from '../../data/indianStatesAndDistricts';
 import { useLeads } from '../../contexts/LeadsContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -10,7 +10,8 @@ import {
   normalizeGstinCode,
   normalizeIndianPhone,
 } from '../../lib/leadsEngine';
-import type { LeadDuplicateMatch, LeadFormData } from '../../types';
+import type { Lead, LeadDuplicateMatch, LeadFormData } from '../../types';
+import { DuplicateMergeModal } from './DuplicateMergeModal';
 import Spinner from '../ui/Spinner';
 
 interface BulkCsvLeadsModalProps {
@@ -34,6 +35,7 @@ interface ParsedLeadCsvRow {
   expectedFirstOrderValue: number;
   assignedTo: string;
   duplicate: LeadDuplicateMatch;
+  merged?: boolean;
   invalidReason?: string;
 }
 
@@ -45,7 +47,7 @@ const SAMPLE_CSV = [
 ].join('\n');
 
 export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, onClose }) => {
-  const { checkDuplicate, bulkImportLeads } = useLeads();
+  const { leads, checkDuplicate, bulkImportLeads } = useLeads();
   const { addToast } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -53,6 +55,11 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
   const [fileName, setFileName] = useState('');
   const [isParsing, setIsParsing] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  const [mergeTarget, setMergeTarget] = useState<{
+    rowNum: number;
+    existingLead: Lead;
+    row: ParsedLeadCsvRow;
+  } | null>(null);
 
   const cleanRows = useMemo(
     () =>
@@ -365,13 +372,35 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
                               <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 font-semibold text-rose-700 dark:text-rose-300">
                                 <AlertTriangle className="size-3" /> {r.invalidReason}
                               </span>
-                            ) : hasDup ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 font-semibold text-rose-700 dark:text-rose-300">
-                                <AlertTriangle className="size-3" />
-                                {r.duplicate.matchType === 'CLIENT'
-                                  ? `Client Match (${r.duplicate.name})`
-                                  : `Lead Match (${r.duplicate.leadCode})`}
+                            ) : r.merged ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                                <CheckCircle2 className="size-3" /> Merged &amp; SLA Reset
                               </span>
+                            ) : hasDup ? (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 font-semibold text-rose-700 dark:text-rose-300">
+                                  <AlertTriangle className="size-3" />
+                                  {r.duplicate.matchType === 'CLIENT'
+                                    ? `Client Blocked (${r.duplicate.name})`
+                                    : `Lead Match (${r.duplicate.leadCode})`}
+                                </span>
+                                {r.duplicate.matchType === 'LEAD' && r.duplicate.id && (() => {
+                                  const existing = leads.find((l) => l.id === r.duplicate.id);
+                                  if (!existing) return null;
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setMergeTarget({ rowNum: r.rowNum, existingLead: existing, row: r })
+                                      }
+                                      className="inline-flex items-center gap-1 rounded bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-amber-700 cursor-pointer"
+                                    >
+                                      <GitMerge className="size-2.5" />
+                                      Merge
+                                    </button>
+                                  );
+                                })()}
+                              </div>
                             ) : needsFix ? (
                               <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-800 dark:text-amber-300">
                                 Fix District
@@ -418,6 +447,31 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
           </div>
         </div>
       </div>
+
+      {mergeTarget && (
+        <DuplicateMergeModal
+          isOpen
+          onClose={() => setMergeTarget(null)}
+          existingLead={mergeTarget.existingLead}
+          newInquiry={{
+            firmName: mergeTarget.row.firmName,
+            contactPerson: mergeTarget.row.contactPerson,
+            phone: mergeTarget.row.phone,
+            source: mergeTarget.row.source,
+            district: mergeTarget.row.district,
+            state: mergeTarget.row.state,
+            notes: `CSV Re-Inquiry (${mergeTarget.row.campaignName || 'Bulk CSV'})`,
+          }}
+          onMerged={() => {
+            setRows((prev) =>
+              prev.map((row) =>
+                row.rowNum === mergeTarget.rowNum ? { ...row, merged: true } : row,
+              ),
+            );
+            setMergeTarget(null);
+          }}
+        />
+      )}
     </div>
   );
 };
