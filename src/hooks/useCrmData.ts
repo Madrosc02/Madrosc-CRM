@@ -584,26 +584,91 @@ export const useCrmData = () => {
     }
   }, [isDemoMode]);
 
-  const bulkAddCustomers = useCallback(async (newCustomersData: Omit<Customer, 'id' | 'avatar' | 'lastUpdated'>[]) => {
-    if (isDemoMode) {
-      const added: Customer[] = newCustomersData.map((c, idx) => ({
-        ...c,
-        id: `demo-bulk-c-${Date.now()}-${idx}`,
-        avatar: `https://i.pravatar.cc/150?u=${Date.now()}-${idx}`,
-        lastUpdated: new Date().toISOString(),
-      }));
-      setCustomers(prev => [...added, ...prev]);
-      return added;
-    }
-    try {
-      const addedCustomers = await api.bulkAddCustomers(newCustomersData);
-      setCustomers(prev => [...addedCustomers, ...prev]);
-      return addedCustomers;
-    } catch (error) {
-      console.error("Error bulk adding customers:", error);
-      throw error;
-    }
-  }, [isDemoMode]);
+  const bulkAddCustomers = useCallback(
+    async (
+      newCustomersData: Omit<Customer, 'id' | 'avatar' | 'lastUpdated'>[],
+      fySalesByRow?: Array<Array<{ amount: number; date: string }>>,
+      onSalesWarning?: (msg: string) => void,
+    ) => {
+      if (isDemoMode) {
+        const baseTs = Date.now();
+        const added: Customer[] = newCustomersData.map((c, idx) => ({
+          ...c,
+          id: `demo-bulk-c-${baseTs}-${idx}`,
+          avatar: `https://i.pravatar.cc/150?u=${baseTs}-${idx}`,
+          lastUpdated: new Date().toISOString(),
+        }));
+        setCustomers(prev => [...added, ...prev]);
+
+        if (fySalesByRow && fySalesByRow.length > 0) {
+          const demoSales: Sale[] = [];
+          added.forEach((cust, idx) => {
+            const rowSales = fySalesByRow[idx] || [];
+            rowSales.forEach((entry, sIdx) => {
+              if (entry.amount > 0) {
+                demoSales.push({
+                  id: `demo-bulk-s-${baseTs}-${idx}-${sIdx}`,
+                  customerId: cust.id,
+                  amount: entry.amount,
+                  date: entry.date,
+                });
+              }
+            });
+          });
+          if (demoSales.length > 0) {
+            setSales(prev =>
+              [...demoSales, ...prev].sort(
+                (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
+              ),
+            );
+          }
+        }
+        return added;
+      }
+      try {
+        const addedCustomers = await api.bulkAddCustomers(newCustomersData);
+        setCustomers(prev => [...addedCustomers, ...prev]);
+
+        if (fySalesByRow && fySalesByRow.length > 0 && addedCustomers.length > 0) {
+          const salesEntries: Array<{ customerId: string; amount: number; date: string }> = [];
+          addedCustomers.forEach((cust, idx) => {
+            const rowSales = fySalesByRow[idx] || [];
+            rowSales.forEach((entry) => {
+              if (entry.amount > 0) {
+                salesEntries.push({
+                  customerId: cust.id,
+                  amount: entry.amount,
+                  date: entry.date,
+                });
+              }
+            });
+          });
+
+          if (salesEntries.length > 0) {
+            const { sales: insertedSales, warning } = await api.bulkInsertHistoricalSales(
+              salesEntries,
+            );
+            if (insertedSales.length > 0) {
+              setSales(prev =>
+                [...insertedSales, ...prev].sort(
+                  (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
+                ),
+              );
+            }
+            if (warning && onSalesWarning) {
+              onSalesWarning(warning);
+            }
+          }
+        }
+
+        return addedCustomers;
+      } catch (error) {
+        console.error("Error bulk adding customers:", error);
+        throw error;
+      }
+    },
+    [isDemoMode],
+  );
 
   const addProduct = useCallback(async (formData: ProductFormData) => {
     if (isDemoMode) {

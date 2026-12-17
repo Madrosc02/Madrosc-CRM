@@ -364,6 +364,35 @@ export const bulkAddCustomers = async (newCustomersData: Omit<Customer, 'id' | '
     return (data || []).map(mapCustomer);
 };
 
+export const bulkInsertHistoricalSales = async (
+    entries: Array<{ customerId: string; amount: number; date: string }>,
+): Promise<{ sales: Sale[]; warning?: string }> => {
+    const cleanEntries = entries.filter(
+        (e) => Boolean(e.customerId) && Number.isFinite(e.amount) && e.amount > 0 && Boolean(e.date),
+    );
+    if (cleanEntries.length === 0) return { sales: [] };
+
+    const allInserted: Sale[] = [];
+    for (let i = 0; i < cleanEntries.length; i += 200) {
+        const chunk = cleanEntries.slice(i, i + 200).map((e) => ({
+            customer_id: e.customerId,
+            amount: Math.round(e.amount),
+            date: e.date,
+        }));
+        const { data, error } = await supabase.from('sales').insert(chunk).select();
+        if (error) {
+            console.warn('Historical FY sales insert warning:', error.message);
+            return {
+                sales: allInserted,
+                warning: `Clients imported, but monthly FY sales rows could not be saved (${error.message}).`,
+            };
+        }
+        allInserted.push(...(data || []).map(mapSale));
+    }
+
+    return { sales: allInserted };
+};
+
 
 // --- TRANSACTIONAL API ---
 
