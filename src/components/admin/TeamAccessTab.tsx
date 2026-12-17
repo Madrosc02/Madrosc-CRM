@@ -41,6 +41,7 @@ interface TeamAccessTabProps {
   actionLoadingId: string | null;
   onUpdateUserProfile: (user: AdminUserRecord, payload: UpdateAdminUserPayload) => Promise<void>;
   onResetPassword: (user: AdminUserRecord) => Promise<void>;
+  onSetUserPassword: (user: AdminUserRecord, newPassword: string) => Promise<void>;
   onCreateUser: (payload: {
     name: string;
     email: string;
@@ -66,6 +67,7 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
   actionLoadingId,
   onUpdateUserProfile,
   onResetPassword,
+  onSetUserPassword,
   onCreateUser,
   isAddModalOpen,
   setIsAddModalOpen,
@@ -79,6 +81,13 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
   const [revealedPasswordEmails, setRevealedPasswordEmails] = useState<Record<string, boolean>>({});
   const [copiedPwdEmail, setCopiedPwdEmail] = useState<string | null>(null);
   const [showNewUserPassword, setShowNewUserPassword] = useState(false);
+
+  // Direct Change / Generate Password Modal State
+  const [passwordTargetUser, setPasswordTargetUser] = useState<AdminUserRecord | null>(null);
+  const [modalNewPassword, setModalNewPassword] = useState('');
+  const [showModalPassword, setShowModalPassword] = useState(true);
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+  const [modalPasswordError, setModalPasswordError] = useState<string | null>(null);
 
   // Edit Profile Slide-Over Drawer State
   const [editingUser, setEditingUser] = useState<AdminUserRecord | null>(null);
@@ -106,6 +115,10 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
   const [addError, setAddError] = useState<string | null>(null);
 
   const newPwdStrength = useMemo(() => evaluatePasswordStrength(newPassword), [newPassword]);
+  const modalPwdStrength = useMemo(
+    () => evaluatePasswordStrength(modalNewPassword),
+    [modalNewPassword],
+  );
 
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -205,7 +218,7 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
   const missingNamesCount = users.filter((u) => !u.name).length;
   const sessionCredentialCount = Object.keys(sessionCredentials).length;
 
-  const generateStrongPassword = () => {
+  const buildStrongPassword = () => {
     const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
     const lower = 'abcdefghijkmnopqrstuvwxyz';
     const nums = '23456789';
@@ -220,8 +233,39 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
     for (let i = 0; i < 8; i++) {
       picks.push(all[Math.floor(Math.random() * all.length)]);
     }
-    setNewPassword(picks.sort(() => Math.random() - 0.5).join(''));
+    return picks.sort(() => Math.random() - 0.5).join('');
+  };
+
+  const generateStrongPassword = () => {
+    setNewPassword(buildStrongPassword());
     setShowNewUserPassword(true);
+  };
+
+  const openPasswordModal = (member: AdminUserRecord) => {
+    setPasswordTargetUser(member);
+    setModalNewPassword('');
+    setShowModalPassword(true);
+    setModalPasswordError(null);
+  };
+
+  const handleApplyDirectPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordTargetUser) return;
+    setModalPasswordError(null);
+    if (modalNewPassword.length < 8) {
+      setModalPasswordError('Password must be at least 8 characters long.');
+      return;
+    }
+    setIsUpdatingPassword(true);
+    try {
+      await onSetUserPassword(passwordTargetUser, modalNewPassword);
+      setPasswordTargetUser(null);
+      setModalNewPassword('');
+    } catch (err: any) {
+      setModalPasswordError(err?.message || 'Unable to update password.');
+    } finally {
+      setIsUpdatingPassword(false);
+    }
   };
 
   const handleCopyPassword = (email: string, pwd: string) => {
@@ -313,6 +357,22 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Show All Passwords Notice Banner */}
+      {showAllPasswords && (
+        <div className="rounded-xl border border-amber-500/35 bg-amber-50/75 dark:bg-amber-950/30 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            <strong>Credential Transparency:</strong> Supabase Auth hashes existing historical passwords irreversibly (bcrypt), so legacy passwords cannot be decrypted. Use <strong>Set Password</strong> on any team member to change or generate a fresh password and view/copy it here.
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowAllPasswords(false)}
+            className="font-bold underline cursor-pointer shrink-0"
+          >
+            Hide All
+          </button>
+        </div>
+      )}
 
       {/* Team Table */}
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
@@ -569,13 +629,22 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
                             );
                           }
                           return (
-                            <span
-                              title="Supabase Auth hashes existing user passwords irreversibly (bcrypt). Only credentials created or changed in this Admin session can be displayed; use Reset for existing users."
-                              className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-1 text-[11px] font-medium text-muted-foreground"
-                            >
-                              <Lock className="h-3 w-3 shrink-0" />
-                              {showAllPasswords ? 'Bcrypt Protected (Reset only)' : '•••••••• (Encrypted)'}
-                            </span>
+                            <div className="inline-flex items-center gap-1.5">
+                              <span
+                                title="Supabase Auth hashes existing user passwords irreversibly (bcrypt). Click Set/Gen to assign and reveal a new password."
+                                className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-1 text-[11px] font-medium text-muted-foreground"
+                              >
+                                <Lock className="h-3 w-3 shrink-0" />
+                                {showAllPasswords ? 'Bcrypt Hash' : '••••••••'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => openPasswordModal(member)}
+                                className="rounded-md border border-indigo-500/35 bg-indigo-500/10 px-2 py-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20 cursor-pointer whitespace-nowrap"
+                              >
+                                Set / Gen
+                              </button>
+                            </div>
                           );
                         })()}
                       </td>
@@ -657,17 +726,15 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
                               </button>
                             )}
 
-                            {member.email && (
-                              <button
-                                type="button"
-                                onClick={() => void onResetPassword(member)}
-                                title="Send password reset email"
-                                className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted cursor-pointer"
-                              >
-                                <KeyRound className="h-3.5 w-3.5" />
-                                Reset
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => openPasswordModal(member)}
+                              title="Change or generate password for this user"
+                              className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/60 px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted cursor-pointer"
+                            >
+                              <KeyRound className="h-3.5 w-3.5" />
+                              Password
+                            </button>
                           </div>
                         )}
                       </td>
@@ -1109,6 +1176,128 @@ export const TeamAccessTab: React.FC<TeamAccessTabProps> = ({
                     'Create Team Member'
                   )}
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Change / Generate User Password Modal */}
+      {passwordTargetUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
+            <div className="flex items-center justify-between border-b border-border px-5 py-4">
+              <div>
+                <h3 className="text-base font-bold text-foreground flex items-center gap-2">
+                  <KeyRound className="h-4 w-4 text-indigo-500" />
+                  Change / Generate Password
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  {passwordTargetUser.name || passwordTargetUser.email} · {passwordTargetUser.email}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPasswordTargetUser(null)}
+                className="rounded-lg p-1 text-muted-foreground hover:bg-accent cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleApplyDirectPassword} className="space-y-4 p-5">
+              {modalPasswordError && (
+                <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
+                  {modalPasswordError}
+                </div>
+              )}
+
+              <div>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    New Password (Min 8 chars)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalNewPassword(buildStrongPassword());
+                        setShowModalPassword(true);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-indigo-500/35 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20 cursor-pointer"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      Generate Strong
+                    </button>
+                    {modalNewPassword && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopyPassword(passwordTargetUser.email, modalNewPassword)}
+                        className="inline-flex items-center gap-1 rounded-md border border-border bg-muted px-2 py-0.5 text-[11px] font-semibold text-foreground hover:bg-accent cursor-pointer"
+                      >
+                        <Copy className="h-3 w-3" />
+                        Copy
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="relative">
+                  <input
+                    type={showModalPassword ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    value={modalNewPassword}
+                    onChange={(e) => setModalNewPassword(e.target.value)}
+                    placeholder="Enter or click Generate Strong..."
+                    className="w-full rounded-lg border border-border bg-background pl-3 pr-10 py-2 font-mono text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowModalPassword((v) => !v)}
+                    aria-label={showModalPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    {showModalPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+
+                {modalNewPassword.length > 0 && (
+                  <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
+                    <span>Strength: {modalPwdStrength.label}</span>
+                    <span>{modalPwdStrength.score}/4 checks</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+                {passwordTargetUser.email ? (
+                  <button
+                    type="button"
+                    onClick={() => void onResetPassword(passwordTargetUser)}
+                    className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400 cursor-pointer"
+                  >
+                    Send Reset Email Instead
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPasswordTargetUser(null)}
+                    className="rounded-lg border border-border px-3.5 py-2 text-xs font-medium text-foreground hover:bg-muted cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isUpdatingPassword}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    {isUpdatingPassword ? <Spinner className="h-3.5 w-3.5" /> : <KeyRound className="h-3.5 w-3.5" />}
+                    Apply &amp; Save Password
+                  </button>
+                </div>
               </div>
             </form>
           </div>

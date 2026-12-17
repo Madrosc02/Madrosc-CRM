@@ -338,6 +338,50 @@ const AdminPanel: React.FC = () => {
     }
   };
 
+  const handleSetUserPassword = async (target: AdminUserRecord, newPassword: string) => {
+    if (newPassword.length < 8) {
+      throw new Error('Password must be at least 8 characters long.');
+    }
+
+    // Changing own password directly works cleanly via Supabase Auth client SDK
+    if (currentUser?.id && target.user_id === currentUser.id) {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) throw error;
+    } else {
+      // Changing another team member's password requires the admin-set-password Edge Function
+      const { data, error } = await supabase.functions.invoke('admin-set-password', {
+        body: {
+          targetUserId: target.user_id,
+          targetEmail: target.email,
+          newPassword,
+        },
+      });
+      if (error || data?.error) {
+        const msg =
+          data?.error ||
+          error?.message ||
+          'admin-set-password Edge Function unavailable.';
+        throw new Error(
+          `${msg} Deploy supabase/functions/admin-set-password to Supabase project uxstrrdgyqdrcrpqtkwq, or click "Send Reset Email" instead.`,
+        );
+      }
+    }
+
+    if (target.email) {
+      saveAdminSessionCredential(target.email, newPassword);
+      setSessionCredentials(getAdminSessionCredentialMap());
+    }
+
+    await recordAudit({
+      category: 'Security',
+      actionTitle: 'Password Updated by Super Admin',
+      targetRecord: target.email || target.user_id,
+      details: 'Super Admin set a new password via Team & Access governance.',
+      severity: 'warning',
+    });
+    addToast(`Password updated for ${target.name || target.email}`, 'success');
+  };
+
   const handleCreateUser = async (payload: {
     name: string;
     email: string;
@@ -740,6 +784,7 @@ const AdminPanel: React.FC = () => {
           actionLoadingId={actionLoadingId}
           onUpdateUserProfile={handleUpdateUserProfile}
           onResetPassword={handleResetPassword}
+          onSetUserPassword={handleSetUserPassword}
           onCreateUser={handleCreateUser}
           isAddModalOpen={isAddUserOpen}
           setIsAddModalOpen={setIsAddUserOpen}
