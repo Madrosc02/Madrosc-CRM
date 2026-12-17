@@ -1330,3 +1330,51 @@ export async function downloadWorkspaceClientsCsv(payload: {
 
   return filename;
 }
+
+// ============================================================================
+// Admin Session Provisioned Credentials Vault (sessionStorage-only)
+// Supabase Auth stores passwords via one-way bcrypt; only credentials created
+// or updated by Admin during this browser session can be displayed here.
+// ============================================================================
+
+const ADMIN_CREDENTIAL_VAULT_KEY = 'madrosc_admin_session_credentials_v1';
+
+export interface SessionCredentialEntry {
+  password: string;
+  updatedAt: string;
+}
+
+export function getAdminSessionCredentialMap(): Record<string, SessionCredentialEntry> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = sessionStorage.getItem(ADMIN_CREDENTIAL_VAULT_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, SessionCredentialEntry>;
+  } catch {
+    return {};
+  }
+}
+
+export function saveAdminSessionCredential(email: string, password: string): void {
+  if (typeof window === 'undefined' || !email || !password) return;
+  try {
+    const map = getAdminSessionCredentialMap();
+    map[email.trim().toLowerCase()] = {
+      password,
+      updatedAt: new Date().toISOString(),
+    };
+    sessionStorage.setItem(ADMIN_CREDENTIAL_VAULT_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearAdminSessionCredentials(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.removeItem(ADMIN_CREDENTIAL_VAULT_KEY);
+  } catch {
+    // Ignore
+  }
+}
+

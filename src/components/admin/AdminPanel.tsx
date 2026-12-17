@@ -20,6 +20,7 @@ import { useApp } from '../../contexts/AppContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import {
+  clearAdminSessionCredentials,
   type AdminUserRecord,
   appendAuditLog,
   type ApprovalRequestItem,
@@ -34,6 +35,7 @@ import {
   fetchAuditLogs,
   fetchApprovalQueue,
   fetchRolePermissionMatrix,
+  getAdminSessionCredentialMap,
   getLastBackupTimestamp,
   getPharmaRoleMeta,
   getPortalAccessMeta,
@@ -44,7 +46,9 @@ import {
   provisionExtendedUserFields,
   resolveApprovalRequest,
   type RolePermissionMatrix,
+  saveAdminSessionCredential,
   saveRolePermissionMatrix,
+  type SessionCredentialEntry,
   type UpdateAdminUserPayload,
   updateAdminUserProfile,
 } from '../../lib/adminGovernance';
@@ -125,6 +129,9 @@ const AdminPanel: React.FC = () => {
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [isAddUserOpen, setIsAddUserOpen] = useState(false);
+  const [sessionCredentials, setSessionCredentials] = useState<
+    Record<string, SessionCredentialEntry>
+  >(() => getAdminSessionCredentialMap());
 
   const [matrix, setMatrix] = useState<RolePermissionMatrix>(DEFAULT_ROLE_PERMISSION_MATRIX);
   const [approvals, setApprovals] = useState<ApprovalRequestItem[]>([]);
@@ -380,6 +387,8 @@ const AdminPanel: React.FC = () => {
       severity: 'info',
     });
 
+    saveAdminSessionCredential(payload.email, payload.password);
+    setSessionCredentials(getAdminSessionCredentialMap());
     const refreshed = await fetchAdminUsers(currentUser?.id);
     setUsers(refreshed);
     addToast(`${payload.name} added to Madrosc CRM`, 'success');
@@ -524,6 +533,8 @@ const AdminPanel: React.FC = () => {
   const handleChangePassword = async (newPassword: string) => {
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     if (error) throw error;
+    saveAdminSessionCredential(actorEmail, newPassword);
+    setSessionCredentials(getAdminSessionCredentialMap());
     await recordAudit({
       category: 'Security',
       actionTitle: 'Admin Password Changed',
@@ -732,6 +743,12 @@ const AdminPanel: React.FC = () => {
           onCreateUser={handleCreateUser}
           isAddModalOpen={isAddUserOpen}
           setIsAddModalOpen={setIsAddUserOpen}
+          sessionCredentials={sessionCredentials}
+          onClearSessionCredentials={() => {
+            clearAdminSessionCredentials();
+            setSessionCredentials({});
+            addToast('Session credential vault cleared.', 'info');
+          }}
         />
       )}
 
