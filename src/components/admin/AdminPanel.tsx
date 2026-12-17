@@ -60,6 +60,8 @@ import { CompanyPitchAssetsTab } from './CompanyPitchAssetsTab';
 import { BattlecardsManagerTab } from './BattlecardsManagerTab';
 import { CollateralVaultManagerTab } from './CollateralVaultManagerTab';
 import { AcquisitionTargetsTab } from './AcquisitionTargetsTab';
+import { YearlyIncentiveSlabsSection } from './YearlyIncentiveSlabsSection';
+import { RateApprovalsQueuePanel } from '../leads/RateApprovalsQueuePanel';
 
 type AdminTabId =
   | 'team'
@@ -81,7 +83,7 @@ const TABS: {
   { id: 'matrix', label: 'Role Permission Matrix', icon: SlidersHorizontal },
   { id: 'approvals', label: 'Approvals Queue', icon: ClipboardCheck },
   { id: 'targets', label: 'Acquisition Targets', icon: Target },
-  { id: 'usps', label: 'Company USPs & Pitch Offers', icon: Megaphone },
+  { id: 'usps', label: 'Schemes, Offers & Incentives', icon: Megaphone },
   { id: 'battlecards', label: 'Objection Battlecards', icon: Swords },
   { id: 'collaterals', label: 'Collateral Vault', icon: FolderKanban },
   { id: 'audit', label: 'Audit & Security Logs', icon: History },
@@ -738,12 +740,15 @@ const AdminPanel: React.FC = () => {
       )}
 
       {activeTab === 'approvals' && (
-        <ApprovalsQueueTab
-          approvals={approvals}
-          customers={customers}
-          onResolveApproval={handleResolveApproval}
-          onCreateApproval={handleCreateApproval}
-        />
+        <div className="space-y-6">
+          <ApprovalsQueueTab
+            approvals={approvals}
+            customers={customers}
+            onResolveApproval={handleResolveApproval}
+            onCreateApproval={handleCreateApproval}
+          />
+          <RateApprovalsQueuePanel />
+        </div>
       )}
 
       {activeTab === 'targets' && (
@@ -758,14 +763,24 @@ const AdminPanel: React.FC = () => {
       )}
 
       {activeTab === 'usps' && (
-        <CompanyPitchAssetsTab
-          onAuditLog={(entry) =>
-            recordAudit({
-              category: 'Approvals',
-              ...entry,
-            })
-          }
-        />
+        <div className="space-y-6">
+          <CompanyPitchAssetsTab
+            onAuditLog={(entry) =>
+              recordAudit({
+                category: 'Approvals',
+                ...entry,
+              })
+            }
+          />
+          <YearlyIncentiveSlabsSection
+            onAuditLog={(entry) =>
+              recordAudit({
+                category: 'Approvals',
+                ...entry,
+              })
+            }
+          />
+        </div>
       )}
 
       {activeTab === 'battlecards' && (

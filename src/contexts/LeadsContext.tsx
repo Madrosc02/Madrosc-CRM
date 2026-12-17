@@ -12,9 +12,12 @@ import {
   createDefaultAcquisitionTasks,
   createDefaultBattlecards,
   createDefaultCollaterals,
+  createDefaultLeadProformas,
   createDefaultPitchAssets,
+  createDefaultRateApprovals,
   createDefaultShareEvents,
   createDefaultTargets,
+  createDefaultYearlyIncentiveSlabs,
   createDemoLeadsDataset,
 } from '../data/mockLeads';
 import {
@@ -35,6 +38,7 @@ import {
   AcquisitionBattlecard,
   AcquisitionChannelSpend,
   AcquisitionCollateral,
+  AcquisitionRateApproval,
   AcquisitionSequence,
   AcquisitionTarget,
   AcquisitionTask,
@@ -53,13 +57,17 @@ import {
   LeadFormData,
   LeadKitType,
   LeadLostReason,
+  LeadProforma,
   LeadSampleDispatch,
   LeadSource,
   LeadStage,
   PitchAssetType,
   PitchCatalogProduct,
+  RateApprovalRequestType,
+  RateApprovalStatus,
   TerritoryWhitespaceInfo,
   UnifiedSearchPartyResult,
+  YearlyIncentiveSlab,
 } from '../types';
 
 const DEMO_LEADS_STORAGE_KEY = 'madrosc_demo_leads_bundle_v3';
@@ -71,7 +79,12 @@ interface LeadsContextType {
   districtAvailabilityMap: Map<string, DistrictAvailabilityInfo>;
   territoryWhitespaceList: TerritoryWhitespaceInfo[];
   pitchCatalogProducts: PitchCatalogProduct[];
+  topDemandingProducts: PitchCatalogProduct[];
   companyPitchAssets: CompanyPitchAsset[];
+  yearlyIncentiveSlabs: YearlyIncentiveSlab[];
+  leadProformas: LeadProforma[];
+  rateApprovals: AcquisitionRateApproval[];
+  proformaCartByLead: Record<string, PitchCatalogProduct[]>;
   battlecards: AcquisitionBattlecard[];
   collaterals: AcquisitionCollateral[];
   collateralShareEvents: CollateralShareEvent[];
@@ -212,6 +225,54 @@ interface LeadsContextType {
   }) => Promise<AcquisitionTask>;
   sendTaskReminder: (taskId: string) => Promise<AcquisitionTask>;
   searchLeadsAndClients: (query: string) => Promise<UnifiedSearchPartyResult[]>;
+  toggleProformaCartSku: (leadId: string, product: PitchCatalogProduct) => void;
+  clearProformaCart: (leadId: string) => void;
+  createYearlySlab: (input: {
+    financialYear: string;
+    slabName: string;
+    minAnnualTurnover: number;
+    maxAnnualTurnover?: number | null;
+    incentivePercent: number;
+    bonusReward: string;
+    description: string;
+    isActive?: boolean;
+  }) => Promise<YearlyIncentiveSlab>;
+  updateYearlySlab: (
+    id: string,
+    patch: Partial<{
+      financialYear: string;
+      slabName: string;
+      minAnnualTurnover: number;
+      maxAnnualTurnover: number | null;
+      incentivePercent: number;
+      bonusReward: string;
+      description: string;
+      sortOrder: number;
+      isActive: boolean;
+    }>,
+  ) => Promise<void>;
+  reorderYearlySlab: (id: string, direction: 'up' | 'down') => Promise<void>;
+  deleteYearlySlab: (id: string) => Promise<void>;
+  saveLeadProforma: (
+    proforma: Omit<LeadProforma, 'id' | 'createdAt' | 'updatedAt' | 'isDemo'> & { id?: string },
+  ) => Promise<LeadProforma>;
+  submitRateApproval: (input: {
+    leadId: string;
+    proformaId?: string | null;
+    requestType: RateApprovalRequestType;
+    productSummary: string;
+    standardOffer: string;
+    requestedOffer: string;
+    expectedOrderValue: number;
+    justification: string;
+    routedTo: 'Team Lead' | 'Management';
+  }) => Promise<AcquisitionRateApproval>;
+  decideRateApproval: (params: {
+    id: string;
+    status: RateApprovalStatus;
+    decisionNote: string;
+    validUntil?: string | null;
+  }) => Promise<AcquisitionRateApproval>;
   logLeadWhatsApp: (params: {
     leadId: string;
     templateName: string;
@@ -277,6 +338,18 @@ function loadDemoBundle() {
             Array.isArray(parsed.tasks) && parsed.tasks.length > 0
               ? (parsed.tasks as AcquisitionTask[])
               : defaults.tasks,
+          yearlySlabs:
+            Array.isArray(parsed.yearlySlabs) && parsed.yearlySlabs.length > 0
+              ? (parsed.yearlySlabs as YearlyIncentiveSlab[])
+              : defaults.yearlySlabs,
+          proformas:
+            Array.isArray(parsed.proformas) && parsed.proformas.length > 0
+              ? (parsed.proformas as LeadProforma[])
+              : defaults.proformas,
+          rateApprovals:
+            Array.isArray(parsed.rateApprovals) && parsed.rateApprovals.length > 0
+              ? (parsed.rateApprovals as AcquisitionRateApproval[])
+              : defaults.rateApprovals,
         };
       }
     }
@@ -298,6 +371,9 @@ function saveDemoBundle(bundle: {
   shareEvents: CollateralShareEvent[];
   targets?: AcquisitionTarget[];
   tasks?: AcquisitionTask[];
+  yearlySlabs?: YearlyIncentiveSlab[];
+  proformas?: LeadProforma[];
+  rateApprovals?: AcquisitionRateApproval[];
 }) {
   try {
     sessionStorage.setItem(DEMO_LEADS_STORAGE_KEY, JSON.stringify(bundle));
@@ -312,6 +388,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     isDemoMode,
     customers,
     products: appProducts,
+    invoices: appInvoices,
     addCustomer,
     addTask,
     retryLoadData,
@@ -322,6 +399,18 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [sampleDispatches, setSampleDispatches] = useState<LeadSampleDispatch[]>([]);
   const [companyPitchAssets, setCompanyPitchAssets] = useState<CompanyPitchAsset[]>(() =>
     createDefaultPitchAssets(true),
+  );
+  const [yearlyIncentiveSlabs, setYearlyIncentiveSlabs] = useState<YearlyIncentiveSlab[]>(() =>
+    createDefaultYearlyIncentiveSlabs(true),
+  );
+  const [leadProformas, setLeadProformas] = useState<LeadProforma[]>(() =>
+    createDefaultLeadProformas(true),
+  );
+  const [rateApprovals, setRateApprovals] = useState<AcquisitionRateApproval[]>(() =>
+    createDefaultRateApprovals(true),
+  );
+  const [proformaCartByLead, setProformaCartByLead] = useState<Record<string, PitchCatalogProduct[]>>(
+    {},
   );
   const [battlecards, setBattlecards] = useState<AcquisitionBattlecard[]>(() =>
     createDefaultBattlecards(true),
@@ -343,6 +432,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [dbAvailabilityRows, setDbAvailabilityRows] = useState<DistrictAvailabilityInfo[]>([]);
   const [dbWhitespaceRows, setDbWhitespaceRows] = useState<TerritoryWhitespaceInfo[]>([]);
   const [livePitchProducts, setLivePitchProducts] = useState<PitchCatalogProduct[]>([]);
+  const [liveTopDemandingProducts, setLiveTopDemandingProducts] = useState<PitchCatalogProduct[]>([]);
   const [leadsLoading, setLeadsLoading] = useState(false);
 
   const actorName = userDisplayName || user?.email?.split('@')[0] || 'Sneha M.';
@@ -354,6 +444,10 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setLeadActivities(fresh.activities);
     setSampleDispatches(fresh.dispatches);
     setCompanyPitchAssets(fresh.pitchAssets);
+    setYearlyIncentiveSlabs(fresh.yearlySlabs);
+    setLeadProformas(fresh.proformas);
+    setRateApprovals(fresh.rateApprovals);
+    setProformaCartByLead({});
     setBattlecards(fresh.battlecards);
     setCollaterals(fresh.collaterals);
     setCollateralShareEvents(fresh.shareEvents);
@@ -372,6 +466,9 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setLeadActivities(bundle.activities);
       setSampleDispatches(bundle.dispatches);
       setCompanyPitchAssets(bundle.pitchAssets);
+      setYearlyIncentiveSlabs(bundle.yearlySlabs);
+      setLeadProformas(bundle.proformas);
+      setRateApprovals(bundle.rateApprovals);
       setBattlecards(bundle.battlecards);
       setCollaterals(bundle.collaterals);
       setCollateralShareEvents(bundle.shareEvents);
@@ -390,6 +487,9 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setLeadActivities([]);
       setSampleDispatches([]);
       setCompanyPitchAssets(createDefaultPitchAssets(false));
+      setYearlyIncentiveSlabs(createDefaultYearlyIncentiveSlabs(false));
+      setLeadProformas([]);
+      setRateApprovals([]);
       setBattlecards(createDefaultBattlecards(false));
       setCollaterals(createDefaultCollaterals(false));
       setCollateralShareEvents([]);
@@ -400,6 +500,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setDbAvailabilityRows([]);
       setDbWhitespaceRows([]);
       setLivePitchProducts([]);
+      setLiveTopDemandingProducts([]);
       setLeadsLoading(false);
       return;
     }
@@ -416,7 +517,11 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         availRes,
         wsRes,
         pitchRes,
+        topRes,
         assetsRes,
+        slabsRes,
+        proformasRes,
+        approvalsRes,
         bcRes,
         colRes,
         shareRes,
@@ -433,7 +538,15 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         canFetchPitchCatalog
           ? leadsApi.fetchPitchCatalogProductsFromDb().catch(() => [])
           : Promise.resolve([]),
+        canFetchPitchCatalog
+          ? leadsApi.fetchTopDemandingProductsFromDb().catch(() => [])
+          : Promise.resolve([]),
         leadsApi.fetchCompanyPitchAssetsFromDb(false).catch(() => []),
+        leadsApi.fetchYearlyIncentiveSlabsFromDb(false).catch(() => []),
+        canFetchPitchCatalog
+          ? leadsApi.fetchLeadProformasFromDb(false).catch(() => [])
+          : Promise.resolve([]),
+        leadsApi.fetchRateApprovalsFromDb(false).catch(() => []),
         leadsApi.fetchBattlecardsFromDb(false).catch(() => []),
         leadsApi.fetchCollateralsFromDb(false).catch(() => []),
         canFetchPitchCatalog
@@ -457,6 +570,11 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setDbAvailabilityRows(availRes);
       setDbWhitespaceRows(wsRes);
       setCompanyPitchAssets(assetsRes.length > 0 ? assetsRes : createDefaultPitchAssets(false));
+      setYearlyIncentiveSlabs(
+        slabsRes.length > 0 ? slabsRes : createDefaultYearlyIncentiveSlabs(false),
+      );
+      setLeadProformas(proformasRes);
+      setRateApprovals(approvalsRes);
       setBattlecards(bcRes.length > 0 ? bcRes : createDefaultBattlecards(false));
       setCollaterals(colRes.length > 0 ? colRes : createDefaultCollaterals(false));
       setCollateralShareEvents(shareRes);
@@ -466,6 +584,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setAcquisitionTasks(tasksRes);
       if (canFetchPitchCatalog) {
         setLivePitchProducts(pitchRes);
+        setLiveTopDemandingProducts(topRes);
       }
     } finally {
       setLeadsLoading(false);
@@ -501,6 +620,9 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         shareEvents: collateralShareEvents,
         targets: acquisitionTargets,
         tasks: acquisitionTasks,
+        yearlySlabs: yearlyIncentiveSlabs,
+        proformas: leadProformas,
+        rateApprovals,
       });
     }
   }, [
@@ -516,6 +638,9 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     collateralShareEvents,
     acquisitionTargets,
     acquisitionTasks,
+    yearlyIncentiveSlabs,
+    leadProformas,
+    rateApprovals,
   ]);
 
   // Build masked Pitch Catalog in Demo Mode from appProducts (strictly stripping landing cost, vendor, manufacturer)
@@ -557,6 +682,47 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         };
       });
   }, [isDemoMode, livePitchProducts, appProducts]);
+
+  // Top Demanding Company Products (ranked from 90-day Phase 1 sales without ever exposing cost)
+  const topDemandingProducts = useMemo<PitchCatalogProduct[]>(() => {
+    if (!isDemoMode && liveTopDemandingProducts.length > 0) {
+      return liveTopDemandingProducts;
+    }
+    const cutoff = Date.now() - 90 * 86_400_000;
+    const unitsByBrand = new Map<string, number>();
+    for (const inv of appInvoices) {
+      const ts = new Date(inv.date).getTime();
+      if (!Number.isNaN(ts) && ts < cutoff) continue;
+      for (const item of inv.items || []) {
+        const key = (item.productName || '').trim().toLowerCase();
+        if (!key) continue;
+        unitsByBrand.set(key, (unitsByBrand.get(key) || 0) + (Number(item.quantity) || 0));
+      }
+    }
+    return [...pitchCatalogProducts]
+      .map((p) => ({
+        ...p,
+        unitsSold90d: unitsByBrand.get(p.brandName.trim().toLowerCase()) || 0,
+      }))
+      .sort(
+        (a, b) =>
+          (b.unitsSold90d || 0) - (a.unitsSold90d || 0) ||
+          Number(Boolean(b.isNewLaunch)) - Number(Boolean(a.isNewLaunch)) ||
+          a.brandName.localeCompare(b.brandName),
+      )
+      .map((p, idx) => ({
+        ...p,
+        demandRank: idx + 1,
+        demandTier:
+          (p.unitsSold90d || 0) > 0 && idx < 5
+            ? 'Top Mover'
+            : (p.unitsSold90d || 0) > 0 && idx < 12
+            ? 'Fast Moving'
+            : p.isNewLaunch
+            ? 'Priority Launch'
+            : 'Core Demand',
+      }));
+  }, [isDemoMode, liveTopDemandingProducts, appInvoices, pitchCatalogProducts]);
 
   const districtAvailabilityMap = useMemo(
     () =>
@@ -2342,6 +2508,373 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [isDemoMode, leads, customers],
   );
 
+  const toggleProformaCartSku = useCallback((leadId: string, product: PitchCatalogProduct) => {
+    setProformaCartByLead((prev) => {
+      const current = prev[leadId] || [];
+      const exists = current.some((p) => p.id === product.id || p.brandName === product.brandName);
+      const next = exists
+        ? current.filter((p) => p.id !== product.id && p.brandName !== product.brandName)
+        : [...current, product];
+      return { ...prev, [leadId]: next };
+    });
+  }, []);
+
+  const clearProformaCart = useCallback((leadId: string) => {
+    setProformaCartByLead((prev) => {
+      if (!prev[leadId]) return prev;
+      const copy = { ...prev };
+      delete copy[leadId];
+      return copy;
+    });
+  }, []);
+
+  const createYearlySlab = useCallback(
+    async (input: {
+      financialYear: string;
+      slabName: string;
+      minAnnualTurnover: number;
+      maxAnnualTurnover?: number | null;
+      incentivePercent: number;
+      bonusReward: string;
+      description: string;
+      isActive?: boolean;
+    }): Promise<YearlyIncentiveSlab> => {
+      const maxOrder = yearlyIncentiveSlabs.reduce((m, s) => Math.max(m, s.sortOrder), 0);
+      if (isDemoMode) {
+        const nowIso = new Date().toISOString();
+        const created: YearlyIncentiveSlab = {
+          id: `demo-slab-${Date.now()}`,
+          financialYear: input.financialYear || 'FY 2026-27',
+          slabName: input.slabName.trim(),
+          minAnnualTurnover: Number(input.minAnnualTurnover) || 0,
+          maxAnnualTurnover: input.maxAnnualTurnover ?? null,
+          incentivePercent: Number(input.incentivePercent) || 0,
+          bonusReward: input.bonusReward.trim(),
+          description: input.description.trim(),
+          sortOrder: maxOrder + 1,
+          isActive: input.isActive ?? true,
+          isDemo: true,
+          updatedBy: actorName,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        setYearlyIncentiveSlabs((prev) => [...prev, created]);
+        return created;
+      }
+      const created = await leadsApi.createYearlyIncentiveSlabInDb({
+        ...input,
+        sortOrder: maxOrder + 1,
+        isDemo: false,
+        updatedBy: actorName,
+      });
+      setYearlyIncentiveSlabs((prev) => [...prev, created]);
+      return created;
+    },
+    [yearlyIncentiveSlabs, isDemoMode, actorName],
+  );
+
+  const updateYearlySlab = useCallback(
+    async (
+      id: string,
+      patch: Partial<{
+        financialYear: string;
+        slabName: string;
+        minAnnualTurnover: number;
+        maxAnnualTurnover: number | null;
+        incentivePercent: number;
+        bonusReward: string;
+        description: string;
+        sortOrder: number;
+        isActive: boolean;
+      }>,
+    ) => {
+      if (isDemoMode) {
+        setYearlyIncentiveSlabs((prev) =>
+          prev.map((s) =>
+            s.id === id ? { ...s, ...patch, updatedBy: actorName, updatedAt: new Date().toISOString() } : s,
+          ),
+        );
+        return;
+      }
+      const updated = await leadsApi.updateYearlyIncentiveSlabInDb(id, { ...patch, updatedBy: actorName });
+      setYearlyIncentiveSlabs((prev) => prev.map((s) => (s.id === id ? updated : s)));
+    },
+    [isDemoMode, actorName],
+  );
+
+  const reorderYearlySlab = useCallback(
+    async (id: string, direction: 'up' | 'down') => {
+      const sorted = [...yearlyIncentiveSlabs].sort((a, b) => a.sortOrder - b.sortOrder);
+      const idx = sorted.findIndex((s) => s.id === id);
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= sorted.length) return;
+      const cur = sorted[idx];
+      const target = sorted[swapIdx];
+      await Promise.all([
+        updateYearlySlab(cur.id, { sortOrder: target.sortOrder }),
+        updateYearlySlab(target.id, { sortOrder: cur.sortOrder }),
+      ]);
+    },
+    [yearlyIncentiveSlabs, updateYearlySlab],
+  );
+
+  const deleteYearlySlab = useCallback(
+    async (id: string) => {
+      if (isDemoMode) {
+        setYearlyIncentiveSlabs((prev) => prev.filter((s) => s.id !== id));
+        return;
+      }
+      await leadsApi.deleteYearlyIncentiveSlabInDb(id);
+      setYearlyIncentiveSlabs((prev) => prev.filter((s) => s.id !== id));
+    },
+    [isDemoMode],
+  );
+
+  const saveLeadProforma = useCallback(
+    async (
+      proforma: Omit<LeadProforma, 'id' | 'createdAt' | 'updatedAt' | 'isDemo'> & { id?: string },
+    ): Promise<LeadProforma> => {
+      const nowIso = new Date().toISOString();
+      const isNew = !proforma.id || !leadProformas.some((p) => p.id === proforma.id);
+      if (isDemoMode) {
+        const saved: LeadProforma = {
+          ...proforma,
+          id: proforma.id || `demo-pi-${Date.now()}`,
+          isDemo: true,
+          createdAt:
+            leadProformas.find((p) => p.id === proforma.id)?.createdAt || nowIso,
+          updatedAt: nowIso,
+        };
+        setLeadProformas((prev) => {
+          const exists = prev.some((p) => p.id === saved.id);
+          return exists ? prev.map((p) => (p.id === saved.id ? saved : p)) : [saved, ...prev];
+        });
+        if (isNew) {
+          const act: LeadActivity = {
+            id: `demo-la-pi-${Date.now()}`,
+            leadId: saved.leadId,
+            activityType: 'Proforma Generated',
+            outcome: `${saved.proformaNumber} · ${saved.status}`,
+            notes: `Generated ${saved.items.length}-SKU Proforma Invoice totalling ₹${Math.round(saved.grandTotal).toLocaleString('en-IN')}.`,
+            performedBy: actorName,
+            isDemo: true,
+            createdAt: nowIso,
+          };
+          setLeadActivities((prev) => [act, ...prev]);
+        }
+        return saved;
+      }
+
+      const saved = await leadsApi.upsertLeadProformaInDb({ ...proforma, isDemo: false });
+      setLeadProformas((prev) => {
+        const exists = prev.some((p) => p.id === saved.id);
+        return exists ? prev.map((p) => (p.id === saved.id ? saved : p)) : [saved, ...prev];
+      });
+      if (isNew) {
+        const act = await leadsApi
+          .logLeadActivityInDb({
+            leadId: saved.leadId,
+            activityType: 'Proforma Generated',
+            outcome: `${saved.proformaNumber} · ${saved.status}`,
+            notes: `Generated ${saved.items.length}-SKU Proforma Invoice totalling ₹${Math.round(saved.grandTotal).toLocaleString('en-IN')}.`,
+            performedBy: actorName,
+            isDemo: false,
+          })
+          .catch(() => null);
+        if (act) setLeadActivities((prev) => [act, ...prev]);
+      }
+      return saved;
+    },
+    [isDemoMode, leadProformas, actorName],
+  );
+
+  const submitRateApproval = useCallback(
+    async (input: {
+      leadId: string;
+      proformaId?: string | null;
+      requestType: RateApprovalRequestType;
+      productSummary: string;
+      standardOffer: string;
+      requestedOffer: string;
+      expectedOrderValue: number;
+      justification: string;
+      routedTo: 'Team Lead' | 'Management';
+    }): Promise<AcquisitionRateApproval> => {
+      const nowIso = new Date().toISOString();
+      const requestCode = `REQ-2026-${String(rateApprovals.length + 1).padStart(4, '0')}`;
+      if (isDemoMode) {
+        const created: AcquisitionRateApproval = {
+          id: `demo-apr-${Date.now()}`,
+          requestCode,
+          leadId: input.leadId,
+          proformaId: input.proformaId ?? null,
+          requestType: input.requestType,
+          productSummary: input.productSummary.trim(),
+          standardOffer: input.standardOffer.trim(),
+          requestedOffer: input.requestedOffer.trim(),
+          expectedOrderValue: Number(input.expectedOrderValue) || 0,
+          justification: input.justification.trim(),
+          requestedBy: actorName,
+          routedTo: input.routedTo,
+          status: 'Pending',
+          decisionNote: null,
+          decidedBy: null,
+          decidedAt: null,
+          validUntil: null,
+          isDemo: true,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        setRateApprovals((prev) => [created, ...prev]);
+        if (input.proformaId) {
+          setLeadProformas((prev) =>
+            prev.map((p) =>
+              p.id === input.proformaId
+                ? { ...p, status: 'Pending Approval', approvalId: created.id, updatedAt: nowIso }
+                : p,
+            ),
+          );
+        }
+        const act: LeadActivity = {
+          id: `demo-la-apr-${Date.now()}`,
+          leadId: input.leadId,
+          activityType: 'Rate Approval',
+          outcome: `${requestCode} · Pending (${input.routedTo})`,
+          notes: `${input.requestType}: ${input.requestedOffer} (Std: ${input.standardOffer})`,
+          performedBy: actorName,
+          isDemo: true,
+          createdAt: nowIso,
+        };
+        setLeadActivities((prev) => [act, ...prev]);
+        return created;
+      }
+
+      const created = await leadsApi.createRateApprovalInDb({
+        requestCode,
+        leadId: input.leadId,
+        proformaId: input.proformaId,
+        requestType: input.requestType,
+        productSummary: input.productSummary,
+        standardOffer: input.standardOffer,
+        requestedOffer: input.requestedOffer,
+        expectedOrderValue: input.expectedOrderValue,
+        justification: input.justification,
+        requestedBy: actorName,
+        routedTo: input.routedTo,
+        isDemo: false,
+      });
+      setRateApprovals((prev) => [created, ...prev]);
+      if (input.proformaId) {
+        const targetPi = leadProformas.find((p) => p.id === input.proformaId);
+        if (targetPi) {
+          await saveLeadProforma({ ...targetPi, status: 'Pending Approval', approvalId: created.id }).catch(
+            () => {},
+          );
+        }
+      }
+      const act = await leadsApi
+        .logLeadActivityInDb({
+          leadId: input.leadId,
+          activityType: 'Rate Approval',
+          outcome: `${requestCode} · Pending (${input.routedTo})`,
+          notes: `${input.requestType}: ${input.requestedOffer}`,
+          performedBy: actorName,
+          isDemo: false,
+        })
+        .catch(() => null);
+      if (act) setLeadActivities((prev) => [act, ...prev]);
+      return created;
+    },
+    [isDemoMode, rateApprovals.length, actorName, leadProformas, saveLeadProforma],
+  );
+
+  const decideRateApproval = useCallback(
+    async (params: {
+      id: string;
+      status: RateApprovalStatus;
+      decisionNote: string;
+      validUntil?: string | null;
+    }): Promise<AcquisitionRateApproval> => {
+      const target = rateApprovals.find((a) => a.id === params.id);
+      if (!target) throw new Error('Approval request not found');
+      const nowIso = new Date().toISOString();
+      if (isDemoMode) {
+        const updated: AcquisitionRateApproval = {
+          ...target,
+          status: params.status,
+          decisionNote: params.decisionNote.trim(),
+          decidedBy: actorName,
+          decidedAt: nowIso,
+          validUntil: params.validUntil ?? target.validUntil ?? null,
+          updatedAt: nowIso,
+        };
+        setRateApprovals((prev) => prev.map((a) => (a.id === params.id ? updated : a)));
+        if (updated.proformaId) {
+          setLeadProformas((prev) =>
+            prev.map((p) =>
+              p.id === updated.proformaId
+                ? {
+                    ...p,
+                    status: params.status === 'Approved' ? 'Approved' : 'Draft',
+                    approvalId: updated.id,
+                    updatedAt: nowIso,
+                  }
+                : p,
+            ),
+          );
+        }
+        const act: LeadActivity = {
+          id: `demo-la-dec-${Date.now()}`,
+          leadId: updated.leadId,
+          activityType: 'Rate Approval',
+          outcome: `${updated.requestCode} · ${params.status}`,
+          notes: params.decisionNote || `Decision by ${actorName}`,
+          performedBy: actorName,
+          isDemo: true,
+          createdAt: nowIso,
+        };
+        setLeadActivities((prev) => [act, ...prev]);
+        return updated;
+      }
+
+      const updated = await leadsApi.decideRateApprovalInDb({
+        id: params.id,
+        status: params.status,
+        decisionNote: params.decisionNote,
+        decidedBy: actorName,
+        validUntil: params.validUntil,
+      });
+      setRateApprovals((prev) => prev.map((a) => (a.id === params.id ? updated : a)));
+      if (updated.proformaId) {
+        setLeadProformas((prev) =>
+          prev.map((p) =>
+            p.id === updated.proformaId
+              ? {
+                  ...p,
+                  status: params.status === 'Approved' ? 'Approved' : 'Draft',
+                  approvalId: updated.id,
+                  updatedAt: nowIso,
+                }
+              : p,
+          ),
+        );
+      }
+      const act = await leadsApi
+        .logLeadActivityInDb({
+          leadId: updated.leadId,
+          activityType: 'Rate Approval',
+          outcome: `${updated.requestCode} · ${params.status}`,
+          notes: params.decisionNote || `Decision by ${actorName}`,
+          performedBy: actorName,
+          isDemo: false,
+        })
+        .catch(() => null);
+      if (act) setLeadActivities((prev) => [act, ...prev]);
+      return updated;
+    },
+    [rateApprovals, isDemoMode, actorName],
+  );
+
   const value = useMemo<LeadsContextType>(
     () => ({
       leads,
@@ -2350,7 +2883,12 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       districtAvailabilityMap,
       territoryWhitespaceList,
       pitchCatalogProducts,
+      topDemandingProducts,
       companyPitchAssets,
+      yearlyIncentiveSlabs,
+      leadProformas,
+      rateApprovals,
+      proformaCartByLead,
       battlecards,
       collaterals,
       collateralShareEvents,
@@ -2395,6 +2933,15 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       replyOrUpdateAcquisitionTask,
       sendTaskReminder,
       searchLeadsAndClients,
+      toggleProformaCartSku,
+      clearProformaCart,
+      createYearlySlab,
+      updateYearlySlab,
+      reorderYearlySlab,
+      deleteYearlySlab,
+      saveLeadProforma,
+      submitRateApproval,
+      decideRateApproval,
       logLeadWhatsApp,
       reserveLeadMonopoly,
       releaseLeadMonopoly,
@@ -2410,7 +2957,12 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       districtAvailabilityMap,
       territoryWhitespaceList,
       pitchCatalogProducts,
+      topDemandingProducts,
       companyPitchAssets,
+      yearlyIncentiveSlabs,
+      leadProformas,
+      rateApprovals,
+      proformaCartByLead,
       battlecards,
       collaterals,
       collateralShareEvents,
@@ -2455,6 +3007,15 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       replyOrUpdateAcquisitionTask,
       sendTaskReminder,
       searchLeadsAndClients,
+      toggleProformaCartSku,
+      clearProformaCart,
+      createYearlySlab,
+      updateYearlySlab,
+      reorderYearlySlab,
+      deleteYearlySlab,
+      saveLeadProforma,
+      submitRateApproval,
+      decideRateApproval,
       logLeadWhatsApp,
       reserveLeadMonopoly,
       releaseLeadMonopoly,

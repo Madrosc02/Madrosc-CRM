@@ -895,3 +895,131 @@ export function formatDailyAvgTalkTime(totalSeconds: number, activeDays: number)
   const mins = totalMins % 60;
   return `${hrs}h ${String(mins).padStart(2, '0')}m / day`;
 }
+
+export const RATE_APPROVAL_REQUEST_TYPES = [
+  'Special SKU Rate',
+  'Extra Scheme Slab',
+  'Additional Cash Discount',
+  'Credit Exception',
+  'Bonus Promo Kit',
+] as const;
+
+export const UNIFIED_CALL_OUTCOMES: {
+  outcome: string;
+  targetStage: LeadStage | null;
+  stageHint: string;
+  isConnected: boolean;
+  defaultFollowupHours: number | null;
+}[] = [
+  {
+    outcome: 'Connected — High Interest',
+    targetStage: 'Pitching & Negotiation',
+    stageHint: 'Moves to Pitching & Negotiation',
+    isConnected: true,
+    defaultFollowupHours: 24,
+  },
+  {
+    outcome: 'Connected — Price List / Proforma',
+    targetStage: 'Price List / Sample Kit Sent',
+    stageHint: 'Moves to Price List / Sample Kit Sent',
+    isConnected: true,
+    defaultFollowupHours: 48,
+  },
+  {
+    outcome: 'Connected — Sample Requested',
+    targetStage: 'Price List / Sample Kit Sent',
+    stageHint: 'Moves to Price List / Sample Kit Sent',
+    isConnected: true,
+    defaultFollowupHours: 72,
+  },
+  {
+    outcome: 'Connected — DL Under Process',
+    targetStage: 'Qualified',
+    stageHint: 'Moves to Qualified',
+    isConnected: true,
+    defaultFollowupHours: 48,
+  },
+  {
+    outcome: 'Callback / Busy / No Answer',
+    targetStage: null,
+    stageHint: 'No Stage Change · Retry +2h',
+    isConnected: false,
+    defaultFollowupHours: 2,
+  },
+  {
+    outcome: 'Not Qualified / Lost',
+    targetStage: 'Lost',
+    stageHint: 'Marks Lead as Lost',
+    isConnected: false,
+    defaultFollowupHours: null,
+  },
+];
+
+export function parseSchemeRatio(schemeLabel: string): { paid: number; free: number } {
+  const m = String(schemeLabel || '').match(/(\d+)\s*\+\s*(\d+)/);
+  if (!m) return { paid: 10, free: 0 };
+  const paid = Math.max(1, Number(m[1]) || 10);
+  const free = Math.max(0, Number(m[2]) || 0);
+  return { paid, free };
+}
+
+export function computeDefaultFreeQty(qty: number, schemeLabel: string): number {
+  const { paid, free } = parseSchemeRatio(schemeLabel);
+  if (qty <= 0 || free <= 0) return 0;
+  return Math.floor(qty / paid) * free;
+}
+
+const ONES = [
+  '',
+  'One',
+  'Two',
+  'Three',
+  'Four',
+  'Five',
+  'Six',
+  'Seven',
+  'Eight',
+  'Nine',
+  'Ten',
+  'Eleven',
+  'Twelve',
+  'Thirteen',
+  'Fourteen',
+  'Fifteen',
+  'Sixteen',
+  'Seventeen',
+  'Eighteen',
+  'Nineteen',
+];
+const TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+
+function twoDigitWords(n: number): string {
+  if (n < 20) return ONES[n];
+  return `${TENS[Math.floor(n / 10)]}${n % 10 ? ` ${ONES[n % 10]}` : ''}`.trim();
+}
+
+function threeDigitWords(n: number): string {
+  const h = Math.floor(n / 100);
+  const rem = n % 100;
+  return [h > 0 ? `${ONES[h]} Hundred` : '', rem > 0 ? twoDigitWords(rem) : '']
+    .filter(Boolean)
+    .join(' ');
+}
+
+export function numberToIndianWords(amount: number): string {
+  const rounded = Math.round(Math.max(0, Number(amount) || 0));
+  if (rounded === 0) return 'Zero Rupees Only';
+
+  const crore = Math.floor(rounded / 10_000_000);
+  const lakh = Math.floor((rounded % 10_000_000) / 100_000);
+  const thousand = Math.floor((rounded % 100_000) / 1_000);
+  const rest = rounded % 1_000;
+
+  const parts: string[] = [];
+  if (crore > 0) parts.push(`${twoDigitWords(crore) || threeDigitWords(crore)} Crore`);
+  if (lakh > 0) parts.push(`${twoDigitWords(lakh)} Lakh`);
+  if (thousand > 0) parts.push(`${twoDigitWords(thousand)} Thousand`);
+  if (rest > 0) parts.push(threeDigitWords(rest));
+
+  return `Rupees ${parts.join(' ')} Only`;
+}

@@ -5,6 +5,7 @@ import {
   BarChart3,
   BookOpen,
   ChevronDown,
+  FileSpreadsheet,
   FlaskConical,
   FolderKanban,
   Layers,
@@ -39,6 +40,7 @@ import { GrowthCommandBar } from './GrowthCommandBar';
 const ROUTE_TITLES: Record<string, string> = {
   '/leads/dashboard': 'Acquisition Command',
   '/leads/call-mode': 'Acquisition Call Mode',
+  '/leads/proforma': 'Proforma Invoice Generator',
   '/leads/pipeline': 'Leads & Pipeline Hub',
   '/leads/sequences': 'Smart Sequences',
   '/leads/analytics': 'Acquisition Analytics',
@@ -77,6 +79,7 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
       icon: PhoneCall,
       badge: urgentLeadsCount > 0 ? urgentLeadsCount : undefined,
     },
+    { path: '/leads/proforma', label: 'Proforma Builder', icon: FileSpreadsheet },
     { path: '/leads/pipeline', label: 'Leads & Pipeline Hub', icon: Target },
     { path: '/leads/sequences', label: 'Smart Sequences', icon: Layers },
     { path: '/leads/analytics', label: 'Acquisition Analytics', icon: BarChart3 },

@@ -3,6 +3,7 @@ import {
   AcquisitionBattlecard,
   AcquisitionChannelSpend,
   AcquisitionCollateral,
+  AcquisitionRateApproval,
   AcquisitionSequence,
   AcquisitionTarget,
   AcquisitionTask,
@@ -22,14 +23,20 @@ import {
   LeadFormData,
   LeadKitType,
   LeadLostReason,
+  LeadProforma,
   LeadSampleDispatch,
   LeadSource,
   LeadStage,
   PitchAssetType,
   PitchCatalogProduct,
+  ProformaItem,
+  ProformaStatus,
   PublicCollateralViewPayload,
+  RateApprovalRequestType,
+  RateApprovalStatus,
   TerritoryWhitespaceInfo,
   UnifiedSearchPartyResult,
+  YearlyIncentiveSlab,
 } from '../types';
 import { inferDosageForm, loadPcdProductOverrides } from '../lib/pcdUnitEconomics';
 import { ensureAuthenticatedSession } from './api';
@@ -1356,4 +1363,374 @@ export async function searchLeadsAndClientsInDb(
     state: r.state || '',
     stageOrStatus: r.stage_or_status || '',
   }));
+}
+
+// ============================================================================
+// PHASE 2E: TOP DEMANDING PRODUCTS, YEARLY SLABS, PROFORMAS & RATE APPROVALS
+// ============================================================================
+
+export async function fetchTopDemandingProductsFromDb(): Promise<PitchCatalogProduct[]> {
+  try {
+    await ensureAuthenticatedSession();
+    const { data, error } = await supabase.rpc('fetch_top_demanding_products');
+    if (error || !Array.isArray(data) || data.length === 0) return [];
+    const overrides = loadPcdProductOverrides();
+    return data.map((r: any) => {
+      const ov = overrides[r.id];
+      const mrp = Number(r.mrp) || 0;
+      const ptr = Number(r.ptr) || ov?.ptr || Math.round(mrp * 0.714 * 100) / 100;
+      const pts = Number(r.pts) || Math.round(ptr * 0.9 * 100) / 100;
+      return {
+        id: r.id,
+        brandName: r.brand_name,
+        composition: r.composition || '',
+        mrp,
+        ptr,
+        pts,
+        packing: r.packing || '10x10',
+        segment: r.segment || 'General',
+        hsnCode: r.hsn_code || '30049099',
+        gstPercentage: Number(r.gst_pct) || 12,
+        schemeLabel: r.scheme_text || ov?.schemeLabel || '10+1',
+        isNewLaunch: Boolean(r.is_new_launch),
+        isSlowMovingOffer: Boolean(r.is_slow_moving_offer),
+        clinicalUses: Array.isArray(r.medical_uses) ? r.medical_uses : [],
+        lifecycleTag: r.is_new_launch ? 'New Launch' : 'Standard',
+        peakSeasonMonths: [],
+        status: 'Active' as const,
+        demandRank: Number(r.demand_rank) || undefined,
+        unitsSold90d: Number(r.units_sold_90d) || 0,
+        demandTier: r.demand_tier || 'Core Demand',
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+const mapYearlySlab = (r: any): YearlyIncentiveSlab => ({
+  id: r.id,
+  financialYear: r.financial_year || 'FY 2026-27',
+  slabName: r.slab_name,
+  minAnnualTurnover: Number(r.min_annual_turnover) || 0,
+  maxAnnualTurnover:
+    r.max_annual_turnover !== null && r.max_annual_turnover !== undefined
+      ? Number(r.max_annual_turnover)
+      : null,
+  incentivePercent: Number(r.incentive_percent) || 0,
+  bonusReward: r.bonus_reward || '',
+  description: r.description || '',
+  sortOrder: Number(r.sort_order) || 0,
+  isActive: Boolean(r.is_active),
+  isDemo: Boolean(r.is_demo),
+  updatedBy: r.updated_by ?? null,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+export async function fetchYearlyIncentiveSlabsFromDb(isDemo: boolean): Promise<YearlyIncentiveSlab[]> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('yearly_incentive_slabs')
+    .select('*')
+    .eq('is_demo', isDemo)
+    .order('sort_order', { ascending: true });
+  if (error) {
+    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+    throw error;
+  }
+  return (data || []).map(mapYearlySlab);
+}
+
+export async function createYearlyIncentiveSlabInDb(input: {
+  financialYear: string;
+  slabName: string;
+  minAnnualTurnover: number;
+  maxAnnualTurnover?: number | null;
+  incentivePercent: number;
+  bonusReward: string;
+  description: string;
+  sortOrder: number;
+  isActive?: boolean;
+  isDemo: boolean;
+  updatedBy: string;
+}): Promise<YearlyIncentiveSlab> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('yearly_incentive_slabs')
+    .insert([
+      {
+        financial_year: input.financialYear,
+        slab_name: input.slabName.trim(),
+        min_annual_turnover: Number(input.minAnnualTurnover) || 0,
+        max_annual_turnover:
+          input.maxAnnualTurnover !== undefined && input.maxAnnualTurnover !== null
+            ? Number(input.maxAnnualTurnover)
+            : null,
+        incentive_percent: Number(input.incentivePercent) || 0,
+        bonus_reward: input.bonusReward.trim(),
+        description: input.description.trim(),
+        sort_order: input.sortOrder,
+        is_active: input.isActive ?? true,
+        is_demo: input.isDemo,
+        updated_by: input.updatedBy,
+      },
+    ])
+    .select()
+    .single();
+  if (error) throw error;
+  return mapYearlySlab(data);
+}
+
+export async function updateYearlyIncentiveSlabInDb(
+  id: string,
+  patch: Partial<{
+    financialYear: string;
+    slabName: string;
+    minAnnualTurnover: number;
+    maxAnnualTurnover: number | null;
+    incentivePercent: number;
+    bonusReward: string;
+    description: string;
+    sortOrder: number;
+    isActive: boolean;
+    updatedBy: string;
+  }>,
+): Promise<YearlyIncentiveSlab> {
+  await ensureAuthenticatedSession();
+  const dbPatch: Record<string, any> = { updated_at: new Date().toISOString() };
+  if (patch.financialYear !== undefined) dbPatch.financial_year = patch.financialYear;
+  if (patch.slabName !== undefined) dbPatch.slab_name = patch.slabName.trim();
+  if (patch.minAnnualTurnover !== undefined) dbPatch.min_annual_turnover = patch.minAnnualTurnover;
+  if (patch.maxAnnualTurnover !== undefined) dbPatch.max_annual_turnover = patch.maxAnnualTurnover;
+  if (patch.incentivePercent !== undefined) dbPatch.incentive_percent = patch.incentivePercent;
+  if (patch.bonusReward !== undefined) dbPatch.bonus_reward = patch.bonusReward.trim();
+  if (patch.description !== undefined) dbPatch.description = patch.description.trim();
+  if (patch.sortOrder !== undefined) dbPatch.sort_order = patch.sortOrder;
+  if (patch.isActive !== undefined) dbPatch.is_active = patch.isActive;
+  if (patch.updatedBy !== undefined) dbPatch.updated_by = patch.updatedBy;
+
+  const { data, error } = await supabase
+    .from('yearly_incentive_slabs')
+    .update(dbPatch)
+    .eq('id', id)
+    .select()
+    .single();
+  if (error) throw error;
+  return mapYearlySlab(data);
+}
+
+export async function deleteYearlyIncentiveSlabInDb(id: string): Promise<void> {
+  await ensureAuthenticatedSession();
+  const { error } = await supabase.from('yearly_incentive_slabs').delete().eq('id', id);
+  if (error) throw error;
+}
+
+const mapProforma = (r: any): LeadProforma => ({
+  id: r.id,
+  proformaNumber: r.proforma_number,
+  leadId: r.lead_id,
+  billToFirm: r.bill_to_firm,
+  billToContact: r.bill_to_contact || '',
+  billToPhone: r.bill_to_phone || '',
+  billToAddress: r.bill_to_address || '',
+  billToDistrict: r.bill_to_district || '',
+  billToState: r.bill_to_state || '',
+  billToGstin: r.bill_to_gstin ?? null,
+  billToDl20b: r.bill_to_dl_20b ?? null,
+  billToDl21b: r.bill_to_dl_21b ?? null,
+  rateBasis: r.rate_basis === 'PTR' ? 'PTR' : 'PTS',
+  items: Array.isArray(r.items_json) ? (r.items_json as ProformaItem[]) : [],
+  subtotalAmount: Number(r.subtotal_amount) || 0,
+  freeGoodsValue: Number(r.free_goods_value) || 0,
+  taxableAmount: Number(r.taxable_amount) || 0,
+  taxType: r.tax_type === 'CGST_SGST' ? 'CGST_SGST' : 'IGST',
+  cgstAmount: Number(r.cgst_amount) || 0,
+  sgstAmount: Number(r.sgst_amount) || 0,
+  igstAmount: Number(r.igst_amount) || 0,
+  roundOff: Number(r.round_off) || 0,
+  grandTotal: Number(r.grand_total) || 0,
+  validityDays: Number(r.validity_days) || 7,
+  paymentTerms: r.payment_terms || '',
+  notes: r.notes || '',
+  status: (r.status || 'Draft') as ProformaStatus,
+  approvalId: r.approval_id ?? null,
+  createdBy: r.created_by || 'Inside Sales',
+  isDemo: Boolean(r.is_demo),
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+export async function fetchLeadProformasFromDb(isDemo: boolean): Promise<LeadProforma[]> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('lead_proformas')
+    .select('*')
+    .eq('is_demo', isDemo)
+    .order('created_at', { ascending: false });
+  if (error) {
+    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+    throw error;
+  }
+  return (data || []).map(mapProforma);
+}
+
+export async function upsertLeadProformaInDb(
+  proforma: Omit<LeadProforma, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
+): Promise<LeadProforma> {
+  await ensureAuthenticatedSession();
+  const payload = {
+    proforma_number: proforma.proformaNumber,
+    lead_id: proforma.leadId,
+    bill_to_firm: proforma.billToFirm,
+    bill_to_contact: proforma.billToContact,
+    bill_to_phone: proforma.billToPhone,
+    bill_to_address: proforma.billToAddress,
+    bill_to_district: proforma.billToDistrict,
+    bill_to_state: proforma.billToState,
+    bill_to_gstin: proforma.billToGstin || null,
+    bill_to_dl_20b: proforma.billToDl20b || null,
+    bill_to_dl_21b: proforma.billToDl21b || null,
+    rate_basis: proforma.rateBasis,
+    items_json: proforma.items,
+    subtotal_amount: proforma.subtotalAmount,
+    free_goods_value: proforma.freeGoodsValue,
+    taxable_amount: proforma.taxableAmount,
+    tax_type: proforma.taxType,
+    cgst_amount: proforma.cgstAmount,
+    sgst_amount: proforma.sgstAmount,
+    igst_amount: proforma.igstAmount,
+    round_off: proforma.roundOff,
+    grand_total: proforma.grandTotal,
+    validity_days: proforma.validityDays,
+    payment_terms: proforma.paymentTerms,
+    notes: proforma.notes,
+    status: proforma.status,
+    approval_id: proforma.approvalId || null,
+    created_by: proforma.createdBy,
+    is_demo: proforma.isDemo,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (proforma.id && !proforma.id.startsWith('demo-')) {
+    const { data, error } = await supabase
+      .from('lead_proformas')
+      .update(payload)
+      .eq('id', proforma.id)
+      .select()
+      .single();
+    if (error) throw error;
+    return mapProforma(data);
+  }
+
+  const { data, error } = await supabase
+    .from('lead_proformas')
+    .insert([payload])
+    .select()
+    .single();
+  if (error) throw error;
+  return mapProforma(data);
+}
+
+const mapRateApproval = (r: any): AcquisitionRateApproval => ({
+  id: r.id,
+  requestCode: r.request_code,
+  leadId: r.lead_id,
+  proformaId: r.proforma_id ?? null,
+  requestType: r.request_type as RateApprovalRequestType,
+  productSummary: r.product_summary || '',
+  standardOffer: r.standard_offer || '',
+  requestedOffer: r.requested_offer || '',
+  expectedOrderValue: Number(r.expected_order_value) || 0,
+  justification: r.justification || '',
+  requestedBy: r.requested_by || 'Inside Sales',
+  routedTo: r.routed_to === 'Management' ? 'Management' : 'Team Lead',
+  status: (r.status || 'Pending') as RateApprovalStatus,
+  decisionNote: r.decision_note ?? null,
+  decidedBy: r.decided_by ?? null,
+  decidedAt: r.decided_at ?? null,
+  validUntil: r.valid_until ?? null,
+  isDemo: Boolean(r.is_demo),
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+export async function fetchRateApprovalsFromDb(isDemo: boolean): Promise<AcquisitionRateApproval[]> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('acquisition_rate_approvals')
+    .select('*')
+    .eq('is_demo', isDemo)
+    .order('created_at', { ascending: false });
+  if (error) {
+    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+    throw error;
+  }
+  return (data || []).map(mapRateApproval);
+}
+
+export async function createRateApprovalInDb(input: {
+  requestCode: string;
+  leadId: string;
+  proformaId?: string | null;
+  requestType: RateApprovalRequestType;
+  productSummary: string;
+  standardOffer: string;
+  requestedOffer: string;
+  expectedOrderValue: number;
+  justification: string;
+  requestedBy: string;
+  routedTo: 'Team Lead' | 'Management';
+  isDemo: boolean;
+}): Promise<AcquisitionRateApproval> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('acquisition_rate_approvals')
+    .insert([
+      {
+        request_code: input.requestCode,
+        lead_id: input.leadId,
+        proforma_id: input.proformaId || null,
+        request_type: input.requestType,
+        product_summary: input.productSummary.trim(),
+        standard_offer: input.standardOffer.trim(),
+        requested_offer: input.requestedOffer.trim(),
+        expected_order_value: Number(input.expectedOrderValue) || 0,
+        justification: input.justification.trim(),
+        requested_by: input.requestedBy,
+        routed_to: input.routedTo,
+        status: 'Pending',
+        is_demo: input.isDemo,
+      },
+    ])
+    .select()
+    .single();
+  if (error) throw error;
+  return mapRateApproval(data);
+}
+
+export async function decideRateApprovalInDb(params: {
+  id: string;
+  status: RateApprovalStatus;
+  decisionNote: string;
+  decidedBy: string;
+  validUntil?: string | null;
+}): Promise<AcquisitionRateApproval> {
+  await ensureAuthenticatedSession();
+  const nowIso = new Date().toISOString();
+  const { data, error } = await supabase
+    .from('acquisition_rate_approvals')
+    .update({
+      status: params.status,
+      decision_note: params.decisionNote.trim(),
+      decided_by: params.decidedBy,
+      decided_at: nowIso,
+      valid_until: params.validUntil || null,
+      updated_at: nowIso,
+    })
+    .eq('id', params.id)
+    .select()
+    .single();
+  if (error) throw error;
+  return mapRateApproval(data);
 }

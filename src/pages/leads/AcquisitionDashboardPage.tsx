@@ -52,6 +52,7 @@ import type { AcquisitionTask, AcquisitionTaskStatus, Lead } from '../../types';
 import { AddLeadDrawer } from '../../components/leads/AddLeadDrawer';
 import { CreateAndTagTaskModal } from '../../components/leads/CreateAndTagTaskModal';
 import { LeadDossierDrawer } from '../../components/leads/LeadDossierDrawer';
+import { RateApprovalsQueuePanel } from '../../components/leads/RateApprovalsQueuePanel';
 import { ConvertLeadWizardModal } from '../../components/leads/ConvertLeadWizardModal';
 import { TerritoryStatusPill } from '../../components/leads/TerritoryStatusPill';
 import FadeIn from '../../components/ui/FadeIn';
@@ -1728,6 +1729,9 @@ export const AcquisitionDashboardPage: React.FC = () => {
           </div>
         )}
       </section>
+
+      {/* Team Lead / Sales Manager Dual-Access Special Rate & Scheme Approvals Queue */}
+      {isManager && <RateApprovalsQueuePanel compact />}
 
       <AddLeadDrawer
         isOpen={isAddOpen}

@@ -23,6 +23,7 @@ const CallMode = React.lazy(() => import('./components/CallMode'));
 // Lazy load Growth & Acquisition (Phase 2) pages
 const AcquisitionDashboardPage = React.lazy(() => import('./pages/leads/AcquisitionDashboardPage'));
 const AcquisitionCallModePage = React.lazy(() => import('./pages/leads/AcquisitionCallModePage'));
+const ProformaGeneratorPage = React.lazy(() => import('./pages/leads/ProformaGeneratorPage'));
 const LeadsHubPage = React.lazy(() => import('./pages/leads/LeadsHubPage'));
 const SmartSequencesPage = React.lazy(() => import('./pages/leads/SmartSequencesPage'));
 const AcquisitionAnalyticsPage = React.lazy(() => import('./pages/leads/AcquisitionAnalyticsPage'));
@@ -177,6 +178,7 @@ const AcquisitionWorkspaceShell: React.FC = () => {
                     <Route path="/" element={<Navigate to="/leads/dashboard" replace />} />
                     <Route path="/dashboard" element={<AcquisitionDashboardPage />} />
                     <Route path="/call-mode" element={<AcquisitionCallModePage />} />
+                    <Route path="/proforma" element={<ProformaGeneratorPage />} />
                     <Route path="/pipeline" element={<LeadsHubPage />} />
                     <Route path="/sequences" element={<SmartSequencesPage />} />
                     <Route path="/analytics" element={<AcquisitionAnalyticsPage />} />

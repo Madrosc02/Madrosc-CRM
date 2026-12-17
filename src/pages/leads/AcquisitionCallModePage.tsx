@@ -3,8 +3,10 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   Award,
+  BadgePercent,
   Calculator,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -14,13 +16,13 @@ import {
   CloudLightning,
   CloudRain,
   Copy,
-  Droplets,
-  ExternalLink,
+  Download,
+  Edit3,
+  FileSpreadsheet,
   FolderKanban,
   Gift,
   Info,
   Layers,
-  MessageSquare,
   Mic,
   MicOff,
   Newspaper,
@@ -39,37 +41,42 @@ import {
   ShieldCheck,
   Sparkles,
   Sun,
+  Swords,
   Truck,
+  UserCheck,
   X,
 } from 'lucide-react';
+import { useApp } from '../../contexts/AppContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useLeads } from '../../contexts/LeadsContext';
 import { useToast } from '../../contexts/ToastContext';
 import {
-  buildWhatsAppPitchMessage,
-  DIALER_DISPOSITIONS,
   formatDurationMmSs,
   getMonopolyHoldStatus,
   getSlaStatus,
-  isConnectedDisposition,
+  LEAD_LOST_REASONS,
   LEAD_STAGES,
   matchProductsToProspectDemand,
+  UNIFIED_CALL_OUTCOMES,
 } from '../../lib/leadsEngine';
-import { formatINR } from '../../lib/currencyFormat';
-import { buildWhatsAppUrl } from '../../utils';
+import { formatINR, formatLakhs } from '../../lib/currencyFormat';
+import { openProformaPrintWindow } from '../../lib/proformaPrint';
+import { getEnterpriseSettings } from '../../lib/workspace';
 import { locationService, type AreaPulseData } from '../../services/locationService';
 import type {
-  CompanyPitchAsset,
   Lead,
+  LeadActivityType,
   LeadDeliveryStatus,
   LeadKitType,
   LeadStage,
   PitchCatalogProduct,
+  RateApprovalStatus,
 } from '../../types';
 import { TerritoryStatusPill } from '../../components/leads/TerritoryStatusPill';
 import { LeadDossierDrawer } from '../../components/leads/LeadDossierDrawer';
 import { ConvertLeadWizardModal } from '../../components/leads/ConvertLeadWizardModal';
 import { MarginSimulatorModal } from '../../components/leads/MarginSimulatorModal';
+import { RequestRateApprovalModal } from '../../components/leads/RequestRateApprovalModal';
 import {
   CallModeBattlecardsPanel,
   QuickCollateralDrawer,
@@ -83,6 +90,10 @@ type QueueFilterId =
   | 'sample_delivered'
   | 'all_my_leads';
 
+type CallModeTabId = 'overview' | 'activity' | 'territory' | 'proformas';
+type ProductSubTabId = 'company_top' | 'segment_top' | 'full_catalog';
+type TimelineFilterId = 'all' | 'Calls' | 'Samples' | 'Proformas' | 'Approvals' | 'Monopoly Locks';
+
 const KIT_TYPES: LeadKitType[] = [
   'Product Catalogue & Price List',
   'Visual Aid + Product Samples',
@@ -90,6 +101,13 @@ const KIT_TYPES: LeadKitType[] = [
 ];
 
 const COURIER_PARTNERS = ['Blue Dart', 'DTDC', 'Delhivery', 'Trackon', 'India Post Speed'] as const;
+
+const APPROVAL_PILL_STYLE: Record<RateApprovalStatus, string> = {
+  Pending: 'border-amber-500/40 bg-amber-50/80 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300',
+  Approved: 'border-emerald-500/40 bg-emerald-50/80 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300',
+  'Counter-Offered': 'border-sky-500/40 bg-sky-50/80 dark:bg-sky-950/35 text-sky-700 dark:text-sky-300',
+  Rejected: 'border-rose-500/40 bg-rose-50/80 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300',
+};
 
 function toLocalDatetimeInputValue(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -117,7 +135,7 @@ function deriveSeasonalPharmaCue(weather: AreaPulseData['weather'], areaLabel: s
     (weather?.forecast5d || []).some((d) => d.precipProb >= 45);
 
   if (rainLikely) {
-    return `Monsoon / Wet Spell in ${areaLabel}: Antibiotics, Gastro & Antifungal demand surge — pitch MADRO-CEF, PANMAD-DSR & DERMAMAD.`;
+    return `Monsoon / Wet Spell in ${areaLabel}: Antibiotics, Gastro & Antifungal demand surge — lead with MADRO-CEF, PANMAD-DSR & DERMAMAD.`;
   }
   if (/fog|mist/.test(cond) || (typeof temp === 'number' && temp <= 19)) {
     return `Cold / Foggy conditions (${temp ?? '--'}°C) in ${areaLabel}: Respiratory, Anti-Allergic & Ortho pain demand surge — pitch PEDIAMAD & ORTHOMAD.`;
@@ -131,82 +149,92 @@ function deriveSeasonalPharmaCue(weather: AreaPulseData['weather'], areaLabel: s
   return `Steady seasonal demand in ${areaLabel}: Lead with high-margin Cardio-Diabetic (CARDIOMAD-AM, GLUCOMAD-M1) & Gastro core.`;
 }
 
-function getReadinessTone(score: number): {
-  ring: string;
-  text: string;
-  bg: string;
-  label: string;
-} {
-  if (score >= 80) {
-    return {
-      ring: 'stroke-emerald-500',
-      text: 'text-emerald-700 dark:text-emerald-300',
-      bg: 'bg-emerald-500/15',
-      label: 'Hot Ready',
-    };
-  }
-  if (score >= 60) {
-    return {
-      ring: 'stroke-blue-500',
-      text: 'text-blue-700 dark:text-blue-300',
-      bg: 'bg-blue-500/15',
-      label: 'Warming',
-    };
-  }
-  return {
-    ring: 'stroke-amber-500',
-    text: 'text-amber-700 dark:text-amber-300',
-    bg: 'bg-amber-500/15',
-    label: 'Nurture',
-  };
+function matchesTimelineFilter(type: LeadActivityType, filter: TimelineFilterId): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'Calls') return type === 'Call' || type === 'WhatsApp Pitch' || type === 'Price List Shared';
+  if (filter === 'Samples') return type === 'Sample Kit Dispatched';
+  if (filter === 'Proformas') return type === 'Proforma Generated';
+  if (filter === 'Approvals') return type === 'Rate Approval';
+  if (filter === 'Monopoly Locks') return type === 'Monopoly Reserved';
+  return true;
 }
 
 export const AcquisitionCallModePage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { userSettings } = useApp();
   const { userDisplayName, user, enterpriseRole, selectWorkspace } = useAuth();
   const {
     leads,
     leadActivities,
     sampleDispatches,
     pitchCatalogProducts,
+    topDemandingProducts,
     companyPitchAssets,
-    sequences,
-    collateralShareEvents,
+    yearlyIncentiveSlabs,
+    leadProformas,
+    rateApprovals,
+    proformaCartByLead,
+    toggleProformaCartSku,
     getDistrictAvailability,
     addDemandedMolecule,
     removeDemandedMolecule,
     updateLeadDemandNotes,
     logLeadCall,
-    logLeadWhatsApp,
     reserveLeadMonopoly,
     releaseLeadMonopoly,
     dispatchSampleKit,
-    advanceLeadSequenceStep,
     toggleLeadDndOptOut,
   } = useLeads();
   const { addToast } = useToast();
 
   const execName = userDisplayName || user?.email?.split('@')[0] || 'Sneha M.';
   const isSuperAdmin = enterpriseRole === 'super_admin';
+  const company = useMemo(
+    () => ({
+      ...getEnterpriseSettings().company,
+      ...(userSettings?.enterpriseSettings?.company || {}),
+    }),
+    [userSettings],
+  );
 
-  // Queue state
+  // Queue & Tab State
   const [queueFilter, setQueueFilter] = useState<QueueFilterId>('priority_sla');
   const [cursor, setCursor] = useState(0);
   const [autoAdvance, setAutoAdvance] = useState(true);
   const [pinnedLeadId, setPinnedLeadId] = useState<string | null>(() => searchParams.get('leadId'));
+  const [activeTab, setActiveTab] = useState<CallModeTabId>('overview');
 
-  // Demand & Pitch Tray state
+  // Persistent Cross-Tab Call Stopwatch
+  const [callDurationSecs, setCallDurationSecs] = useState(0);
+  const [isTimerRunning, setIsTimerRunning] = useState(false);
+
+  // Tab 1 (Overview & Pitch) State
   const [newMoleculeInput, setNewMoleculeInput] = useState('');
   const [editingDemandNotes, setEditingDemandNotes] = useState(false);
   const [demandNotesDraft, setDemandNotesDraft] = useState('');
-  const [catalogMode, setCatalogMode] = useState<'matched' | 'all'>('matched');
+  const [productSubTab, setProductSubTab] = useState<ProductSubTabId>('company_top');
   const [catalogSearch, setCatalogSearch] = useState('');
-  const [selectedSkuIds, setSelectedSkuIds] = useState<string[]>([]);
-  const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
-  const [customPitchBody, setCustomPitchBody] = useState<string | null>(null);
   const [copiedPhone, setCopiedPhone] = useState(false);
-  const [copiedPitch, setCopiedPitch] = useState(false);
+
+  // Tab 2 (Activity & Call Log) State
+  const [timelineFilter, setTimelineFilter] = useState<TimelineFilterId>('all');
+  const [selectedOutcomeIdx, setSelectedOutcomeIdx] = useState(0);
+  const [overrideStageOpen, setOverrideStageOpen] = useState(false);
+  const [manualStage, setManualStage] = useState<LeadStage | ''>('');
+  const [lostReason, setLostReason] = useState<string>(LEAD_LOST_REASONS[0]);
+  const [nextFollowup, setNextFollowup] = useState('');
+  const [callNotes, setCallNotes] = useState('');
+  const [isLoggingCall, setIsLoggingCall] = useState(false);
+  const [isTogglingHold, setIsTogglingHold] = useState(false);
+  const [isTogglingDnd, setIsTogglingDnd] = useState(false);
+
+  // Voice-to-Text Dictation
+  const [isListening, setIsListening] = useState(false);
+  const recognitionRef = useRef<any>(null);
+  const speechSupported =
+    typeof window !== 'undefined' &&
+    Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
 
   // Modals / Drawers
   const [usesModalBrand, setUsesModalBrand] = useState<{ brand: string; uses: string[] } | null>(null);
@@ -215,30 +243,14 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [sampleModalOpen, setSampleModalOpen] = useState(false);
   const [marginModalOpen, setMarginModalOpen] = useState(false);
   const [collateralDrawerOpen, setCollateralDrawerOpen] = useState(false);
+  const [battlecardsDrawerOpen, setBattlecardsDrawerOpen] = useState(false);
+  const [approvalModalOpen, setApprovalModalOpen] = useState(false);
   const [kitType, setKitType] = useState<LeadKitType>('Visual Aid + Product Samples');
   const [courierPartner, setCourierPartner] = useState<string>('Blue Dart');
   const [awbNumber, setAwbNumber] = useState('');
   const [isDispatchingKit, setIsDispatchingKit] = useState(false);
 
-  // Call Outcome Logger state
-  const [disposition, setDisposition] = useState<string>(DIALER_DISPOSITIONS[0]);
-  const [nextStage, setNextStage] = useState<LeadStage | ''>('');
-  const [nextFollowup, setNextFollowup] = useState('');
-  const [callNotes, setCallNotes] = useState('');
-  const [isLoggingCall, setIsLoggingCall] = useState(false);
-  const [isTogglingHold, setIsTogglingHold] = useState(false);
-  const [isTogglingDnd, setIsTogglingDnd] = useState(false);
-  const [callDurationSecs, setCallDurationSecs] = useState(0);
-  const [isTimerRunning, setIsTimerRunning] = useState(false);
-
-  // Voice-to-Text Dictation state
-  const [isListening, setIsListening] = useState(false);
-  const recognitionRef = useRef<any>(null);
-  const speechSupported =
-    typeof window !== 'undefined' &&
-    Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
-
-  // Weather & News state
+  // Tab 3 (Territory Context) State
   const [areaPulse, setAreaPulse] = useState<AreaPulseData | null>(null);
   const [pulseLoading, setPulseLoading] = useState(false);
   const [pulseRefreshTick, setPulseRefreshTick] = useState(0);
@@ -251,6 +263,15 @@ export const AcquisitionCallModePage: React.FC = () => {
       setQueueFilter('all_my_leads');
     }
   }, [searchParams]);
+
+  // Persistent timer interval across all 4 tabs
+  useEffect(() => {
+    if (!isTimerRunning) return undefined;
+    const id = window.setInterval(() => {
+      setCallDurationSecs((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isTimerRunning]);
 
   const activeLeads = useMemo(
     () => leads.filter((l) => l.stage !== 'Converted' && l.stage !== 'Lost'),
@@ -312,33 +333,24 @@ export const AcquisitionCallModePage: React.FC = () => {
 
   const currentLead = activeQueue[safeIndex] || null;
 
-  // Reset per-lead drafts when currentLead changes
+  // Reset per-lead drafts when lead changes
   useEffect(() => {
     if (!currentLead) return;
     setDemandNotesDraft(currentLead.demandNotes || '');
     setEditingDemandNotes(false);
-    setCustomPitchBody(null);
-    setSelectedSkuIds([]);
-    setCallDurationSecs(0);
+    setSelectedOutcomeIdx(0);
+    setOverrideStageOpen(false);
+    setManualStage('');
+    setCallNotes('');
     setIsTimerRunning(false);
-    setSelectedAssetIds(
-      companyPitchAssets
-        .filter((a) => a.isActive && a.assetType === 'USP')
-        .slice(0, 2)
-        .map((a) => a.id),
-    );
-  }, [currentLead?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    setCallDurationSecs(0);
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    tomorrow.setHours(11, 0, 0, 0);
+    setNextFollowup(toLocalDatetimeInputValue(tomorrow));
+  }, [currentLead?.id]);
 
-  // Live 1-second Call Stopwatch tick
-  useEffect(() => {
-    if (!isTimerRunning) return;
-    const id = window.setInterval(() => {
-      setCallDurationSecs((s) => s + 1);
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [isTimerRunning]);
-
-  // Fetch live Open-Meteo Weather & Regional News for currentLead
+  // Fetch Weather & Regional News (only runs when lead territory changes or refresh clicked)
   useEffect(() => {
     if (!currentLead) {
       setAreaPulse(null);
@@ -347,11 +359,14 @@ export const AcquisitionCallModePage: React.FC = () => {
     let cancelled = false;
     setPulseLoading(true);
     locationService
-      .getAreaPulse(currentLead.cityTown || '', currentLead.district, currentLead.state, {
-        forceRefresh: pulseRefreshTick > 0,
-      })
-      .then((data) => {
-        if (!cancelled) setAreaPulse(data);
+      .getAreaPulse(
+        currentLead.cityTown || currentLead.district,
+        currentLead.district,
+        currentLead.state,
+        { forceRefresh: pulseRefreshTick > 0 },
+      )
+      .then((pulse) => {
+        if (!cancelled) setAreaPulse(pulse);
       })
       .catch(() => {
         if (!cancelled) setAreaPulse(null);
@@ -359,18 +374,50 @@ export const AcquisitionCallModePage: React.FC = () => {
       .finally(() => {
         if (!cancelled) setPulseLoading(false);
       });
+
     return () => {
       cancelled = true;
     };
-  }, [currentLead?.id, currentLead?.district, currentLead?.state, currentLead?.cityTown, pulseRefreshTick]);
+  }, [currentLead?.district, currentLead?.state, pulseRefreshTick]);
 
-  const activeUsps = useMemo(
-    () =>
-      companyPitchAssets
-        .filter((a) => a.isActive && a.assetType === 'USP')
-        .sort((a, b) => a.sortOrder - b.sortOrder),
-    [companyPitchAssets],
+  // Lead-scoped derived data
+  const availability = useMemo(
+    () => (currentLead ? getDistrictAvailability(currentLead.state, currentLead.district) : null),
+    [currentLead, getDistrictAvailability],
   );
+
+  const sla = currentLead ? getSlaStatus(currentLead) : null;
+  const hold = currentLead ? getMonopolyHoldStatus(currentLead) : null;
+  const selectedOutcome = UNIFIED_CALL_OUTCOMES[selectedOutcomeIdx] || UNIFIED_CALL_OUTCOMES[0];
+  const effectiveNextStage: LeadStage | undefined = overrideStageOpen && manualStage
+    ? manualStage
+    : selectedOutcome.targetStage ?? undefined;
+
+  const leadActivitiesFiltered = useMemo(() => {
+    if (!currentLead) return [];
+    return leadActivities
+      .filter((a) => a.leadId === currentLead.id)
+      .filter((a) => matchesTimelineFilter(a.activityType, timelineFilter))
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [leadActivities, currentLead, timelineFilter]);
+
+  const lastCallSummary = useMemo(() => {
+    if (!currentLead) return null;
+    const latest = leadActivities
+      .filter((a) => a.leadId === currentLead.id && a.activityType === 'Call')
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
+    if (!latest) return null;
+    const dt = new Date(latest.createdAt).toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    return `${latest.notes || latest.outcome || 'Call logged'} · ${dt}`;
+  }, [leadActivities, currentLead]);
+
+  const currentCart = currentLead ? proformaCartByLead[currentLead.id] || [] : [];
+  const currentCartIds = useMemo(() => new Set(currentCart.map((p) => p.id)), [currentCart]);
 
   const activeOffers = useMemo(
     () =>
@@ -380,244 +427,101 @@ export const AcquisitionCallModePage: React.FC = () => {
     [companyPitchAssets],
   );
 
+  const activeIncentiveSlabs = useMemo(
+    () =>
+      yearlyIncentiveSlabs
+        .filter((s) => s.isActive)
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.minAnnualTurnover - b.minAnnualTurnover),
+    [yearlyIncentiveSlabs],
+  );
+
+  const leadSavedProformas = useMemo(
+    () =>
+      currentLead
+        ? leadProformas
+            .filter((p) => p.leadId === currentLead.id)
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        : [],
+    [leadProformas, currentLead],
+  );
+
+  const leadApprovalHistory = useMemo(
+    () =>
+      currentLead
+        ? rateApprovals
+            .filter((r) => r.leadId === currentLead.id)
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        : [],
+    [rateApprovals, currentLead],
+  );
+
+  // Product matching & filtering across 3 Sub-Tabs
   const matchedCatalog = useMemo(() => {
-    const scored = matchProductsToProspectDemand(currentLead, pitchCatalogProducts);
+    const base =
+      productSubTab === 'company_top' && topDemandingProducts.length > 0
+        ? topDemandingProducts
+        : pitchCatalogProducts;
+    return matchProductsToProspectDemand(currentLead, base);
+  }, [currentLead, pitchCatalogProducts, topDemandingProducts, productSubTab]);
+
+  const displayedProducts = useMemo(() => {
+    let list = matchedCatalog;
+    if (productSubTab === 'segment_top') {
+      const segFiltered = matchedCatalog.filter((m) => m.matchScore > 0);
+      list = segFiltered.length > 0 ? segFiltered : matchedCatalog.slice(0, 8);
+    } else if (productSubTab === 'company_top') {
+      list = [...matchedCatalog]
+        .sort(
+          (a, b) =>
+            (a.product.demandRank ?? 999) - (b.product.demandRank ?? 999) ||
+            b.matchScore - a.matchScore,
+        )
+        .slice(0, 10);
+    }
     const q = catalogSearch.trim().toLowerCase();
-    return scored.filter((item) => {
-      if (catalogMode === 'matched' && item.matchScore === 0) return false;
-      if (q) {
-        const hay = `${item.product.brandName} ${item.product.composition} ${item.product.segment} ${item.product.packing}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [currentLead, pitchCatalogProducts, catalogMode, catalogSearch]);
-
-  const topSchemeProducts = useMemo(
-    () =>
-      pitchCatalogProducts
-        .filter((p) => p.isNewLaunch || p.isSlowMovingOffer || /(10\+2|5\+1|20\+3)/.test(p.schemeLabel))
-        .slice(0, 4),
-    [pitchCatalogProducts],
-  );
-
-  const selectedSkus = useMemo(
-    () => pitchCatalogProducts.filter((p) => selectedSkuIds.includes(p.id)),
-    [pitchCatalogProducts, selectedSkuIds],
-  );
-
-  const selectedAssets = useMemo(
-    () => companyPitchAssets.filter((a) => selectedAssetIds.includes(a.id)),
-    [companyPitchAssets, selectedAssetIds],
-  );
-
-  const compiledPitchText = useMemo(() => {
-    if (customPitchBody !== null) return customPitchBody;
-    if (!currentLead) return '';
-    return buildWhatsAppPitchMessage({
-      lead: currentLead,
-      execName,
-      selectedSkus,
-      selectedAssets,
-    });
-  }, [customPitchBody, currentLead, execName, selectedSkus, selectedAssets]);
-
-  const currentActivities = useMemo(
-    () => (currentLead ? leadActivities.filter((a) => a.leadId === currentLead.id).slice(0, 8) : []),
-    [leadActivities, currentLead],
-  );
-
-  const currentSequence = useMemo(
-    () =>
-      currentLead?.sequenceId ? sequences.find((s) => s.id === currentLead.sequenceId) || null : null,
-    [currentLead?.sequenceId, sequences],
-  );
-
-  const toggleSkuInPitch = (sku: PitchCatalogProduct) => {
-    setCustomPitchBody(null);
-    setSelectedSkuIds((prev) =>
-      prev.includes(sku.id) ? prev.filter((id) => id !== sku.id) : [...prev, sku.id],
+    if (!q) return list;
+    return list.filter(({ product }) =>
+      `${product.brandName} ${product.composition} ${product.segment}`.toLowerCase().includes(q),
     );
-  };
+  }, [matchedCatalog, productSubTab, catalogSearch]);
 
-  const toggleAssetInPitch = (asset: CompanyPitchAsset) => {
-    setCustomPitchBody(null);
-    setSelectedAssetIds((prev) =>
-      prev.includes(asset.id) ? prev.filter((id) => id !== asset.id) : [...prev, asset.id],
-    );
-  };
-
+  // Stepper Helpers
   const stepLead = (delta: number) => {
-    if (activeQueue.length <= 1) return;
+    if (activeQueue.length === 0) return;
     setPinnedLeadId(null);
-    if (searchParams.has('leadId')) {
-      searchParams.delete('leadId');
-      setSearchParams(searchParams, { replace: true });
-    }
-    setCursor((safeIndex + delta + activeQueue.length) % activeQueue.length);
+    const nextIdx = (safeIndex + delta + activeQueue.length) % activeQueue.length;
+    setCursor(nextIdx);
+    const nextTarget = activeQueue[nextIdx];
+    if (nextTarget) setSearchParams({ leadId: nextTarget.id }, { replace: true });
   };
 
-  const handleCopyPhone = async () => {
+  const handleQueueTabClick = (filterId: QueueFilterId) => {
+    setPinnedLeadId(null);
+    setQueueFilter(filterId);
+    setCursor(0);
+    setSearchParams({}, { replace: true });
+  };
+
+  const handleCopyPhone = () => {
     if (!currentLead) return;
-    try {
-      await navigator.clipboard.writeText(`+91${currentLead.phoneNormalized}`);
-      setCopiedPhone(true);
-      setTimeout(() => setCopiedPhone(false), 1500);
-      addToast('Phone number copied.', 'success');
-    } catch {
-      addToast('Copy failed.', 'error');
-    }
+    navigator.clipboard.writeText(currentLead.phoneNormalized);
+    setCopiedPhone(true);
+    addToast(`Copied ${currentLead.phoneNormalized}`, 'success');
+    setTimeout(() => setCopiedPhone(false), 1800);
   };
 
-  const handleCopyPitch = async () => {
-    if (!compiledPitchText) return;
-    try {
-      await navigator.clipboard.writeText(compiledPitchText);
-      setCopiedPitch(true);
-      setTimeout(() => setCopiedPitch(false), 1500);
-      addToast('WhatsApp pitch copied to clipboard.', 'success');
-    } catch {
-      addToast('Copy failed.', 'error');
-    }
-  };
-
-  const appendSnippetToPitch = (snippet: string, label = 'Snippet') => {
-    const clean = snippet.trim();
-    if (!clean) return;
-    setCustomPitchBody((prev) => {
-      const base = (prev !== null ? prev : compiledPitchText).trim();
-      return base ? `${base}\n\n${clean}` : clean;
-    });
-    addToast(`${label} added to WhatsApp Pitch Tray.`, 'success');
-  };
-
-  const toggleVoiceDictation = () => {
-    if (!speechSupported) {
-      addToast('Voice dictation is not supported in this browser. Type notes directly.', 'info');
-      return;
-    }
-    if (isListening && recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {
-        // ignore stop errors
-      }
-      setIsListening(false);
-      return;
-    }
-    try {
-      const SpeechCtor =
-        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      const rec = new SpeechCtor();
-      rec.lang = 'en-IN';
-      rec.interimResults = false;
-      rec.continuous = true;
-      rec.onresult = (event: any) => {
-        let transcript = '';
-        for (let i = event.resultIndex; i < event.results.length; i += 1) {
-          if (event.results[i]?.isFinal) {
-            transcript += `${event.results[i][0]?.transcript || ''} `;
-          }
-        }
-        const cleaned = transcript.trim();
-        if (cleaned) {
-          setCallNotes((prev) => (prev.trim() ? `${prev.trim()} ${cleaned}` : cleaned));
-        }
-      };
-      rec.onerror = () => {
-        setIsListening(false);
-        addToast('Microphone dictation stopped or permission denied.', 'error');
-      };
-      rec.onend = () => {
-        setIsListening(false);
-      };
-      recognitionRef.current = rec;
-      rec.start();
-      setIsListening(true);
-    } catch {
-      setIsListening(false);
-      addToast('Unable to start browser voice recognition.', 'error');
-    }
-  };
-
-  const handleToggleDnd = async () => {
-    if (!currentLead || isTogglingDnd) return;
-    setIsTogglingDnd(true);
-    try {
-      const nextDnd = !currentLead.doNotDisturb;
-      await toggleLeadDndOptOut(
-        currentLead.id,
-        nextDnd,
-        nextDnd ? 'Marked Opt-Out / DND during call' : null,
-      );
-      addToast(
-        nextDnd
-          ? `${currentLead.firmName} marked Do Not Disturb. WhatsApp marketing locked.`
-          : `WhatsApp opt-in restored for ${currentLead.firmName}.`,
-        nextDnd ? 'info' : 'success',
-      );
-    } catch (err: any) {
-      addToast(err?.message || 'Unable to update DPDP consent status', 'error');
-    } finally {
-      setIsTogglingDnd(false);
-    }
-  };
-
-  const handleSendWhatsAppPitch = async () => {
+  const handleCallNow = () => {
     if (!currentLead) return;
-    if (currentLead.doNotDisturb || !currentLead.whatsappOptIn) {
-      addToast(
-        'WhatsApp outreach blocked: prospect opted out / Do Not Disturb under DPDP policy.',
-        'error',
-      );
-      return;
-    }
-    const url = buildWhatsAppUrl(
-      currentLead.whatsappNumber || currentLead.phoneNormalized,
-      compiledPitchText,
-    );
-    if (!url) {
-      addToast('Valid WhatsApp mobile number required.', 'error');
-      return;
-    }
-    await logLeadWhatsApp({
-      leadId: currentLead.id,
-      templateName: `Call Mode Pitch (${selectedSkus.length} SKUs, ${selectedAssets.length} USPs/Offers)`,
-      renderedBody: compiledPitchText,
-      activityType: selectedSkus.length > 0 ? 'Price List Shared' : 'WhatsApp Pitch',
-      outcome:
-        selectedSkus.length > 0
-          ? `Shared ${selectedSkus.length} SKU Rate Card + USPs`
-          : 'Shared Madrosc USPs & Offers',
-    });
-    window.open(url, '_blank', 'noopener,noreferrer');
-    addToast(`WhatsApp pitch sent to ${currentLead.firmName} & logged.`, 'success');
-  };
-
-  const handleToggleMonopolyHold = async () => {
-    if (!currentLead || isTogglingHold) return;
-    setIsTogglingHold(true);
-    try {
-      if (currentLead.stage === 'Monopoly Reserved') {
-        await releaseLeadMonopoly(currentLead.id);
-        addToast(`Released 72h Monopoly hold on ${currentLead.district}.`, 'info');
-      } else {
-        await reserveLeadMonopoly(currentLead.id, 72);
-        addToast(`Locked 72h Monopoly soft-hold for ${currentLead.district}!`, 'success');
-      }
-    } catch (err: any) {
-      addToast(err?.message || 'Unable to update Monopoly hold', 'error');
-    } finally {
-      setIsTogglingHold(false);
-    }
+    if (!isTimerRunning) setIsTimerRunning(true);
+    window.location.href = `tel:${currentLead.phoneNormalized}`;
   };
 
   const handleAddMolecule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentLead || !newMoleculeInput.trim()) return;
     await addDemandedMolecule(currentLead.id, newMoleculeInput.trim());
+    addToast(`Added "${newMoleculeInput.trim()}" to prospect demand`, 'success');
     setNewMoleculeInput('');
-    addToast('Demanded molecule added & catalog re-matched.', 'success');
   };
 
   const handleSaveDemandNotes = async () => {
@@ -627,48 +531,133 @@ export const AcquisitionCallModePage: React.FC = () => {
     addToast('Demand notes saved.', 'success');
   };
 
-  const setQuickFollowupPreset = (mode: '2h' | 'tomorrow' | '3d') => {
-    const d = new Date();
-    if (mode === '2h') d.setHours(d.getHours() + 2);
-    else if (mode === 'tomorrow') {
-      d.setDate(d.getDate() + 1);
-      d.setHours(11, 0, 0, 0);
-    } else {
-      d.setDate(d.getDate() + 3);
-      d.setHours(11, 0, 0, 0);
+  const handleToggleMonopolyHold = async () => {
+    if (!currentLead || isTogglingHold) return;
+    setIsTogglingHold(true);
+    try {
+      if (hold?.isActiveHold) {
+        await releaseLeadMonopoly(currentLead.id);
+        addToast(`Released 72h monopoly hold on ${currentLead.district}`, 'info');
+      } else {
+        await reserveLeadMonopoly(currentLead.id);
+        addToast(`72-Hr Monopoly Hold activated for ${currentLead.district}`, 'success');
+      }
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Unable to toggle hold.', 'error');
+    } finally {
+      setIsTogglingHold(false);
     }
-    setNextFollowup(toLocalDatetimeInputValue(d));
   };
 
-  const handleLogCall = async (advanceAfter: boolean) => {
-    if (!currentLead || isLoggingCall) return;
-    if (nextStage === 'Converted') {
-      setConvertLead(currentLead);
+  const handleToggleDndOptOut = async () => {
+    if (!currentLead || isTogglingDnd) return;
+    setIsTogglingDnd(true);
+    try {
+      const nextBlocked = !(currentLead.doNotDisturb || !currentLead.whatsappOptIn);
+      await toggleLeadDndOptOut(
+        currentLead.id,
+        nextBlocked,
+        nextBlocked ? 'Marked Opt-Out during Acquisition Call' : null,
+      );
+      addToast(
+        nextBlocked
+          ? `${currentLead.firmName} marked Opt-Out / DND.`
+          : `${currentLead.firmName} DPDP WhatsApp consent restored.`,
+        nextBlocked ? 'info' : 'success',
+      );
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Unable to update consent.', 'error');
+    } finally {
+      setIsTogglingDnd(false);
+    }
+  };
+
+  const handleToggleDictation = () => {
+    if (!speechSupported) {
+      addToast('Browser speech recognition is unavailable here. Use Chrome or Edge.', 'info');
       return;
     }
+    if (isListening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setIsListening(false);
+      return;
+    }
+    try {
+      const SpeechRec =
+        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      const recognition = new SpeechRec();
+      recognition.lang = 'en-IN';
+      recognition.continuous = true;
+      recognition.interimResults = false;
+      recognition.onresult = (event: any) => {
+        let transcript = '';
+        for (let i = event.resultIndex; i < event.results.length; i += 1) {
+          if (event.results[i].isFinal) {
+            transcript += event.results[i][0].transcript + ' ';
+          }
+        }
+        const cleaned = transcript.trim();
+        if (cleaned) {
+          setCallNotes((prev) => (prev ? `${prev.trim()} ${cleaned}` : cleaned));
+        }
+      };
+      recognition.onerror = () => setIsListening(false);
+      recognition.onend = () => setIsListening(false);
+      recognitionRef.current = recognition;
+      recognition.start();
+      setIsListening(true);
+      addToast('Listening... speak your call notes.', 'info');
+    } catch {
+      setIsListening(false);
+    }
+  };
+
+  const applyFollowupPresetHours = (hoursFromNow: number | null, tomorrowElevenAm = false) => {
+    const dt = new Date();
+    if (tomorrowElevenAm) {
+      dt.setDate(dt.getDate() + 1);
+      dt.setHours(11, 0, 0, 0);
+    } else if (hoursFromNow !== null) {
+      dt.setHours(dt.getHours() + hoursFromNow);
+    }
+    setNextFollowup(toLocalDatetimeInputValue(dt));
+  };
+
+  const handleLogCall = async (advanceAfterSave: boolean) => {
+    if (!currentLead || isLoggingCall) return;
     setIsLoggingCall(true);
     try {
-      const connected = isConnectedDisposition(disposition);
+      const lostSuffix =
+        effectiveNextStage === 'Lost' && lostReason ? ` [Reason: ${lostReason}]` : '';
+      const composedSummary = `${callNotes.trim() || selectedOutcome.outcome}${lostSuffix}`;
+      const followIso =
+        effectiveNextStage === 'Lost'
+          ? undefined
+          : nextFollowup
+            ? new Date(nextFollowup).toISOString()
+            : undefined;
+
       await logLeadCall({
         leadId: currentLead.id,
-        outcome: disposition,
-        notes: callNotes.trim() || `${disposition} logged in Acquisition Call Mode.`,
-        nextFollowupAt: nextFollowup ? new Date(nextFollowup).toISOString() : undefined,
-        nextStage: nextStage || undefined,
+        outcome: selectedOutcome.outcome,
+        notes: composedSummary,
+        nextFollowupAt: followIso,
+        nextStage: effectiveNextStage,
         durationSeconds: callDurationSecs,
-        isConnected: connected,
+        isConnected: selectedOutcome.isConnected,
       });
-      setCallNotes('');
-      setNextFollowup('');
-      setNextStage('');
-      setCallDurationSecs(0);
+
       setIsTimerRunning(false);
-      addToast(`Call logged for ${currentLead.firmName} (${formatDurationMmSs(callDurationSecs)})`, 'success');
-      if (advanceAfter && autoAdvance && activeQueue.length > 1) {
+      setCallDurationSecs(0);
+      addToast(
+        `Logged "${selectedOutcome.outcome}" for ${currentLead.firmName}`,
+        'success',
+      );
+      if (advanceAfterSave || autoAdvance) {
         stepLead(1);
       }
-    } catch (err: any) {
-      addToast(err?.message || 'Failed to log call', 'error');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Unable to log call.', 'error');
     } finally {
       setIsLoggingCall(false);
     }
@@ -683,74 +672,60 @@ export const AcquisitionCallModePage: React.FC = () => {
         leadId: currentLead.id,
         kitType,
         courierPartner,
-        awbNumber: awbNumber.trim() || undefined,
+        awbNumber: awbNumber.trim() || `AWB-${Math.floor(100000 + Math.random() * 899999)}`,
       });
-      setAwbNumber('');
+      addToast(`Sample Kit logged for ${currentLead.firmName}`, 'success');
       setSampleModalOpen(false);
-      addToast(`Sample Kit dispatched to ${currentLead.firmName} via ${courierPartner}.`, 'success');
-    } catch (err: any) {
-      addToast(err?.message || 'Sample dispatch failed', 'error');
+      setAwbNumber('');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Sample dispatch failed.', 'error');
     } finally {
       setIsDispatchingKit(false);
     }
   };
 
-  const QUEUE_TABS: { id: QueueFilterId; label: string; count: number }[] = [
-    { id: 'priority_sla', label: 'Priority SLA & Breached', count: queues.priority_sla.length },
-    { id: 'due_today', label: 'Follow-Ups Due Today', count: queues.due_today.length },
-    { id: 'monopoly_expiring', label: 'Monopoly Expiring <24h', count: queues.monopoly_expiring.length },
+  const isDndBlocked = currentLead ? currentLead.doNotDisturb || !currentLead.whatsappOptIn : false;
+
+  const queueTabs: { id: QueueFilterId; label: string; count: number }[] = [
+    { id: 'priority_sla', label: 'Priority SLA', count: queues.priority_sla.length },
+    { id: 'due_today', label: 'Due Today', count: queues.due_today.length },
+    { id: 'monopoly_expiring', label: 'Hold <24h', count: queues.monopoly_expiring.length },
     { id: 'sample_delivered', label: 'Sample Delivered', count: queues.sample_delivered.length },
     { id: 'all_my_leads', label: 'All My Leads', count: queues.all_my_leads.length },
   ];
 
-  const availability = currentLead
-    ? getDistrictAvailability(currentLead.state, currentLead.district)
-    : null;
-  const sla = currentLead ? getSlaStatus(currentLead) : null;
-  const hold = currentLead ? getMonopolyHoldStatus(currentLead) : null;
-  const readiness = currentLead ? getReadinessTone(currentLead.readinessScore) : null;
-  const areaLabel = currentLead
-    ? [currentLead.cityTown, currentLead.district, currentLead.state].filter(Boolean).join(', ')
-    : '';
-  const seasonalCue = currentLead
-    ? deriveSeasonalPharmaCue(areaPulse?.weather ?? null, currentLead.district)
-    : '';
-  const leadCollateralAlerts = useMemo(
-    () =>
-      currentLead
-        ? collateralShareEvents.filter((ev) => ev.leadId === currentLead.id && ev.openCount > 0)
-        : [],
-    [collateralShareEvents, currentLead],
-  );
-  const whatsappBlocked = Boolean(
-    currentLead && (currentLead.doNotDisturb || !currentLead.whatsappOptIn),
-  );
+  const mainTabs: { id: CallModeTabId; label: string; badge?: number }[] = [
+    { id: 'overview', label: 'Overview & Pitch', badge: currentCart.length || undefined },
+    { id: 'activity', label: 'Activity & Call Log', badge: leadActivitiesFiltered.length || undefined },
+    { id: 'territory', label: 'Territory Context' },
+    {
+      id: 'proformas',
+      label: 'Proforma Invoices & Approvals',
+      badge: leadSavedProformas.length + leadApprovalHistory.length || undefined,
+    },
+  ];
 
   return (
-    <div className="space-y-4">
-      {/* 1. TOP QUEUE NAVIGATION BAR */}
-      <div className="card-base p-3 flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-4 pb-20">
+      {/* 1. TOP QUEUE CONTROL BAR (SINGLE COMPACT ROW) */}
+      <div className="card-base p-2.5 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          {QUEUE_TABS.map((tab) => {
+          {queueTabs.map((tab) => {
             const active = queueFilter === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => {
-                  setPinnedLeadId(null);
-                  setQueueFilter(tab.id);
-                  setCursor(0);
-                }}
+                onClick={() => handleQueueTabClick(tab.id)}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                   active
-                    ? 'bg-primary text-primary-foreground shadow-xs'
-                    : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
+                    ? 'bg-primary text-primary-foreground shadow-sm'
+                    : 'bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted'
                 }`}
               >
                 <span>{tab.label}</span>
                 <span
-                  className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
                     active ? 'bg-white/20 text-white' : 'bg-background text-foreground'
                   }`}
                 >
@@ -762,956 +737,877 @@ export const AcquisitionCallModePage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-[11px] font-semibold text-foreground cursor-pointer">
-            <input
-              type="checkbox"
-              checked={autoAdvance}
-              onChange={(e) => setAutoAdvance(e.target.checked)}
+          {/* Persistent Cross-Tab Live Call Timer Pill */}
+          <div
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold tabular-nums ${
+              isTimerRunning
+                ? 'border-emerald-500/40 bg-emerald-50/90 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                : 'border-border bg-muted/60 text-foreground'
+            }`}
+          >
+            <span
+              className={`size-2 rounded-full ${
+                isTimerRunning ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+              }`}
             />
-            Auto-Advance on Log
-          </label>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={activeQueue.length <= 1}
-              onClick={() => stepLead(-1)}
-              className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-40 cursor-pointer"
-            >
-              <ChevronLeft className="size-3.5" /> Prev
-            </button>
-            <span className="px-2 text-xs font-semibold text-muted-foreground tabular-nums">
-              {activeQueue.length > 0 ? `Lead ${safeIndex + 1} of ${activeQueue.length}` : '0 Leads'}
-            </span>
-            <button
-              type="button"
-              disabled={activeQueue.length <= 1}
-              onClick={() => stepLead(1)}
-              className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-40 cursor-pointer"
-            >
-              Next <ChevronRight className="size-3.5" />
-            </button>
+            <span>{isTimerRunning ? 'Live' : 'Ready'}</span>
+            <span className="font-mono">{formatDurationMmSs(callDurationSecs)}</span>
+            {isTimerRunning ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsTimerRunning(false)}
+                  title="Pause Timer"
+                  className="rounded p-0.5 hover:bg-background/60 cursor-pointer"
+                >
+                  <Pause className="size-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsTimerRunning(false);
+                    setActiveTab('activity');
+                  }}
+                  className="ml-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                >
+                  End &amp; Log
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsTimerRunning(true)}
+                className="inline-flex items-center gap-0.5 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-bold text-primary hover:bg-primary/25 cursor-pointer"
+              >
+                <Play className="size-2.5" /> Start
+              </button>
+            )}
           </div>
 
+          <button
+            type="button"
+            disabled={!currentLead}
+            onClick={() => setMarginModalOpen(true)}
+            className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer disabled:opacity-40"
+          >
+            <Calculator className="size-3.5 text-primary" />
+            Margin &amp; ROI
+          </button>
+
+          <button
+            type="button"
+            disabled={!currentLead}
+            onClick={() => setCollateralDrawerOpen(true)}
+            className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer disabled:opacity-40"
+          >
+            <FolderKanban className="size-3.5 text-primary" />
+            Collaterals
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setBattlecardsDrawerOpen((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer ${
+              battlecardsDrawerOpen
+                ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                : 'border-border bg-background text-foreground hover:bg-muted'
+            }`}
+          >
+            <Swords className="size-3.5 text-amber-600 dark:text-amber-400" />
+            Objection Tips
+          </button>
+
           {currentLead && (
-            <>
+            <button
+              type="button"
+              onClick={() => setDossierLeadId(currentLead.id)}
+              className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
+            >
+              Open 360° Dossier
+            </button>
+          )}
+
+          {activeQueue.length > 0 && (
+            <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-muted/40 px-1.5 py-1 text-xs">
               <button
                 type="button"
-                onClick={() => setMarginModalOpen(true)}
-                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:opacity-90 cursor-pointer"
+                onClick={() => stepLead(-1)}
+                className="rounded p-1 hover:bg-background cursor-pointer"
+                title="Previous Lead"
               >
-                <Calculator className="size-3.5" />
-                Margin &amp; ROI
+                <ChevronLeft className="size-3.5" />
               </button>
+              <span className="px-1.5 font-semibold tabular-nums">
+                {safeIndex + 1} / {activeQueue.length}
+              </span>
               <button
                 type="button"
-                onClick={() => setCollateralDrawerOpen(true)}
-                className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-50/75 dark:bg-sky-950/35 px-2.5 py-1.5 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:opacity-90 cursor-pointer"
+                onClick={() => stepLead(1)}
+                className="rounded p-1 hover:bg-background cursor-pointer"
+                title="Next Lead"
               >
-                <FolderKanban className="size-3.5" />
-                Collaterals
+                <ChevronRight className="size-3.5" />
               </button>
-              <button
-                type="button"
-                onClick={() => setDossierLeadId(currentLead.id)}
-                className="rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
-              >
-                Open 360° Dossier
-              </button>
-              <button
-                type="button"
-                onClick={() => setConvertLead(currentLead)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
-              >
-                <ShieldCheck className="size-3.5" />
-                Convert &amp; Onboard
-              </button>
-            </>
+            </div>
           )}
         </div>
       </div>
 
+      {/* Collapsible Objection Battlecards Drawer (strictly outside Overview & Pitch) */}
+      {battlecardsDrawerOpen && (
+        <div className="relative">
+          <CallModeBattlecardsPanel
+            onAddProofToPitch={(snippet) => {
+              setCallNotes((prev) => (prev ? `${prev}\n${snippet}` : snippet));
+              addToast('Added counter-pitch proof to your call summary notes.', 'success');
+            }}
+          />
+        </div>
+      )}
+
       {!currentLead ? (
         <div className="card-base p-12 text-center space-y-3">
-          <Sparkles className="mx-auto size-9 text-emerald-600 dark:text-emerald-400" />
-          <h2 className="text-lg font-bold text-foreground">Queue Clear for This Filter!</h2>
+          <PhoneCall className="size-10 text-emerald-500 mx-auto" />
+          <h2 className="text-lg font-bold text-foreground">Queue Clear</h2>
           <p className="text-sm text-muted-foreground max-w-md mx-auto">
-            No prospects match this queue right now. Switch to All My Leads to continue outbound calling.
+            No active leads match this queue filter. Switch to &quot;All My Leads&quot; to browse active pipeline prospects.
           </p>
           <button
             type="button"
-            onClick={() => setQueueFilter('all_my_leads')}
-            className="rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer"
+            onClick={() => handleQueueTabClick('all_my_leads')}
+            className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-xs font-bold text-primary-foreground hover:bg-primary-hover cursor-pointer"
           >
-            Load All My Leads ({queues.all_my_leads.length})
+            View All Active Leads ({queues.all_my_leads.length})
           </button>
         </div>
       ) : (
         <>
-          {/* 2. STICKY PROSPECT IDENTITY, TERRITORY & LOCAL AREA INTELLIGENCE HEADER */}
-          <div className="card-base p-4 lg:p-5">
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-              {/* Left: Prospect Identity & Readiness */}
-              <div className="xl:col-span-7 flex flex-col justify-between gap-3">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs font-bold text-foreground">
-                        {currentLead.leadCode}
-                      </span>
-                      <span className="rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-xs font-semibold text-foreground">
-                        {currentLead.stage}
-                      </span>
-                      <TerritoryStatusPill availability={availability} />
-                      {sla && (
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                            sla.tone === 'rose'
-                              ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                              : sla.tone === 'amber'
-                              ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-                              : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                          }`}
-                        >
-                          {sla.label}
-                        </span>
-                      )}
-                    </div>
-
-                    <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
-                      {currentLead.firmName}
-                    </h1>
-
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                      <span className="font-semibold text-foreground">{currentLead.contactPerson}</span>
-                      <a
-                        href={`tel:+91${currentLead.phoneNormalized}`}
-                        onClick={() => setIsTimerRunning(true)}
-                        title="Dial & Auto-Start Call Stopwatch"
-                        className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-info-soft px-2 py-0.5 font-mono font-bold text-primary hover:opacity-90"
-                      >
-                        <PhoneCall className="size-3" />
-                        +91 {currentLead.phoneNormalized}
-                      </a>
-                      <button
-                        type="button"
-                        onClick={handleCopyPhone}
-                        className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[11px] text-foreground hover:bg-muted cursor-pointer"
-                      >
-                        {copiedPhone ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3" />}
-                        {copiedPhone ? 'Copied' : 'Copy'}
-                      </button>
-                      <span>· {currentLead.businessProfile}</span>
-                      <span>· {areaLabel}</span>
-                    </div>
-                  </div>
-
-                  {/* Buyer Readiness Score Gauge (0-100) */}
-                  {readiness && (
-                    <div className="flex items-center gap-3 rounded-xl border border-border bg-muted/35 px-3 py-2 shrink-0">
-                      <div className="relative size-12 flex items-center justify-center">
-                        <svg className="size-12 -rotate-90" viewBox="0 0 36 36">
-                          <circle
-                            cx="18"
-                            cy="18"
-                            r="15"
-                            fill="none"
-                            className="stroke-muted"
-                            strokeWidth="3.2"
-                          />
-                          <circle
-                            cx="18"
-                            cy="18"
-                            r="15"
-                            fill="none"
-                            className={readiness.ring}
-                            strokeWidth="3.2"
-                            strokeDasharray={`${(currentLead.readinessScore / 100) * 94.2} 94.2`}
-                            strokeLinecap="round"
-                          />
-                        </svg>
-                        <span className="absolute text-xs font-bold tabular-nums text-foreground">
-                          {currentLead.readinessScore}
-                        </span>
-                      </div>
-                      <div className="text-xs">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                          Buyer Readiness
-                        </p>
-                        <p className={`font-bold ${readiness.text}`}>{readiness.label}</p>
-                        <p className="text-[10px] text-muted-foreground tabular-nums">
-                          {currentLead.callsConnected}/{currentLead.callAttempts} connected
-                        </p>
-                      </div>
-                    </div>
+          {/* 2. FULL-WIDTH DARK NAVY PROSPECT HERO BANNER */}
+          <section className="rounded-2xl border border-slate-800 bg-gradient-to-br from-[#0f172a] via-[#13203d] to-[#0b1326] text-white p-5 shadow-lg space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
+              <div className="space-y-2 min-w-0 flex-1">
+                {/* Top Micro-Row */}
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="rounded-md border border-white/15 bg-white/10 px-2 py-0.5 font-mono font-bold text-sky-200">
+                    {currentLead.leadCode}
+                  </span>
+                  <span className="rounded-full border border-sky-400/35 bg-sky-500/20 px-2.5 py-0.5 font-semibold text-sky-200">
+                    {currentLead.stage}
+                  </span>
+                  {availability && <TerritoryStatusPill availability={availability} />}
+                  {sla?.isSlaBreached && (
+                    <span className="rounded-full border border-rose-400/40 bg-rose-500/25 px-2.5 py-0.5 font-bold text-rose-200">
+                      SLA Breached · {sla.label}
+                    </span>
                   )}
                 </div>
 
-                {/* Bottom Identity Strip: License, DPDP Consent, Collateral Alert & 1-Click 72h Monopoly Hold */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-semibold ${
-                        currentLead.licenseReadiness === 'Verified 20B/21B + GST'
-                          ? 'border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300'
-                          : 'border-amber-500/35 bg-amber-50/75 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300'
-                      }`}
-                    >
-                      <ShieldCheck className="size-3.5" />
-                      {currentLead.licenseReadiness}
-                    </span>
-                    <span className="rounded-md border border-border bg-muted/40 px-2.5 py-1 font-medium text-foreground">
-                      Est. 1st Order:{' '}
-                      <strong className="font-mono">{formatINR(currentLead.expectedFirstOrderValue)}</strong>
-                    </span>
-                    <span
-                      title={`Consent captured via ${currentLead.consentSource} on ${new Date(currentLead.consentCapturedAt).toLocaleDateString('en-IN')}`}
-                      className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-semibold ${
-                        whatsappBlocked
-                          ? 'border-rose-500/35 bg-rose-50/75 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300'
-                          : 'border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300'
-                      }`}
-                    >
-                      {whatsappBlocked ? (
-                        <ShieldAlert className="size-3.5" />
-                      ) : (
-                        <ShieldCheck className="size-3.5" />
-                      )}
-                      {whatsappBlocked
-                        ? 'Opt-Out / DND'
-                        : `DPDP Opt-In · ${currentLead.consentSource}`}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={isTogglingDnd}
-                      onClick={handleToggleDnd}
-                      className="rounded-md border border-border bg-background px-2 py-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
-                    >
-                      {whatsappBlocked ? 'Restore Opt-In' : 'Mark Opt-Out / DND'}
-                    </button>
-                    {leadCollateralAlerts.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setCollateralDrawerOpen(true)}
-                        className="inline-flex items-center gap-1 rounded-md border border-sky-500/35 bg-sky-50/75 dark:bg-sky-950/35 px-2.5 py-1 text-[11px] font-bold text-sky-700 dark:text-sky-300 cursor-pointer"
-                      >
-                        <Sparkles className="size-3" />
-                        Collateral Viewed (
-                        {leadCollateralAlerts.reduce((sum, ev) => sum + ev.openCount, 0)}x) — Call Now
-                      </button>
+                {/* Main Title Row */}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                  <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white">
+                    {currentLead.firmName}
+                  </h1>
+                  <button
+                    type="button"
+                    onClick={handleCopyPhone}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-mono font-bold text-white hover:bg-white/20 cursor-pointer"
+                  >
+                    <Phone className="size-3 text-emerald-300" />
+                    {currentLead.phoneNormalized}
+                    {copiedPhone ? (
+                      <Check className="size-3 text-emerald-300" />
+                    ) : (
+                      <Copy className="size-3 text-slate-300" />
                     )}
-                  </div>
+                  </button>
+                </div>
 
+                <p className="text-xs text-slate-300 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <span className="font-semibold text-white">{currentLead.contactPerson}</span>
+                  <span>·</span>
+                  <span>{currentLead.businessProfile}</span>
+                  <span>·</span>
+                  <span>
+                    {currentLead.district}, {currentLead.state}
+                  </span>
+                </p>
+
+                {/* Single-Line Last Contact Amber Strip */}
+                {lastCallSummary && (
+                  <div className="inline-flex max-w-full items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 py-1 text-xs text-amber-200">
+                    <Clock className="size-3.5 shrink-0 text-amber-300" />
+                    <span className="truncate">
+                      <strong>Last Contact:</strong> {lastCallSummary}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Right Action Buttons */}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => navigate(`/leads/proforma?leadId=${currentLead.id}`)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-bold text-white hover:bg-sky-400 shadow-sm cursor-pointer"
+                >
+                  <FileSpreadsheet className="size-4" />
+                  <span>Generate Proforma</span>
+                  {currentCart.length > 0 && (
+                    <span className="ml-0.5 rounded-full bg-white text-sky-700 px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums">
+                      {currentCart.length}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCallNow}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-400 shadow-sm cursor-pointer"
+                >
+                  <PhoneCall className="size-4" />
+                  Call Now
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setConvertLead(currentLead)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/20 cursor-pointer"
+                >
+                  <UserCheck className="size-4 text-emerald-300" />
+                  Convert &amp; Onboard
+                </button>
+              </div>
+            </div>
+
+            {/* 3 Balanced Dark-Surface Status Tiles */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+              <div className="rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Buyer Readiness &amp; License Gate
+                </p>
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <span className="text-sm font-extrabold text-white tabular-nums">
+                    {currentLead.readinessScore}/100
+                  </span>
+                  <span className="text-xs font-semibold text-emerald-300 truncate">
+                    {currentLead.licenseReadiness}
+                  </span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-emerald-400"
+                    style={{ width: `${Math.min(100, currentLead.readinessScore)}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Est. 1st Order &amp; Segments
+                </p>
+                <p className="mt-1 text-sm font-extrabold text-white font-mono">
+                  {formatINR(currentLead.expectedFirstOrderValue)}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-300 truncate">
+                  {currentLead.interestedSegments.join(', ') || 'General Range'}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Monopoly Lock &amp; Consent
+                  </p>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span
+                      className={
+                        hold?.isActiveHold
+                          ? 'font-bold text-amber-300'
+                          : 'font-semibold text-slate-300'
+                      }
+                    >
+                      {hold?.isActiveHold
+                        ? `72h Lock (${hold.hoursRemaining}h left)`
+                        : 'No Active Hold'}
+                    </span>
+                    <span className="text-slate-500">·</span>
+                    <span className={isDndBlocked ? 'text-rose-300 font-bold' : 'text-emerald-300'}>
+                      {isDndBlocked ? 'Opted Out' : 'DPDP Opt-In'}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1 shrink-0">
                   <button
                     type="button"
                     disabled={isTogglingHold}
-                    onClick={handleToggleMonopolyHold}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    onClick={() => void handleToggleMonopolyHold()}
+                    className={`rounded-md px-2 py-1 text-[10px] font-bold cursor-pointer ${
                       hold?.isActiveHold
-                        ? 'border-amber-500/45 bg-amber-50/75 dark:bg-amber-950/35 text-amber-800 dark:text-amber-200 hover:opacity-90'
-                        : 'border-primary/40 bg-info-soft text-primary hover:opacity-90'
+                        ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40'
+                        : 'bg-white/15 text-white hover:bg-white/25'
                     }`}
                   >
-                    <Clock className="size-3.5" />
-                    {hold?.isActiveHold
-                      ? `72h Monopoly Active (${hold.label}) · Release`
-                      : '1-Click 72h Monopoly Soft-Lock'}
+                    {hold?.isActiveHold ? 'Release Lock' : '72h Soft-Lock'}
                   </button>
-                </div>
-              </div>
-
-              {/* Right: Local Area Weather (Open-Meteo) & Regional News Card */}
-              <div className="xl:col-span-5 rounded-xl border border-border bg-muted/30 p-3.5 flex flex-col justify-between gap-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {areaPulse?.weather ? (
-                      <div className="flex items-center gap-2">
-                        <div className="flex size-9 items-center justify-center rounded-lg border border-border bg-card">
-                          <WeatherGlyph condition={areaPulse.weather.condition} className="size-5" />
-                        </div>
-                        <div>
-                          <div className="flex items-baseline gap-1.5">
-                            <span className="text-lg font-bold tabular-nums text-foreground">
-                              {areaPulse.weather.temperature}°C
-                            </span>
-                            <span className="text-xs font-semibold text-foreground/85">
-                              {areaPulse.weather.condition}
-                            </span>
-                          </div>
-                          <p className="text-[10px] text-muted-foreground flex items-center gap-1.5">
-                            <span>{areaPulse.weather.resolvedPlace || currentLead.district}</span>
-                            {typeof areaPulse.weather.humidity === 'number' && (
-                              <span className="inline-flex items-center gap-0.5">
-                                · <Droplets className="size-2.5 text-sky-500" />
-                                {areaPulse.weather.humidity}%
-                              </span>
-                            )}
-                          </p>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="text-xs text-muted-foreground">
-                        {pulseLoading
-                          ? `Fetching Open-Meteo weather for ${currentLead.district}...`
-                          : `Weather pulse (${currentLead.district}, ${currentLead.state})`}
-                      </div>
-                    )}
-                  </div>
-
                   <button
                     type="button"
-                    onClick={() => setPulseRefreshTick((t) => t + 1)}
-                    disabled={pulseLoading}
-                    title="Refresh live Open-Meteo & regional news"
-                    className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[10px] font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
+                    disabled={isTogglingDnd}
+                    onClick={() => void handleToggleDndOptOut()}
+                    className="rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-white/20 cursor-pointer"
                   >
-                    <RefreshCw className={`size-3 ${pulseLoading ? 'animate-spin' : ''}`} />
-                    Pulse
+                    {isDndBlocked ? 'Restore Opt-In' : 'Mark Opt-Out'}
                   </button>
-                </div>
-
-                {/* Seasonal Pharma Demand Cue */}
-                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-medium text-emerald-800 dark:text-emerald-200 flex items-start gap-1.5 leading-snug">
-                  <Sparkles className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
-                  <span>{seasonalCue}</span>
-                </div>
-
-                {/* Verified Regional News / Clean Fallback */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                    <span className="inline-flex items-center gap-1">
-                      {areaPulse?.news?.length ? (
-                        <Newspaper className="size-3 text-primary" />
-                      ) : (
-                        <Activity className="size-3 text-primary" />
-                      )}
-                      {areaPulse?.news?.length
-                        ? `${currentLead.state} Healthcare Headlines`
-                        : 'Regional Feed Status'}
-                    </span>
-                    <span>{areaPulse?.newsScopeLabel || 'Live Feed'}</span>
-                  </div>
-
-                  {areaPulse?.news && areaPulse.news.length > 0 ? (
-                    <ul className="space-y-1">
-                      {areaPulse.news.slice(0, 2).map((item) => (
-                        <li
-                          key={item.id}
-                          className="rounded-md border border-border bg-card/85 px-2.5 py-1 text-[11px]"
-                        >
-                          <a
-                            href={item.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex items-start justify-between gap-1.5 font-medium text-foreground hover:text-primary"
-                          >
-                            <span className="line-clamp-1">{item.title}</span>
-                            <ExternalLink className="size-3 shrink-0 mt-0.5 text-muted-foreground" />
-                          </a>
-                          <span className="text-[10px] text-muted-foreground">
-                            {item.source} · {item.time}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="rounded-md border border-border bg-card/60 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                      {pulseLoading
-                        ? 'Checking verified regional healthcare news feed...'
-                        : `No verified live RSS headlines returned for ${currentLead.state} right now — using Open-Meteo seasonal demand cues above.`}
-                    </p>
-                  )}
                 </div>
               </div>
             </div>
+          </section>
+
+          {/* 3. FOUR TABS DIRECTLY BENEATH HERO BANNER */}
+          <div className="border-b border-border flex flex-wrap items-center gap-1">
+            {mainTabs.map((t) => {
+              const active = activeTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setActiveTab(t.id)}
+                  className={`inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-colors cursor-pointer ${
+                    active
+                      ? 'border-primary text-primary'
+                      : 'border-transparent text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <span>{t.label}</span>
+                  {t.badge !== undefined && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                        active
+                          ? 'bg-primary/15 text-primary'
+                          : 'bg-muted text-muted-foreground'
+                      }`}
+                    >
+                      {t.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
-          {/* 3. 3-COLUMN HIGH-DENSITY INSIDE-SALES COCKPIT BODY */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            {/* COLUMN 1 (3 cols): Demanding Requirements, Admin USPs & Cadence */}
-            <div className="lg:col-span-3 space-y-4">
-              {/* Top Demanding Requirements Card */}
-              <section className="card-base p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
-                    <Sparkles className="size-3.5 text-primary" />
-                    Demanding Requirements
-                  </h2>
-                  <span className="rounded-full bg-info-soft px-2 py-0.5 text-[10px] font-bold text-primary tabular-nums">
-                    {currentLead.demandedMolecules.length} Salts
+          {/* TAB 1: OVERVIEW & PITCH (100% FULL WIDTH — NO RIGHT RAIL) */}
+          {activeTab === 'overview' && (
+            <div className="space-y-4">
+              {/* 1. Compact Special Rate / Scheme Approval Status Strip */}
+              <div className="card-base px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <BadgePercent className="size-4 text-primary shrink-0" />
+                  <span className="text-xs font-bold text-foreground">
+                    Special Rate / Scheme Approvals:
                   </span>
+                  {leadApprovalHistory.length === 0 ? (
+                    <span className="text-xs text-muted-foreground">
+                      Standard company PTR/PTS rates active for {currentLead.firmName}.
+                    </span>
+                  ) : (
+                    leadApprovalHistory.slice(0, 3).map((req) => (
+                      <span
+                        key={req.id}
+                        title={req.decisionNote || req.requestedOffer}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${APPROVAL_PILL_STYLE[req.status]}`}
+                      >
+                        {req.requestCode} · {req.status}: {req.productSummary} ({req.requestedOffer})
+                      </span>
+                    ))
+                  )}
                 </div>
 
-                <div className="flex flex-wrap gap-1.5">
-                  {currentLead.demandedMolecules.length === 0 ? (
-                    <p className="text-[11px] text-muted-foreground">
-                      No molecules captured yet. Add below during discovery.
-                    </p>
+                <button
+                  type="button"
+                  onClick={() => setApprovalModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-50/80 dark:bg-amber-950/35 px-3 py-1.5 text-xs font-bold text-amber-800 dark:text-amber-300 hover:bg-amber-100/80 cursor-pointer shrink-0"
+                >
+                  <Plus className="size-3.5" />
+                  Request Approval
+                </button>
+              </div>
+
+              {/* 2. Demanding Requirements Compact Bar */}
+              <div className="card-base p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="size-4 text-primary" />
+                    <h2 className="text-sm font-bold text-foreground">
+                      Demanding Requirements &amp; Requested Molecules
+                    </h2>
+                  </div>
+
+                  <form onSubmit={handleAddMolecule} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={newMoleculeInput}
+                      onChange={(e) => setNewMoleculeInput(e.target.value)}
+                      placeholder="+ Add Molecule (e.g. Cefixime 200)"
+                      className="w-56 rounded-lg border border-input bg-background px-2.5 py-1 text-xs text-foreground"
+                    />
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-primary px-3 py-1 text-xs font-bold text-primary-foreground hover:bg-primary-hover cursor-pointer"
+                    >
+                      Add
+                    </button>
+                  </form>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {(currentLead.demandedMolecules || []).length === 0 ? (
+                    <span className="text-xs text-muted-foreground">
+                      No molecules recorded yet — add molecules the prospect asks for on the call.
+                    </span>
                   ) : (
                     currentLead.demandedMolecules.map((mol) => (
                       <span
                         key={mol}
-                        className="inline-flex items-center gap-1 rounded-full border border-primary/35 bg-info-soft px-2.5 py-0.5 text-[11px] font-semibold text-primary"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-bold text-primary"
                       >
-                        <span>{mol}</span>
+                        {mol}
                         <button
                           type="button"
                           onClick={() => void removeDemandedMolecule(currentLead.id, mol)}
-                          title="Remove molecule"
                           className="rounded-full hover:bg-primary/20 p-0.5 cursor-pointer"
+                          title="Remove molecule"
                         >
-                          <X className="size-2.5" />
+                          <X className="size-3" />
                         </button>
                       </span>
                     ))
                   )}
                 </div>
 
-                <form onSubmit={handleAddMolecule} className="flex gap-1.5">
-                  <input
-                    type="text"
-                    value={newMoleculeInput}
-                    onChange={(e) => setNewMoleculeInput(e.target.value)}
-                    placeholder="+ Add Demanded Molecule..."
-                    className="min-w-0 flex-1 rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
-                  />
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-primary px-2.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer"
-                  >
-                    <Plus className="size-3.5" />
-                  </button>
-                </form>
-
-                <div className="border-t border-border pt-2.5">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                      Demand Notes
-                    </span>
-                    {!editingDemandNotes ? (
-                      <button
-                        type="button"
-                        onClick={() => setEditingDemandNotes(true)}
-                        className="text-[10px] font-semibold text-primary hover:underline cursor-pointer"
-                      >
-                        Edit
-                      </button>
-                    ) : (
+                <div className="rounded-lg border border-border bg-muted/35 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                  {editingDemandNotes ? (
+                    <div className="flex-1 flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={demandNotesDraft}
+                        onChange={(e) => setDemandNotesDraft(e.target.value)}
+                        className="flex-1 rounded border border-input bg-background px-2.5 py-1 text-xs"
+                      />
                       <button
                         type="button"
                         onClick={() => void handleSaveDemandNotes()}
-                        className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                        className="rounded bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white cursor-pointer"
                       >
                         Save
                       </button>
-                    )}
-                  </div>
-                  {editingDemandNotes ? (
-                    <textarea
-                      rows={2}
-                      value={demandNotesDraft}
-                      onChange={(e) => setDemandNotesDraft(e.target.value)}
-                      className="w-full rounded-lg border border-input bg-background p-2 text-xs text-foreground"
-                    />
+                      <button
+                        type="button"
+                        onClick={() => setEditingDemandNotes(false)}
+                        className="text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
                   ) : (
-                    <p className="text-xs text-muted-foreground leading-relaxed">
-                      {currentLead.demandNotes || 'No demand notes logged yet.'}
-                    </p>
+                    <>
+                      <p className="text-muted-foreground">
+                        <strong className="text-foreground">Demand Notes:</strong>{' '}
+                        {currentLead.demandNotes || 'No custom requirement notes captured yet.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setEditingDemandNotes(true)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline cursor-pointer shrink-0"
+                      >
+                        <Edit3 className="size-3" />
+                        Edit
+                      </button>
+                    </>
                   )}
                 </div>
-              </section>
+              </div>
 
-              {/* Why Madrosc Pharma (Admin USPs) Card */}
-              <section className="card-base p-4 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
-                    <Award className="size-3.5 text-indigo-500" />
-                    Why Madrosc Pharma
-                  </h2>
-                  {isSuperAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        selectWorkspace('partner_crm');
-                        navigate('/admin?tab=usps');
-                      }}
-                      className="inline-flex items-center gap-1 text-[10px] font-semibold text-primary hover:underline cursor-pointer"
-                    >
-                      <Settings2 className="size-3" />
-                      Edit USPs
-                    </button>
-                  )}
-                </div>
-
-                <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1 custom-scrollbar">
-                  {activeUsps.map((usp) => {
-                    const added = selectedAssetIds.includes(usp.id);
-                    return (
-                      <div
-                        key={usp.id}
-                        className={`rounded-lg border p-2.5 transition-colors ${
-                          added
-                            ? 'border-emerald-500/45 bg-emerald-500/10'
-                            : 'border-border bg-muted/25'
+              {/* 3. Top Demanding Products Full-Width Card (3 Switchable Sub-Tabs + + Proforma) */}
+              <div className="card-base overflow-hidden">
+                <div className="border-b border-border px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'company_top', label: 'Company Top Demanding' },
+                        { id: 'segment_top', label: 'Prospect Segment Top SKUs' },
+                        { id: 'full_catalog', label: 'Full Catalog' },
+                      ] as { id: ProductSubTabId; label: string }[]
+                    ).map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setProductSubTab(st.id)}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                          productSubTab === st.id
+                            ? 'bg-primary text-primary-foreground'
+                            : 'bg-muted/60 text-muted-foreground hover:text-foreground'
                         }`}
                       >
-                        <div className="flex items-start justify-between gap-2">
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="relative">
+                      <Search className="size-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={catalogSearch}
+                        onChange={(e) => setCatalogSearch(e.target.value)}
+                        placeholder="Search Brand / Salt..."
+                        className="w-52 rounded-lg border border-input bg-background pl-8 pr-2.5 py-1.5 text-xs text-foreground"
+                      />
+                    </div>
+
+                    {currentCart.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/leads/proforma?leadId=${currentLead.id}`)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-700 cursor-pointer"
+                      >
+                        <FileSpreadsheet className="size-3.5" />
+                        Open Proforma ({currentCart.length})
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead className="bg-muted/50 text-muted-foreground border-b border-border">
+                      <tr>
+                        <th className="px-4 py-2.5 text-left font-bold">Brand &amp; Salt Composition</th>
+                        <th className="px-3 py-2.5 text-left font-bold">Segment</th>
+                        <th className="px-3 py-2.5 text-left font-bold">Packing</th>
+                        <th className="px-3 py-2.5 text-right font-bold">MRP</th>
+                        <th className="px-3 py-2.5 text-right font-bold">PTR</th>
+                        <th className="px-3 py-2.5 text-right font-bold">PTS</th>
+                        <th className="px-3 py-2.5 text-left font-bold">Scheme</th>
+                        <th className="px-4 py-2.5 text-right font-bold">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {displayedProducts.map(({ product, matchReason }) => {
+                        const inProforma = currentCartIds.has(product.id);
+                        return (
+                          <tr
+                            key={product.id}
+                            className={
+                              matchReason === 'Matches Demanded Salt'
+                                ? 'bg-emerald-50/45 dark:bg-emerald-950/15'
+                                : 'hover:bg-muted/30'
+                            }
+                          >
+                            <td className="px-4 py-2.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {product.demandRank && product.demandRank <= 5 && (
+                                  <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                                    #{product.demandRank} Top
+                                  </span>
+                                )}
+                                <span className="font-bold text-foreground">{product.brandName}</span>
+                                {matchReason === 'Matches Demanded Salt' && (
+                                  <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                    Salt Match
+                                  </span>
+                                )}
+                                {product.isNewLaunch && (
+                                  <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
+                                    New
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setUsesModalBrand({
+                                      brand: product.brandName,
+                                      uses: product.clinicalUses || [],
+                                    })
+                                  }
+                                  title="View Medical Uses"
+                                  className="text-muted-foreground hover:text-primary cursor-pointer"
+                                >
+                                  <Info className="size-3.5" />
+                                </button>
+                              </div>
+                              <p className="text-[11px] text-muted-foreground mt-0.5">
+                                {product.composition}
+                              </p>
+                            </td>
+                            <td className="px-3 py-2.5 font-medium text-foreground whitespace-nowrap">
+                              {product.segment}
+                            </td>
+                            <td className="px-3 py-2.5 text-muted-foreground whitespace-nowrap">
+                              {product.packing}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-mono">{formatINR(product.mrp)}</td>
+                            <td className="px-3 py-2.5 text-right font-mono">{formatINR(product.ptr)}</td>
+                            <td className="px-3 py-2.5 text-right font-mono font-bold text-primary">
+                              {formatINR(product.pts)}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              {product.schemeLabel ? (
+                                <span className="inline-flex rounded border border-emerald-500/35 bg-emerald-50/80 dark:bg-emerald-950/35 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+                                  {product.schemeLabel}
+                                </span>
+                              ) : (
+                                <span className="text-muted-foreground">Standard</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => toggleProformaCartSku(currentLead.id, product)}
+                                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                                  inProforma
+                                    ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                    : 'border border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20'
+                                }`}
+                              >
+                                {inProforma ? (
+                                  <>
+                                    <Check className="size-3.5" />
+                                    Queued
+                                  </>
+                                ) : (
+                                  <>
+                                    <Plus className="size-3.5" />
+                                    Proforma
+                                  </>
+                                )}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* 4. Current Schemes, Offers & Yearly Incentive Slabs (2 Side-by-Side Equal-Height Panels) */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+                {/* Left Panel: Management-Posted Schemes & Franchise Offers (NO WhatsApp button) */}
+                <div className="card-base p-4 flex flex-col">
+                  <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5 mb-3">
+                    <div className="flex items-center gap-2">
+                      <Gift className="size-4 text-emerald-600 dark:text-emerald-400" />
+                      <h3 className="text-sm font-bold text-foreground">
+                        Current Schemes &amp; Franchise Offers
+                      </h3>
+                    </div>
+                    {isSuperAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          selectWorkspace('partner_crm');
+                          navigate('/admin?tab=usps');
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+                      >
+                        <Settings2 className="size-3" />
+                        Manage in Admin
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-2.5 flex-1">
+                    {activeOffers.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">
+                        No active franchise offers published in Admin Governance Panel yet.
+                      </p>
+                    ) : (
+                      activeOffers.map((offer) => (
+                        <div
+                          key={offer.id}
+                          className="rounded-xl border border-emerald-500/25 bg-emerald-50/50 dark:bg-emerald-950/20 p-3 space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-xs text-foreground">{offer.title}</span>
+                            <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 shrink-0">
+                              {offer.badgeTag}
+                            </span>
+                          </div>
+                          <p className="text-xs text-muted-foreground leading-relaxed">
+                            {offer.description}
+                          </p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                {/* Right Panel: Yearly Incentive Slabs (FY 2026-27) */}
+                <div className="card-base p-4 flex flex-col">
+                  <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5 mb-3">
+                    <div className="flex items-center gap-2">
+                      <Award className="size-4 text-amber-600 dark:text-amber-400" />
+                      <h3 className="text-sm font-bold text-foreground">
+                        Yearly Incentive Slabs (FY 2026-27)
+                      </h3>
+                    </div>
+                    <span className="text-[11px] font-semibold text-muted-foreground">
+                      Annual Turnover Bonus
+                    </span>
+                  </div>
+
+                  <div className="space-y-2 flex-1">
+                    {activeIncentiveSlabs.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">
+                        No incentive slabs configured yet.
+                      </p>
+                    ) : (
+                      activeIncentiveSlabs.map((slab) => (
+                        <div
+                          key={slab.id}
+                          className="rounded-xl border border-border bg-muted/30 px-3.5 py-2.5 flex items-center justify-between gap-3"
+                        >
                           <div className="min-w-0">
-                            {usp.badgeTag && (
-                              <span className="inline-block rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300 mb-1">
-                                {usp.badgeTag}
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-extrabold text-foreground">
+                                {slab.slabName}
                               </span>
-                            )}
-                            <p className="text-xs font-bold text-foreground leading-snug">{usp.title}</p>
-                            <p className="mt-0.5 text-[11px] text-muted-foreground leading-snug">
-                              {usp.description}
+                              <span className="rounded-md bg-background border border-border px-2 py-0.5 text-[10px] font-mono font-bold text-foreground">
+                                {formatLakhs(slab.minAnnualTurnover)}
+                                {slab.maxAnnualTurnover
+                                  ? ` – ${formatLakhs(slab.maxAnnualTurnover)}`
+                                  : '+'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                              {slab.bonusReward}
                             </p>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => toggleAssetInPitch(usp)}
-                            className={`shrink-0 rounded-md border px-2 py-1 text-[10px] font-bold cursor-pointer ${
-                              added
-                                ? 'border-emerald-500 bg-emerald-600 text-white'
-                                : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
-                            }`}
-                          >
-                            {added ? 'Added ✓' : '+ Pitch'}
-                          </button>
+
+                          <span className="shrink-0 rounded-full border border-amber-500/35 bg-amber-50/80 dark:bg-amber-950/35 px-2.5 py-1 text-xs font-extrabold text-amber-800 dark:text-amber-300 tabular-nums">
+                            {slab.incentivePercent}% Incentive
+                          </span>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-
-              {/* Active Sequence & Recent Touchpoints */}
-              <section className="card-base p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
-                    <Layers className="size-3.5 text-primary" />
-                    Cadence &amp; History
-                  </h2>
-                  {currentSequence && (
-                    <span className="rounded-full bg-purple-500/15 px-2 py-0.5 text-[10px] font-bold text-purple-700 dark:text-purple-300">
-                      Step {currentLead.sequenceStep || 1}/{currentSequence.steps.length}
-                    </span>
-                  )}
-                </div>
-
-                {currentSequence ? (
-                  <div className="rounded-lg border border-purple-500/30 bg-purple-500/10 p-2.5 text-xs space-y-1.5">
-                    <p className="font-bold text-foreground">{currentSequence.name}</p>
-                    <p className="text-[11px] text-muted-foreground">
-                      Next: {currentLead.nextBestAction || currentSequence.steps[0]?.title}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => void advanceLeadSequenceStep(currentLead.id)}
-                      className="rounded border border-purple-500/40 bg-card px-2 py-0.5 text-[10px] font-semibold text-purple-700 dark:text-purple-300 hover:bg-muted cursor-pointer"
-                    >
-                      Advance Sequence Step →
-                    </button>
+                      ))
+                    )}
                   </div>
-                ) : (
-                  <p className="text-[11px] text-muted-foreground">
-                    Next Best Action: {currentLead.nextBestAction || 'Complete discovery call & share PTR sheet'}
-                  </p>
-                )}
+                </div>
+              </div>
+            </div>
+          )}
 
-                <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1 custom-scrollbar">
-                  {currentActivities.length === 0 ? (
-                    <p className="text-[11px] text-muted-foreground">No touchpoints logged yet.</p>
-                  ) : (
-                    currentActivities.map((act) => (
-                      <div
-                        key={act.id}
-                        className="rounded-lg border border-border bg-muted/25 px-2.5 py-1.5 text-[11px]"
+          {/* TAB 2: ACTIVITY & CALL LOG (65% TIMELINE + 35% STREAMLINED CALL LOGGER) */}
+          {activeTab === 'activity' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              {/* Left 65% (7 cols): Filterable Chronological Timeline (NO Sequence/Cadence Box) */}
+              <div className="lg:col-span-7 card-base overflow-hidden">
+                <div className="border-b border-border px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Activity className="size-4 text-primary" />
+                    <h2 className="text-sm font-bold text-foreground">Account Activity</h2>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(
+                      ['all', 'Calls', 'Samples', 'Proformas', 'Approvals', 'Monopoly Locks'] as TimelineFilterId[]
+                    ).map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setTimelineFilter(f)}
+                        className={`rounded-md px-2 py-1 text-[11px] font-semibold cursor-pointer ${
+                          timelineFilter === f
+                            ? 'bg-primary text-primary-foreground'
+                            : 'bg-muted/60 text-muted-foreground hover:text-foreground'
+                        }`}
                       >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-bold text-foreground">
-                            {act.activityType}
-                            {act.outcome ? ` · ${act.outcome}` : ''}
-                          </span>
-                          <span className="text-[10px] text-muted-foreground">
-                            {new Date(act.createdAt).toLocaleDateString('en-IN', {
-                              day: '2-digit',
-                              month: 'short',
-                            })}
-                          </span>
+                        {f === 'all' ? 'All Activity' : f}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="divide-y divide-border max-h-[600px] overflow-y-auto">
+                  {leadActivitiesFiltered.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-muted-foreground">
+                      No interactions matching &quot;{timelineFilter}&quot; recorded yet for {currentLead.firmName}.
+                    </div>
+                  ) : (
+                    leadActivitiesFiltered.map((act) => (
+                      <div key={act.id} className="px-4 py-3 flex items-start justify-between gap-3">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded bg-muted px-2 py-0.5 text-[10px] font-bold text-foreground">
+                              {act.activityType}
+                            </span>
+                            {act.outcome && (
+                              <span className="text-xs font-bold text-primary">{act.outcome}</span>
+                            )}
+                            {act.durationSeconds ? (
+                              <span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-300">
+                                {formatDurationMmSs(act.durationSeconds)} talk-time
+                              </span>
+                            ) : null}
+                          </div>
+                          <p className="text-xs text-foreground leading-relaxed">{act.notes || act.outcome || 'Activity logged'}</p>
+                          <p className="text-[11px] text-muted-foreground">By {act.performedBy}</p>
                         </div>
-                        {act.notes && <p className="text-muted-foreground line-clamp-2">{act.notes}</p>}
+
+                        <span className="text-[11px] text-muted-foreground whitespace-nowrap shrink-0">
+                          {new Date(act.createdAt).toLocaleString('en-IN', {
+                            day: '2-digit',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
                       </div>
                     ))
                   )}
                 </div>
-              </section>
-            </div>
+              </div>
 
-            {/* COLUMN 2 (5 cols): Matched Segment Products, Active Schemes & WhatsApp Pitch Builder */}
-            <div className="lg:col-span-5 space-y-4">
-              {/* Auto-Matched Segment & Demanded SKUs Table */}
-              <section className="card-base overflow-hidden">
-                <div className="border-b border-border px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-xs font-bold uppercase tracking-wider text-foreground">
-                      Matched Segment &amp; Demanded SKUs
-                    </h2>
-                    <p className="text-[11px] text-muted-foreground">
-                      Segments: {currentLead.interestedSegments.join(', ') || 'General'} · Cost-masked live PTR/PTS
-                    </p>
-                  </div>
-
-                  <div className="flex rounded-lg border border-border bg-muted/60 p-0.5 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => setCatalogMode('matched')}
-                      className={`rounded-md px-2.5 py-1 font-semibold cursor-pointer ${
-                        catalogMode === 'matched'
-                          ? 'bg-card text-foreground shadow-xs'
-                          : 'text-muted-foreground hover:text-foreground'
-                      }`}
-                    >
-                      Matched Demand
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCatalogMode('all')}
-                      className={`rounded-md px-2.5 py-1 font-semibold cursor-pointer ${
-                        catalogMode === 'all'
-                          ? 'bg-card text-foreground shadow-xs'
-                          : 'text-muted-foreground hover:text-foreground'
-                      }`}
-                    >
-                      Full Catalog ({pitchCatalogProducts.length})
-                    </button>
-                  </div>
-                </div>
-
-                <div className="border-b border-border px-4 py-2 bg-muted/20">
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                    <input
-                      type="search"
-                      value={catalogSearch}
-                      onChange={(e) => setCatalogSearch(e.target.value)}
-                      placeholder="Filter SKUs by brand, salt/composition, packing..."
-                      className="w-full rounded-lg border border-input bg-background py-1.5 pl-8 pr-3 text-xs text-foreground"
-                    />
-                  </div>
-                </div>
-
-                <div className="max-h-[290px] overflow-y-auto overflow-x-auto custom-scrollbar">
-                  <table className="w-full text-left text-xs">
-                    <thead className="sticky top-0 z-10 border-b border-border bg-muted/85 backdrop-blur text-[10px] uppercase tracking-wider text-muted-foreground">
-                      <tr>
-                        <th className="px-3 py-2">Brand &amp; Salt</th>
-                        <th className="px-2 py-2 text-right">MRP</th>
-                        <th className="px-2 py-2 text-right">PTR</th>
-                        <th className="px-2 py-2 text-right">PTS</th>
-                        <th className="px-2 py-2">Scheme</th>
-                        <th className="px-3 py-2 text-right">Pitch</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border">
-                      {matchedCatalog.length === 0 ? (
-                        <tr>
-                          <td colSpan={6} className="px-4 py-8 text-center text-xs text-muted-foreground">
-                            No SKUs matched current demand filter.{' '}
-                            <button
-                              type="button"
-                              onClick={() => setCatalogMode('all')}
-                              className="font-semibold text-primary underline cursor-pointer"
-                            >
-                              Show Full Catalog
-                            </button>
-                          </td>
-                        </tr>
-                      ) : (
-                        matchedCatalog.map(({ product: p, matchReason }) => {
-                          const inPitch = selectedSkuIds.includes(p.id);
-                          return (
-                            <tr
-                              key={p.id}
-                              className={inPitch ? 'bg-emerald-500/10' : 'hover:bg-muted/30'}
-                            >
-                              <td className="px-3 py-2.5">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="font-bold text-foreground">{p.brandName}</span>
-                                  {matchReason === 'Matches Demanded Salt' && (
-                                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 dark:text-emerald-300">
-                                      Salt Match
-                                    </span>
-                                  )}
-                                  {matchReason === 'Matches Segment' && (
-                                    <span className="rounded bg-info-soft px-1.5 py-0.5 text-[9px] font-bold text-primary">
-                                      {p.segment}
-                                    </span>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setUsesModalBrand({
-                                        brand: p.brandName,
-                                        uses:
-                                          p.clinicalUses.length > 0
-                                            ? p.clinicalUses
-                                            : [`Therapeutic ${p.segment} formulation (${p.composition})`],
-                                      })
-                                    }
-                                    title="Medical Uses"
-                                    className="text-muted-foreground hover:text-primary cursor-pointer"
-                                  >
-                                    <Info className="size-3" />
-                                  </button>
-                                </div>
-                                <p className="text-[10px] text-muted-foreground line-clamp-1">
-                                  {p.composition} · {p.packing}
-                                </p>
-                              </td>
-                              <td className="px-2 py-2.5 text-right font-mono tabular-nums">
-                                {formatINR(p.mrp)}
-                              </td>
-                              <td className="px-2 py-2.5 text-right font-mono font-semibold text-primary tabular-nums">
-                                {formatINR(p.ptr)}
-                              </td>
-                              <td className="px-2 py-2.5 text-right font-mono font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                                {formatINR(p.pts)}
-                              </td>
-                              <td className="px-2 py-2.5">
-                                <span className="rounded border border-amber-400/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200 whitespace-nowrap">
-                                  {p.schemeLabel}
-                                </span>
-                              </td>
-                              <td className="px-3 py-2.5 text-right">
-                                <button
-                                  type="button"
-                                  onClick={() => toggleSkuInPitch(p)}
-                                  className={`rounded-md border px-2 py-1 text-[10px] font-bold cursor-pointer whitespace-nowrap ${
-                                    inPitch
-                                      ? 'border-emerald-600 bg-emerald-600 text-white'
-                                      : 'border-border bg-background text-foreground hover:bg-muted'
-                                  }`}
-                                >
-                                  {inPitch ? 'Added ✓' : '+ Add'}
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-
-              {/* Current Company Schemes & Introductory Offers Strip */}
-              <section className="card-base p-4 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
-                    <Gift className="size-3.5 text-amber-500" />
-                    Active Franchise Offers &amp; Trade Schemes
-                  </h2>
-                  {isSuperAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        selectWorkspace('partner_crm');
-                        navigate('/admin?tab=usps');
-                      }}
-                      className="text-[10px] font-semibold text-primary hover:underline cursor-pointer"
-                    >
-                      Configure Offers
-                    </button>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {activeOffers.map((offer) => {
-                    const added = selectedAssetIds.includes(offer.id);
-                    return (
-                      <div
-                        key={offer.id}
-                        className={`rounded-lg border p-2.5 flex flex-col justify-between gap-2 ${
-                          added
-                            ? 'border-emerald-500/50 bg-emerald-500/10'
-                            : 'border-amber-500/35 bg-amber-500/10'
-                        }`}
-                      >
-                        <div>
-                          <span className="inline-block rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-900 dark:text-amber-200 mb-1">
-                            {offer.badgeTag || 'Franchise Offer'}
-                          </span>
-                          <p className="text-[11px] font-bold text-foreground leading-snug">
-                            {offer.title}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => toggleAssetInPitch(offer)}
-                          className={`self-start rounded-md border px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
-                            added
-                              ? 'border-emerald-600 bg-emerald-600 text-white'
-                              : 'border-amber-500/50 bg-card text-foreground hover:bg-muted'
-                          }`}
-                        >
-                          {added ? 'Added to Pitch ✓' : '+ Add Offer to Pitch'}
-                        </button>
-                      </div>
-                    );
-                  })}
-
-                  {topSchemeProducts.map((sp) => {
-                    const added = selectedSkuIds.includes(sp.id);
-                    return (
-                      <div
-                        key={`scheme-${sp.id}`}
-                        className="rounded-lg border border-border bg-muted/30 p-2.5 flex flex-col justify-between gap-1.5"
-                      >
-                        <div>
-                          <span className="inline-block rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 dark:text-emerald-300 mb-1">
-                            SKU Scheme · {sp.schemeLabel}
-                          </span>
-                          <p className="text-[11px] font-bold text-foreground">
-                            {sp.brandName} ({sp.segment})
-                          </p>
-                          <p className="text-[10px] text-muted-foreground">
-                            PTR {formatINR(sp.ptr)} · PTS {formatINR(sp.pts)}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => toggleSkuInPitch(sp)}
-                          className={`self-start rounded-md border px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
-                            added
-                              ? 'border-emerald-600 bg-emerald-600 text-white'
-                              : 'border-border bg-card text-foreground hover:bg-muted'
-                          }`}
-                        >
-                          {added ? 'In Pitch ✓' : '+ Add SKU Scheme'}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-
-              {/* Interactive WhatsApp Pitch & Rate Sheet Tray */}
-              <section className="card-base p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
-                    <MessageSquare className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-                    WhatsApp Pitch &amp; Rate Sheet Tray
-                  </h2>
+              {/* Right 35% (5 cols): Streamlined Log Call & Next Action */}
+              <div className="lg:col-span-5 card-base p-4 space-y-4">
+                <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setMarginModalOpen(true)}
-                      className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:opacity-90 cursor-pointer"
-                    >
-                      <Calculator className="size-3" /> + Margin ROI
-                    </button>
-                    <span className="text-[11px] font-semibold text-muted-foreground tabular-nums">
-                      {selectedSkus.length} SKUs · {selectedAssets.length} USPs/Offers
-                    </span>
+                    <PhoneCall className="size-4 text-emerald-600 dark:text-emerald-400" />
+                    <h2 className="text-sm font-bold text-foreground">Log Call &amp; Next Action</h2>
                   </div>
-                </div>
 
-                {whatsappBlocked && (
-                  <div className="rounded-xl border border-rose-500/35 bg-rose-50/75 dark:bg-rose-950/35 p-3 text-xs text-rose-800 dark:text-rose-200 flex items-center gap-2">
-                    <ShieldAlert className="size-4 shrink-0 text-rose-600 dark:text-rose-400" />
-                    <span>
-                      <strong>Prospect opted out</strong> — WhatsApp marketing blocked per DPDP &amp; Meta policy.
-                    </span>
-                  </div>
-                )}
-
-                <textarea
-                  rows={6}
-                  value={compiledPitchText}
-                  onChange={(e) => setCustomPitchBody(e.target.value)}
-                  className="w-full rounded-xl border border-input bg-background p-3 font-sans text-xs text-foreground leading-relaxed"
-                />
-
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={handleCopyPitch}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
-                  >
-                    {copiedPitch ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
-                    {copiedPitch ? 'Copied Pitch' : 'Copy Pitch'}
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={whatsappBlocked}
-                    onClick={() => void handleSendWhatsAppPitch()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
-                  >
-                    <Send className="size-3.5" />
-                    Send on WhatsApp &amp; Log
-                  </button>
-                </div>
-              </section>
-            </div>
-
-            {/* COLUMN 3 (4 cols): 1-Click Call Outcome, Sample Dispatch & Follow-Up Logger */}
-            <div className="lg:col-span-4 space-y-4">
-              <section className="card-base p-4 space-y-4">
-                <div className="flex items-center justify-between border-b border-border pb-2.5">
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
-                    <Phone className="size-3.5 text-primary" />
-                    Call Outcome &amp; Next Follow-Up
-                  </h2>
                   <button
                     type="button"
                     onClick={() => setSampleModalOpen(true)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-primary/35 bg-info-soft px-2.5 py-1 text-[11px] font-semibold text-primary hover:opacity-90 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 cursor-pointer"
                   >
-                    <Package className="size-3" />
-                    Dispatch Sample Kit
+                    <Truck className="size-3.5" />
+                    Dispatch Sample
                   </button>
                 </div>
 
-                {/* Live Call Duration Stopwatch + Manual Override */}
+                {/* Synced Stopwatch + Manual Mins/Secs */}
                 <div className="rounded-xl border border-border bg-muted/35 p-3 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`inline-block size-2 rounded-full ${
-                          isTimerRunning ? 'bg-emerald-500 animate-pulse' : 'bg-muted-foreground/50'
-                        }`}
-                      />
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                        Talk-Time Stopwatch
-                      </span>
-                    </div>
-                    <span className="font-mono text-base font-bold text-foreground tabular-nums">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                      Talk-Time Stopwatch
+                    </span>
+                    <span className="font-mono text-sm font-extrabold text-foreground">
                       {formatDurationMmSs(callDurationSecs)}
                     </span>
                   </div>
-
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => setIsTimerRunning((r) => !r)}
-                        className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold cursor-pointer ${
                           isTimerRunning
-                            ? 'bg-amber-600 text-white hover:bg-amber-700'
-                            : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                            ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
+                            : 'bg-emerald-600 text-white'
                         }`}
                       >
-                        {isTimerRunning ? (
-                          <>
-                            <Pause className="size-3" /> Pause
-                          </>
-                        ) : (
-                          <>
-                            <Play className="size-3" /> Start Timer
-                          </>
-                        )}
+                        {isTimerRunning ? <Pause className="size-3" /> : <Play className="size-3" />}
+                        {isTimerRunning ? 'Pause' : 'Start'}
                       </button>
                       <button
                         type="button"
@@ -1719,178 +1615,200 @@ export const AcquisitionCallModePage: React.FC = () => {
                           setIsTimerRunning(false);
                           setCallDurationSecs(0);
                         }}
-                        title="Reset stopwatch"
-                        className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-semibold text-foreground hover:bg-muted cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2 py-1 text-xs font-semibold cursor-pointer"
                       >
-                        <RotateCcw className="size-3" /> Reset
+                        <RotateCcw className="size-3" />
+                        Reset
                       </button>
                     </div>
 
                     <div className="flex items-center gap-1 text-[11px]">
-                      <span className="text-muted-foreground">Manual:</span>
                       <input
                         type="number"
                         min={0}
                         max={120}
-                        aria-label="Manual Call Minutes"
                         value={Math.floor(callDurationSecs / 60)}
                         onChange={(e) => {
-                          const mins = Math.max(0, Math.min(120, Number(e.target.value) || 0));
-                          const secs = callDurationSecs % 60;
-                          setCallDurationSecs(mins * 60 + secs);
+                          const mins = Math.max(0, Number(e.target.value) || 0);
+                          setCallDurationSecs(mins * 60 + (callDurationSecs % 60));
                         }}
-                        className="w-12 rounded border border-input bg-background px-1.5 py-0.5 text-center font-mono text-foreground"
+                        className="w-12 rounded border border-input bg-background px-1.5 py-0.5 text-center font-mono"
                       />
-                      <span className="text-muted-foreground">m</span>
+                      <span>m</span>
                       <input
                         type="number"
                         min={0}
                         max={59}
-                        aria-label="Manual Call Seconds"
                         value={callDurationSecs % 60}
                         onChange={(e) => {
                           const secs = Math.max(0, Math.min(59, Number(e.target.value) || 0));
-                          const mins = Math.floor(callDurationSecs / 60);
-                          setCallDurationSecs(mins * 60 + secs);
+                          setCallDurationSecs(Math.floor(callDurationSecs / 60) * 60 + secs);
                         }}
-                        className="w-12 rounded border border-input bg-background px-1.5 py-0.5 text-center font-mono text-foreground"
+                        className="w-12 rounded border border-input bg-background px-1.5 py-0.5 text-center font-mono"
                       />
-                      <span className="text-muted-foreground">s</span>
+                      <span>s</span>
                     </div>
                   </div>
                 </div>
 
-                {/* 1-Click Disposition Chips */}
+                {/* Single Unified Call Outcome Grid (eliminates duplicate Pipeline Stage dropdown) */}
                 <div className="space-y-1.5">
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                    1-Click Call Disposition
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                    Call Outcome &amp; Auto-Stage
                   </label>
-                  <div className="grid grid-cols-1 gap-1.5">
-                    {DIALER_DISPOSITIONS.map((opt) => {
-                      const active = disposition === opt;
-                      const isLoss = opt === 'Not Qualified / Lost';
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {UNIFIED_CALL_OUTCOMES.map((opt, idx) => {
+                      const active = selectedOutcomeIdx === idx;
                       return (
                         <button
-                          key={opt}
+                          key={opt.outcome}
                           type="button"
                           onClick={() => {
-                            setDisposition(opt);
-                            if (opt.startsWith('Busy')) setQuickFollowupPreset('2h');
+                            setSelectedOutcomeIdx(idx);
+                            if (opt.defaultFollowupHours !== null) {
+                              applyFollowupPresetHours(opt.defaultFollowupHours);
+                            }
                           }}
-                          className={`rounded-lg border px-3 py-2 text-left text-xs font-semibold transition-all cursor-pointer ${
+                          className={`rounded-xl border p-2 text-left transition-colors cursor-pointer ${
                             active
-                              ? isLoss
-                                ? 'border-rose-500 bg-rose-600 text-white'
-                                : 'border-primary bg-primary text-primary-foreground'
-                              : 'border-border bg-background text-foreground hover:bg-muted'
+                              ? 'border-primary bg-primary/10 text-foreground'
+                              : 'border-border bg-background hover:bg-muted/50 text-muted-foreground'
                           }`}
                         >
-                          {opt}
+                          <p className="text-xs font-bold text-foreground leading-tight">
+                            {opt.outcome}
+                          </p>
+                          <p className="text-[10px] font-semibold text-primary mt-0.5">
+                            {opt.stageHint}
+                          </p>
                         </button>
                       );
                     })}
                   </div>
-                </div>
 
-                {/* Stage Selector */}
-                <div>
-                  <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                    Pipeline Stage
-                  </label>
-                  <select
-                    value={nextStage}
-                    onChange={(e) => setNextStage(e.target.value as LeadStage | '')}
-                    className="w-full rounded-lg border border-input bg-background px-3 py-2 text-xs font-semibold text-foreground"
-                  >
-                    <option value="">
-                      Auto-Advance ({currentLead.stage === 'New' ? 'Qualified' : currentLead.stage})
-                    </option>
-                    {LEAD_STAGES.map((st) => (
-                      <option key={st} value={st}>
-                        {st}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Next Follow-Up Quick Chips + Custom Input */}
-                <div className="space-y-2">
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                    Next Follow-Up Schedule
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
+                  {/* Collapsed Rare Exception Override */}
+                  <div className="pt-1">
                     <button
                       type="button"
-                      onClick={() => setQuickFollowupPreset('2h')}
-                      className="rounded-md border border-border bg-muted/50 px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-muted cursor-pointer"
+                      onClick={() => setOverrideStageOpen((v) => !v)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
                     >
-                      +2 Hours
+                      <ChevronDown
+                        className={`size-3 transition-transform ${
+                          overrideStageOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                      Override stage manually
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setQuickFollowupPreset('tomorrow')}
-                      className="rounded-md border border-border bg-muted/50 px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-muted cursor-pointer"
-                    >
-                      Tomorrow 11 AM
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setQuickFollowupPreset('3d')}
-                      className="rounded-md border border-border bg-muted/50 px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-muted cursor-pointer"
-                    >
-                      +3 Days
-                    </button>
+                    {overrideStageOpen && (
+                      <select
+                        value={manualStage}
+                        onChange={(e) => setManualStage((e.target.value as LeadStage) || '')}
+                        className="mt-1.5 w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="">Use Outcome Auto-Stage ({selectedOutcome.stageHint})</option>
+                        {LEAD_STAGES.filter((s) => s !== 'Converted').map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
-                  <input
-                    type="datetime-local"
-                    value={nextFollowup}
-                    onChange={(e) => setNextFollowup(e.target.value)}
-                    className="w-full rounded-lg border border-input bg-background px-3 py-2 text-xs text-foreground"
-                  />
+
+                  {effectiveNextStage === 'Lost' && (
+                    <div className="pt-1">
+                      <label className="text-[10px] font-bold uppercase text-rose-600">
+                        Lost Reason
+                      </label>
+                      <select
+                        value={lostReason}
+                        onChange={(e) => setLostReason(e.target.value)}
+                        className="mt-0.5 w-full rounded-lg border border-rose-500/40 bg-background px-2.5 py-1.5 text-xs"
+                      >
+                        {LEAD_LOST_REASONS.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
 
-                {/* Call Summary Notes + Hands-Free Voice Dictation */}
-                <div>
-                  <div className="mb-1 flex items-center justify-between gap-2">
+                {/* Next Follow-Up Quick Chips */}
+                {effectiveNextStage !== 'Lost' && (
+                  <div className="space-y-1.5">
                     <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                      Call Summary &amp; Closing Notes
+                      Next Follow-Up
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => applyFollowupPresetHours(2)}
+                        className="rounded-md border border-border bg-muted/50 px-2 py-1 text-[11px] font-semibold hover:bg-muted cursor-pointer"
+                      >
+                        +2 Hours
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => applyFollowupPresetHours(null, true)}
+                        className="rounded-md border border-border bg-muted/50 px-2 py-1 text-[11px] font-semibold hover:bg-muted cursor-pointer"
+                      >
+                        Tomorrow 11 AM
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => applyFollowupPresetHours(72)}
+                        className="rounded-md border border-border bg-muted/50 px-2 py-1 text-[11px] font-semibold hover:bg-muted cursor-pointer"
+                      >
+                        +3 Days
+                      </button>
+                    </div>
+                    <input
+                      type="datetime-local"
+                      value={nextFollowup}
+                      onChange={(e) => setNextFollowup(e.target.value)}
+                      className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
+                    />
+                  </div>
+                )}
+
+                {/* Call Summary Notes + Voice Dictation */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                      Call Summary Notes
                     </label>
                     <button
                       type="button"
-                      onClick={toggleVoiceDictation}
-                      title={
-                        speechSupported
-                          ? 'Dictate call summary hands-free via browser Speech Recognition'
-                          : 'Voice dictation unsupported in this browser'
-                      }
-                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                      onClick={handleToggleDictation}
+                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold cursor-pointer ${
                         isListening
-                          ? 'border-rose-500/45 bg-rose-50/75 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300 animate-pulse'
-                          : speechSupported
-                          ? 'border-border bg-background text-foreground hover:bg-muted'
-                          : 'border-border bg-muted/40 text-muted-foreground opacity-70'
+                          ? 'bg-rose-600 text-white animate-pulse'
+                          : 'border border-border bg-muted/50 text-foreground hover:bg-muted'
                       }`}
                     >
                       {isListening ? <MicOff className="size-3" /> : <Mic className="size-3" />}
-                      {isListening ? 'Stop Dictation' : 'Dictate Note'}
+                      {isListening ? 'Stop Voice' : 'Dictate Note'}
                     </button>
                   </div>
                   <textarea
                     rows={3}
                     value={callNotes}
                     onChange={(e) => setCallNotes(e.target.value)}
-                    placeholder="Capture MR strength, competing brand, DL 20B/21B status, requested scheme..."
-                    className="w-full rounded-lg border border-input bg-background px-3 py-2 text-xs text-foreground"
+                    placeholder="Capture distributor feedback, demanded products, opening order budget..."
+                    className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs text-foreground"
                   />
                 </div>
 
-                {/* Primary & Secondary CTAs */}
-                <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                {/* Primary CTAs */}
+                <div className="grid grid-cols-2 gap-2 pt-1">
                   <button
                     type="button"
                     disabled={isLoggingCall}
                     onClick={() => void handleLogCall(false)}
-                    className="rounded-lg border border-border bg-background px-3.5 py-2.5 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
+                    className="rounded-xl border border-border bg-background py-2.5 text-xs font-bold text-foreground hover:bg-muted cursor-pointer disabled:opacity-50"
                   >
                     Log Call
                   </button>
@@ -1898,33 +1816,352 @@ export const AcquisitionCallModePage: React.FC = () => {
                     type="button"
                     disabled={isLoggingCall}
                     onClick={() => void handleLogCall(true)}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2.5 text-xs font-bold text-primary-foreground hover:bg-primary-hover shadow-sm cursor-pointer"
+                    className="rounded-xl bg-primary py-2.5 text-xs font-bold text-primary-foreground hover:bg-primary-hover cursor-pointer disabled:opacity-50"
                   >
-                    {isLoggingCall ? <Spinner className="size-3.5" /> : <PhoneCall className="size-3.5" />}
-                    Log Call &amp; Next Lead
+                    {isLoggingCall ? 'Saving...' : 'Log Call & Next Lead'}
                   </button>
                 </div>
-              </section>
-
-              {/* Live Competitor & Objection Battlecards */}
-              <CallModeBattlecardsPanel
-                onAddProofToPitch={(snippet) => appendSnippetToPitch(snippet, 'Objection proof')}
-              />
+              </div>
             </div>
-          </div>
+          )}
+
+          {/* TAB 3: TERRITORY CONTEXT (2-COLUMN WEATHER + REGIONAL PHARMA NEWS) */}
+          {activeTab === 'territory' && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Left: Live Local Weather + 5-Day Forecast + Seasonal Pharma Demand Cue */}
+              <div className="card-base p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-foreground">
+                      Local Climate &amp; Seasonal Demand Pulse
+                    </h2>
+                    <p className="text-xs text-muted-foreground">
+                      {currentLead.district}, {currentLead.state}
+                    </p>
+                  </div>
+                  {pulseLoading && <Spinner className="size-4" />}
+                </div>
+
+                {areaPulse?.weather ? (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-muted/35 p-4">
+                      <div className="flex items-center gap-3">
+                        <WeatherGlyph condition={areaPulse.weather.condition} className="size-10" />
+                        <div>
+                          <p className="text-2xl font-extrabold text-foreground tabular-nums">
+                            {areaPulse.weather.temperature}°C
+                          </p>
+                          <p className="text-xs font-semibold text-muted-foreground">
+                            {areaPulse.weather.condition} · Humidity {areaPulse.weather.humidity}%
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {areaPulse.weather.forecast5d && areaPulse.weather.forecast5d.length > 0 && (
+                      <div className="grid grid-cols-5 gap-2">
+                        {areaPulse.weather.forecast5d.slice(0, 5).map((day) => (
+                          <div
+                            key={day.date}
+                            className="rounded-xl border border-border bg-muted/25 p-2.5 text-center space-y-1"
+                          >
+                            <p className="text-[11px] font-bold text-muted-foreground">
+                              {new Date(day.date).toLocaleDateString('en-IN', { weekday: 'short' })}
+                            </p>
+                            <div className="flex justify-center">
+                              <WeatherGlyph condition={day.condition} className="size-5" />
+                            </div>
+                            <p className="text-xs font-bold text-foreground tabular-nums">
+                              {day.tempMax}° / {day.tempMin}°
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="rounded-xl border border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/30 p-3.5 text-xs text-emerald-900 dark:text-emerald-200 leading-relaxed">
+                      <strong>Seasonal Pharma Demand Cue:</strong>{' '}
+                      {deriveSeasonalPharmaCue(
+                        areaPulse.weather,
+                        `${currentLead.district}, ${currentLead.state}`,
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground py-6 text-center">
+                    Fetching live meteorological feed for {currentLead.district}...
+                  </p>
+                )}
+              </div>
+
+              {/* Right: Regional Healthcare & Pharma News */}
+              <div className="card-base p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
+                  <div className="flex items-center gap-2">
+                    <Newspaper className="size-4 text-primary" />
+                    <h2 className="text-sm font-bold text-foreground">
+                      Regional Healthcare &amp; Pharma News ({currentLead.state})
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPulseRefreshTick((t) => t + 1)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-semibold hover:bg-muted cursor-pointer"
+                  >
+                    <RefreshCw className={`size-3.5 ${pulseLoading ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </button>
+                </div>
+
+                {areaPulse?.news && areaPulse.news.length > 0 ? (
+                  <div className="divide-y divide-border">
+                    {areaPulse.news.map((item, idx) => (
+                      <a
+                        key={`${item.url}-${idx}`}
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block py-3 hover:bg-muted/30 rounded-lg px-2 transition-colors"
+                      >
+                        <p className="text-xs font-bold text-foreground hover:text-primary leading-snug">
+                          {item.title}
+                        </p>
+                        <p className="mt-1 text-[11px] text-muted-foreground">
+                          {item.source} · {item.time}
+                        </p>
+                      </a>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground py-6 text-center">
+                    No verified regional headlines loaded right now. Click Refresh to retry.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: PROFORMA INVOICES & APPROVALS */}
+          {activeTab === 'proformas' && (
+            <div className="space-y-4">
+              {/* Saved Proformas Table */}
+              <div className="card-base overflow-hidden">
+                <div className="border-b border-border px-4 py-3 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <FileSpreadsheet className="size-4 text-primary" />
+                    <h2 className="text-sm font-bold text-foreground">
+                      Saved Proforma Invoices ({leadSavedProformas.length})
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/leads/proforma?leadId=${currentLead.id}`)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-primary-foreground hover:bg-primary-hover cursor-pointer"
+                  >
+                    <Plus className="size-3.5" />
+                    New Proforma
+                  </button>
+                </div>
+
+                {leadSavedProformas.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-muted-foreground">
+                    No Proforma Invoices created for {currentLead.firmName} yet. Click &quot;New Proforma&quot; or queue SKUs from Overview &amp; Pitch.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead className="bg-muted/50 text-muted-foreground border-b border-border">
+                        <tr>
+                          <th className="px-4 py-2.5 text-left font-bold">Proforma No.</th>
+                          <th className="px-3 py-2.5 text-left font-bold">Date</th>
+                          <th className="px-3 py-2.5 text-left font-bold">SKUs</th>
+                          <th className="px-3 py-2.5 text-right font-bold">Grand Total ₹</th>
+                          <th className="px-3 py-2.5 text-left font-bold">Status</th>
+                          <th className="px-4 py-2.5 text-right font-bold">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {leadSavedProformas.map((pf) => (
+                          <tr key={pf.id} className="hover:bg-muted/30">
+                            <td className="px-4 py-2.5 font-mono font-bold text-foreground">
+                              {pf.proformaNumber}
+                            </td>
+                            <td className="px-3 py-2.5 text-muted-foreground">
+                              {new Date(pf.createdAt).toLocaleDateString('en-IN', {
+                                day: '2-digit',
+                                month: 'short',
+                                year: 'numeric',
+                              })}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              {pf.items.length} SKU(s) · {pf.rateBasis}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-mono font-bold text-foreground">
+                              {formatINR(pf.grandTotal)}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <span className="inline-flex rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-[11px] font-bold">
+                                {pf.status}
+                              </span>
+                            </td>
+                            <td className="px-4 py-2.5 text-right space-x-2 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  navigate(
+                                    `/leads/proforma?leadId=${currentLead.id}&proformaId=${pf.id}`,
+                                  )
+                                }
+                                className="rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-semibold hover:bg-muted cursor-pointer"
+                              >
+                                Edit / View
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openProformaPrintWindow({
+                                    proforma: pf,
+                                    company,
+                                    isPendingApprovalWatermark:
+                                      pf.status === 'Pending Approval' ||
+                                      pf.items.some((it) => it.requiresApproval),
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-xs font-bold text-primary-foreground hover:bg-primary-hover cursor-pointer"
+                              >
+                                <Download className="size-3" />
+                                PDF
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Approval Requests History Table */}
+              <div className="card-base overflow-hidden">
+                <div className="border-b border-border px-4 py-3 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="size-4 text-amber-600 dark:text-amber-400" />
+                    <h2 className="text-sm font-bold text-foreground">
+                      Special Rate &amp; Scheme Approval Requests ({leadApprovalHistory.length})
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setApprovalModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-50/80 dark:bg-amber-950/35 px-3 py-1.5 text-xs font-bold text-amber-800 dark:text-amber-300 cursor-pointer"
+                  >
+                    <Send className="size-3.5" />
+                    New Request
+                  </button>
+                </div>
+
+                {leadApprovalHistory.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-muted-foreground">
+                    No special rate or scheme approval requests submitted for this lead.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead className="bg-muted/50 text-muted-foreground border-b border-border">
+                        <tr>
+                          <th className="px-4 py-2.5 text-left font-bold">Request Code</th>
+                          <th className="px-3 py-2.5 text-left font-bold">Type &amp; Product</th>
+                          <th className="px-3 py-2.5 text-left font-bold">Standard vs Requested</th>
+                          <th className="px-3 py-2.5 text-left font-bold">Routed To</th>
+                          <th className="px-3 py-2.5 text-left font-bold">Status</th>
+                          <th className="px-4 py-2.5 text-left font-bold">Decision Note &amp; Time</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {leadApprovalHistory.map((req) => (
+                          <tr key={req.id} className="hover:bg-muted/30">
+                            <td className="px-4 py-2.5 font-mono font-bold text-foreground">
+                              {req.requestCode}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <p className="font-bold text-foreground">{req.requestType}</p>
+                              <p className="text-[11px] text-muted-foreground">{req.productSummary}</p>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <span className="text-muted-foreground">{req.standardOffer}</span>{' '}
+                              <span className="font-bold text-primary">→ {req.requestedOffer}</span>
+                            </td>
+                            <td className="px-3 py-2.5 font-semibold">{req.routedTo}</td>
+                            <td className="px-3 py-2.5">
+                              <span
+                                className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${APPROVAL_PILL_STYLE[req.status]}`}
+                              >
+                                {req.status}
+                              </span>
+                            </td>
+                            <td className="px-4 py-2.5 text-muted-foreground">
+                              {req.decisionNote ? (
+                                <span>
+                                  <strong className="text-foreground">{req.decisionNote}</strong>{' '}
+                                  ({req.decidedBy})
+                                </span>
+                              ) : (
+                                'Awaiting review'
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </>
       )}
 
-      {/* Medical Uses Info Modal */}
+      {/* STICKY BOTTOM NAVIGATION FOOTER ACROSS ALL 4 TABS */}
+      {activeQueue.length > 0 && (
+        <div className="sticky bottom-2 z-20 rounded-xl border border-border bg-card/95 backdrop-blur-md px-4 py-2.5 shadow-lg flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => stepLead(-1)}
+              className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-bold text-foreground hover:bg-muted cursor-pointer"
+            >
+              <ChevronLeft className="size-3.5" />
+              Previous
+            </button>
+            <span className="px-2 text-xs font-bold text-foreground tabular-nums">
+              Lead {safeIndex + 1} / {activeQueue.length}
+            </span>
+            <button
+              type="button"
+              onClick={() => stepLead(1)}
+              className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-bold text-foreground hover:bg-muted cursor-pointer"
+            >
+              Next
+              <ChevronRight className="size-3.5" />
+            </button>
+          </div>
+
+          <label className="inline-flex items-center gap-2 text-xs font-semibold text-foreground cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={autoAdvance}
+              onChange={(e) => setAutoAdvance(e.target.checked)}
+              className="rounded border-input text-primary"
+            />
+            Auto-advance on save
+          </label>
+        </div>
+      )}
+
+      {/* MODALS & DRAWERS */}
       {usesModalBrand && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
-          onClick={() => setUsesModalBrand(null)}
-        >
-          <div
-            className="w-full max-w-md rounded-xl border border-border bg-card p-5 space-y-3 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-5 space-y-3 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-foreground">
                 {usesModalBrand.brand} — Medical Uses
@@ -1932,51 +2169,49 @@ export const AcquisitionCallModePage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setUsesModalBrand(null)}
-                className="rounded p-1 text-muted-foreground hover:bg-muted cursor-pointer"
+                className="rounded p-1 hover:bg-muted cursor-pointer"
               >
                 <X className="size-4" />
               </button>
             </div>
-            <ul className="list-disc pl-5 space-y-1 text-xs text-foreground">
-              {usesModalBrand.uses.map((u) => (
-                <li key={u}>{u}</li>
-              ))}
+            <ul className="space-y-1.5 text-xs text-muted-foreground list-disc pl-4">
+              {usesModalBrand.uses.length > 0 ? (
+                usesModalBrand.uses.map((u) => <li key={u}>{u}</li>)
+              ) : (
+                <li>Standard therapeutic indications as per approved composition label.</li>
+              )}
             </ul>
           </div>
         </div>
       )}
 
-      {/* Quick Sample Kit Dispatch Modal */}
       {sampleModalOpen && currentLead && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          onClick={() => setSampleModalOpen(false)}
-        >
-          <div
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form
+            onSubmit={handleDispatchSample}
             className="w-full max-w-md rounded-2xl border border-border bg-card p-5 space-y-4 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-border pb-3">
+            <div className="flex items-center justify-between border-b border-border pb-2.5">
               <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-                <Truck className="size-4 text-primary" />
-                Dispatch Sample Kit · {currentLead.firmName}
+                <Package className="size-4 text-primary" />
+                Dispatch Sample Kit — {currentLead.firmName}
               </h3>
               <button
                 type="button"
                 onClick={() => setSampleModalOpen(false)}
-                className="rounded p-1 text-muted-foreground hover:bg-muted cursor-pointer"
+                className="rounded p-1 hover:bg-muted cursor-pointer"
               >
                 <X className="size-4" />
               </button>
             </div>
 
-            <form onSubmit={handleDispatchSample} className="space-y-3 text-xs">
+            <div className="space-y-3 text-xs">
               <div>
-                <label className="mb-1 block font-semibold text-muted-foreground">Kit Type</label>
+                <label className="font-semibold text-muted-foreground">Kit Type</label>
                 <select
                   value={kitType}
                   onChange={(e) => setKitType(e.target.value as LeadKitType)}
-                  className="w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground"
+                  className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2"
                 >
                   {KIT_TYPES.map((k) => (
                     <option key={k} value={k}>
@@ -1986,11 +2221,11 @@ export const AcquisitionCallModePage: React.FC = () => {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-muted-foreground">Courier Partner</label>
+                <label className="font-semibold text-muted-foreground">Courier Partner</label>
                 <select
                   value={courierPartner}
                   onChange={(e) => setCourierPartner(e.target.value)}
-                  className="w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground"
+                  className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2"
                 >
                   {COURIER_PARTNERS.map((c) => (
                     <option key={c} value={c}>
@@ -2000,40 +2235,68 @@ export const AcquisitionCallModePage: React.FC = () => {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-muted-foreground">
-                  AWB / Docket Number (Optional)
-                </label>
+                <label className="font-semibold text-muted-foreground">AWB / Tracking No.</label>
                 <input
                   type="text"
                   value={awbNumber}
                   onChange={(e) => setAwbNumber(e.target.value)}
-                  placeholder="e.g. BD784512094IN"
-                  className="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-foreground"
+                  placeholder="Optional (auto-generates if blank)"
+                  className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2"
                 />
               </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setSampleModalOpen(false)}
-                  className="rounded-lg border border-border px-3 py-2 font-semibold text-foreground hover:bg-muted cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isDispatchingKit}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer"
-                >
-                  {isDispatchingKit ? <Spinner className="size-3.5" /> : <Truck className="size-3.5" />}
-                  Log Dispatch
-                </button>
-              </div>
-            </form>
-          </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setSampleModalOpen(false)}
+                className="rounded-lg border border-border px-3.5 py-2 text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isDispatchingKit}
+                className="rounded-lg bg-primary px-4 py-2 text-xs font-bold text-primary-foreground hover:bg-primary-hover cursor-pointer disabled:opacity-50"
+              >
+                {isDispatchingKit ? 'Dispatching...' : 'Dispatch Kit'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
-      {/* 360° Lead Dossier, Margin Simulator, Quick Collateral Drawer & Conversion Wizard */}
+      {currentLead && (
+        <>
+          <MarginSimulatorModal
+            isOpen={marginModalOpen}
+            onClose={() => setMarginModalOpen(false)}
+            prospectFirm={currentLead.firmName}
+            initialOrderValue={currentLead.expectedFirstOrderValue}
+            onInsertIntoPitch={(summary) => {
+              setCallNotes((prev) => (prev ? `${prev}\n${summary}` : summary));
+              addToast('Added Margin ROI projection to Call Notes.', 'success');
+            }}
+          />
+          <QuickCollateralDrawer
+            isOpen={collateralDrawerOpen}
+            onClose={() => setCollateralDrawerOpen(false)}
+            lead={currentLead}
+          />
+          <RequestRateApprovalModal
+            isOpen={approvalModalOpen}
+            onClose={() => setApprovalModalOpen(false)}
+            lead={currentLead}
+            initialProductSummary={
+              currentCart[0]?.brandName ||
+              currentLead.demandedMolecules[0] ||
+              'Opening Order Portfolio'
+            }
+            initialOrderValue={currentLead.expectedFirstOrderValue}
+          />
+        </>
+      )}
+
       <LeadDossierDrawer
         leadId={dossierLeadId}
         onClose={() => setDossierLeadId(null)}
@@ -2043,20 +2306,6 @@ export const AcquisitionCallModePage: React.FC = () => {
         lead={convertLead}
         isOpen={Boolean(convertLead)}
         onClose={() => setConvertLead(null)}
-      />
-      <MarginSimulatorModal
-        isOpen={marginModalOpen}
-        onClose={() => setMarginModalOpen(false)}
-        prospectFirm={currentLead?.firmName}
-        initialOrderValue={currentLead?.expectedFirstOrderValue || 100_000}
-        onInsertIntoPitch={(summaryText) =>
-          appendSnippetToPitch(summaryText, 'Margin & ROI projection')
-        }
-      />
-      <QuickCollateralDrawer
-        isOpen={collateralDrawerOpen}
-        onClose={() => setCollateralDrawerOpen(false)}
-        lead={currentLead}
       />
     </div>
   );

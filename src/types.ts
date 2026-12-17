@@ -501,7 +501,9 @@ export type LeadActivityType =
   | 'Stage Change'
   | 'Note'
   | 'Re-Inquiry Merged'
-  | 'Collateral Shared';
+  | 'Collateral Shared'
+  | 'Proforma Generated'
+  | 'Rate Approval';
 
 export type LeadKitType =
   | 'Product Catalogue & Price List'
@@ -686,6 +688,9 @@ export interface PitchCatalogProduct {
   lifecycleTag: ProductLifecycleTag;
   peakSeasonMonths: string[];
   status: 'Active' | 'Inactive';
+  demandRank?: number;
+  unitsSold90d?: number;
+  demandTier?: string;
 }
 
 export type PitchAssetType = 'USP' | 'FRANCHISE_OFFER';
@@ -870,6 +875,111 @@ export interface UnifiedSearchPartyResult {
   district: string;
   state: string;
   stageOrStatus: string;
+}
+
+export interface YearlyIncentiveSlab {
+  id: string;
+  financialYear: string;
+  slabName: string;
+  minAnnualTurnover: number;
+  maxAnnualTurnover?: number | null;
+  incentivePercent: number;
+  bonusReward: string;
+  description: string;
+  sortOrder: number;
+  isActive: boolean;
+  isDemo: boolean;
+  updatedBy?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProformaItem {
+  productId: string;
+  brandName: string;
+  composition: string;
+  hsnCode: string;
+  packing: string;
+  qty: number;
+  freeQty: number;
+  schemeLabel: string;
+  standardRate: number;
+  appliedRate: number;
+  discountPct: number;
+  gstPct: number;
+  taxableAmount: number;
+  gstAmount: number;
+  lineTotal: number;
+  requiresApproval: boolean;
+}
+
+export type ProformaStatus = 'Draft' | 'Pending Approval' | 'Approved' | 'Shared' | 'Converted';
+
+export interface LeadProforma {
+  id: string;
+  proformaNumber: string;
+  leadId: string;
+  billToFirm: string;
+  billToContact: string;
+  billToPhone: string;
+  billToAddress: string;
+  billToDistrict: string;
+  billToState: string;
+  billToGstin?: string | null;
+  billToDl20b?: string | null;
+  billToDl21b?: string | null;
+  rateBasis: 'PTS' | 'PTR';
+  items: ProformaItem[];
+  subtotalAmount: number;
+  freeGoodsValue: number;
+  taxableAmount: number;
+  taxType: 'CGST_SGST' | 'IGST';
+  cgstAmount: number;
+  sgstAmount: number;
+  igstAmount: number;
+  roundOff: number;
+  grandTotal: number;
+  validityDays: number;
+  paymentTerms: string;
+  notes: string;
+  status: ProformaStatus;
+  approvalId?: string | null;
+  createdBy: string;
+  isDemo: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type RateApprovalRequestType =
+  | 'Special SKU Rate'
+  | 'Extra Scheme Slab'
+  | 'Additional Cash Discount'
+  | 'Credit Exception'
+  | 'Bonus Promo Kit';
+
+export type RateApprovalStatus = 'Pending' | 'Approved' | 'Counter-Offered' | 'Rejected';
+
+export interface AcquisitionRateApproval {
+  id: string;
+  requestCode: string;
+  leadId: string;
+  proformaId?: string | null;
+  requestType: RateApprovalRequestType;
+  productSummary: string;
+  standardOffer: string;
+  requestedOffer: string;
+  expectedOrderValue: number;
+  justification: string;
+  requestedBy: string;
+  routedTo: 'Team Lead' | 'Management';
+  status: RateApprovalStatus;
+  decisionNote?: string | null;
+  decidedBy?: string | null;
+  decidedAt?: string | null;
+  validUntil?: string | null;
+  isDemo: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 
