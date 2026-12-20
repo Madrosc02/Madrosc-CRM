@@ -41,47 +41,16 @@ CREATE INDEX IF NOT EXISTS idx_customer_territories_state_district_lock
 
 -- ----------------------------------------------------------------------------
 -- 2. MULTI-DISTRICT AVAILABILITY VIEW (v_district_availability)
---    Reflects all primary & secondary district allocations across CRM & Radar
+--    Preserved intact from phase2_leads_engine.sql (already unions both
+--    public.customers and public.customer_territories plus lead_holds,
+--    matching exact columns consumed by Territory Radar & leadsApi.ts).
 -- ----------------------------------------------------------------------------
-CREATE OR REPLACE VIEW public.v_district_availability AS
-WITH combined AS (
-    SELECT
-        ct.customer_id,
-        TRIM(ct.state) AS state,
-        TRIM(ct.district) AS district,
-        CASE
-            WHEN LOWER(COALESCE(ct.monopoly_status, ct.lock_type, 'Non-Monopoly')) = 'monopoly' THEN 'Monopoly'
-            ELSE 'Non-Monopoly'
-        END AS lock_type
-    FROM public.customer_territories ct
-    INNER JOIN public.customers c ON c.id = ct.customer_id
-    WHERE COALESCE(c.tier, 'Bronze') <> 'Dead'
-    UNION
-    SELECT
-        c.id AS customer_id,
-        TRIM(c.state) AS state,
-        TRIM(c.district) AS district,
-        CASE
-            WHEN LOWER(COALESCE(c.monopoly_status, 'Non-Monopoly')) = 'monopoly' THEN 'Monopoly'
-            ELSE 'Non-Monopoly'
-        END AS lock_type
-    FROM public.customers c
-    WHERE COALESCE(c.tier, 'Bronze') <> 'Dead'
-      AND NULLIF(TRIM(c.state), '') IS NOT NULL
-      AND NULLIF(TRIM(c.district), '') IS NOT NULL
-)
-SELECT
-    LOWER(state) || '::' || LOWER(district) AS district_key,
-    MIN(state) AS state,
-    MIN(district) AS district,
-    BOOL_OR(lock_type = 'Monopoly') AS is_monopoly_locked,
-    COUNT(DISTINCT customer_id) FILTER (WHERE lock_type = 'Monopoly') AS monopoly_holder_count,
-    COUNT(DISTINCT customer_id) FILTER (WHERE lock_type = 'Non-Monopoly') AS non_monopoly_holder_count,
-    COUNT(DISTINCT customer_id) AS total_partner_count
-FROM combined
-GROUP BY LOWER(state), LOWER(district);
-
-GRANT SELECT ON public.v_district_availability TO authenticated;
+DO $$
+BEGIN
+    IF to_regclass('public.v_district_availability') IS NOT NULL THEN
+        EXECUTE 'GRANT SELECT ON public.v_district_availability TO authenticated';
+    END IF;
+END $$;
 
 -- ----------------------------------------------------------------------------
 -- 3. RPC: RICH MONOPOLY CONFLICT CHECKER WITH 6-MONTH AVG SALE BENCHMARK
