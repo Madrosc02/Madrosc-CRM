@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
+    BookOpen,
     Calendar,
     Clock,
+    CreditCard,
+    FilePlus2,
+    FileText,
     IndianRupee,
     Mail,
     MessageCircle,
@@ -11,6 +16,7 @@ import {
     Send,
     ShoppingCart,
     StickyNote,
+    Truck,
     Zap,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
@@ -23,6 +29,10 @@ import {
 } from '../../lib/activityTelemetry';
 import { extractOwnerTag } from '../../lib/pacingAndRouting';
 import { formatDisplayDate, formatINR } from '../crm-dashboard/format';
+import { GstInvoiceUploadModal } from '../financial/GstInvoiceUploadModal';
+import { PaymentProofModal } from '../financial/PaymentProofModal';
+import { BiltyUploadModal } from '../financial/BiltyUploadModal';
+import { DocumentPreviewModal } from '../financial/DocumentPreviewModal';
 import type { Customer, Invoice, Payment, Remark } from '../../types';
 
 interface CallModeRightColumnProps {
@@ -96,6 +106,10 @@ type UnifiedFeedItem = {
     title: string;
     subtitle: string;
     badge?: string;
+    docUrl?: string;
+    docLabel?: string;
+    biltyUrl?: string;
+    biltyLr?: string;
 };
 
 export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
@@ -113,6 +127,7 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
 }) => {
     const { addRemark, addTask, parseRemarkAndExtract } = useApp();
     const { addToast } = useToast();
+    const navigate = useNavigate();
 
     const [disposition, setDisposition] = useState<ActivityOutcome>('Connected');
     const [scheduleFollowUp, setScheduleFollowUp] = useState(true);
@@ -120,6 +135,10 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
     const [isSaving, setIsSaving] = useState(false);
     const [isRecording, setIsRecording] = useState(false);
     const [feedFilter, setFeedFilter] = useState<ActivityFeedFilter>('all');
+    const [showGstModal, setShowGstModal] = useState(false);
+    const [showPaymentModal, setShowPaymentModal] = useState(false);
+    const [showBiltyModal, setShowBiltyModal] = useState(false);
+    const [previewDoc, setPreviewDoc] = useState<{ title: string; subtitle?: string; url: string } | null>(null);
     const recognitionRef = useRef<any>(null);
 
     useEffect(() => {
@@ -288,29 +307,42 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
 
         customerInvoices.forEach((inv) => {
             const t = new Date(inv.date).getTime();
+            const lrText = inv.biltyLrNumber || inv.transportLr;
             items.push({
                 id: `inv-${inv.id}`,
                 timestampMs: Number.isNaN(t) ? 0 : t,
                 dateIso: inv.date,
                 kind: 'Order',
                 title: `Invoice ${inv.invoiceNo} · ${formatINR(inv.totalAmount)}`,
-                subtitle: inv.items?.length
-                    ? inv.items.map((i) => `${i.productName} (${i.quantity})`).slice(0, 2).join(', ')
-                    : 'Billed indent',
-                badge: 'Order',
+                subtitle: [
+                    inv.items?.length
+                        ? inv.items.map((i) => `${i.productName} (${i.quantity})`).slice(0, 2).join(', ')
+                        : 'Billed indent',
+                    lrText ? `LR: ${lrText}` : null,
+                ]
+                    .filter(Boolean)
+                    .join(' · '),
+                badge: inv.reconciliationSource === 'SUPERSEDED_BY_MARG' ? 'Superseded' : 'Sale',
+                docUrl: inv.gstInvoiceFileUrl || inv.pdfUrl || undefined,
+                docLabel: 'View GST Bill',
+                biltyUrl: inv.biltyFileUrl || undefined,
+                biltyLr: lrText || undefined,
             });
         });
 
         customerPayments.forEach((pay) => {
             const t = new Date(pay.date).getTime();
+            const ref = pay.utrReference || pay.referenceNo;
             items.push({
                 id: `pay-${pay.id}`,
                 timestampMs: Number.isNaN(t) ? 0 : t,
                 dateIso: pay.date,
                 kind: 'Payment',
                 title: `Payment received · ${formatINR(pay.amount)}`,
-                subtitle: `${pay.paymentMode}${pay.referenceNo ? ` · Ref ${pay.referenceNo}` : ''}`,
-                badge: 'Payment',
+                subtitle: `${pay.paymentMode}${ref ? ` · UTR ${ref}` : ''}`,
+                badge: pay.reconciliationSource === 'SUPERSEDED_BY_MARG' ? 'Superseded' : 'Payment',
+                docUrl: pay.proofFileUrl || undefined,
+                docLabel: 'View Proof',
             });
         });
 
@@ -528,6 +560,47 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                                         {item.title}
                                     </p>
                                     <p className="mt-1 text-[11px] text-muted-foreground">{item.subtitle}</p>
+                                    {(item.docUrl || item.biltyUrl || item.biltyLr) && (
+                                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                            {item.docUrl && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        setPreviewDoc({
+                                                            title: item.title,
+                                                            subtitle: item.subtitle,
+                                                            url: item.docUrl!,
+                                                        })
+                                                    }
+                                                    className="inline-flex items-center gap-1 rounded-md border border-blue-500/35 bg-blue-500/10 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 cursor-pointer"
+                                                >
+                                                    <FileText className="h-2.5 w-2.5" />
+                                                    {item.docLabel || 'View Doc'}
+                                                </button>
+                                            )}
+                                            {item.biltyUrl ? (
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        setPreviewDoc({
+                                                            title: `Bilty / LR ${item.biltyLr || ''}`,
+                                                            subtitle: item.title,
+                                                            url: item.biltyUrl!,
+                                                        })
+                                                    }
+                                                    className="inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+                                                >
+                                                    <Truck className="h-2.5 w-2.5" />
+                                                    View Bilty {item.biltyLr ? `(${item.biltyLr})` : ''}
+                                                </button>
+                                            ) : item.biltyLr ? (
+                                                <span className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                                    <Truck className="h-2.5 w-2.5" />
+                                                    LR: {item.biltyLr}
+                                                </span>
+                                            ) : null}
+                                        </div>
+                                    )}
                                 </div>
                             </li>
                         ))}
@@ -537,19 +610,98 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
         </section>
     );
 
+    const quickFinancialToolbar = (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3.5 py-2.5 shadow-sm">
+            <div className="flex flex-wrap items-center gap-2">
+                <button
+                    type="button"
+                    onClick={() => setShowGstModal(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer"
+                >
+                    <FilePlus2 className="h-3.5 w-3.5" />
+                    + Upload GST Invoice
+                </button>
+                <button
+                    type="button"
+                    onClick={() => setShowPaymentModal(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors cursor-pointer"
+                >
+                    <CreditCard className="h-3.5 w-3.5" />
+                    + Payment (Screenshot/Msg)
+                </button>
+                <button
+                    type="button"
+                    onClick={() => setShowBiltyModal(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 transition-colors cursor-pointer"
+                >
+                    <Truck className="h-3.5 w-3.5" />
+                    + Upload Bilty
+                </button>
+            </div>
+            <button
+                type="button"
+                onClick={() => navigate(`/ledger/${customer.id}`)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-primary/35 bg-primary/10 px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary/20 transition-colors cursor-pointer"
+            >
+                <BookOpen className="h-3.5 w-3.5" />
+                Open Full Ledger →
+            </button>
+        </div>
+    );
+
+    const modalsPortal = (
+        <>
+            <GstInvoiceUploadModal
+                isOpen={showGstModal}
+                onClose={() => setShowGstModal(false)}
+                customer={customer}
+                onSaved={onNoteSaved}
+            />
+            <PaymentProofModal
+                isOpen={showPaymentModal}
+                onClose={() => setShowPaymentModal(false)}
+                customer={customer}
+                onSaved={onNoteSaved}
+            />
+            <BiltyUploadModal
+                isOpen={showBiltyModal}
+                onClose={() => setShowBiltyModal(false)}
+                customer={customer}
+                onSaved={onNoteSaved}
+            />
+            {previewDoc && (
+                <DocumentPreviewModal
+                    isOpen={Boolean(previewDoc)}
+                    onClose={() => setPreviewDoc(null)}
+                    title={previewDoc.title}
+                    subtitle={previewDoc.subtitle}
+                    fileUrlOrPath={previewDoc.url}
+                />
+            )}
+        </>
+    );
+
     if (variant === 'full') {
         return (
-            <div className="mx-auto grid w-full max-w-[1680px] grid-cols-1 gap-4 lg:grid-cols-12 items-start text-foreground">
-                <div className="lg:col-span-7">{activityCard}</div>
-                <div className="lg:col-span-5">{logCallCard}</div>
+            <div className="mx-auto flex w-full max-w-[1680px] flex-col gap-3.5 text-foreground">
+                {quickFinancialToolbar}
+                <div className="grid w-full grid-cols-1 gap-4 lg:grid-cols-12 items-start">
+                    <div className="lg:col-span-7">{activityCard}</div>
+                    <div className="lg:col-span-5">{logCallCard}</div>
+                </div>
+                {modalsPortal}
             </div>
         );
     }
 
     return (
-        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2 items-stretch text-foreground">
-            {activityCard}
-            {logCallCard}
+        <div className="flex flex-col gap-3 text-foreground">
+            {quickFinancialToolbar}
+            <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2 items-stretch">
+                {activityCard}
+                {logCallCard}
+            </div>
+            {modalsPortal}
         </div>
     );
 };

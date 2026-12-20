@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { BookOpen } from 'lucide-react';
 import { useApp, type KpiFilterType } from '../contexts/AppContext';
 import CustomerTable from './CustomerTable';
 import MonthlySalesPaymentsMatrix from './reports/MonthlySalesPaymentsMatrix';
@@ -6,6 +8,7 @@ import FadeIn from './ui/FadeIn';
 import { formatLakhs } from '../lib/currencyFormat';
 
 const ClientsPage: React.FC = () => {
+    const navigate = useNavigate();
     const [activeSubView, setActiveSubView] = useState<'directory' | 'fy-ledger'>('directory');
     const {
         customers,
@@ -82,6 +85,14 @@ const ClientsPage: React.FC = () => {
                             Monthly FY Ledger
                         </button>
                     </div>
+                    <button
+                        type="button"
+                        onClick={() => navigate('/ledger')}
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 border border-indigo-300/70 dark:border-indigo-700 shadow-sm text-sm font-semibold rounded-lg text-indigo-700 dark:text-indigo-300 bg-indigo-50/80 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-950/70 transition-colors cursor-pointer"
+                    >
+                        <BookOpen className="w-4 h-4" />
+                        Party Ledger
+                    </button>
                     <button
                         type="button"
                         onClick={openBulkImportModal}

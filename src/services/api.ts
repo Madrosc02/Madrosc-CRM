@@ -1,11 +1,11 @@
-// services/api.ts
+﻿// services/api.ts
 import { supabase } from '../lib/supabase';
 import {
     Customer, Sale, Remark, Task, CustomerFormData, Goal, Milestone, CustomerTerritory,
-    UserSettings, HistoricalSnapshot, Invoice, InvoiceItem, Payment, Product, ProductFormData,
+    UserSettings, HistoricalSnapshot, Invoice, InvoiceItem, InvoiceLineItem, Payment, Product, ProductFormData,
     CustomerHealthSummary, MessageTemplate, Quote, QuoteItem, QuoteStatus, PaymentCommitment,
     ClientProductIntelligenceRow, CompanyTopSkuRow, SalesTimeseriesPoint,
-    SpecialMoleculeDemand, SpecialMoleculeLaunchStatus
+    SpecialMoleculeDemand, SpecialMoleculeLaunchStatus, MargLedgerReconciliation, ReconciliationSource
 } from '../types';
 import {
     getDemoSpecialDemands,
@@ -430,7 +430,7 @@ export const addSale = async (customerId: string, amount: number, date: string):
 };
 
 export const addPayment = async (customerId: string, amount: number, date: string): Promise<Customer> => {
-    const remarkText = `Payment of ₹${amount.toLocaleString('en-IN')} recorded for ${new Date(date).toLocaleDateString()}.`;
+    const remarkText = `Payment of â‚¹${amount.toLocaleString('en-IN')} recorded for ${new Date(date).toLocaleDateString()}.`;
     
     const { error } = await supabase.rpc('create_payment_txn', {
         p_customer_id: customerId,
@@ -454,7 +454,7 @@ export const addPayment = async (customerId: string, amount: number, date: strin
 };
 
 export const addBill = async (customerId: string, amount: number): Promise<Customer> => {
-    const remarkText = `Bill of ₹${amount.toLocaleString('en-IN')} added.`;
+    const remarkText = `Bill of â‚¹${amount.toLocaleString('en-IN')} added.`;
     
     const { error } = await supabase.rpc('create_bill_txn', {
         p_customer_id: customerId,
@@ -1023,6 +1023,27 @@ const mapInvoiceItem = (dbData: any): InvoiceItem => ({
     amount: Number(dbData.amount) || 0
 });
 
+const mapInvoiceLineItem = (dbData: any): InvoiceLineItem => ({
+    id: dbData.id,
+    invoiceId: dbData.invoice_id,
+    customerId: dbData.customer_id,
+    productId: dbData.product_id ?? null,
+    brandName: dbData.brand_name,
+    batchNo: dbData.batch_no || undefined,
+    expiryDate: dbData.expiry_date || undefined,
+    qty: Number(dbData.qty) || 0,
+    freeQty: Number(dbData.free_qty) || 0,
+    rate: Number(dbData.rate) || 0,
+    discountPct: Number(dbData.discount_pct) || 0,
+    gstPct: Number(dbData.gst_pct ?? 12),
+    lineTotal: Number(dbData.line_total) || 0,
+    unitLandingCostSnapshot: dbData.unit_landing_cost_snapshot !== null && dbData.unit_landing_cost_snapshot !== undefined
+        ? Number(dbData.unit_landing_cost_snapshot)
+        : null,
+    isDemo: Boolean(dbData.is_demo),
+    createdAt: dbData.created_at,
+});
+
 const mapInvoice = (dbData: any): Invoice => ({
     id: dbData.id,
     customerId: dbData.customer_id,
@@ -1034,10 +1055,20 @@ const mapInvoice = (dbData: any): Invoice => ({
     creditDays: dbData.credit_days !== undefined && dbData.credit_days !== null ? Number(dbData.credit_days) : undefined,
     dueDate: dbData.due_date || undefined,
     division: dbData.division || undefined,
-    transportLr: dbData.transport_lr || undefined,
+    transportLr: dbData.transport_lr || dbData.bilty_lr_number || undefined,
     sourceTag: dbData.source_tag || undefined,
-    pdfUrl: dbData.pdf_url,
+    pdfUrl: dbData.pdf_url || dbData.gst_invoice_file_url,
+    gstInvoiceFileUrl: dbData.gst_invoice_file_url || dbData.pdf_url || undefined,
+    biltyFileUrl: dbData.bilty_file_url || undefined,
+    biltyLrNumber: dbData.bilty_lr_number || dbData.transport_lr || undefined,
+    transporterName: dbData.transporter_name || undefined,
+    dispatchDate: dbData.dispatch_date || undefined,
+    casesCount: dbData.cases_count !== undefined && dbData.cases_count !== null ? Number(dbData.cases_count) : undefined,
+    reconciliationSource: (dbData.reconciliation_source as ReconciliationSource) || 'CRM',
+    margVoucherRef: dbData.marg_voucher_ref || undefined,
+    isDemo: Boolean(dbData.is_demo),
     items: [],
+    lineItems: [],
     createdAt: dbData.created_at
 });
 
@@ -1047,8 +1078,8 @@ export const addInvoiceRecord = async (invoice: Omit<Invoice, 'id' | 'createdAt'
         invoice.transportLr ? `LR: ${invoice.transportLr}` : null,
         invoice.dueDate ? `Due: ${invoice.dueDate}` : null,
         invoice.sourceTag ? `[${invoice.sourceTag}]` : null,
-    ].filter(Boolean).join(' · ');
-    const remarkText = `📄 Invoice ${invoice.invoiceNo} generated for ₹${invoice.totalAmount.toLocaleString('en-IN')}${metaSuffix ? ` (${metaSuffix})` : ''}`;
+    ].filter(Boolean).join(' Â· ');
+    const remarkText = `ðŸ“„ Invoice ${invoice.invoiceNo} generated for â‚¹${invoice.totalAmount.toLocaleString('en-IN')}${metaSuffix ? ` (${metaSuffix})` : ''}`;
     const itemsJson = invoice.items?.map(item => ({
         product_name: item.productName,
         pack: item.pack,
@@ -1139,12 +1170,19 @@ const mapPaymentRecord = (dbData: any): Payment => ({
     amount: Number(dbData.amount) || 0,
     date: dbData.date,
     paymentMode: dbData.payment_mode,
-    referenceNo: dbData.reference_no,
+    referenceNo: dbData.reference_no || dbData.utr_reference,
+    proofFileUrl: dbData.proof_file_url || undefined,
+    sourceMessageText: dbData.source_message_text || undefined,
+    utrReference: dbData.utr_reference || dbData.reference_no || undefined,
+    bankName: dbData.bank_name || undefined,
+    reconciliationSource: (dbData.reconciliation_source as ReconciliationSource) || 'CRM',
+    margVoucherRef: dbData.marg_voucher_ref || undefined,
+    isDemo: Boolean(dbData.is_demo),
     createdAt: dbData.created_at
 });
 
 export const addPaymentRecord = async (payment: Omit<Payment, 'id' | 'createdAt'>): Promise<Payment> => {
-    const remarkText = `💰 Payment of ₹${payment.amount.toLocaleString('en-IN')} received via ${payment.paymentMode}`;
+    const remarkText = `ðŸ’° Payment of â‚¹${payment.amount.toLocaleString('en-IN')} received via ${payment.paymentMode}`;
     
     const { data: paymentId, error: payError } = await supabase.rpc('create_payment_txn', {
         p_customer_id: payment.customerId,
@@ -1179,6 +1217,198 @@ export const fetchPayments = async (customerId: string): Promise<Payment[]> => {
     return (data || []).map(mapPaymentRecord);
 };
 
+// --- PHASE 3A: FINANCIAL DOCUMENTS, LINE ITEMS, BILTY & MARG RECONCILIATION ---
+
+const mapMargReconciliation = (dbData: any): MargLedgerReconciliation => ({
+    id: dbData.id,
+    customerId: dbData.customer_id,
+    fileName: dbData.file_name,
+    periodFrom: dbData.period_from,
+    periodTo: dbData.period_to,
+    margOpeningBalance: Number(dbData.marg_opening_balance) || 0,
+    margClosingBalance: Number(dbData.marg_closing_balance) || 0,
+    crmPreviousBalance: Number(dbData.crm_previous_balance) || 0,
+    matchedCount: Number(dbData.matched_count) || 0,
+    correctedCount: Number(dbData.corrected_count) || 0,
+    importedFromMargCount: Number(dbData.imported_from_marg_count) || 0,
+    supersededCrmCount: Number(dbData.superseded_crm_count) || 0,
+    reconciledBy: dbData.reconciled_by || 'System',
+    isDemo: Boolean(dbData.is_demo),
+    createdAt: dbData.created_at,
+});
+
+export const insertInvoiceLineItems = async (
+    invoiceId: string,
+    customerId: string,
+    lineItems: Omit<InvoiceLineItem, 'id' | 'invoiceId' | 'customerId' | 'createdAt'>[],
+): Promise<InvoiceLineItem[]> => {
+    if (!lineItems || lineItems.length === 0) return [];
+    const payload = lineItems.map((li) => ({
+        invoice_id: invoiceId,
+        customer_id: customerId,
+        product_id: li.productId || null,
+        brand_name: li.brandName,
+        batch_no: li.batchNo || null,
+        expiry_date: li.expiryDate || null,
+        qty: li.qty,
+        free_qty: li.freeQty || 0,
+        rate: li.rate,
+        discount_pct: li.discountPct || 0,
+        gst_pct: li.gstPct ?? 12,
+        line_total: li.lineTotal,
+        unit_landing_cost_snapshot: li.unitLandingCostSnapshot ?? null,
+        is_demo: Boolean(li.isDemo),
+    }));
+
+    const { data, error } = await supabase
+        .from('invoice_line_items')
+        .insert(payload)
+        .select();
+
+    if (error) {
+        if (/relation|does not exist|PGRST205/i.test(error.message || '')) return [];
+        console.warn('invoice_line_items insert warning:', error.message);
+        return [];
+    }
+    return (data || []).map(mapInvoiceLineItem);
+};
+
+export const patchInvoicePhase3aFields = async (
+    invoiceId: string,
+    patch: {
+        gstInvoiceFileUrl?: string | null;
+        biltyFileUrl?: string | null;
+        biltyLrNumber?: string | null;
+        transporterName?: string | null;
+        dispatchDate?: string | null;
+        casesCount?: number | null;
+        reconciliationSource?: ReconciliationSource;
+        margVoucherRef?: string | null;
+        date?: string;
+        totalAmount?: number;
+        transportLr?: string | null;
+    },
+): Promise<void> => {
+    const dbPatch: Record<string, any> = {};
+    if (patch.gstInvoiceFileUrl !== undefined) dbPatch.gst_invoice_file_url = patch.gstInvoiceFileUrl;
+    if (patch.biltyFileUrl !== undefined) dbPatch.bilty_file_url = patch.biltyFileUrl;
+    if (patch.biltyLrNumber !== undefined) dbPatch.bilty_lr_number = patch.biltyLrNumber;
+    if (patch.transportLr !== undefined) dbPatch.transport_lr = patch.transportLr;
+    if (patch.transporterName !== undefined) dbPatch.transporter_name = patch.transporterName;
+    if (patch.dispatchDate !== undefined) dbPatch.dispatch_date = patch.dispatchDate;
+    if (patch.casesCount !== undefined) dbPatch.cases_count = patch.casesCount;
+    if (patch.reconciliationSource !== undefined) dbPatch.reconciliation_source = patch.reconciliationSource;
+    if (patch.margVoucherRef !== undefined) dbPatch.marg_voucher_ref = patch.margVoucherRef;
+    if (patch.date !== undefined) dbPatch.date = patch.date;
+    if (patch.totalAmount !== undefined) dbPatch.total_amount = patch.totalAmount;
+
+    if (Object.keys(dbPatch).length === 0) return;
+
+    const { error } = await supabase.from('invoices').update(dbPatch).eq('id', invoiceId);
+    if (error && !/column|schema cache|PGRST204|42703/i.test(error.message || '')) {
+        throw error;
+    }
+};
+
+export const patchPaymentPhase3aFields = async (
+    paymentId: string,
+    patch: {
+        proofFileUrl?: string | null;
+        sourceMessageText?: string | null;
+        utrReference?: string | null;
+        bankName?: string | null;
+        reconciliationSource?: ReconciliationSource;
+        margVoucherRef?: string | null;
+        date?: string;
+        amount?: number;
+    },
+): Promise<void> => {
+    const dbPatch: Record<string, any> = {};
+    if (patch.proofFileUrl !== undefined) dbPatch.proof_file_url = patch.proofFileUrl;
+    if (patch.sourceMessageText !== undefined) dbPatch.source_message_text = patch.sourceMessageText;
+    if (patch.utrReference !== undefined) dbPatch.utr_reference = patch.utrReference;
+    if (patch.bankName !== undefined) dbPatch.bank_name = patch.bankName;
+    if (patch.reconciliationSource !== undefined) dbPatch.reconciliation_source = patch.reconciliationSource;
+    if (patch.margVoucherRef !== undefined) dbPatch.marg_voucher_ref = patch.margVoucherRef;
+    if (patch.date !== undefined) dbPatch.date = patch.date;
+    if (patch.amount !== undefined) dbPatch.amount = patch.amount;
+
+    if (Object.keys(dbPatch).length === 0) return;
+
+    const { error } = await supabase.from('payments').update(dbPatch).eq('id', paymentId);
+    if (error && !/column|schema cache|PGRST204|42703/i.test(error.message || '')) {
+        throw error;
+    }
+};
+
+export const fetchMargReconciliations = async (customerId?: string): Promise<MargLedgerReconciliation[]> => {
+    try {
+        await ensureAuthenticatedSession();
+        let query = supabase
+            .from('marg_ledger_reconciliations')
+            .select('*')
+            .order('created_at', { ascending: false });
+        if (customerId) query = query.eq('customer_id', customerId);
+        const { data, error } = await query;
+        if (error) {
+            if (/relation|does not exist|PGRST205/i.test(error.message || '')) return [];
+            throw error;
+        }
+        return (data || []).map(mapMargReconciliation);
+    } catch {
+        return [];
+    }
+};
+
+export const insertMargReconciliationLog = async (
+    payload: Omit<MargLedgerReconciliation, 'id' | 'createdAt'>,
+): Promise<MargLedgerReconciliation> => {
+    const fallback: MargLedgerReconciliation = {
+        ...payload,
+        id: `mrec-${Date.now()}`,
+        createdAt: new Date().toISOString(),
+    };
+    try {
+        const { data, error } = await supabase
+            .from('marg_ledger_reconciliations')
+            .insert([{
+                customer_id: payload.customerId,
+                file_name: payload.fileName,
+                period_from: payload.periodFrom || null,
+                period_to: payload.periodTo || null,
+                marg_opening_balance: payload.margOpeningBalance,
+                marg_closing_balance: payload.margClosingBalance,
+                crm_previous_balance: payload.crmPreviousBalance,
+                matched_count: payload.matchedCount,
+                corrected_count: payload.correctedCount,
+                imported_from_marg_count: payload.importedFromMargCount,
+                superseded_crm_count: payload.supersededCrmCount,
+                reconciled_by: payload.reconciledBy,
+                is_demo: Boolean(payload.isDemo),
+            }])
+            .select()
+            .single();
+        if (!error && data) return mapMargReconciliation(data);
+    } catch {
+        // graceful fallback if migration not yet run
+    }
+    return fallback;
+};
+
+export const updateCustomerOutstandingBalance = async (
+    customerId: string,
+    newBalance: number,
+): Promise<void> => {
+    const { error } = await supabase
+        .from('customers')
+        .update({
+            outstanding_balance: newBalance,
+            last_updated: new Date().toISOString(),
+        })
+        .eq('id', customerId);
+    if (error) throw error;
+};
+
 export const fetchAllInvoices = async (): Promise<Invoice[]> => {
     await ensureAuthenticatedSession();
     const { data: invoicesData, error: invError } = await supabase
@@ -1188,9 +1418,29 @@ export const fetchAllInvoices = async (): Promise<Invoice[]> => {
 
     if (invError) throw invError;
 
+    // Gracefully hydrate Phase 3A batch-wise invoice_line_items when migration is applied
+    const lineItemsByInvoice = new Map<string, InvoiceLineItem[]>();
+    try {
+        const { data: liData, error: liErr } = await supabase
+            .from('invoice_line_items')
+            .select('*');
+        if (!liErr && Array.isArray(liData)) {
+            liData.forEach((row) => {
+                const mappedLi = mapInvoiceLineItem(row);
+                if (!mappedLi.invoiceId) return;
+                const bucket = lineItemsByInvoice.get(mappedLi.invoiceId) || [];
+                bucket.push(mappedLi);
+                lineItemsByInvoice.set(mappedLi.invoiceId, bucket);
+            });
+        }
+    } catch {
+        // Non-blocking before phase3a_documents_and_ledger.sql is applied
+    }
+
     return (invoicesData || []).map(inv => {
         const mapped = mapInvoice(inv);
         mapped.items = (inv.invoice_items || []).map(mapInvoiceItem);
+        mapped.lineItems = lineItemsByInvoice.get(mapped.id) || [];
         return mapped;
     });
 };

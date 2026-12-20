@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Phone, MessageSquare, FileText, Search, Download, X, UserCheck, Award, Layers, FilePlus2, CreditCard, ListTodo } from 'lucide-react';
+import { Phone, MessageSquare, FileText, Search, Download, X, UserCheck, Award, Layers, FilePlus2, CreditCard, ListTodo, BookOpen } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
 import TableSkeleton from './skeletons/TableSkeleton';
@@ -287,6 +287,15 @@ const CustomerRow: React.FC<{
                         >
                             <ListTodo className="w-2.5 h-2.5" />
                             + Task
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => navigate(`/ledger/${customer.id}`)}
+                            title="Open Party Ledger & Marg ERP Reconciliation"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-indigo-200/80 dark:border-indigo-800/60 bg-indigo-50/70 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-950/60 text-[10px] font-semibold cursor-pointer whitespace-nowrap"
+                        >
+                            <BookOpen className="w-2.5 h-2.5" />
+                            Ledger
                         </button>
                     </div>
                 </div>

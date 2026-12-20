@@ -20,6 +20,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/analytics': 'Analytics',
   '/call-mode': 'Call Mode',
   '/clients': 'Clients',
+  '/ledger': 'Party Ledger',
   '/products': 'Products',
   '/reports': 'Reports',
   '/settings': 'Settings',
@@ -56,11 +57,14 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   } = useApp();
 
   const username = user?.email?.split('@')[0] || 'User';
-  const pageTitle = ROUTE_TITLES[location.pathname] || 'Dashboard';
+  const pageTitle = location.pathname.startsWith('/ledger')
+    ? 'Party Ledger'
+    : ROUTE_TITLES[location.pathname] || 'Dashboard';
   const isAnalyticsRoute = location.pathname === '/analytics';
   const isOverflowContainedRoute =
     isAnalyticsRoute ||
     location.pathname === '/clients' ||
+    location.pathname.startsWith('/ledger') ||
     location.pathname === '/products' ||
     location.pathname === '/reports';
 
@@ -70,6 +74,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       { id: 'analytics', label: 'Analytics', icon: 'analytics', href: '/analytics' },
       { id: 'call-mode', label: 'Call Mode', icon: 'call', href: '/call-mode' },
       { id: 'clients', label: 'Clients', icon: 'clients', href: '/clients' },
+      { id: 'ledger', label: 'Party Ledger', icon: 'ledger', href: '/ledger' },
       { id: 'products', label: 'Products', icon: 'products', href: '/products' },
     ];
     const opsItems: NavSection['items'] = [

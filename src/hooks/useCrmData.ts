@@ -16,10 +16,13 @@ import {
   type EnterpriseSettings,
   saveEnterpriseSettingsLocal,
 } from '../lib/workspace';
+import { appendAuditLog } from '../lib/adminGovernance';
+import type { MargDiffSummary } from '../lib/margReconciliation';
 import {
   Customer, Task, CustomerFormData, CustomerTerritory, CustomerTier, Sale, Remark, UserSettings, HistoricalSnapshot,
   Product, ProductFormData, Goal, Milestone, CustomerHealthSummary, MessageTemplate, Quote,
-  QuoteItem, QuoteStatus, PaymentCommitment, SpecialMoleculeDemand, SpecialMoleculeLaunchStatus
+  QuoteItem, QuoteStatus, PaymentCommitment, SpecialMoleculeDemand, SpecialMoleculeLaunchStatus,
+  Invoice, InvoiceLineItem, Payment, MargLedgerReconciliation
 } from '../types';
 
 export interface Filters {
@@ -60,6 +63,7 @@ export const useCrmData = () => {
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [paymentCommitments, setPaymentCommitments] = useState<PaymentCommitment[]>([]);
   const [specialDemands, setSpecialDemands] = useState<SpecialMoleculeDemand[]>([]);
+  const [margReconciliations, setMargReconciliations] = useState<MargLedgerReconciliation[]>([]);
   const [isDemoMode, setIsDemoMode] = useState<boolean>(() => {
     try {
       return typeof window !== 'undefined' && sessionStorage.getItem('madrosc_demo_mode') === 'true';
@@ -111,6 +115,25 @@ export const useCrmData = () => {
     setMessageTemplates(DEFAULT_MESSAGE_TEMPLATES);
     setQuotes([]);
     setPaymentCommitments([]);
+    setMargReconciliations([
+      {
+        id: 'demo-mrec-1',
+        customerId: 'demo-c1',
+        fileName: 'MedPlus_Marg_Ledger_Q3_2026.csv',
+        periodFrom: '2026-07-01',
+        periodTo: '2026-11-30',
+        margOpeningBalance: 0,
+        margClosingBalance: 145000,
+        crmPreviousBalance: 145000,
+        matchedCount: 5,
+        correctedCount: 0,
+        importedFromMargCount: 0,
+        supersededCrmCount: 0,
+        reconciledBy: 'Demo Accounts Team',
+        isDemo: true,
+        createdAt: new Date(Date.now() - 4 * 86400000).toISOString(),
+      },
+    ]);
     const localDemands = loadLocalSpecialDemands();
     setSpecialDemands(localDemands.length > 0 ? localDemands : getDemoSpecialDemands(demo.customers));
     setCrmError(null);
@@ -246,12 +269,14 @@ export const useCrmData = () => {
 
         // Fetch heavy analytics data in the background
         try {
-          const [remarksData, salesData, invoicesData, paymentsData] = await Promise.all([
+          const [remarksData, salesData, invoicesData, paymentsData, margRecData] = await Promise.all([
             withRetry(() => api.fetchRemarks(), 2, 500),
             withRetry(() => api.fetchAllSales(), 2, 500),
             withRetry(() => api.fetchAllInvoices(), 2, 500),
             withRetry(() => api.fetchAllPayments(), 2, 500),
+            api.fetchMargReconciliations().catch(() => [] as MargLedgerReconciliation[]),
           ]);
+          setMargReconciliations(margRecData);
 
           if (requestIdRef.current !== requestId) return;
 
@@ -1244,6 +1269,432 @@ export const useCrmData = () => {
     }
   }, [isDemoMode, refreshCustomerRemarks]);
 
+  // --- PHASE 3A: FINANCIAL DOCUMENTS, BILTY & MARG RECONCILIATION ---
+
+  const addFinancialInvoice = useCallback(async (payload: {
+    customerId: string;
+    invoiceNo: string;
+    date: string;
+    totalAmount: number;
+    taxableAmount?: number;
+    gstAmount?: number;
+    division?: string;
+    creditDays?: number;
+    dueDate?: string;
+    gstInvoiceFileUrl?: string;
+    sourceTag?: Invoice['sourceTag'];
+    lineItems: Omit<InvoiceLineItem, 'id' | 'invoiceId' | 'customerId' | 'createdAt'>[];
+  }) => {
+    const legacyItems = payload.lineItems.map((li) => ({
+      productName: li.brandName,
+      pack: '',
+      quantity: li.qty,
+      rate: li.rate,
+      amount: li.lineTotal,
+    }));
+
+    const created = await addInvoice({
+      customerId: payload.customerId,
+      invoiceNo: payload.invoiceNo,
+      date: payload.date,
+      totalAmount: payload.totalAmount,
+      taxableAmount: payload.taxableAmount,
+      gstAmount: payload.gstAmount,
+      division: payload.division,
+      creditDays: payload.creditDays,
+      dueDate: payload.dueDate,
+      pdfUrl: payload.gstInvoiceFileUrl,
+      gstInvoiceFileUrl: payload.gstInvoiceFileUrl,
+      sourceTag: payload.sourceTag || 'PDF Scan',
+      reconciliationSource: 'CRM',
+      isDemo: isDemoMode,
+      items: legacyItems,
+      lineItems: payload.lineItems.map((li) => ({ ...li, customerId: payload.customerId, isDemo: isDemoMode })),
+    });
+
+    const formattedSaleRemark = formatActivityRemark({
+      channel: 'Call',
+      outcome: 'OrderTaken',
+      execName: user?.email?.split('@')[0] || 'Accounts',
+      body: `SALE · GST Invoice ${payload.invoiceNo} uploaded for ₹${Math.round(payload.totalAmount).toLocaleString('en-IN')}${payload.lineItems.length ? ` (${payload.lineItems.length} line items)` : ''}`,
+    });
+
+    if (isDemoMode) {
+      setRemarks((prev) => [
+        {
+          id: `demo-rem-sale-${Date.now()}`,
+          customerId: payload.customerId,
+          remark: formattedSaleRemark,
+          timestamp: new Date().toISOString(),
+          user: user?.email?.split('@')[0] || 'Accounts',
+          sentiment: 'Positive',
+        },
+        ...prev,
+      ]);
+      return created;
+    }
+
+    try {
+      if (payload.gstInvoiceFileUrl) {
+        await api.patchInvoicePhase3aFields(created.id, {
+          gstInvoiceFileUrl: payload.gstInvoiceFileUrl,
+          reconciliationSource: 'CRM',
+        });
+      }
+      if (payload.lineItems.length > 0) {
+        await api.insertInvoiceLineItems(
+          created.id,
+          payload.customerId,
+          payload.lineItems.map((li) => ({ ...li, isDemo: false })),
+        );
+      }
+      await api.addRemark(payload.customerId, formattedSaleRemark);
+      await refreshCustomerRemarks(payload.customerId);
+    } catch (err) {
+      console.warn('Phase 3A invoice extension warning:', err);
+    }
+    return created;
+  }, [addInvoice, isDemoMode, user, refreshCustomerRemarks]);
+
+  const addFinancialPayment = useCallback(async (payload: {
+    customerId: string;
+    amount: number;
+    date: string;
+    paymentMode: string;
+    utrReference?: string;
+    bankName?: string;
+    proofFileUrl?: string;
+    sourceMessageText?: string;
+  }) => {
+    const created = await addPaymentRecord({
+      customerId: payload.customerId,
+      amount: payload.amount,
+      date: payload.date,
+      paymentMode: payload.paymentMode,
+      referenceNo: payload.utrReference || undefined,
+      utrReference: payload.utrReference || undefined,
+      bankName: payload.bankName || undefined,
+      proofFileUrl: payload.proofFileUrl || undefined,
+      sourceMessageText: payload.sourceMessageText || undefined,
+      reconciliationSource: 'CRM',
+      isDemo: isDemoMode,
+    });
+
+    const formattedPayRemark = formatActivityRemark({
+      channel: payload.sourceMessageText ? 'WhatsApp' : 'Call',
+      outcome: 'Connected',
+      execName: user?.email?.split('@')[0] || 'Accounts',
+      body: `PAYMENT · Received ₹${Math.round(payload.amount).toLocaleString('en-IN')} via ${payload.paymentMode}${payload.utrReference ? ` · UTR ${payload.utrReference}` : ''}`,
+    });
+
+    if (isDemoMode) {
+      setRemarks((prev) => [
+        {
+          id: `demo-rem-pay-${Date.now()}`,
+          customerId: payload.customerId,
+          remark: formattedPayRemark,
+          timestamp: new Date().toISOString(),
+          user: user?.email?.split('@')[0] || 'Accounts',
+          sentiment: 'Positive',
+        },
+        ...prev,
+      ]);
+      return created;
+    }
+
+    try {
+      await api.patchPaymentPhase3aFields(created.id, {
+        proofFileUrl: payload.proofFileUrl || null,
+        sourceMessageText: payload.sourceMessageText || null,
+        utrReference: payload.utrReference || null,
+        bankName: payload.bankName || null,
+        reconciliationSource: 'CRM',
+      });
+      await api.addRemark(payload.customerId, formattedPayRemark);
+      await refreshCustomerRemarks(payload.customerId);
+    } catch (err) {
+      console.warn('Phase 3A payment extension warning:', err);
+    }
+    return created;
+  }, [addPaymentRecord, isDemoMode, user, refreshCustomerRemarks]);
+
+  const attachBiltyToInvoice = useCallback(async (payload: {
+    invoiceId: string;
+    customerId: string;
+    invoiceNo: string;
+    biltyFileUrl?: string;
+    lrNumber: string;
+    transporterName: string;
+    dispatchDate: string;
+    casesCount: number;
+  }) => {
+    setInvoices((prev) =>
+      prev.map((inv) =>
+        inv.id === payload.invoiceId
+          ? {
+              ...inv,
+              biltyFileUrl: payload.biltyFileUrl || inv.biltyFileUrl,
+              biltyLrNumber: payload.lrNumber,
+              transportLr: payload.lrNumber,
+              transporterName: payload.transporterName,
+              dispatchDate: payload.dispatchDate,
+              casesCount: payload.casesCount,
+            }
+          : inv,
+      ),
+    );
+
+    const biltyRemark = formatActivityRemark({
+      channel: 'Call',
+      outcome: 'OrderTaken',
+      execName: user?.email?.split('@')[0] || 'Dispatch',
+      body: `BILTY DISPATCHED · Invoice ${payload.invoiceNo} · LR ${payload.lrNumber} via ${payload.transporterName || 'Transporter'} (${payload.casesCount || 0} cases)${payload.dispatchDate ? ` on ${payload.dispatchDate}` : ''}`,
+    });
+
+    if (isDemoMode) {
+      setRemarks((prev) => [
+        {
+          id: `demo-rem-bilty-${Date.now()}`,
+          customerId: payload.customerId,
+          remark: biltyRemark,
+          timestamp: new Date().toISOString(),
+          user: user?.email?.split('@')[0] || 'Dispatch',
+          sentiment: 'Positive',
+        },
+        ...prev,
+      ]);
+      return;
+    }
+
+    await api.patchInvoicePhase3aFields(payload.invoiceId, {
+      biltyFileUrl: payload.biltyFileUrl || null,
+      biltyLrNumber: payload.lrNumber,
+      transportLr: payload.lrNumber,
+      transporterName: payload.transporterName,
+      dispatchDate: payload.dispatchDate,
+      casesCount: payload.casesCount,
+    });
+    await api.addRemark(payload.customerId, biltyRemark);
+    await refreshCustomerRemarks(payload.customerId);
+  }, [isDemoMode, user, refreshCustomerRemarks]);
+
+  const commitMargReconciliation = useCallback(async (params: {
+    customer: Customer;
+    fileName: string;
+    diff: MargDiffSummary;
+  }): Promise<MargLedgerReconciliation> => {
+    const { customer, fileName, diff } = params;
+    const actorEmail = user?.email || 'accounts@madrosc.in';
+    const actorName = actorEmail.split('@')[0];
+
+    let correctedCount = 0;
+    let importedCount = 0;
+    let supersededCount = 0;
+    const matchedCount = diff.matchedCount;
+
+    const updatedInvoices = [...invoices];
+    const updatedPayments = [...allPayments];
+
+    for (const row of diff.diffRows) {
+      if (row.status === 'matched') {
+        if (row.crmInvoice) {
+          const idx = updatedInvoices.findIndex((i) => i.id === row.crmInvoice!.id);
+          if (idx >= 0) {
+            updatedInvoices[idx] = { ...updatedInvoices[idx], reconciliationSource: 'MARG_RECONCILED', margVoucherRef: row.voucherNo };
+          }
+          if (!isDemoMode) {
+            await api.patchInvoicePhase3aFields(row.crmInvoice.id, {
+              reconciliationSource: 'MARG_RECONCILED',
+              margVoucherRef: row.voucherNo,
+            });
+          }
+        } else if (row.crmPayment) {
+          const idx = updatedPayments.findIndex((p) => p.id === row.crmPayment!.id);
+          if (idx >= 0) {
+            updatedPayments[idx] = { ...updatedPayments[idx], reconciliationSource: 'MARG_RECONCILED', margVoucherRef: row.voucherNo };
+          }
+          if (!isDemoMode) {
+            await api.patchPaymentPhase3aFields(row.crmPayment.id, {
+              reconciliationSource: 'MARG_RECONCILED',
+              margVoucherRef: row.voucherNo,
+            });
+          }
+        }
+      } else if (row.status === 'mismatch' && row.margRow) {
+        correctedCount++;
+        if (row.crmInvoice) {
+          const idx = updatedInvoices.findIndex((i) => i.id === row.crmInvoice!.id);
+          if (idx >= 0) {
+            updatedInvoices[idx] = {
+              ...updatedInvoices[idx],
+              date: row.margRow.date,
+              totalAmount: row.margRow.debit,
+              reconciliationSource: 'MARG_RECONCILED',
+              margVoucherRef: row.voucherNo,
+            };
+          }
+          if (!isDemoMode) {
+            await api.patchInvoicePhase3aFields(row.crmInvoice.id, {
+              date: row.margRow.date,
+              totalAmount: row.margRow.debit,
+              reconciliationSource: 'MARG_RECONCILED',
+              margVoucherRef: row.voucherNo,
+            });
+          }
+        } else if (row.crmPayment) {
+          const idx = updatedPayments.findIndex((p) => p.id === row.crmPayment!.id);
+          if (idx >= 0) {
+            updatedPayments[idx] = {
+              ...updatedPayments[idx],
+              date: row.margRow.date,
+              amount: row.margRow.credit,
+              reconciliationSource: 'MARG_RECONCILED',
+              margVoucherRef: row.voucherNo,
+            };
+          }
+          if (!isDemoMode) {
+            await api.patchPaymentPhase3aFields(row.crmPayment.id, {
+              date: row.margRow.date,
+              amount: row.margRow.credit,
+              reconciliationSource: 'MARG_RECONCILED',
+              margVoucherRef: row.voucherNo,
+            });
+          }
+        }
+      } else if (row.status === 'missing_in_crm' && row.margRow) {
+        importedCount++;
+        if (row.margRow.debit > 0) {
+          const newInv: Invoice = {
+            id: isDemoMode ? `demo-mrg-inv-${Date.now()}-${importedCount}` : `pending-${importedCount}`,
+            customerId: customer.id,
+            invoiceNo: row.voucherNo,
+            date: row.margRow.date,
+            totalAmount: row.margRow.debit,
+            sourceTag: 'Marg ERP Import',
+            reconciliationSource: 'MARG_IMPORTED',
+            margVoucherRef: row.voucherNo,
+            isDemo: isDemoMode,
+            items: [],
+            lineItems: [],
+            createdAt: new Date().toISOString(),
+          };
+          if (!isDemoMode) {
+            const created = await api.addInvoiceRecord({
+              customerId: customer.id,
+              invoiceNo: row.voucherNo,
+              date: row.margRow.date,
+              totalAmount: row.margRow.debit,
+              sourceTag: 'Marg ERP Import',
+              items: [],
+            });
+            await api.patchInvoicePhase3aFields(created.id, {
+              reconciliationSource: 'MARG_IMPORTED',
+              margVoucherRef: row.voucherNo,
+            });
+            updatedInvoices.unshift({ ...created, reconciliationSource: 'MARG_IMPORTED', margVoucherRef: row.voucherNo });
+          } else {
+            updatedInvoices.unshift(newInv);
+          }
+        } else if (row.margRow.credit > 0) {
+          const payMode = row.margRow.type === 'Credit Note' ? 'Credit Note' : 'NEFT';
+          if (!isDemoMode) {
+            const created = await api.addPaymentRecord({
+              customerId: customer.id,
+              amount: row.margRow.credit,
+              date: row.margRow.date,
+              paymentMode: payMode,
+              referenceNo: row.voucherNo,
+            });
+            await api.patchPaymentPhase3aFields(created.id, {
+              utrReference: row.voucherNo,
+              reconciliationSource: 'MARG_IMPORTED',
+              margVoucherRef: row.voucherNo,
+            });
+            updatedPayments.unshift({ ...created, utrReference: row.voucherNo, reconciliationSource: 'MARG_IMPORTED', margVoucherRef: row.voucherNo });
+          } else {
+            updatedPayments.unshift({
+              id: `demo-mrg-pay-${Date.now()}-${importedCount}`,
+              customerId: customer.id,
+              amount: row.margRow.credit,
+              date: row.margRow.date,
+              paymentMode: payMode,
+              referenceNo: row.voucherNo,
+              utrReference: row.voucherNo,
+              reconciliationSource: 'MARG_IMPORTED',
+              margVoucherRef: row.voucherNo,
+              isDemo: true,
+              createdAt: new Date().toISOString(),
+            });
+          }
+        }
+      } else if (row.status === 'extra_in_crm') {
+        supersededCount++;
+        if (row.crmInvoice) {
+          const idx = updatedInvoices.findIndex((i) => i.id === row.crmInvoice!.id);
+          if (idx >= 0) updatedInvoices[idx] = { ...updatedInvoices[idx], reconciliationSource: 'SUPERSEDED_BY_MARG' };
+          if (!isDemoMode) {
+            await api.patchInvoicePhase3aFields(row.crmInvoice.id, { reconciliationSource: 'SUPERSEDED_BY_MARG' });
+          }
+        } else if (row.crmPayment) {
+          const idx = updatedPayments.findIndex((p) => p.id === row.crmPayment!.id);
+          if (idx >= 0) updatedPayments[idx] = { ...updatedPayments[idx], reconciliationSource: 'SUPERSEDED_BY_MARG' };
+          if (!isDemoMode) {
+            await api.patchPaymentPhase3aFields(row.crmPayment.id, { reconciliationSource: 'SUPERSEDED_BY_MARG' });
+          }
+        }
+      }
+    }
+
+    // Lock CRM closing balance to Marg ERP authoritative closing balance
+    const finalBalance = Math.round(diff.closingBalance * 100) / 100;
+    if (!isDemoMode) {
+      await api.updateCustomerOutstandingBalance(customer.id, finalBalance);
+    }
+    setCustomers((prev) =>
+      prev.map((c) =>
+        c.id === customer.id
+          ? { ...c, outstandingBalance: Math.max(0, finalBalance), lastUpdated: new Date().toISOString() }
+          : c,
+      ),
+    );
+    setInvoices(updatedInvoices);
+    setAllPayments(updatedPayments);
+
+    const logPayload: Omit<MargLedgerReconciliation, 'id' | 'createdAt'> = {
+      customerId: customer.id,
+      fileName,
+      periodFrom: diff.periodFrom,
+      periodTo: diff.periodTo,
+      margOpeningBalance: diff.openingBalance,
+      margClosingBalance: diff.closingBalance,
+      crmPreviousBalance: diff.crmCurrentBalance,
+      matchedCount,
+      correctedCount,
+      importedFromMargCount: importedCount,
+      supersededCrmCount: supersededCount,
+      reconciledBy: actorName,
+      isDemo: isDemoMode,
+    };
+
+    const recRecord = isDemoMode
+      ? { ...logPayload, id: `demo-mrec-${Date.now()}`, createdAt: new Date().toISOString() }
+      : await api.insertMargReconciliationLog(logPayload);
+
+    setMargReconciliations((prev) => [recRecord, ...prev]);
+
+    void appendAuditLog({
+      actorEmail,
+      actorName,
+      category: 'Invoices',
+      actionTitle: 'Marg ERP Ledger Reconciled (Set as Final)',
+      targetRecord: customer.firmName || customer.name,
+      details: `${fileName} · Matched ${matchedCount}, Corrected ${correctedCount}, Imported ${importedCount}, Superseded ${supersededCount}. Closing Balance locked at ₹${finalBalance.toLocaleString('en-IN')}.`,
+      severity: 'info',
+    });
+
+    return recRecord;
+  }, [invoices, allPayments, isDemoMode, user]);
+
   const updateSettings = useCallback(async (target: number, enterpriseSettings?: EnterpriseSettings) => {
     if (enterpriseSettings) {
       saveEnterpriseSettingsLocal(enterpriseSettings);
@@ -1533,6 +1984,11 @@ export const useCrmData = () => {
     createSnapshot,
     updateCustomerTags,
     addPaymentRecord,
+    addFinancialInvoice,
+    addFinancialPayment,
+    attachBiltyToInvoice,
+    commitMargReconciliation,
+    margReconciliations,
     sendTemplateMessage,
     saveQuote,
     updateQuoteStatus,
@@ -1556,13 +2012,13 @@ export const useCrmData = () => {
   }), [
     loading, isAnalyticsLoading, lastSyncedAt, crmError, isDemoMode, enterDemoMode, exitDemoMode,
     toggleDemoMode, resetDemoData, customers, products, tasks, remarks, sales,
-    invoices, allPayments, healthSummaries, messageTemplates, quotes, paymentCommitments, specialDemands,
+    invoices, allPayments, healthSummaries, messageTemplates, quotes, paymentCommitments, specialDemands, margReconciliations,
     userSettings, historicalSnapshots, filteredCustomers, searchTerm,
     filters, setFilter, retryLoadData, addProduct, updateProduct, deleteProduct,
     bulkAddProducts, addCustomer, updateCustomer, assignTerritoryToCustomer, deleteCustomer, deleteAllCustomers,
     bulkAddCustomers, addSale, addRemark, addPayment, addBill, addTask, addInvoice,
     toggleTaskComplete, updateSettings, saveMessageTemplates, createSnapshot, updateCustomerTags,
-    addPaymentRecord, sendTemplateMessage, saveQuote, updateQuoteStatus, parseRemarkAndExtract,
+    addPaymentRecord, addFinancialInvoice, addFinancialPayment, attachBiltyToInvoice, commitMargReconciliation, sendTemplateMessage, saveQuote, updateQuoteStatus, parseRemarkAndExtract,
     getSalesForCustomer, getRemarksForCustomer, getTasksForCustomer,
     getInvoicesForCustomer, getPaymentsForCustomer, getAllSales, getGoalsForCustomer,
     addGoal, deleteGoal, addMilestone, toggleMilestoneComplete, updateCustomerFlag, addSpecialDemand, updateSpecialDemandStatus

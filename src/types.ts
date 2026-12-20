@@ -252,6 +252,31 @@ export interface InvoiceItem {
 
 export type InvoiceSourceTag = 'Manual CRM Entry' | 'Marg ERP Import' | 'PDF Scan';
 
+export type ReconciliationSource =
+  | 'CRM'
+  | 'MARG_RECONCILED'
+  | 'MARG_IMPORTED'
+  | 'SUPERSEDED_BY_MARG';
+
+export interface InvoiceLineItem {
+  id?: string;
+  invoiceId?: string;
+  customerId: string;
+  productId?: string | null;
+  brandName: string;
+  batchNo?: string;
+  expiryDate?: string;
+  qty: number;
+  freeQty: number;
+  rate: number;
+  discountPct: number;
+  gstPct: number;
+  lineTotal: number;
+  unitLandingCostSnapshot?: number | null;
+  isDemo?: boolean;
+  createdAt?: string;
+}
+
 export interface Invoice {
   id: string;
   customerId: string;
@@ -266,7 +291,17 @@ export interface Invoice {
   transportLr?: string;
   sourceTag?: InvoiceSourceTag;
   pdfUrl?: string;
+  gstInvoiceFileUrl?: string;
+  biltyFileUrl?: string;
+  biltyLrNumber?: string;
+  transporterName?: string;
+  dispatchDate?: string;
+  casesCount?: number;
+  reconciliationSource?: ReconciliationSource;
+  margVoucherRef?: string;
+  isDemo?: boolean;
   items: InvoiceItem[];
+  lineItems?: InvoiceLineItem[];
   createdAt?: string;
 }
 
@@ -277,7 +312,32 @@ export interface Payment {
   date: string; // ISO string
   paymentMode: string;
   referenceNo?: string;
+  proofFileUrl?: string;
+  sourceMessageText?: string;
+  utrReference?: string;
+  bankName?: string;
+  reconciliationSource?: ReconciliationSource;
+  margVoucherRef?: string;
+  isDemo?: boolean;
   createdAt?: string;
+}
+
+export interface MargLedgerReconciliation {
+  id: string;
+  customerId: string;
+  fileName: string;
+  periodFrom: string;
+  periodTo: string;
+  margOpeningBalance: number;
+  margClosingBalance: number;
+  crmPreviousBalance: number;
+  matchedCount: number;
+  correctedCount: number;
+  importedFromMargCount: number;
+  supersededCrmCount: number;
+  reconciledBy: string;
+  isDemo?: boolean;
+  createdAt: string;
 }
 
 export interface SalesExecutive {

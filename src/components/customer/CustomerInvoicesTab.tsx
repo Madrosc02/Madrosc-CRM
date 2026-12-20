@@ -1,7 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
+    BookOpen,
     CheckCircle2,
+    CreditCard,
     DollarSign,
+    FilePlus2,
     FileSpreadsheet,
     FileText,
     MessageSquare,
@@ -22,6 +26,10 @@ import { getInvoicePdfUrl } from '../../services/api';
 import { parseCsvRows } from '../../utils';
 import { Customer, Invoice, Payment } from '../../types';
 import { InvoiceUploadModal } from '../call-mode/InvoiceUploadModal';
+import { GstInvoiceUploadModal } from '../financial/GstInvoiceUploadModal';
+import { PaymentProofModal } from '../financial/PaymentProofModal';
+import { BiltyUploadModal } from '../financial/BiltyUploadModal';
+import { DocumentPreviewModal } from '../financial/DocumentPreviewModal';
 import Spinner from '../ui/Spinner';
 
 interface Props {
@@ -38,11 +46,16 @@ export const CustomerInvoicesTab: React.FC<Props> = ({ customer }) => {
         allPayments: contextPayments,
     } = useApp();
     const { addToast } = useToast();
+    const navigate = useNavigate();
 
     const [invoices, setInvoices] = useState<Invoice[]>([]);
     const [payments, setPayments] = useState<Payment[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
+    const [showGstModal, setShowGstModal] = useState(false);
+    const [showPaymentModal, setShowPaymentModal] = useState(false);
+    const [showBiltyModal, setShowBiltyModal] = useState(false);
+    const [previewDoc, setPreviewDoc] = useState<{ title: string; url: string } | null>(null);
     const margCsvInputRef = useRef<HTMLInputElement>(null);
 
     const fetchData = async () => {
@@ -207,17 +220,38 @@ export const CustomerInvoicesTab: React.FC<Props> = ({ customer }) => {
                     <div className="flex flex-wrap gap-2">
                         <button
                             type="button"
-                            onClick={() => openPartnerQuickModal(customer, 'bill')}
+                            onClick={() => setShowGstModal(true)}
                             className="flex-1 flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors text-xs font-semibold py-2 px-2.5 shadow-sm cursor-pointer"
                         >
-                            <Plus className="w-3.5 h-3.5" /> + Add Bill
+                            <FilePlus2 className="w-3.5 h-3.5" /> GST Invoice
                         </button>
                         <button
                             type="button"
-                            onClick={() => setIsUploadModalOpen(true)}
-                            className="flex-1 flex items-center justify-center gap-1.5 bg-slate-700 hover:bg-slate-800 text-white rounded-lg transition-colors text-xs font-semibold py-2 px-2.5 shadow-sm cursor-pointer"
+                            onClick={() => setShowPaymentModal(true)}
+                            className="flex-1 flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-colors text-xs font-semibold py-2 px-2.5 shadow-sm cursor-pointer"
                         >
-                            <UploadCloud className="w-3.5 h-3.5" /> PDF Bill
+                            <CreditCard className="w-3.5 h-3.5" /> Pay Proof
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setShowBiltyModal(true)}
+                            className="flex-1 flex items-center justify-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg transition-colors text-xs font-semibold py-2 px-2.5 shadow-sm cursor-pointer"
+                        >
+                            <Truck className="w-3.5 h-3.5" /> Bilty LR
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => navigate(`/ledger/${customer.id}`)}
+                            className="flex-1 flex items-center justify-center gap-1.5 border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 rounded-lg transition-colors text-xs font-semibold py-2 px-2.5 cursor-pointer"
+                        >
+                            <BookOpen className="w-3.5 h-3.5" /> View Ledger
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => openPartnerQuickModal(customer, 'bill')}
+                            className="flex-1 flex items-center justify-center gap-1.5 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg transition-colors text-xs font-semibold py-2 px-2.5 cursor-pointer"
+                        >
+                            <Plus className="w-3.5 h-3.5" /> Quick Bill
                         </button>
                         <button
                             type="button"
@@ -317,14 +351,37 @@ export const CustomerInvoicesTab: React.FC<Props> = ({ customer }) => {
                                                 )}
                                             </div>
 
-                                            {item.pdfUrl && (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleOpenPdf(item.pdfUrl!)}
-                                                    className="text-blue-500 hover:underline text-xs inline-flex items-center gap-1 cursor-pointer"
-                                                >
-                                                    <FileText className="w-3.5 h-3.5" /> View PDF
-                                                </button>
+                                            {(item.gstInvoiceFileUrl || item.pdfUrl || item.biltyFileUrl) && (
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    {(item.gstInvoiceFileUrl || item.pdfUrl) && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setPreviewDoc({
+                                                                    title: `GST Invoice #${item.invoiceNo}`,
+                                                                    url: (item.gstInvoiceFileUrl || item.pdfUrl)!,
+                                                                })
+                                                            }
+                                                            className="text-blue-600 dark:text-blue-400 hover:underline text-xs inline-flex items-center gap-1 cursor-pointer font-medium"
+                                                        >
+                                                            <FileText className="w-3.5 h-3.5" /> View GST Bill
+                                                        </button>
+                                                    )}
+                                                    {item.biltyFileUrl && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setPreviewDoc({
+                                                                    title: `Bilty / LR ${item.biltyLrNumber || item.transportLr || ''}`,
+                                                                    url: item.biltyFileUrl!,
+                                                                })
+                                                            }
+                                                            className="text-amber-700 dark:text-amber-300 hover:underline text-xs inline-flex items-center gap-1 cursor-pointer font-medium"
+                                                        >
+                                                            <Truck className="w-3.5 h-3.5" /> View Bilty
+                                                        </button>
+                                                    )}
+                                                </div>
                                             )}
                                         </div>
                                     </div>
@@ -372,6 +429,32 @@ export const CustomerInvoicesTab: React.FC<Props> = ({ customer }) => {
                 }}
                 customerId={customer.id}
             />
+            <GstInvoiceUploadModal
+                isOpen={showGstModal}
+                onClose={() => setShowGstModal(false)}
+                customer={customer}
+                onSaved={fetchData}
+            />
+            <PaymentProofModal
+                isOpen={showPaymentModal}
+                onClose={() => setShowPaymentModal(false)}
+                customer={customer}
+                onSaved={fetchData}
+            />
+            <BiltyUploadModal
+                isOpen={showBiltyModal}
+                onClose={() => setShowBiltyModal(false)}
+                customer={customer}
+                onSaved={fetchData}
+            />
+            {previewDoc && (
+                <DocumentPreviewModal
+                    isOpen={Boolean(previewDoc)}
+                    onClose={() => setPreviewDoc(null)}
+                    title={previewDoc.title}
+                    fileUrlOrPath={previewDoc.url}
+                />
+            )}
         </div>
     );
 };

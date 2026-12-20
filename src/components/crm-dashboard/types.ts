@@ -5,6 +5,7 @@ export type NavIconKey =
   | 'analytics'
   | 'call'
   | 'clients'
+  | 'ledger'
   | 'products'
   | 'reports'
   | 'settings'
