@@ -73,6 +73,9 @@ export interface Product {
   hsnCode?: string;
   gstPercentage?: number;
   manufacturer?: string;
+  manufacturerName?: string;
+  indicationSummary?: string;
+  searchKeywords?: string[];
   vendorName?: string;
   batchMoq?: number;
   leadTimeDays?: number;
@@ -96,6 +99,9 @@ export interface ProductFormData {
   hsnCode?: string;
   gstPercentage?: number;
   manufacturer?: string;
+  manufacturerName?: string;
+  indicationSummary?: string;
+  searchKeywords?: string[];
   vendorName?: string;
   batchMoq?: number;
   leadTimeDays?: number;

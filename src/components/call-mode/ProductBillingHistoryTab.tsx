@@ -9,7 +9,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { AlertTriangle, ChevronRight, Package, TrendingDown, X } from 'lucide-react';
+import { AlertTriangle, ChevronRight, Package, Stethoscope, TrendingDown, X } from 'lucide-react';
+import { ProductIndicationModal } from '../products/ProductIndicationModal';
 import { useApp } from '../../contexts/AppContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
@@ -205,6 +206,7 @@ export const ProductBillingHistoryTab: React.FC<ProductBillingHistoryTabProps> =
 
   const [summaryRows, setSummaryRows] = useState<ClientProductBillingSummaryRow[]>([]);
   const [selectedProduct, setSelectedProduct] = useState<ClientProductBillingSummaryRow | null>(null);
+  const [indicationRow, setIndicationRow] = useState<ClientProductBillingSummaryRow | null>(null);
   const [historyRows, setHistoryRows] = useState<ClientProductBillHistoryRow[]>([]);
   const [chartWindow, setChartWindow] = useState<'6M' | '12M'>('6M');
 
@@ -393,13 +395,24 @@ export const ProductBillingHistoryTab: React.FC<ProductBillingHistoryTabProps> =
                         }`}
                       >
                         <td className="px-4 py-2.5">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-bold text-foreground">{row.brandName}</span>
                             {row.isDeclining3m && (
                               <span className="inline-flex items-center gap-0.5 rounded bg-red-500 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white">
                                 Declining 3M
                               </span>
                             )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setIndicationRow(row);
+                              }}
+                              className="inline-flex items-center gap-0.5 rounded border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-0.5 text-[9px] font-bold text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/20 cursor-pointer"
+                            >
+                              <Stethoscope className="h-2.5 w-2.5" />
+                              Indication
+                            </button>
                           </div>
                           <p className="truncate max-w-[200px] text-[11px] text-muted-foreground">
                             {row.composition || row.segment}
@@ -576,6 +589,18 @@ export const ProductBillingHistoryTab: React.FC<ProductBillingHistoryTabProps> =
           </div>
         )}
       </div>
+      <ProductIndicationModal
+        product={
+          indicationRow
+            ? {
+                brandName: indicationRow.brandName,
+                composition: indicationRow.composition,
+                segment: indicationRow.segment,
+              }
+            : null
+        }
+        onClose={() => setIndicationRow(null)}
+      />
     </div>
   );
 };

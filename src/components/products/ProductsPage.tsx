@@ -13,6 +13,7 @@ import {
   Plus,
   Search,
   Sparkles,
+  Stethoscope,
   Trash2,
   TrendingDown,
   Upload,
@@ -27,7 +28,9 @@ import {
   type ProfitabilityQuadrant,
 } from './ProductAnalyticsCharts';
 import { SkuDossierDrawer } from './SkuDossierDrawer';
+import { ProductIndicationModal } from './ProductIndicationModal';
 import { PriceListExporterModal } from './PriceListExporterModal';
+import { searchProductsSmart } from '../../lib/smartProductSearch';
 import {
   AutoSchemeAdvisorBanner,
   SeasonalNewLaunchSpotlight,
@@ -87,6 +90,7 @@ const ProductsPage: React.FC = () => {
 
   const [searchTerm, setSearchTerm] = useState('');
   const [segmentFilter, setSegmentFilter] = useState('All');
+  const [manufacturerFilter, setManufacturerFilter] = useState('All');
   const [dosageFilter, setDosageFilter] = useState<'All' | DosageForm>('All');
   const [stockFilter, setStockFilter] = useState<'All' | StockExpiryStatus>('All');
   const [perfFilter, setPerfFilter] = useState<string>('All');
@@ -99,6 +103,7 @@ const ProductsPage: React.FC = () => {
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [overridesVersion, setOverridesVersion] = useState(0);
   const [dossierProduct, setDossierProduct] = useState<Product | null>(null);
+  const [indicationProduct, setIndicationProduct] = useState<Product | null>(null);
 
   const [dateRange, setDateRange] = useState({
     start: new Date(new Date().setFullYear(new Date().getFullYear() - 1)).toISOString().split('T')[0],
@@ -206,21 +211,50 @@ const ProductsPage: React.FC = () => {
     return ['All', ...Array.from(segments).sort((a, b) => a.localeCompare(b))];
   }, [products]);
 
+  const manufacturerOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    products.forEach((p) => {
+      const mName = (p.manufacturerName || p.manufacturer || '').trim();
+      if (!mName) return;
+      counts.set(mName, (counts.get(mName) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [products]);
+
+  const smartMatchMap = useMemo(() => {
+    const map = new Map<string, string | null>();
+    if (!searchTerm.trim()) return map;
+    const matches = searchProductsSmart(products, searchTerm, { includeManufacturer: true });
+    matches.forEach((mt) => {
+      if (mt.item.id) map.set(mt.item.id, mt.matchReason);
+    });
+    return map;
+  }, [products, searchTerm]);
+
   const filteredProducts = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
+    const q = searchTerm.trim();
+    const smartIdSet = q
+      ? new Set(
+          searchProductsSmart(products, q, { includeManufacturer: true }).map((mt) => mt.item.id),
+        )
+      : null;
+
     return products.filter(p => {
       const m = metricsMap.get(p.id);
       if (!m) return false;
 
       if (q) {
-        const matchesSearch =
-          (p.brandName || '').toLowerCase().includes(q) ||
-          (p.composition || '').toLowerCase().includes(q) ||
-          (p.hsnCode || '').toLowerCase().includes(q);
-        if (!matchesSearch) return false;
+        const directHsn = (p.hsnCode || '').toLowerCase().includes(q.toLowerCase());
+        if (!directHsn && smartIdSet && !smartIdSet.has(p.id)) return false;
       }
 
       if (segmentFilter !== 'All' && p.segment !== segmentFilter) return false;
+      if (manufacturerFilter !== 'All') {
+        const mName = (p.manufacturerName || p.manufacturer || '').trim();
+        if (mName !== manufacturerFilter) return false;
+      }
       if (dosageFilter !== 'All' && m.economics.dosageForm !== dosageFilter) return false;
       if (stockFilter !== 'All' && m.economics.stockStatus !== stockFilter) return false;
       if (perfFilter !== 'All' && m.category !== perfFilter) return false;
@@ -251,6 +285,7 @@ const ProductsPage: React.FC = () => {
     metricsMap,
     searchTerm,
     segmentFilter,
+    manufacturerFilter,
     dosageFilter,
     stockFilter,
     perfFilter,
@@ -289,6 +324,7 @@ const ProductsPage: React.FC = () => {
   const hasActiveFilters =
     Boolean(searchTerm.trim()) ||
     segmentFilter !== 'All' ||
+    manufacturerFilter !== 'All' ||
     dosageFilter !== 'All' ||
     stockFilter !== 'All' ||
     perfFilter !== 'All' ||
@@ -299,6 +335,7 @@ const ProductsPage: React.FC = () => {
   const clearAllFilters = () => {
     setSearchTerm('');
     setSegmentFilter('All');
+    setManufacturerFilter('All');
     setDosageFilter('All');
     setStockFilter('All');
     setPerfFilter('All');
@@ -559,7 +596,7 @@ const ProductsPage: React.FC = () => {
               <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
               <input
                 type="text"
-                placeholder="Search by Brand, Generic Salt, or HSN Code..."
+                placeholder="Smart search: Brand, Salt, 'pain killer', 'zyme syp', Manufacturer, HSN..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="w-full pl-9 pr-8 py-2 bg-white dark:bg-[#0e1525] border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 text-xs font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
@@ -584,6 +621,20 @@ const ProductsPage: React.FC = () => {
               {allSegments.map(s => (
                 <option key={s} value={s}>
                   {s === 'All' ? 'All Segments' : s}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by Manufacturer"
+              value={manufacturerFilter}
+              onChange={(e) => setManufacturerFilter(e.target.value)}
+              className="py-2 px-3 bg-white dark:bg-[#0e1525] border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/30 cursor-pointer"
+            >
+              <option value="All">All Manufacturers ({products.length})</option>
+              {manufacturerOptions.map(m => (
+                <option key={m.name} value={m.name}>
+                  {m.name} ({m.count})
                 </option>
               ))}
             </select>
@@ -709,9 +760,30 @@ const ProductsPage: React.FC = () => {
                           <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium">
                             {product.packing} · {econ.dosageForm}
                           </span>
+                          {(product.manufacturerName || product.manufacturer) && (
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/50 font-semibold">
+                              Mfr: {product.manufacturerName || product.manufacturer}
+                            </span>
+                          )}
                           <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 font-mono">
                             HSN {product.hsnCode || '30049099'} · {econ.gstPercentage}% GST
                           </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setIndicationProduct(product);
+                            }}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-50 dark:bg-cyan-950/50 text-cyan-700 dark:text-cyan-300 border border-cyan-200/70 dark:border-cyan-800/50 font-semibold hover:bg-cyan-100 dark:hover:bg-cyan-950 cursor-pointer"
+                          >
+                            <Stethoscope className="w-2.5 h-2.5" />
+                            Indication
+                          </button>
+                          {smartMatchMap.get(product.id) && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-bold">
+                              {smartMatchMap.get(product.id)}
+                            </span>
+                          )}
                         </div>
                       </td>
 
@@ -946,6 +1018,10 @@ const ProductsPage: React.FC = () => {
         products={products}
         metricsMap={metricsMap}
         preselectedIds={selectedIds}
+      />
+      <ProductIndicationModal
+        product={indicationProduct}
+        onClose={() => setIndicationProduct(null)}
       />
     </div>
   );

@@ -32,6 +32,7 @@ import type {
   ProformaStatus,
 } from '../../types';
 import { extractPartnerMeta } from '../../lib/partnerMetadata';
+import { searchProductsSmart } from '../../lib/smartProductSearch';
 
 function detectCompanyState(company: ReturnType<typeof getEnterpriseSettings>['company']): string {
   const gstPrefix = String(company.gstin || '').trim().slice(0, 2);
@@ -491,11 +492,11 @@ const ProformaGeneratorPage: React.FC = () => {
   }, [items, billToState, companyHomeState]);
 
   const skuCandidates = useMemo(() => {
-    const q = skuSearch.trim().toLowerCase();
+    const q = skuSearch.trim();
     const list = !q
       ? pitchCatalogProducts
-      : pitchCatalogProducts.filter((p) =>
-          `${p.brandName} ${p.composition} ${p.segment}`.toLowerCase().includes(q),
+      : searchProductsSmart(pitchCatalogProducts, q, { includeManufacturer: false }).map(
+          (m) => m.item,
         );
     return list.slice(0, 10);
   }, [pitchCatalogProducts, skuSearch]);
@@ -981,7 +982,7 @@ const ProformaGeneratorPage: React.FC = () => {
                 setSkuSearch(e.target.value);
                 setShowSkuDropdown(true);
               }}
-              placeholder="Add Product by Brand, Salt, or Segment..."
+              placeholder="Smart search: Brand, Salt, 'pain killer', 'zyme syp', or Segment..."
               className="w-full rounded-lg border border-input bg-background pl-8 pr-3 py-1.5 text-xs text-foreground"
             />
             {showSkuDropdown && skuCandidates.length > 0 && (
