@@ -276,7 +276,7 @@ export const useCrmData = () => {
             withRetry(() => api.fetchAllPayments(), 2, 500),
             api.fetchMargReconciliations().catch(() => [] as MargLedgerReconciliation[]),
           ]);
-          setMargReconciliations(margRecData);
+          setMargReconciliations(margRecData.filter((r) => !r.isDemo));
 
           if (requestIdRef.current !== requestId) return;
 
@@ -293,8 +293,8 @@ export const useCrmData = () => {
 
           setRemarks(remarksData);
           setSales(salesData);
-          setInvoices(invoicesData);
-          setAllPayments(paymentsData);
+          setInvoices(invoicesData.filter((i) => !i.isDemo));
+          setAllPayments(paymentsData.filter((p) => !p.isDemo));
           setHistoricalSnapshots(snapshotsData);
 
           // Fetch optional inside-sales cockpit backend resources (non-blocking if migration pending)
@@ -1829,12 +1829,14 @@ export const useCrmData = () => {
 
   const getInvoicesForCustomer = useCallback(async (customerId: string) => {
     if (isDemoMode) return invoices.filter(i => i.customerId === customerId);
-    return api.fetchInvoices(customerId);
+    const liveInvoices = await api.fetchInvoices(customerId);
+    return liveInvoices.filter(i => !i.isDemo);
   }, [isDemoMode, invoices]);
 
   const getPaymentsForCustomer = useCallback(async (customerId: string) => {
     if (isDemoMode) return allPayments.filter(p => p.customerId === customerId);
-    return api.fetchPayments(customerId);
+    const livePayments = await api.fetchPayments(customerId);
+    return livePayments.filter(p => !p.isDemo);
   }, [isDemoMode, allPayments]);
 
   const getAllSales = useCallback(async () => {

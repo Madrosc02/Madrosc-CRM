@@ -1157,9 +1157,29 @@ export const fetchInvoices = async (customerId: string): Promise<Invoice[]> => {
 
     if (invError) throw invError;
 
+    const lineItemsByInvoice = new Map<string, InvoiceLineItem[]>();
+    try {
+        const { data: liData, error: liErr } = await supabase
+            .from('invoice_line_items')
+            .select('*')
+            .eq('customer_id', customerId);
+        if (!liErr && Array.isArray(liData)) {
+            liData.forEach((row) => {
+                const mappedLi = mapInvoiceLineItem(row);
+                if (!mappedLi.invoiceId) return;
+                const bucket = lineItemsByInvoice.get(mappedLi.invoiceId) || [];
+                bucket.push(mappedLi);
+                lineItemsByInvoice.set(mappedLi.invoiceId, bucket);
+            });
+        }
+    } catch {
+        // Non-blocking before phase3a_documents_and_ledger.sql is applied
+    }
+
     return (invoicesData || []).map(inv => {
         const mapped = mapInvoice(inv);
         mapped.items = (inv.invoice_items || []).map(mapInvoiceItem);
+        mapped.lineItems = lineItemsByInvoice.get(mapped.id) || [];
         return mapped;
     });
 };
