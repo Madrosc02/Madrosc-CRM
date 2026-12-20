@@ -267,13 +267,13 @@ BEGIN
     SELECT id INTO v_medplus_id
     FROM public.customers
     WHERE LOWER(COALESCE(firm_name, name, '')) LIKE '%medplus%'
-    ORDER BY created_at ASC
+    ORDER BY id ASC
     LIMIT 1;
 
     IF v_medplus_id IS NULL THEN
         SELECT id INTO v_medplus_id
         FROM public.customers
-        ORDER BY created_at ASC
+        ORDER BY id ASC
         LIMIT 1;
     END IF;
 
@@ -285,7 +285,7 @@ BEGIN
     SELECT id INTO v_secondary_id
     FROM public.customers
     WHERE id <> v_medplus_id
-    ORDER BY created_at ASC
+    ORDER BY id ASC
     LIMIT 1;
 
     -- Pick up to 3 existing products for real FK links + landing cost snapshots
