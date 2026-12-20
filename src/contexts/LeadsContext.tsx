@@ -234,6 +234,10 @@ interface LeadsContextType {
     maxAnnualTurnover?: number | null;
     incentivePercent: number;
     bonusReward: string;
+    giftArticleName?: string | null;
+    giftCategory?: string | null;
+    giftImageUrl?: string | null;
+    appliesTo?: 'BOTH' | 'LEAD' | 'CLIENT';
     description: string;
     isActive?: boolean;
   }) => Promise<YearlyIncentiveSlab>;
@@ -246,6 +250,10 @@ interface LeadsContextType {
       maxAnnualTurnover: number | null;
       incentivePercent: number;
       bonusReward: string;
+      giftArticleName: string | null;
+      giftCategory: string | null;
+      giftImageUrl: string | null;
+      appliesTo: 'BOTH' | 'LEAD' | 'CLIENT';
       description: string;
       sortOrder: number;
       isActive: boolean;
@@ -2583,6 +2591,10 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         maxAnnualTurnover: number | null;
         incentivePercent: number;
         bonusReward: string;
+        giftArticleName: string | null;
+        giftCategory: string | null;
+        giftImageUrl: string | null;
+        appliesTo: 'BOTH' | 'LEAD' | 'CLIENT';
         description: string;
         sortOrder: number;
         isActive: boolean;
@@ -2649,7 +2661,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           const exists = prev.some((p) => p.id === saved.id);
           return exists ? prev.map((p) => (p.id === saved.id ? saved : p)) : [saved, ...prev];
         });
-        if (isNew) {
+        if (isNew && saved.leadId) {
           const act: LeadActivity = {
             id: `demo-la-pi-${Date.now()}`,
             leadId: saved.leadId,
@@ -2670,7 +2682,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const exists = prev.some((p) => p.id === saved.id);
         return exists ? prev.map((p) => (p.id === saved.id ? saved : p)) : [saved, ...prev];
       });
-      if (isNew) {
+      if (isNew && saved.leadId) {
         const act = await leadsApi
           .logLeadActivityInDb({
             leadId: saved.leadId,

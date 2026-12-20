@@ -12,8 +12,16 @@ import {
 import { useLeads } from '../../contexts/LeadsContext';
 import { useToast } from '../../contexts/ToastContext';
 import { formatLakhs } from '../../lib/currencyFormat';
-import type { YearlyIncentiveSlab } from '../../types';
+import type { GiftCategory, YearlyIncentiveSlab } from '../../types';
 import Spinner from '../ui/Spinner';
+
+const GIFT_CATEGORIES: GiftCategory[] = [
+  'Electronics',
+  'Gold / Bullion',
+  'Travel',
+  'Vehicle',
+  'Cash / Credit Note',
+];
 
 interface YearlyIncentiveSlabsSectionProps {
   onAuditLog?: (entry: {
@@ -44,6 +52,10 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
   const [maxTurnoverLakhs, setMaxTurnoverLakhs] = useState('20');
   const [incentivePercent, setIncentivePercent] = useState('2.5');
   const [bonusReward, setBonusReward] = useState('');
+  const [giftArticleName, setGiftArticleName] = useState('');
+  const [giftCategory, setGiftCategory] = useState<string>('Electronics');
+  const [giftImageUrl, setGiftImageUrl] = useState('');
+  const [appliesTo, setAppliesTo] = useState<'BOTH' | 'LEAD' | 'CLIENT'>('BOTH');
   const [description, setDescription] = useState('');
   const [isActive, setIsActive] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -61,6 +73,10 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
     setMaxTurnoverLakhs('20');
     setIncentivePercent('2.0');
     setBonusReward('');
+    setGiftArticleName('');
+    setGiftCategory('Electronics');
+    setGiftImageUrl('');
+    setAppliesTo('BOTH');
     setDescription('');
     setIsActive(true);
     setModalOpen(true);
@@ -78,6 +94,10 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
     );
     setIncentivePercent(String(slab.incentivePercent));
     setBonusReward(slab.bonusReward);
+    setGiftArticleName(slab.giftArticleName || '');
+    setGiftCategory(slab.giftCategory || 'Electronics');
+    setGiftImageUrl(slab.giftImageUrl || '');
+    setAppliesTo(slab.appliesTo || 'BOTH');
     setDescription(slab.description);
     setIsActive(slab.isActive);
     setModalOpen(true);
@@ -105,6 +125,10 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
           maxAnnualTurnover: maxVal,
           incentivePercent: pct,
           bonusReward: bonusReward.trim(),
+          giftArticleName: giftArticleName.trim() || null,
+          giftCategory: giftArticleName.trim() ? giftCategory : null,
+          giftImageUrl: giftImageUrl.trim() || null,
+          appliesTo,
           description: description.trim(),
           isActive,
         });
@@ -117,6 +141,10 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
           maxAnnualTurnover: maxVal,
           incentivePercent: pct,
           bonusReward: bonusReward.trim(),
+          giftArticleName: giftArticleName.trim() || null,
+          giftCategory: giftArticleName.trim() ? giftCategory : null,
+          giftImageUrl: giftImageUrl.trim() || null,
+          appliesTo,
           description: description.trim(),
           isActive,
         });
@@ -167,7 +195,7 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
               <th className="px-3.5 py-2.5">FY &amp; Slab</th>
               <th className="px-3.5 py-2.5">Annual Turnover Range</th>
               <th className="px-3.5 py-2.5">Incentive %</th>
-              <th className="px-3.5 py-2.5">Bonus Reward &amp; Terms</th>
+              <th className="px-3.5 py-2.5">Gift Article &amp; Reward</th>
               <th className="px-3.5 py-2.5">Status</th>
               <th className="px-3.5 py-2.5 text-right">Actions</th>
             </tr>
@@ -191,6 +219,16 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
                   </span>
                 </td>
                 <td className="px-3.5 py-3 max-w-xs">
+                  {slab.giftArticleName && (
+                    <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                        Gift: {slab.giftArticleName}
+                      </span>
+                      {slab.giftCategory && (
+                        <span className="text-[10px] text-muted-foreground">{slab.giftCategory}</span>
+                      )}
+                    </div>
+                  )}
                   <p className="font-semibold text-foreground">{slab.bonusReward}</p>
                   {slab.description && (
                     <p className="text-[11px] text-muted-foreground line-clamp-1">{slab.description}</p>
@@ -335,6 +373,58 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
                     onChange={(e) => setIncentivePercent(e.target.value)}
                     className="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-foreground"
                   />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block font-semibold text-muted-foreground">Gift Article Name</label>
+                  <input
+                    type="text"
+                    value={giftArticleName}
+                    onChange={(e) => setGiftArticleName(e.target.value)}
+                    placeholder='e.g. 43" Smart TV / 10g Gold Coin'
+                    className="w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-muted-foreground">Gift Category</label>
+                  <select
+                    value={giftCategory}
+                    onChange={(e) => setGiftCategory(e.target.value)}
+                    className="w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground"
+                  >
+                    {GIFT_CATEGORIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block font-semibold text-muted-foreground">Gift Image URL (Optional)</label>
+                  <input
+                    type="url"
+                    value={giftImageUrl}
+                    onChange={(e) => setGiftImageUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-muted-foreground">Applies To</label>
+                  <select
+                    value={appliesTo}
+                    onChange={(e) => setAppliesTo(e.target.value as 'BOTH' | 'LEAD' | 'CLIENT')}
+                    className="w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground"
+                  >
+                    <option value="BOTH">Both Clients &amp; Leads</option>
+                    <option value="CLIENT">Partner CRM Clients Only</option>
+                    <option value="LEAD">Acquisition Leads Only</option>
+                  </select>
                 </div>
               </div>
 

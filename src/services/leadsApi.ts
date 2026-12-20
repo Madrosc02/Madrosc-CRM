@@ -1419,6 +1419,10 @@ const mapYearlySlab = (r: any): YearlyIncentiveSlab => ({
       : null,
   incentivePercent: Number(r.incentive_percent) || 0,
   bonusReward: r.bonus_reward || '',
+  giftArticleName: r.gift_article_name || null,
+  giftCategory: r.gift_category || null,
+  giftImageUrl: r.gift_image_url || null,
+  appliesTo: (r.applies_to || 'BOTH') as 'BOTH' | 'LEAD' | 'CLIENT',
   description: r.description || '',
   sortOrder: Number(r.sort_order) || 0,
   isActive: Boolean(r.is_active),
@@ -1449,6 +1453,10 @@ export async function createYearlyIncentiveSlabInDb(input: {
   maxAnnualTurnover?: number | null;
   incentivePercent: number;
   bonusReward: string;
+  giftArticleName?: string | null;
+  giftCategory?: string | null;
+  giftImageUrl?: string | null;
+  appliesTo?: 'BOTH' | 'LEAD' | 'CLIENT';
   description: string;
   sortOrder: number;
   isActive?: boolean;
@@ -1456,28 +1464,40 @@ export async function createYearlyIncentiveSlabInDb(input: {
   updatedBy: string;
 }): Promise<YearlyIncentiveSlab> {
   await ensureAuthenticatedSession();
-  const { data, error } = await supabase
+  const payload: Record<string, any> = {
+    financial_year: input.financialYear,
+    slab_name: input.slabName.trim(),
+    min_annual_turnover: Number(input.minAnnualTurnover) || 0,
+    max_annual_turnover:
+      input.maxAnnualTurnover !== undefined && input.maxAnnualTurnover !== null
+        ? Number(input.maxAnnualTurnover)
+        : null,
+    incentive_percent: Number(input.incentivePercent) || 0,
+    bonus_reward: input.bonusReward.trim(),
+    description: input.description.trim(),
+    sort_order: input.sortOrder,
+    is_active: input.isActive ?? true,
+    is_demo: input.isDemo,
+    updated_by: input.updatedBy,
+    gift_article_name: input.giftArticleName?.trim() || null,
+    gift_category: input.giftCategory?.trim() || null,
+    gift_image_url: input.giftImageUrl?.trim() || null,
+    applies_to: input.appliesTo || 'BOTH',
+  };
+  let { data, error } = await supabase
     .from('yearly_incentive_slabs')
-    .insert([
-      {
-        financial_year: input.financialYear,
-        slab_name: input.slabName.trim(),
-        min_annual_turnover: Number(input.minAnnualTurnover) || 0,
-        max_annual_turnover:
-          input.maxAnnualTurnover !== undefined && input.maxAnnualTurnover !== null
-            ? Number(input.maxAnnualTurnover)
-            : null,
-        incentive_percent: Number(input.incentivePercent) || 0,
-        bonus_reward: input.bonusReward.trim(),
-        description: input.description.trim(),
-        sort_order: input.sortOrder,
-        is_active: input.isActive ?? true,
-        is_demo: input.isDemo,
-        updated_by: input.updatedBy,
-      },
-    ])
+    .insert([payload])
     .select()
     .single();
+  if (error && /column|schema cache|PGRST204|42703/i.test(error.message || '')) {
+    delete payload.gift_article_name;
+    delete payload.gift_category;
+    delete payload.gift_image_url;
+    delete payload.applies_to;
+    const retry = await supabase.from('yearly_incentive_slabs').insert([payload]).select().single();
+    data = retry.data;
+    error = retry.error;
+  }
   if (error) throw error;
   return mapYearlySlab(data);
 }
@@ -1491,6 +1511,10 @@ export async function updateYearlyIncentiveSlabInDb(
     maxAnnualTurnover: number | null;
     incentivePercent: number;
     bonusReward: string;
+    giftArticleName: string | null;
+    giftCategory: string | null;
+    giftImageUrl: string | null;
+    appliesTo: 'BOTH' | 'LEAD' | 'CLIENT';
     description: string;
     sortOrder: number;
     isActive: boolean;
@@ -1505,17 +1529,30 @@ export async function updateYearlyIncentiveSlabInDb(
   if (patch.maxAnnualTurnover !== undefined) dbPatch.max_annual_turnover = patch.maxAnnualTurnover;
   if (patch.incentivePercent !== undefined) dbPatch.incentive_percent = patch.incentivePercent;
   if (patch.bonusReward !== undefined) dbPatch.bonus_reward = patch.bonusReward.trim();
+  if (patch.giftArticleName !== undefined) dbPatch.gift_article_name = patch.giftArticleName?.trim() || null;
+  if (patch.giftCategory !== undefined) dbPatch.gift_category = patch.giftCategory?.trim() || null;
+  if (patch.giftImageUrl !== undefined) dbPatch.gift_image_url = patch.giftImageUrl?.trim() || null;
+  if (patch.appliesTo !== undefined) dbPatch.applies_to = patch.appliesTo;
   if (patch.description !== undefined) dbPatch.description = patch.description.trim();
   if (patch.sortOrder !== undefined) dbPatch.sort_order = patch.sortOrder;
   if (patch.isActive !== undefined) dbPatch.is_active = patch.isActive;
   if (patch.updatedBy !== undefined) dbPatch.updated_by = patch.updatedBy;
 
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from('yearly_incentive_slabs')
     .update(dbPatch)
     .eq('id', id)
     .select()
     .single();
+  if (error && /column|schema cache|PGRST204|42703/i.test(error.message || '')) {
+    delete dbPatch.gift_article_name;
+    delete dbPatch.gift_category;
+    delete dbPatch.gift_image_url;
+    delete dbPatch.applies_to;
+    const retry = await supabase.from('yearly_incentive_slabs').update(dbPatch).eq('id', id).select().single();
+    data = retry.data;
+    error = retry.error;
+  }
   if (error) throw error;
   return mapYearlySlab(data);
 }
@@ -1529,7 +1566,9 @@ export async function deleteYearlyIncentiveSlabInDb(id: string): Promise<void> {
 const mapProforma = (r: any): LeadProforma => ({
   id: r.id,
   proformaNumber: r.proforma_number,
-  leadId: r.lead_id,
+  leadId: r.lead_id ?? null,
+  customerId: r.customer_id ?? null,
+  entityContext: (r.entity_context || (r.customer_id ? 'CLIENT' : 'LEAD')) as 'LEAD' | 'CLIENT',
   billToFirm: r.bill_to_firm,
   billToContact: r.bill_to_contact || '',
   billToPhone: r.bill_to_phone || '',
@@ -1579,9 +1618,11 @@ export async function upsertLeadProformaInDb(
   proforma: Omit<LeadProforma, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
 ): Promise<LeadProforma> {
   await ensureAuthenticatedSession();
-  const payload = {
+  const payload: Record<string, any> = {
     proforma_number: proforma.proformaNumber,
-    lead_id: proforma.leadId,
+    lead_id: proforma.leadId || null,
+    customer_id: proforma.customerId || null,
+    entity_context: proforma.entityContext || (proforma.customerId ? 'CLIENT' : 'LEAD'),
     bill_to_firm: proforma.billToFirm,
     bill_to_contact: proforma.billToContact,
     bill_to_phone: proforma.billToPhone,

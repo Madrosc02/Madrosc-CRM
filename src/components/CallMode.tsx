@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { LayoutGrid, MapPin, PhoneCall } from 'lucide-react';
+import { LayoutGrid, MapPin, Package, PhoneCall } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -10,6 +10,9 @@ import { CallModeHeroBanner } from './call-mode/CallModeHeroBanner';
 import { CallModeLeftColumn } from './call-mode/CallModeLeftColumn';
 import { LocalAreaPulseCard } from './call-mode/LocalAreaPulseCard';
 import { SalesPerformanceChart } from './call-mode/SalesPerformanceChart';
+import { AverageSaleMiniChartCard } from './call-mode/AverageSaleMiniChartCard';
+import { FyGiftSlabSimulatorCard } from './call-mode/FyGiftSlabSimulatorCard';
+import { ProductBillingHistoryTab } from './call-mode/ProductBillingHistoryTab';
 import { ProductIntelligenceGrid } from './call-mode/ProductIntelligenceGrid';
 import { LiveCallQuoteTray } from './call-mode/LiveCallQuoteTray';
 import {
@@ -42,7 +45,7 @@ import {
     resolveMasterStateName,
 } from '../data/indianStatesAndDistricts';
 
-type CallWorkspaceTab = 'overview' | 'activity' | 'territory';
+type CallWorkspaceTab = 'overview' | 'billing-history' | 'activity' | 'territory';
 
 const QUEUE_LABELS: Record<string, string> = {
     All: 'Overdue & Reorder Queue',
@@ -647,6 +650,9 @@ const CallMode: React.FC = () => {
                             onEmail={handleEmail}
                             onWhatsApp={handleWhatsApp}
                             onCallNow={handleCallNow}
+                            onGenerateProforma={() =>
+                                navigate(`/proforma?customerId=${currentCustomer.id}`)
+                            }
                         />
                     </div>
                 )}
@@ -671,6 +677,20 @@ const CallMode: React.FC = () => {
                         >
                             <LayoutGrid className="h-3.5 w-3.5" />
                             Account overview
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={activeTab === 'billing-history'}
+                            onClick={() => setActiveTab('billing-history')}
+                            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                                activeTab === 'billing-history'
+                                    ? 'bg-primary text-primary-foreground shadow-xs'
+                                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                            }`}
+                        >
+                            <Package className="h-3.5 w-3.5" />
+                            Product Billing History
                         </button>
                         <button
                             type="button"
@@ -757,6 +777,18 @@ const CallMode: React.FC = () => {
                             onScroll={(e) => handlePaneScroll('right', e.currentTarget.scrollTop)}
                             className="flex min-w-0 flex-col gap-3.5 lg:h-full lg:overflow-y-auto lg:pr-1.5 pb-4"
                         >
+                            <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
+                                <AverageSaleMiniChartCard
+                                    customerSales={customerSales}
+                                    customerInvoices={customerInvoices}
+                                />
+                                <FyGiftSlabSimulatorCard
+                                    customer={currentCustomer}
+                                    customerSales={customerSales}
+                                    customerInvoices={customerInvoices}
+                                />
+                            </div>
+
                             <SalesPerformanceChart
                                 customer={currentCustomer}
                                 customerSales={customerSales}
@@ -792,6 +824,15 @@ const CallMode: React.FC = () => {
                                 />
                             </div>
                         </div>
+                    </div>
+                )}
+
+                {activeTab === 'billing-history' && (
+                    <div className="flex-1 min-h-0 lg:overflow-y-auto pb-4">
+                        <ProductBillingHistoryTab
+                            customer={currentCustomer}
+                            customerInvoices={customerInvoices}
+                        />
                     </div>
                 )}
 

@@ -24,12 +24,14 @@ import { getEnterpriseSettings } from '../../lib/workspace';
 import { RequestRateApprovalModal } from '../../components/leads/RequestRateApprovalModal';
 import type {
   AcquisitionRateApproval,
+  Customer,
   Lead,
   LeadProforma,
   PitchCatalogProduct,
   ProformaItem,
   ProformaStatus,
 } from '../../types';
+import { extractPartnerMeta } from '../../lib/partnerMetadata';
 
 function detectCompanyState(company: ReturnType<typeof getEnterpriseSettings>['company']): string {
   const gstPrefix = String(company.gstin || '').trim().slice(0, 2);
@@ -156,7 +158,7 @@ const STATUS_STYLE: Record<ProformaStatus, string> = {
 const ProformaGeneratorPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { userSettings, isDemoMode } = useApp();
+  const { userSettings, isDemoMode, customers } = useApp();
   const { userDisplayName, user } = useAuth();
   const { addToast } = useToast();
   const {
@@ -180,7 +182,15 @@ const ProformaGeneratorPage: React.FC = () => {
   const actorName = userDisplayName || user?.email?.split('@')[0] || 'Sneha M.';
 
   const paramLeadId = searchParams.get('leadId') || '';
+  const paramCustomerId = searchParams.get('customerId') || '';
   const paramProformaId = searchParams.get('proformaId') || '';
+
+  const isClientMode = Boolean(paramCustomerId);
+
+  const selectedCustomer: Customer | null = useMemo(() => {
+    if (!paramCustomerId) return null;
+    return customers.find((c) => c.id === paramCustomerId) || null;
+  }, [paramCustomerId, customers]);
 
   const activeLeads = useMemo(
     () => leads.filter((l) => l.stage !== 'Lost'),
@@ -188,19 +198,22 @@ const ProformaGeneratorPage: React.FC = () => {
   );
 
   const selectedLead: Lead | null = useMemo(() => {
+    if (isClientMode) return null;
     if (paramLeadId) {
       const exact = leads.find((l) => l.id === paramLeadId);
       if (exact) return exact;
     }
     return activeLeads[0] || leads[0] || null;
-  }, [paramLeadId, leads, activeLeads]);
+  }, [isClientMode, paramLeadId, leads, activeLeads]);
 
   const leadSavedProformas = useMemo(
     () =>
-      selectedLead
-        ? leadProformas.filter((p) => p.leadId === selectedLead.id)
-        : [],
-    [leadProformas, selectedLead],
+      isClientMode && selectedCustomer
+        ? leadProformas.filter((p) => p.customerId === selectedCustomer.id)
+        : selectedLead
+          ? leadProformas.filter((p) => p.leadId === selectedLead.id)
+          : [],
+    [leadProformas, selectedLead, isClientMode, selectedCustomer],
   );
 
   const leadApprovedRequests = useMemo(
@@ -305,7 +318,32 @@ const ProformaGeneratorPage: React.FC = () => {
     setItems(p.items.map((it) => ({ ...it })));
   };
 
-  // Sync on URL change or lead selection
+  const loadCustomerDefaults = (cust: Customer) => {
+    const meta = extractPartnerMeta(cust);
+    setEditingId('');
+    setProformaNumber(nextNumberSuggestion);
+    setStatus('Draft');
+    setApprovalId(null);
+    setRateBasis('PTR');
+    setValidityDays(7);
+    setPaymentTerms('As per agreed franchise credit terms (NEFT / RTGS)');
+    setNotes(
+      'Dispatch within 24 hrs via VRL/TCI Express from Chandigarh Hub. Promotional visual aids included as per scheme slab.',
+    );
+    setBillToFirm(cust.firmName || cust.name);
+    setBillToContact(cust.personName || 'Proprietor');
+    setBillToPhone(cust.contact || cust.phone || '');
+    setBillToAddress([meta.city, cust.district, cust.state, meta.pincode].filter(Boolean).join(', '));
+    setBillToDistrict(cust.district || '');
+    setBillToState(cust.state || '');
+    setBillToGstin(meta.gstin || cust.gstin || '');
+    setBillToDl20b(meta.dl20bExpiry ? `Valid till ${meta.dl20bExpiry}` : '');
+    setBillToDl21b(meta.dl21bExpiry ? `Valid till ${meta.dl21bExpiry}` : '');
+    const starter = pitchCatalogProducts.slice(0, 3);
+    setItems(starter.map((p) => buildProformaItemFromProduct(p, 'PTR', [], 20)));
+  };
+
+  // Sync on URL change or lead/client selection
   useEffect(() => {
     if (paramProformaId) {
       const existing = leadProformas.find((p) => p.id === paramProformaId);
@@ -313,6 +351,10 @@ const ProformaGeneratorPage: React.FC = () => {
         loadExistingProforma(existing);
         return;
       }
+    }
+    if (selectedCustomer) {
+      loadCustomerDefaults(selectedCustomer);
+      return;
     }
     if (selectedLead) {
       const cart = proformaCartByLead[selectedLead.id] || [];
@@ -325,7 +367,7 @@ const ProformaGeneratorPage: React.FC = () => {
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paramProformaId, selectedLead?.id]);
+  }, [paramProformaId, selectedLead?.id, selectedCustomer?.id]);
 
   // Re-evaluate item rates when rateBasis changes
   const handleRateBasisChange = (basis: 'PTS' | 'PTR') => {
@@ -467,13 +509,15 @@ const ProformaGeneratorPage: React.FC = () => {
     return {
       id: editingId || '',
       proformaNumber: proformaNumber || nextNumberSuggestion,
-      leadId: selectedLead?.id || '',
-      billToFirm: billToFirm.trim() || selectedLead?.firmName || 'Prospect Firm',
-      billToContact: billToContact.trim() || selectedLead?.contactPerson || 'Proprietor',
-      billToPhone: billToPhone.trim() || selectedLead?.phoneNormalized || '',
+      leadId: isClientMode ? null : selectedLead?.id || null,
+      customerId: isClientMode ? selectedCustomer?.id || null : null,
+      entityContext: isClientMode ? 'CLIENT' : 'LEAD',
+      billToFirm: billToFirm.trim() || selectedCustomer?.firmName || selectedLead?.firmName || 'Prospect Firm',
+      billToContact: billToContact.trim() || selectedCustomer?.personName || selectedLead?.contactPerson || 'Proprietor',
+      billToPhone: billToPhone.trim() || selectedCustomer?.contact || selectedLead?.phoneNormalized || '',
       billToAddress: billToAddress.trim(),
-      billToDistrict: billToDistrict.trim() || selectedLead?.district || '',
-      billToState: billToState.trim() || selectedLead?.state || '',
+      billToDistrict: billToDistrict.trim() || selectedCustomer?.district || selectedLead?.district || '',
+      billToState: billToState.trim() || selectedCustomer?.state || selectedLead?.state || '',
       billToGstin: billToGstin.trim() || null,
       billToDl20b: billToDl20b.trim() || null,
       billToDl21b: billToDl21b.trim() || null,
@@ -501,8 +545,8 @@ const ProformaGeneratorPage: React.FC = () => {
   };
 
   const handleSave = async (overrideStatus?: ProformaStatus): Promise<LeadProforma | null> => {
-    if (!selectedLead) {
-      addToast('Select a lead before saving a Proforma Invoice.', 'info');
+    if (!selectedLead && !selectedCustomer) {
+      addToast('Select a client or lead before saving a Proforma Invoice.', 'info');
       return null;
     }
     if (items.length === 0) {
@@ -515,7 +559,7 @@ const ProformaGeneratorPage: React.FC = () => {
       setEditingId(saved.id);
       setProformaNumber(saved.proformaNumber);
       setStatus(saved.status);
-      clearProformaCart(selectedLead.id);
+      if (selectedLead) clearProformaCart(selectedLead.id);
       addToast(`Saved ${saved.proformaNumber} (${formatINR(saved.grandTotal)})`, 'success');
       return saved;
     } catch (err) {
@@ -572,7 +616,11 @@ const ProformaGeneratorPage: React.FC = () => {
             type="button"
             onClick={() =>
               navigate(
-                selectedLead ? `/leads/call-mode?leadId=${selectedLead.id}` : '/leads/call-mode',
+                isClientMode && selectedCustomer
+                  ? `/call-mode?customerId=${selectedCustomer.id}`
+                  : selectedLead
+                    ? `/leads/call-mode?leadId=${selectedLead.id}`
+                    : '/leads/call-mode',
               )
             }
             className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
@@ -581,13 +629,30 @@ const ProformaGeneratorPage: React.FC = () => {
             Back to Call Mode
           </button>
 
-          <select
-            value={selectedLead?.id || ''}
-            onChange={(e) => {
-              const nextId = e.target.value;
-              setEditingId('');
-              setSearchParams(nextId ? { leadId: nextId } : {});
-            }}
+          {isClientMode ? (
+            <select
+              value={selectedCustomer?.id || ''}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setEditingId('');
+                setSearchParams(nextId ? { customerId: nextId } : {});
+              }}
+              className="rounded-lg border border-input bg-background px-3 py-1.5 text-xs font-semibold text-foreground"
+            >
+              {customers.map((c) => (
+                <option key={c.id} value={c.id}>
+                  Partner: {c.firmName || c.name} — {c.district || c.state}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <select
+              value={selectedLead?.id || ''}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setEditingId('');
+                setSearchParams(nextId ? { leadId: nextId } : {});
+              }}
             className="rounded-lg border border-input bg-background px-3 py-1.5 text-xs font-semibold text-foreground max-w-[230px]"
           >
             {leads.map((l) => (
@@ -596,6 +661,7 @@ const ProformaGeneratorPage: React.FC = () => {
               </option>
             ))}
           </select>
+          )}
 
           <select
             value={editingId || 'NEW'}

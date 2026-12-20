@@ -140,6 +140,7 @@ const PartnerWorkspaceShell: React.FC = () => {
                     <Route path="/dashboard" element={<Dashboard />} />
                     <Route path="/analytics" element={<AnalyticsPage />} />
                     <Route path="/call-mode" element={<CallMode />} />
+                    <Route path="/proforma" element={<ProformaGeneratorPage />} />
                     <Route path="/clients" element={<ClientsPage />} />
                     <Route path="/ledger" element={<PartyLedgerPage />} />
                     <Route path="/ledger/:clientId" element={<PartyLedgerPage />} />

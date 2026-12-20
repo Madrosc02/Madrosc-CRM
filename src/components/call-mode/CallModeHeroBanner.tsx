@@ -4,6 +4,7 @@ import {
     Check,
     CheckCircle2,
     Copy,
+    FileSpreadsheet,
     Lock,
     Mail,
     MapPin,
@@ -34,6 +35,7 @@ interface CallModeHeroBannerProps {
     onEmail: () => void;
     onWhatsApp: () => void;
     onCallNow: () => void;
+    onGenerateProforma?: () => void;
 }
 
 const TIER_BORDER_ACCENTS: Record<string, string> = {
@@ -72,6 +74,7 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
     onEmail,
     onWhatsApp,
     onCallNow,
+    onGenerateProforma,
 }) => {
     const { addToast } = useToast();
     const [copiedPhone, setCopiedPhone] = useState(false);
@@ -329,6 +332,18 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                         <Mail className="h-3.5 w-3.5 text-sky-300" />
                         Email
                     </button>
+                    {onGenerateProforma && (
+                        <button
+                            type="button"
+                            onClick={onGenerateProforma}
+                            className={`inline-flex items-center gap-1.5 rounded-lg border border-indigo-400/50 bg-indigo-600/90 font-semibold text-white hover:bg-indigo-500 shadow-sm transition-all cursor-pointer whitespace-nowrap ${
+                                isCompact ? 'h-8 px-2.5 text-xs' : 'h-9 px-3 text-xs'
+                            }`}
+                        >
+                            <FileSpreadsheet className="h-3.5 w-3.5" />
+                            Generate Proforma
+                        </button>
+                    )}
                     <button
                         type="button"
                         onClick={onWhatsApp}

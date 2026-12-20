@@ -937,6 +937,13 @@ export interface UnifiedSearchPartyResult {
   stageOrStatus: string;
 }
 
+export type GiftCategory =
+  | 'Electronics'
+  | 'Gold / Bullion'
+  | 'Travel'
+  | 'Vehicle'
+  | 'Cash / Credit Note';
+
 export interface YearlyIncentiveSlab {
   id: string;
   financialYear: string;
@@ -945,6 +952,10 @@ export interface YearlyIncentiveSlab {
   maxAnnualTurnover?: number | null;
   incentivePercent: number;
   bonusReward: string;
+  giftArticleName?: string | null;
+  giftCategory?: GiftCategory | string | null;
+  giftImageUrl?: string | null;
+  appliesTo?: 'BOTH' | 'LEAD' | 'CLIENT';
   description: string;
   sortOrder: number;
   isActive: boolean;
@@ -952,6 +963,34 @@ export interface YearlyIncentiveSlab {
   updatedBy?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ClientProductBillingSummaryRow {
+  productId: string | null;
+  brandName: string;
+  composition: string;
+  segment: string;
+  totalBills: number;
+  totalQty: number;
+  totalBilledValue: number;
+  avgSellingRate: number;
+  avgMarginPct: number | null;
+  lastBilledDate: string;
+  last3mAvgValue: number;
+  prior3mAvgValue: number;
+  isDeclining3m: boolean;
+}
+
+export interface ClientProductBillHistoryRow {
+  invoiceNumber: string;
+  invoiceDate: string;
+  batchNo: string;
+  expiryDate: string;
+  qty: number;
+  freeQty: number;
+  rate: number;
+  lineTotal: number;
+  marginPct: number | null;
 }
 
 export interface ProformaItem {
@@ -978,7 +1017,9 @@ export type ProformaStatus = 'Draft' | 'Pending Approval' | 'Approved' | 'Shared
 export interface LeadProforma {
   id: string;
   proformaNumber: string;
-  leadId: string;
+  leadId?: string | null;
+  customerId?: string | null;
+  entityContext?: 'LEAD' | 'CLIENT';
   billToFirm: string;
   billToContact: string;
   billToPhone: string;
