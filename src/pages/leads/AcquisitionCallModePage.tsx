@@ -400,6 +400,25 @@ export const AcquisitionCallModePage: React.FC = () => {
     ? manualStage
     : selectedOutcome.targetStage ?? undefined;
 
+  const leadInteractionStats = useMemo(() => {
+    if (!currentLead) {
+      return { callsMade: 0, totalInteractions: 0, lastDateLabel: null as string | null };
+    }
+    const acts = leadActivities.filter((a) => a.leadId === currentLead.id);
+    const proformasForLead = leadProformas.filter((p) => p.leadId === currentLead.id);
+    const callsFromActs = acts.filter((a) => a.activityType === 'Call').length;
+    const callsMade = Math.max(callsFromActs, currentLead.callAttempts || 0);
+    const totalInteractions = acts.length + proformasForLead.length;
+    const latestTs = acts
+      .map((a) => new Date(a.createdAt).getTime())
+      .filter((t) => !Number.isNaN(t))
+      .sort((a, b) => b - a)[0];
+    const lastDateLabel = latestTs
+      ? new Date(latestTs).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
+      : null;
+    return { callsMade, totalInteractions, lastDateLabel };
+  }, [currentLead, leadActivities, leadProformas]);
+
   const leadActivitiesFiltered = useMemo(() => {
     if (!currentLead) return [];
     return leadActivities
@@ -900,6 +919,21 @@ export const AcquisitionCallModePage: React.FC = () => {
                       </span>
                     </>
                   )}
+                  <span
+                    title={`${leadInteractionStats.totalInteractions} total interactions${
+                      leadInteractionStats.lastDateLabel
+                        ? ` · Last: ${leadInteractionStats.lastDateLabel}`
+                        : ''
+                    }`}
+                    className="inline-flex items-center gap-1 rounded-full border border-indigo-400/45 bg-indigo-500/25 px-2.5 py-0.5 font-bold text-indigo-100 tabular-nums"
+                  >
+                    <PhoneCall className="size-3 text-indigo-300" />
+                    Calls Made: {leadInteractionStats.callsMade}
+                    <span className="font-normal text-indigo-200/85">
+                      ({leadInteractionStats.totalInteractions} total
+                      {leadInteractionStats.lastDateLabel ? ` · Last: ${leadInteractionStats.lastDateLabel}` : ''})
+                    </span>
+                  </span>
                   {availability && <TerritoryStatusPill availability={availability} showInquiryCount />}
                   {sla?.isSlaBreached && (
                     <span className="rounded-full border border-rose-400/40 bg-rose-500/25 px-2.5 py-0.5 font-bold text-rose-200">

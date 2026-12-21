@@ -160,6 +160,7 @@ export const AcquisitionDashboardPage: React.FC = () => {
   const {
     leads,
     leadActivities,
+    leadProformas,
     collateralShareEvents,
     collaterals,
     acquisitionTargets,
@@ -311,6 +312,37 @@ export const AcquisitionDashboardPage: React.FC = () => {
     const todayCalls = scopedCallActivities.filter((a) => isWithinDatePreset(a.createdAt, 'today'));
     const periodCalls = scopedCallActivities.filter((a) => isWithinDatePreset(a.createdAt, dateRange));
 
+    // PHASE 5B: Distinct Leads Engaged = unique lead_id with >=1 remark/call activity OR >=1 Proforma Invoice
+    const scopedRemarkActivities = leadActivities.filter((a) => {
+      if (effectiveExecScope !== 'ALL') {
+        const byExec = a.performedBy?.toLowerCase() === effectiveExecScope.toLowerCase();
+        if (!byExec && !execLeadIds.has(a.leadId)) return false;
+      }
+      return a.activityType === 'Call' || a.activityType === 'Note' || Boolean(a.notes?.trim());
+    });
+    const scopedProformas = leadProformas.filter((p) => {
+      if (!p.leadId) return false;
+      if (effectiveExecScope !== 'ALL') {
+        const byExec = p.createdBy?.toLowerCase() === effectiveExecScope.toLowerCase();
+        if (!byExec && !execLeadIds.has(p.leadId)) return false;
+      }
+      return true;
+    });
+
+    const todayRemarks = scopedRemarkActivities.filter((a) => isWithinDatePreset(a.createdAt, 'today'));
+    const todayProformas = scopedProformas.filter((p) => isWithinDatePreset(p.createdAt, 'today'));
+    const todayEngagedLeadIds = new Set<string>([
+      ...todayRemarks.map((a) => a.leadId),
+      ...todayProformas.map((p) => p.leadId as string),
+    ]);
+
+    const periodRemarks = scopedRemarkActivities.filter((a) => isWithinDatePreset(a.createdAt, dateRange));
+    const periodProformas = scopedProformas.filter((p) => isWithinDatePreset(p.createdAt, dateRange));
+    const periodEngagedLeadIds = new Set<string>([
+      ...periodRemarks.map((a) => a.leadId),
+      ...periodProformas.map((p) => p.leadId as string),
+    ]);
+
     const endOfTodayMs = new Date(
       now.getFullYear(),
       now.getMonth(),
@@ -338,13 +370,8 @@ export const AcquisitionDashboardPage: React.FC = () => {
     const totalFollowupsToday = Math.max(followupsDoneToday + followupsPendingToday, followupsDoneToday);
 
     const workingDays = Math.max(1, activeRangeMeta.days);
-    const totalCallsInPeriod = Math.max(
-      periodCalls.length,
-      dateRange === 'today'
-        ? periodCalls.length
-        : periodLeads.reduce((s, l) => s + (l.callAttempts || 0), 0),
-    );
-    const dailyAvgCalls = Math.round((totalCallsInPeriod / workingDays) * 10) / 10;
+    const totalEngagedLeadsInPeriod = periodEngagedLeadIds.size;
+    const dailyAvgCalls = Math.round((totalEngagedLeadsInPeriod / workingDays) * 10) / 10;
 
     const connectedCalls = periodCalls.filter(
       (c) =>
@@ -514,7 +541,11 @@ export const AcquisitionDashboardPage: React.FC = () => {
       openingOrderRevenue,
       repeatBillingRevenue,
       totalBusinessGenerated,
-      callsTodayCount: todayCalls.length,
+      callsTodayCount: todayEngagedLeadIds.size,
+      todayRemarksCount: todayRemarks.length,
+      todayProformasCount: todayProformas.length,
+      periodRemarksCount: periodRemarks.length,
+      periodProformasCount: periodProformas.length,
       followupsDoneToday,
       totalFollowupsToday,
       dailyAvgCalls,
@@ -545,6 +576,7 @@ export const AcquisitionDashboardPage: React.FC = () => {
     activeRangeMeta.days,
     repeatBillingByClientId,
     leadActivities,
+    leadProformas,
     leads,
     collateralShareEvents,
     collaterals,
@@ -860,9 +892,12 @@ export const AcquisitionDashboardPage: React.FC = () => {
           </div>
           <div className="mt-1.5 flex items-baseline justify-between gap-2">
             <span className="text-xl font-bold text-foreground tabular-nums">
-              {metrics.callsTodayCount} Calls Today
+              {metrics.callsTodayCount} Leads Called Today
             </span>
           </div>
+          <p className="mt-0.5 text-[10px] font-medium text-muted-foreground tabular-nums">
+            {metrics.todayRemarksCount} remarks · {metrics.todayProformasCount} proformas
+          </p>
           <p className="mt-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
             {metrics.followupsDoneToday}/{metrics.totalFollowupsToday} Today&apos;s Follow-Ups Done
           </p>
@@ -878,8 +913,11 @@ export const AcquisitionDashboardPage: React.FC = () => {
           <h3 className="mt-1.5 text-xl font-bold text-foreground tabular-nums">
             {metrics.dailyAvgCalls} / day
           </h3>
+          <p className="mt-0.5 text-[10px] text-muted-foreground tabular-nums">
+            {metrics.periodRemarksCount} remarks · {metrics.periodProformasCount} proformas
+          </p>
           <p className="mt-1 text-[11px] text-muted-foreground">
-            Across {metrics.workingDays}d ({activeRangeMeta.label})
+            Distinct leads across {metrics.workingDays}d ({activeRangeMeta.label})
           </p>
         </div>
 

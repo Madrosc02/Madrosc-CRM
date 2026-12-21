@@ -59,6 +59,7 @@ export const LeadsHubPage: React.FC = () => {
   const navigate = useNavigate();
   const {
     leads,
+    leadActivities,
     sequences,
     getDistrictAvailability,
     updateLeadStage,
@@ -67,6 +68,16 @@ export const LeadsHubPage: React.FC = () => {
     reserveLeadMonopoly,
   } = useLeads();
   const { addToast } = useToast();
+
+  const callsCountByLeadId = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const act of leadActivities) {
+      if (act.activityType === 'Call' || act.notes) {
+        map.set(act.leadId, (map.get(act.leadId) || 0) + 1);
+      }
+    }
+    return map;
+  }, [leadActivities]);
 
   const [viewMode, setViewMode] = useState<HubViewMode>('kanban');
   const [searchTerm, setSearchTerm] = useState('');
@@ -480,8 +491,17 @@ export const LeadsHubPage: React.FC = () => {
                             >
                               {sla.label}
                             </span>
-                            <span className="text-[10px] text-muted-foreground tabular-nums">
-                              Dials: {lead.callsConnected}/{lead.callAttempts}
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                                Math.max(lead.callAttempts || 0, callsCountByLeadId.get(lead.id) || 0) === 0
+                                  ? 'border-slate-300 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                  : 'border-indigo-300/70 bg-indigo-50 text-indigo-700 dark:border-indigo-700/60 dark:bg-indigo-950/40 dark:text-indigo-200'
+                              }`}
+                            >
+                              {Math.max(lead.callAttempts || 0, callsCountByLeadId.get(lead.id) || 0)}{' '}
+                              {Math.max(lead.callAttempts || 0, callsCountByLeadId.get(lead.id) || 0) === 1
+                                ? 'call'
+                                : 'calls'}
                             </span>
                             <span className="font-mono font-bold text-foreground">
                               {formatINR(lead.expectedFirstOrderValue)}
@@ -729,8 +749,9 @@ export const LeadsHubPage: React.FC = () => {
                         >
                           {sla.label}
                         </span>
-                        <span className="text-[10px] text-muted-foreground tabular-nums">
-                          {lead.callsConnected}/{lead.callAttempts} connected
+                        <span className="inline-flex items-center gap-1 rounded-full border border-indigo-300/60 bg-indigo-50/75 dark:border-indigo-700/60 dark:bg-indigo-950/35 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-200 tabular-nums mt-0.5">
+                          {Math.max(lead.callAttempts || 0, callsCountByLeadId.get(lead.id) || 0)} calls ·{' '}
+                          {lead.callsConnected} connected
                         </span>
                       </td>
                       <td className="px-3 py-3 font-medium">{lead.assignedTo}</td>
