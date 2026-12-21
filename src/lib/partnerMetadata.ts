@@ -1,6 +1,6 @@
 import type { Customer, MonopolyStatus } from '../types'
 
-const DEFAULT_EXECUTIVES = ['Rajesh K.', 'Sneha M.', 'Arjun V.']
+const DEFAULT_EXECUTIVES: string[] = []
 
 export const MADROSC_DIVISIONS = [
   'Cardio-Diabetic',

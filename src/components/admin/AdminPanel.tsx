@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  ArrowLeftRight,
   ClipboardCheck,
   DatabaseBackup,
   FolderKanban,
@@ -60,6 +61,7 @@ import { AuditLogsTab } from './AuditLogsTab';
 import { DataVaultSecurityTab } from './DataVaultSecurityTab';
 import { RolePermissionMatrixTab } from './RolePermissionMatrixTab';
 import { TeamAccessTab } from './TeamAccessTab';
+import { UserPermissionsDrawer } from './UserPermissionsDrawer';
 import { CompanyPitchAssetsTab } from './CompanyPitchAssetsTab';
 import { BattlecardsManagerTab } from './BattlecardsManagerTab';
 import { CollateralVaultManagerTab } from './CollateralVaultManagerTab';
@@ -95,7 +97,8 @@ const TABS: {
 ];
 
 const AdminPanel: React.FC = () => {
-  const { userRole, user: currentUser, session } = useAuth();
+  const { userRole, user: currentUser, session, selectWorkspace, workspaceAccess } = useAuth();
+  const navigate = useNavigate();
   const {
     customers,
     products,
@@ -129,6 +132,7 @@ const AdminPanel: React.FC = () => {
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [isAddUserOpen, setIsAddUserOpen] = useState(false);
+  const [permissionsTargetUser, setPermissionsTargetUser] = useState<AdminUserRecord | null>(null);
   const [sessionCredentials, setSessionCredentials] = useState<
     Record<string, SessionCredentialEntry>
   >(() => getAdminSessionCredentialMap());
@@ -685,6 +689,19 @@ const AdminPanel: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {(workspaceAccess === 'both' || hasAdminAccess) && (
+            <button
+              type="button"
+              onClick={() => {
+                selectWorkspace('leads_acquisition');
+                navigate('/leads/call-mode');
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-50/90 dark:bg-emerald-950/40 px-3.5 py-2 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white transition-colors cursor-pointer"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+              Switch to Leads Call Mode &rarr;
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -777,24 +794,106 @@ const AdminPanel: React.FC = () => {
 
       {/* Active Tab Content */}
       {activeTab === 'team' && (
-        <TeamAccessTab
-          users={users}
-          loading={loadingUsers}
-          currentUserId={currentUser?.id}
-          actionLoadingId={actionLoadingId}
-          onUpdateUserProfile={handleUpdateUserProfile}
-          onResetPassword={handleResetPassword}
-          onSetUserPassword={handleSetUserPassword}
-          onCreateUser={handleCreateUser}
-          isAddModalOpen={isAddUserOpen}
-          setIsAddModalOpen={setIsAddUserOpen}
-          sessionCredentials={sessionCredentials}
-          onClearSessionCredentials={() => {
-            clearAdminSessionCredentials();
-            setSessionCredentials({});
-            addToast('Session credential vault cleared.', 'info');
-          }}
-        />
+        <div className="space-y-6">
+          {/* Phase 4B: Quick Per-User Feature Visibility & Authority Launcher */}
+          <div className="rounded-xl border border-border bg-card overflow-hidden">
+            <div className="px-4 py-3 border-b border-border flex flex-wrap items-center justify-between gap-2 bg-muted/30">
+              <div>
+                <h2 className="text-sm font-bold text-foreground">
+                  Per-User Granular Feature Visibility &amp; Authorities
+                </h2>
+                <p className="text-[11px] text-muted-foreground">
+                  Configure exact sidebar pages, sensitive authorities, display names &amp; workspace access per real user.
+                </p>
+              </div>
+              <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[10px] font-bold text-primary">
+                {users.length} Real User{users.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-muted/40 text-muted-foreground border-b border-border">
+                  <tr>
+                    <th className="px-4 py-2.5 text-left font-bold">Display Name</th>
+                    <th className="px-3 py-2.5 text-left font-bold">Email</th>
+                    <th className="px-3 py-2.5 text-left font-bold">Role</th>
+                    <th className="px-3 py-2.5 text-left font-bold">Workspace Access</th>
+                    <th className="px-3 py-2.5 text-left font-bold">Status</th>
+                    <th className="px-4 py-2.5 text-right font-bold">Permissions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {users.map((u) => (
+                    <tr key={u.id} className="hover:bg-muted/25">
+                      <td className="px-4 py-2.5 font-bold text-foreground">
+                        {u.name || u.email.split('@')[0]}
+                        {u.isProtectedOwner && (
+                          <span className="ml-2 rounded-full border border-purple-500/35 bg-purple-500/10 px-2 py-0.5 text-[9px] font-bold text-purple-700 dark:text-purple-300">
+                            Owner
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-muted-foreground">{u.email}</td>
+                      <td className="px-3 py-2.5 font-semibold">
+                        {getPharmaRoleMeta(u.enterpriseRole).label}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {getPortalAccessMeta(u.portalAccess).label}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            u.status === 'approved'
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                          }`}
+                        >
+                          {u.status === 'approved' ? 'Active' : u.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setPermissionsTargetUser(u)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-50/85 dark:bg-indigo-950/40 px-3 py-1.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-600 hover:text-white transition-colors cursor-pointer"
+                        >
+                          <SlidersHorizontal className="size-3.5" />
+                          Configure Access &amp; Authorities
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <TeamAccessTab
+            users={users}
+            loading={loadingUsers}
+            currentUserId={currentUser?.id}
+            actionLoadingId={actionLoadingId}
+            onUpdateUserProfile={handleUpdateUserProfile}
+            onResetPassword={handleResetPassword}
+            onSetUserPassword={handleSetUserPassword}
+            onCreateUser={handleCreateUser}
+            isAddModalOpen={isAddUserOpen}
+            setIsAddModalOpen={setIsAddUserOpen}
+            sessionCredentials={sessionCredentials}
+            onClearSessionCredentials={() => {
+              clearAdminSessionCredentials();
+              setSessionCredentials({});
+              addToast('Session credential vault cleared.', 'info');
+            }}
+          />
+
+          <UserPermissionsDrawer
+            user={permissionsTargetUser}
+            isOpen={Boolean(permissionsTargetUser)}
+            onClose={() => setPermissionsTargetUser(null)}
+            onSaved={() => void loadGovernanceData()}
+          />
+        </div>
       )}
 
       {activeTab === 'matrix' && (

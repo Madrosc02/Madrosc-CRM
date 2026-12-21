@@ -76,7 +76,7 @@ import type {
 } from './crm-dashboard/types';
 
 const RESOLVED_ATTENTION_STORAGE_KEY = 'madrosc_resolved_attention_alerts';
-const DEFAULT_EXECUTIVE_OPTIONS = ['Sneha M.', 'Arjun V.', 'Rajesh K.'];
+const DEFAULT_EXECUTIVE_OPTIONS: string[] = [];
 
 function loadResolvedAttentionMap(): Record<string, string> {
   if (typeof window === 'undefined') return {};

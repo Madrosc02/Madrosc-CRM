@@ -52,7 +52,7 @@ export const AddLeadDrawer: React.FC<AddLeadDrawerProps> = ({
   const [gstin, setGstin] = useState('');
   const [expectedOrder, setExpectedOrder] = useState('100000');
   const [segments, setSegments] = useState<string[]>(['General', 'Gastro']);
-  const [assignedTo, setAssignedTo] = useState<string>(LEAD_EXECUTIVES[0]);
+  const [assignedTo, setAssignedTo] = useState<string>(LEAD_EXECUTIVES[0] || '');
 
   const [dupMatch, setDupMatch] = useState<LeadDuplicateMatch>({ matchType: 'NONE' });
   const [isCheckingDup, setIsCheckingDup] = useState(false);

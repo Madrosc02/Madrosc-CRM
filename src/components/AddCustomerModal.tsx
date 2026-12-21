@@ -10,7 +10,7 @@ import { isValidGstin, upsertStructuredTag } from '../lib/partnerMetadata';
 import { findMonopolyDistrictConflict } from '../lib/territoryIntelligence';
 import Spinner from './ui/Spinner';
 
-const DEFAULT_EXECUTIVES = ['Sneha M.', 'Arjun V.', 'Rajesh K.'];
+const DEFAULT_EXECUTIVES: string[] = [];
 
 const AddCustomerModal: React.FC = () => {
     const { closeAddCustomerModal, addCustomer, customers, addCustomerInitialData } = useApp();

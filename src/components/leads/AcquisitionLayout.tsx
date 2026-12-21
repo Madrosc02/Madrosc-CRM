@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useUserPermissions } from '../../hooks/useUserPermissions';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useApp } from '../../contexts/AppContext';
 import { useLeads } from '../../contexts/LeadsContext';
@@ -57,6 +58,7 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
   const navigate = useNavigate();
 
   const { user, userDisplayName, enterpriseRole, workspaceAccess, selectWorkspace, signOut } = useAuth();
+  const { canViewModule, isSuperAdmin } = useUserPermissions();
   const { theme, toggleTheme } = useTheme();
   const { isDemoMode, toggleDemoMode, resetDemoData } = useApp();
   const { leads } = useLeads();
@@ -72,21 +74,43 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
   );
 
   const navItems = [
-    { path: '/leads/dashboard', label: 'Acquisition Command', icon: LayoutGrid },
-    {
-      path: '/leads/call-mode',
-      label: 'Acquisition Call Mode',
-      icon: PhoneCall,
-      badge: urgentLeadsCount > 0 ? urgentLeadsCount : undefined,
-    },
-    { path: '/leads/proforma', label: 'Proforma Builder', icon: FileSpreadsheet },
-    { path: '/leads/pipeline', label: 'Leads & Pipeline Hub', icon: Target },
-    { path: '/leads/sequences', label: 'Smart Sequences', icon: Layers },
-    { path: '/leads/analytics', label: 'Acquisition Analytics', icon: BarChart3 },
-    { path: '/leads/territory', label: 'Territory Radar', icon: MapPin },
-    { path: '/leads/vault', label: 'Collateral Vault', icon: FolderKanban },
-    { path: '/leads/samples', label: 'Sample Kit Tracker', icon: Package },
-    { path: '/leads/catalog', label: 'Product Pitch Catalog', icon: BookOpen },
+    ...(canViewModule('leads_dashboard')
+      ? [{ path: '/leads/dashboard', label: 'Acquisition Command', icon: LayoutGrid }]
+      : []),
+    ...(canViewModule('leads_call_mode')
+      ? [
+          {
+            path: '/leads/call-mode',
+            label: 'Acquisition Call Mode',
+            icon: PhoneCall,
+            badge: urgentLeadsCount > 0 ? urgentLeadsCount : undefined,
+          },
+        ]
+      : []),
+    ...(canViewModule('leads_proforma')
+      ? [{ path: '/leads/proforma', label: 'Proforma Builder', icon: FileSpreadsheet }]
+      : []),
+    ...(canViewModule('leads_pipeline')
+      ? [{ path: '/leads/pipeline', label: 'Leads & Pipeline Hub', icon: Target }]
+      : []),
+    ...(canViewModule('leads_pipeline')
+      ? [{ path: '/leads/sequences', label: 'Smart Sequences', icon: Layers }]
+      : []),
+    ...(canViewModule('leads_analytics')
+      ? [{ path: '/leads/analytics', label: 'Acquisition Analytics', icon: BarChart3 }]
+      : []),
+    ...(canViewModule('leads_territory')
+      ? [{ path: '/leads/territory', label: 'Territory Radar', icon: MapPin }]
+      : []),
+    ...(canViewModule('leads_vault')
+      ? [{ path: '/leads/vault', label: 'Collateral Vault', icon: FolderKanban }]
+      : []),
+    ...(canViewModule('leads_samples')
+      ? [{ path: '/leads/samples', label: 'Sample Kit Tracker', icon: Package }]
+      : []),
+    ...(canViewModule('leads_catalog')
+      ? [{ path: '/leads/catalog', label: 'Product Pitch Catalog', icon: BookOpen }]
+      : []),
   ];
 
   const pageTitle = ROUTE_TITLES[location.pathname] || 'Growth & Acquisition';
@@ -270,17 +294,26 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
               >
                 <Search className="size-4" />
               </button>
-              {workspaceAccess === 'both' && (
-                <button
-                  type="button"
-                  onClick={handleSwitchToPartnerCrm}
-                  title="Switch to Madrosc Partner CRM"
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-600 hover:text-white dark:text-emerald-300 dark:hover:bg-emerald-600 dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+              {(workspaceAccess === 'both' || isSuperAdmin) && (
+                <div
+                  role="group"
+                  aria-label="Workspace switcher"
+                  className="inline-flex shrink-0 items-center rounded-full border border-border bg-muted/70 p-0.5 text-[11px] font-bold"
                 >
-                  <ArrowLeftRight className="size-3.5 shrink-0" />
-                  <span className="hidden md:inline">Switch Workspace</span>
-                  <span className="md:hidden">Switch</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleSwitchToPartnerCrm}
+                    className="rounded-full px-2.5 py-1 text-muted-foreground hover:text-foreground transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    Partner CRM
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-full bg-emerald-600 px-2.5 py-1 text-white shadow-xs whitespace-nowrap"
+                  >
+                    Leads &amp; Call Mode
+                  </button>
+                </div>
               )}
 
               {isDemoMode ? (

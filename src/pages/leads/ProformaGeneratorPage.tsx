@@ -180,7 +180,7 @@ const ProformaGeneratorPage: React.FC = () => {
     [userSettings],
   );
   const companyHomeState = useMemo(() => detectCompanyState(company), [company]);
-  const actorName = userDisplayName || user?.email?.split('@')[0] || 'Sneha M.';
+  const actorName = userDisplayName || user?.email?.split('@')[0] || 'Executive';
 
   const paramLeadId = searchParams.get('leadId') || '';
   const paramCustomerId = searchParams.get('customerId') || '';

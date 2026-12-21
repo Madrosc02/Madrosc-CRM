@@ -78,7 +78,7 @@ export const LeadsHubPage: React.FC = () => {
   const [slaDueOnly, setSlaDueOnly] = useState(false);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [bulkExec, setBulkExec] = useState<string>(LEAD_EXECUTIVES[0]);
+  const [bulkExec, setBulkExec] = useState<string>(LEAD_EXECUTIVES[0] || '');
   const [bulkStage, setBulkStage] = useState<LeadStage>('Qualified');
   const [bulkSeqId, setBulkSeqId] = useState<string>('');
 

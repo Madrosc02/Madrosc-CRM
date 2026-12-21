@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import type { UserAuthoritiesMap, VisibleModulesMap } from '../lib/userPermissions';
 
 export type WorkspaceAccess = 'partner_crm' | 'leads_acquisition' | 'both';
 export type ActiveWorkspace = 'partner_crm' | 'leads_acquisition';
@@ -64,6 +65,8 @@ interface AuthContextType {
     userStatus: string | null;
     workspaceAccess: WorkspaceAccess | null;
     activeWorkspace: ActiveWorkspace | null;
+    visibleModules: VisibleModulesMap | null;
+    userAuthorities: UserAuthoritiesMap | null;
     authError: string | null;
     selectWorkspace: (ws: ActiveWorkspace | null) => void;
     refreshAuthSession: () => Promise<Session | null>;
@@ -82,6 +85,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const [userStatus, setUserStatus] = useState<string | null>(null);
     const [workspaceAccess, setWorkspaceAccess] = useState<WorkspaceAccess | null>(null);
     const [activeWorkspace, setActiveWorkspace] = useState<ActiveWorkspace | null>(() => readStoredWorkspace());
+    const [visibleModules, setVisibleModules] = useState<VisibleModulesMap | null>(null);
+    const [userAuthorities, setUserAuthorities] = useState<UserAuthoritiesMap | null>(null);
     const [authError, setAuthError] = useState<string | null>(null);
     const activeUserIdRef = useRef<string | null>(null);
     const isMountedRef = useRef(true);
@@ -153,6 +158,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     data.enterprise_role ||
                     (resolvedRole === 'admin' ? 'super_admin' : 'inside_sales_executive');
                 const resolvedName =
+                    (data.display_name && String(data.display_name).trim()) ||
                     (data.name && String(data.name).trim()) ||
                     (data.email || userEmail || '').split('@')[0] ||
                     'Executive';
@@ -162,6 +168,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 setUserDisplayName(resolvedName);
                 setUserStatus(data.status || 'approved');
                 setWorkspaceAccess(resolvedAccess);
+                setVisibleModules(
+                    data.visible_modules && typeof data.visible_modules === 'object'
+                        ? data.visible_modules
+                        : null,
+                );
+                setUserAuthorities(
+                    data.user_authorities && typeof data.user_authorities === 'object'
+                        ? data.user_authorities
+                        : null,
+                );
 
                 if (resolvedAccess === 'partner_crm') {
                     selectWorkspace('partner_crm');
@@ -216,6 +232,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 setUserDisplayName(null);
                 setUserStatus(null);
                 setWorkspaceAccess(null);
+                setVisibleModules(null);
+                setUserAuthorities(null);
                 setAuthError(null);
             }
         };
@@ -332,6 +350,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         userStatus,
         workspaceAccess,
         activeWorkspace,
+        visibleModules,
+        userAuthorities,
         authError,
         selectWorkspace,
         refreshAuthSession,

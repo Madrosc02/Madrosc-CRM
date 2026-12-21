@@ -79,7 +79,7 @@ export const WebhookSetupModal: React.FC<WebhookSetupModalProps> = ({ isOpen, on
         licenseReadiness: 'Applied / Under Process',
         expectedFirstOrderValue: 120000,
         interestedSegments: ['General', 'Gastro'],
-        assignedTo: roundRobinExec,
+        assignedTo: roundRobinExec || 'Unassigned',
       });
 
       addToast(

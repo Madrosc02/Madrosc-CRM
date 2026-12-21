@@ -22,7 +22,7 @@ import {
 } from '../types';
 import { getCustomerAllocations, normalizeDistrictKey, resolveMasterDistrictName } from './territoryIntelligence';
 
-export const LEAD_EXECUTIVES = ['Sneha M.', 'Arjun V.', 'Rajesh K.'] as const;
+export const LEAD_EXECUTIVES: string[] = [];
 
 export const LEAD_SOURCES: LeadSource[] = [
   'Meta Ads',

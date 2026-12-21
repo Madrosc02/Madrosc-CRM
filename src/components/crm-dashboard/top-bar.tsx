@@ -100,20 +100,34 @@ export function TopBar({
 
         <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-2">
           {canSwitchWorkspace && onSwitchWorkspace && (
-            <button
-              type="button"
-              onClick={onSwitchWorkspace}
-              title={
-                currentWorkspace === 'partner_crm'
-                  ? 'Switch to Madrosc Growth & Acquisition'
-                  : 'Switch to Madrosc Partner CRM'
-              }
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-primary/30 bg-info-soft px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition-colors cursor-pointer whitespace-nowrap"
+            <div
+              role="group"
+              aria-label="Workspace switcher"
+              className="inline-flex shrink-0 items-center rounded-full border border-border bg-muted/70 p-0.5 text-[11px] font-bold"
             >
-              <ArrowLeftRight className="size-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden md:inline">Switch Workspace</span>
-              <span className="md:hidden">Switch</span>
-            </button>
+              <button
+                type="button"
+                onClick={currentWorkspace === 'partner_crm' ? undefined : onSwitchWorkspace}
+                className={`rounded-full px-2.5 py-1 transition-colors whitespace-nowrap cursor-pointer ${
+                  currentWorkspace === 'partner_crm'
+                    ? 'bg-primary text-primary-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                Partner CRM
+              </button>
+              <button
+                type="button"
+                onClick={currentWorkspace === 'leads_acquisition' ? undefined : onSwitchWorkspace}
+                className={`rounded-full px-2.5 py-1 transition-colors whitespace-nowrap cursor-pointer ${
+                  currentWorkspace === 'leads_acquisition'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                Leads &amp; Call Mode
+              </button>
+            </div>
           )}
           <div role="search" className="relative min-w-0 flex-1 max-w-60">
             <label htmlFor="global-search" className="sr-only">

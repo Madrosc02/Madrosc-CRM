@@ -194,7 +194,7 @@ export const AcquisitionCallModePage: React.FC = () => {
   } = useLeads();
   const { addToast } = useToast();
 
-  const execName = userDisplayName || user?.email?.split('@')[0] || 'Sneha M.';
+  const execName = userDisplayName || user?.email?.split('@')[0] || 'Executive';
   const isSuperAdmin = enterpriseRole === 'super_admin';
   const company = useMemo(
     () => ({

@@ -171,7 +171,7 @@ export const AcquisitionDashboardPage: React.FC = () => {
   } = useLeads();
 
   const isManager = enterpriseRole === 'super_admin' || enterpriseRole === 'sales_manager';
-  const rawActorName = userDisplayName || user?.email?.split('@')[0] || 'Sneha M.';
+  const rawActorName = userDisplayName || user?.email?.split('@')[0] || 'Executive';
   const matchedOwnExec = useMemo(() => {
     const exact = LEAD_EXECUTIVES.find(
       (ex) => ex.toLowerCase() === rawActorName.trim().toLowerCase(),

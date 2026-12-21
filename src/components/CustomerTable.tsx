@@ -25,7 +25,7 @@ import {
 } from '../lib/partnerMetadata';
 import { buildPartnerCallContext } from '../lib/analyticsHubEngine';
 
-const EXECUTIVE_FILTER_OPTIONS = ['Sneha M.', 'Arjun V.', 'Rajesh K.'] as const;
+const EXECUTIVE_FILTER_OPTIONS: string[] = [];
 
 const CustomerRow: React.FC<{
     customer: Customer;

@@ -207,7 +207,7 @@ export const PartnerQuickActionModals: React.FC = () => {
       );
       setTaskDueDate(toTomorrowIso());
       setTaskPriority((liveCustomer.outstandingBalance || 0) > 0 ? 'High' : 'Medium');
-      setTaskExec(meta.owner || availableExecutives[0] || 'Sneha M.');
+      setTaskExec(meta.owner || availableExecutives[0] || 'Unassigned');
     } else if (partnerQuickModal.kind === 'whatsapp-ledger') {
       const defaultMode: 'overdue' | 'dispatch' =
         (liveCustomer.outstandingBalance || 0) > 0 ? 'overdue' : 'dispatch';
@@ -228,7 +228,7 @@ export const PartnerQuickActionModals: React.FC = () => {
       setDemandDosage('Tablets');
       setDemandPacking('10x10 Alu-Alu');
       setDemandMonthlyBoxes('150');
-      setDemandExec(meta.owner || availableExecutives[0] || 'Sneha M.');
+      setDemandExec(meta.owner || availableExecutives[0] || 'Unassigned');
       setDemandRemark('');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

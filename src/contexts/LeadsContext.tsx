@@ -460,7 +460,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [liveTopDemandingProducts, setLiveTopDemandingProducts] = useState<PitchCatalogProduct[]>([]);
   const [leadsLoading, setLeadsLoading] = useState(false);
 
-  const actorName = userDisplayName || user?.email?.split('@')[0] || 'Sneha M.';
+  const actorName = userDisplayName || user?.email?.split('@')[0] || 'Executive';
 
   const resetDemoLeads = useCallback(() => {
     const fresh = createDemoLeadsDataset();
@@ -892,7 +892,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           sequenceStep: 0,
           nextBestAction: 'First-touch dial within 15m SLA window',
           stage: 'New',
-          assignedTo: canonicalForm.assignedTo || 'Sneha M.',
+          assignedTo: canonicalForm.assignedTo || 'Unassigned',
           assignedAt: nowIso,
           firstContactedAt: null,
           nextFollowupAt: canonicalForm.nextFollowupAt || new Date(Date.now() + 15 * 60_000).toISOString(),
@@ -982,7 +982,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           sequenceStep: 0,
           nextBestAction: 'First-touch dial within 15m SLA window',
           stage: 'New',
-          assignedTo: f.assignedTo || 'Sneha M.',
+          assignedTo: f.assignedTo || 'Unassigned',
           assignedAt: nowIso,
           nextFollowupAt: new Date(Date.now() + 15 * 60_000).toISOString(),
           slaBreached: false,

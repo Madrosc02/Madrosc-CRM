@@ -6,6 +6,7 @@ import type { NavSection } from '../crm-dashboard/types';
 import AIChatAssistant from '../ai/AIChatAssistant';
 import { useApp } from '../../contexts/AppContext';
 import { useAuth } from '../../contexts/AuthContext';
+import { useUserPermissions } from '../../hooks/useUserPermissions';
 import { useTheme } from '../../contexts/ThemeContext';
 import {
   formatWorkspaceSubtitle,
@@ -43,6 +44,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     };
   }, []);
   const { user, userRole, workspaceAccess, selectWorkspace, signOut } = useAuth();
+  const { canViewModule, isSuperAdmin } = useUserPermissions();
   const { theme, toggleTheme } = useTheme();
   const {
     isDemoMode,
@@ -70,17 +72,33 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
   const navSections: NavSection[] = useMemo(() => {
     const coreItems: NavSection['items'] = [
-      { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: '/dashboard' },
-      { id: 'analytics', label: 'Analytics', icon: 'analytics', href: '/analytics' },
-      { id: 'call-mode', label: 'Call Mode', icon: 'call', href: '/call-mode' },
-      { id: 'clients', label: 'Clients', icon: 'clients', href: '/clients' },
-      { id: 'ledger', label: 'Party Ledger', icon: 'ledger', href: '/ledger' },
-      { id: 'products', label: 'Products', icon: 'products', href: '/products' },
+      ...(canViewModule('dashboard')
+        ? [{ id: 'dashboard', label: 'Dashboard', icon: 'dashboard' as const, href: '/dashboard' }]
+        : []),
+      ...(canViewModule('analytics')
+        ? [{ id: 'analytics', label: 'Analytics', icon: 'analytics' as const, href: '/analytics' }]
+        : []),
+      ...(canViewModule('call_mode')
+        ? [{ id: 'call-mode', label: 'Call Mode', icon: 'call' as const, href: '/call-mode' }]
+        : []),
+      ...(canViewModule('clients')
+        ? [{ id: 'clients', label: 'Clients', icon: 'clients' as const, href: '/clients' }]
+        : []),
+      ...(canViewModule('party_ledger')
+        ? [{ id: 'ledger', label: 'Party Ledger', icon: 'ledger' as const, href: '/ledger' }]
+        : []),
+      ...(canViewModule('products')
+        ? [{ id: 'products', label: 'Products', icon: 'products' as const, href: '/products' }]
+        : []),
     ];
     const opsItems: NavSection['items'] = [
-      { id: 'reports', label: 'Reports', icon: 'reports', href: '/reports' },
-      { id: 'settings', label: 'Settings', icon: 'settings', href: '/settings' },
-      ...(userRole === 'admin'
+      ...(canViewModule('reports')
+        ? [{ id: 'reports', label: 'Reports', icon: 'reports' as const, href: '/reports' }]
+        : []),
+      ...(canViewModule('settings')
+        ? [{ id: 'settings', label: 'Settings', icon: 'settings' as const, href: '/settings' }]
+        : []),
+      ...(isSuperAdmin || canViewModule('admin_panel')
         ? [{ id: 'admin', label: 'Admin Panel', icon: 'admin' as const, href: '/admin' }]
         : []),
     ];
@@ -88,7 +106,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       { id: 'core', label: 'Workspace', items: coreItems },
       { id: 'operations', label: 'Operations', items: opsItems },
     ];
-  }, [userRole]);
+  }, [canViewModule, isSuperAdmin]);
 
   const pendingTasks = useMemo(() => tasks.filter((t) => !t.completed).slice(0, 5), [tasks]);
   const overdueCount = useMemo(
@@ -123,7 +141,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
             currentWorkspace="partner_crm"
             onSwitchWorkspace={() => {
               selectWorkspace('leads_acquisition');
-              navigate('/leads/dashboard');
+              navigate('/leads/call-mode');
             }}
             user={{
               id: user?.id || 'user',
