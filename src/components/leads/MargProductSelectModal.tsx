@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CornerDownLeft, Search, X } from 'lucide-react';
 import { formatINR } from '../../lib/currencyFormat';
 import { searchProductsSmart } from '../../lib/smartProductSearch';
+import { sanitizePharmaText } from '../../lib/textSanitizer';
 import type { PitchCatalogProduct } from '../../types';
 
 interface MargProductSelectModalProps {
@@ -200,9 +201,9 @@ export const MargProductSelectModal: React.FC<MargProductSelectModalProps> = ({
                     >
                       <td className="px-4 py-2.5">
                         <div className="flex items-center gap-2">
-                          <span className="font-extrabold text-foreground">{product.brandName}</span>
+                          <span className="font-extrabold text-foreground">{sanitizePharmaText(product.brandName)}</span>
                           <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
-                            {product.packing}
+                            {sanitizePharmaText(product.packing)}
                           </span>
                           {isActive && (
                             <CornerDownLeft className="size-3.5 text-primary shrink-0" />

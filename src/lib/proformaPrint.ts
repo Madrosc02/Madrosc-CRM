@@ -2,6 +2,7 @@ import type { LeadProforma } from '../types';
 import type { EnterpriseSettings } from './workspace';
 import { formatINR } from './currencyFormat';
 import { numberToIndianWords } from './leadsEngine';
+import { sanitizePharmaText } from './textSanitizer';
 
 function esc(val: unknown): string {
   return String(val ?? '')
@@ -56,8 +57,8 @@ export function openProformaPrintWindow(params: {
         <tr>
           <td class="num">${idx + 1}</td>
           <td>
-            <div class="brand">${esc(item.brandName)}</div>
-            <div class="salt">${esc(item.composition)}</div>
+            <div class="brand">${esc(sanitizePharmaText(item.brandName))}</div>
+            <div class="salt">${esc(sanitizePharmaText(item.composition))}</div>
             ${
               item.requiresApproval
                 ? `<div class="flag-amber">Custom / Unapproved Term</div>`
@@ -67,7 +68,7 @@ export function openProformaPrintWindow(params: {
             }
           </td>
           <td>${esc(item.hsnCode || '30049099')}</td>
-          <td>${esc(item.packing)}</td>
+          <td>${esc(sanitizePharmaText(item.packing))}</td>
           <td class="num">${item.qty}</td>
           <td class="num">${item.freeQty > 0 ? `+${item.freeQty}` : '—'}</td>
           <td class="num">
@@ -83,13 +84,25 @@ export function openProformaPrintWindow(params: {
     })
     .join('');
 
+  const freightAmount = Number(proforma.freightAmount) || 0;
+  const freightGstPct = Number(proforma.freightGstPct) || 0;
+  const freightRowHtml =
+    freightAmount > 0
+      ? `<tr><td>Freight / Forwarding${
+          proforma.freightNote ? ` (${esc(proforma.freightNote)})` : ''
+        }${freightGstPct > 0 ? ` · GST ${freightGstPct}%` : ''}</td><td class="num">${formatINR(
+          freightAmount,
+        )}</td></tr>`
+      : '';
+
   const taxRowsHtml =
     proforma.taxType === 'CGST_SGST'
       ? `
+        ${freightRowHtml}
         <tr><td>CGST Total</td><td class="num">${formatINR(proforma.cgstAmount)}</td></tr>
         <tr><td>SGST Total</td><td class="num">${formatINR(proforma.sgstAmount)}</td></tr>
       `
-      : `<tr><td>IGST Total (Inter-State)</td><td class="num">${formatINR(proforma.igstAmount)}</td></tr>`;
+      : `${freightRowHtml}<tr><td>IGST Total (Inter-State)</td><td class="num">${formatINR(proforma.igstAmount)}</td></tr>`;
 
   const html = `<!doctype html>
 <html lang="en">

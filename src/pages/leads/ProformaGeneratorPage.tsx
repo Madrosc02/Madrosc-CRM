@@ -21,6 +21,7 @@ import { formatINR } from '../../lib/currencyFormat';
 import { computeDefaultFreeQty, numberToIndianWords } from '../../lib/leadsEngine';
 import { openProformaPrintWindow } from '../../lib/proformaPrint';
 import { getEnterpriseSettings } from '../../lib/workspace';
+import { sanitizePharmaText } from '../../lib/textSanitizer';
 import { RequestRateApprovalModal } from '../../components/leads/RequestRateApprovalModal';
 import { MargProductSelectModal } from '../../components/leads/MargProductSelectModal';
 import { useCanonicalProducts } from '../../hooks/useCanonicalProducts';
@@ -117,26 +118,45 @@ function recalcProformaItem(
   };
 }
 
+function resolveProductRate(
+  product: PitchCatalogProduct,
+  rateBasis: 'PTS' | 'PTR',
+): { rate: number; sourceNote?: string } {
+  const pts = Number(product.pts) || 0;
+  const ptr = Number(product.ptr) || 0;
+  const mrp = Number(product.mrp) || 0;
+  if (rateBasis === 'PTS') {
+    if (pts > 0) return { rate: pts };
+    if (ptr > 0) return { rate: ptr, sourceNote: 'Using PTR (PTS blank)' };
+    if (mrp > 0) return { rate: mrp, sourceNote: 'Using MRP (PTS/PTR blank)' };
+    return { rate: 0, sourceNote: 'Rate unset' };
+  }
+  if (ptr > 0) return { rate: ptr };
+  if (pts > 0) return { rate: pts, sourceNote: 'Using PTS (PTR blank)' };
+  if (mrp > 0) return { rate: mrp, sourceNote: 'Using MRP (PTR/PTS blank)' };
+  return { rate: 0, sourceNote: 'Rate unset' };
+}
+
 function buildProformaItemFromProduct(
   product: PitchCatalogProduct,
   rateBasis: 'PTS' | 'PTR',
   approvedRequests: AcquisitionRateApproval[],
-  defaultQty = 20,
+  defaultQty = 1,
 ): ProformaItem {
-  const stdRate = rateBasis === 'PTS' ? product.pts : product.ptr;
+  const { rate: stdRate, sourceNote } = resolveProductRate(product, rateBasis);
   const { approvedRate, approval } = getApprovedRateOverride(product, rateBasis, approvedRequests);
   const appliedRate = approvedRate ?? stdRate;
   const freeQty = computeDefaultFreeQty(defaultQty, product.schemeLabel || '');
   return recalcProformaItem(
     {
       productId: product.id,
-      brandName: product.brandName,
-      composition: product.composition,
+      brandName: sanitizePharmaText(product.brandName),
+      composition: sanitizePharmaText(product.composition),
       hsnCode: product.hsnCode || '30049099',
-      packing: product.packing,
+      packing: sanitizePharmaText(product.packing),
       qty: defaultQty,
       freeQty,
-      schemeLabel: product.schemeLabel || 'Standard',
+      schemeLabel: product.schemeLabel || 'Net',
       standardRate: stdRate,
       appliedRate,
       discountPct: 0,
@@ -145,6 +165,7 @@ function buildProformaItemFromProduct(
       gstAmount: 0,
       lineTotal: 0,
       requiresApproval: false,
+      rateSourceNote: sourceNote,
     },
     Boolean(approval),
   );
@@ -190,6 +211,11 @@ const ProformaGeneratorPage: React.FC = () => {
   const [margModalOpen, setMargModalOpen] = useState(false);
   const [margInitialQuery, setMargInitialQuery] = useState('');
   const [autoOpenNextItem, setAutoOpenNextItem] = useState(true);
+  const [freightAmount, setFreightAmount] = useState(0);
+  const [freightGstPct, setFreightGstPct] = useState(0);
+  const [freightNote, setFreightNote] = useState('');
+  const [savedModalProforma, setSavedModalProforma] = useState<LeadProforma | null>(null);
+  const downloadPdfBtnRef = useRef<HTMLButtonElement | null>(null);
   const entryItemRef = useRef<HTMLInputElement | null>(null);
   const qtyRefs = useRef<Record<number, HTMLInputElement | null>>({});
   const freeRefs = useRef<Record<number, HTMLInputElement | null>>({});
@@ -301,15 +327,16 @@ const ProformaGeneratorPage: React.FC = () => {
       const cart = proformaCartByLead[lead.id] || [];
       if (cart.length > 0) {
         setItems(
-          cart.map((p) => buildProformaItemFromProduct(p, 'PTS', leadApprovedRequests, 20)),
+          cart.map((p) => buildProformaItemFromProduct(p, 'PTS', leadApprovedRequests, 1)),
         );
       } else {
-        const starter = pitchCatalogProducts.slice(0, 3);
-        setItems(
-          starter.map((p) => buildProformaItemFromProduct(p, 'PTS', leadApprovedRequests, 20)),
-        );
+        // PHASE 5C: Start completely blank by default (0 pre-loaded SKUs).
+        setItems([]);
       }
     }
+    setFreightAmount(0);
+    setFreightGstPct(0);
+    setFreightNote('');
   };
 
   const loadExistingProforma = (p: LeadProforma) => {
@@ -330,7 +357,17 @@ const ProformaGeneratorPage: React.FC = () => {
     setBillToGstin(p.billToGstin || '');
     setBillToDl20b(p.billToDl20b || '');
     setBillToDl21b(p.billToDl21b || '');
-    setItems(p.items.map((it) => ({ ...it })));
+    setFreightAmount(Number(p.freightAmount) || 0);
+    setFreightGstPct(Number(p.freightGstPct) || 0);
+    setFreightNote(p.freightNote || '');
+    setItems(
+      p.items.map((it) => ({
+        ...it,
+        brandName: sanitizePharmaText(it.brandName),
+        composition: sanitizePharmaText(it.composition),
+        packing: sanitizePharmaText(it.packing),
+      })),
+    );
   };
 
   const loadCustomerDefaults = (cust: Customer) => {
@@ -354,8 +391,11 @@ const ProformaGeneratorPage: React.FC = () => {
     setBillToGstin(meta.gstin || cust.gstin || '');
     setBillToDl20b(meta.dl20bExpiry ? `Valid till ${meta.dl20bExpiry}` : '');
     setBillToDl21b(meta.dl21bExpiry ? `Valid till ${meta.dl21bExpiry}` : '');
-    const starter = pitchCatalogProducts.slice(0, 3);
-    setItems(starter.map((p) => buildProformaItemFromProduct(p, 'PTR', [], 20)));
+    setFreightAmount(0);
+    setFreightGstPct(0);
+    setFreightNote('');
+    // PHASE 5C: Start completely blank by default (0 pre-loaded SKUs).
+    setItems([]);
   };
 
   // Sync on URL change or lead/client selection
@@ -372,15 +412,9 @@ const ProformaGeneratorPage: React.FC = () => {
       return;
     }
     if (selectedLead) {
-      const cart = proformaCartByLead[selectedLead.id] || [];
-      if (cart.length > 0) {
-        loadLeadDefaults(selectedLead);
-      } else if (leadSavedProformas.length > 0 && !editingId) {
-        loadExistingProforma(leadSavedProformas[0]);
-      } else {
-        loadLeadDefaults(selectedLead);
-      }
+      loadLeadDefaults(selectedLead);
     }
+    window.setTimeout(() => entryItemRef.current?.focus(), 60);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paramProformaId, selectedLead?.id, selectedCustomer?.id]);
 
@@ -489,13 +523,17 @@ const ProformaGeneratorPage: React.FC = () => {
     const taxableAmount = Number(
       items.reduce((s, it) => s + it.taxableAmount, 0).toFixed(2),
     );
-    const totalGst = Number(items.reduce((s, it) => s + it.gstAmount, 0).toFixed(2));
+    const totalItemGst = Number(items.reduce((s, it) => s + it.gstAmount, 0).toFixed(2));
+    const safeFreight = Math.max(0, Number(freightAmount) || 0);
+    const safeFreightGstPct = Math.max(0, Number(freightGstPct) || 0);
+    const freightGstAmount = Number(((safeFreight * safeFreightGstPct) / 100).toFixed(2));
+    const totalGst = Number((totalItemGst + freightGstAmount).toFixed(2));
     const isIntraState = billToState.trim().toLowerCase() === companyHomeState;
     const taxType: 'CGST_SGST' | 'IGST' = isIntraState ? 'CGST_SGST' : 'IGST';
     const cgstAmount = isIntraState ? Number((totalGst / 2).toFixed(2)) : 0;
     const sgstAmount = isIntraState ? Number((totalGst - cgstAmount).toFixed(2)) : 0;
     const igstAmount = isIntraState ? 0 : totalGst;
-    const exactGrand = taxableAmount + cgstAmount + sgstAmount + igstAmount;
+    const exactGrand = taxableAmount + safeFreight + cgstAmount + sgstAmount + igstAmount;
     const roundedGrand = Math.round(exactGrand);
     const roundOff = Number((roundedGrand - exactGrand).toFixed(2));
     const unapprovedLines = items.filter((it) => it.requiresApproval);
@@ -504,6 +542,9 @@ const ProformaGeneratorPage: React.FC = () => {
       subtotalAmount,
       freeGoodsValue,
       taxableAmount,
+      freightAmount: safeFreight,
+      freightGstPct: safeFreightGstPct,
+      freightGstAmount,
       taxType,
       cgstAmount,
       sgstAmount,
@@ -513,7 +554,7 @@ const ProformaGeneratorPage: React.FC = () => {
       unapprovedCount: unapprovedLines.length,
       unapprovedLines,
     };
-  }, [items, billToState, companyHomeState]);
+  }, [items, billToState, companyHomeState, freightAmount, freightGstPct]);
 
   const skuCandidates = useMemo(() => {
     const q = skuSearch.trim();
@@ -525,12 +566,33 @@ const ProformaGeneratorPage: React.FC = () => {
     return list.slice(0, 25);
   }, [effectiveCatalog, skuSearch]);
 
-  // Marg ERP-style Ctrl+W / Ctrl+S save shortcut
+  const handleMargSaveAndShowModal = async () => {
+    setMargModalOpen(false);
+    if (items.length === 0) {
+      addToast('Add at least 1 SKU before saving.', 'info');
+      window.setTimeout(() => entryItemRef.current?.focus(), 20);
+      return;
+    }
+    const saved = await handleSave();
+    if (saved) {
+      setSavedModalProforma(saved);
+      window.setTimeout(() => downloadPdfBtnRef.current?.focus(), 40);
+    }
+  };
+
+  // Marg ERP-style End / Ctrl+W / Ctrl+S save & download shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'w' || e.key.toLowerCase() === 's')) {
         e.preventDefault();
-        void handleSave();
+        void handleMargSaveAndShowModal();
+        return;
+      }
+      if (e.key === 'End') {
+        const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+        if (tag === 'textarea') return;
+        e.preventDefault();
+        void handleMargSaveAndShowModal();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -569,6 +631,10 @@ const ProformaGeneratorPage: React.FC = () => {
       igstAmount: totals.igstAmount,
       roundOff: totals.roundOff,
       grandTotal: totals.grandTotal,
+      freightAmount: totals.freightAmount,
+      freightGstPct: totals.freightGstPct,
+      freightGstAmount: totals.freightGstAmount,
+      freightNote: freightNote.trim() || null,
       validityDays,
       paymentTerms,
       notes,
@@ -1090,7 +1156,7 @@ const ProformaGeneratorPage: React.FC = () => {
               {items.length === 0 ? (
                 <tr>
                   <td colSpan={12} className="px-4 py-8 text-center text-muted-foreground">
-                    Use the &quot;Add Product&quot; search box above or queue SKUs with + Proforma inside Acquisition Call Mode.
+                    Press <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px]">Enter</kbd> in the Marg Fast-Entry bar below to add your first product.
                   </td>
                 </tr>
               ) : (
@@ -1111,12 +1177,17 @@ const ProformaGeneratorPage: React.FC = () => {
                       }
                     >
                       <td className="px-3 py-2.5 min-w-[210px]">
-                        <p className="font-bold text-foreground">{item.brandName}</p>
-                        <p className="text-[11px] text-muted-foreground">{item.composition}</p>
+                        <p className="font-bold text-foreground">{sanitizePharmaText(item.brandName)}</p>
+                        <p className="text-[11px] text-muted-foreground">{sanitizePharmaText(item.composition)}</p>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           <span className="inline-flex rounded border border-border bg-muted/60 px-1.5 py-0.5 text-[10px] font-semibold">
                             Scheme: {item.schemeLabel}
                           </span>
+                          {item.rateSourceNote && (
+                            <span className="inline-flex rounded border border-sky-500/35 bg-sky-50/80 dark:bg-sky-950/35 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
+                              {item.rateSourceNote}
+                            </span>
+                          )}
                           {hasApproved && !item.requiresApproval && (
                             <span className="inline-flex items-center gap-0.5 rounded border border-emerald-500/35 bg-emerald-50/80 dark:bg-emerald-950/35 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
                               <CheckCircle2 className="size-2.5" />
@@ -1317,7 +1388,7 @@ const ProformaGeneratorPage: React.FC = () => {
           <span className="font-mono">
             <kbd className="rounded border border-border bg-background px-1.5 py-0.5">Enter</kbd> Next Field / Open Item ·{' '}
             <kbd className="rounded border border-border bg-background px-1.5 py-0.5">Esc</kbd> Close Picker ·{' '}
-            <kbd className="rounded border border-border bg-background px-1.5 py-0.5">Ctrl+W</kbd> Save Proforma
+            <kbd className="rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-bold text-primary">End / Ctrl+W</kbd> Save &amp; Download PDF
           </span>
         </div>
 
@@ -1372,6 +1443,43 @@ const ProformaGeneratorPage: React.FC = () => {
               <span className="font-mono font-semibold">{formatINR(totals.taxableAmount)}</span>
             </div>
 
+            {/* Phase 5C: Freight / Forwarding Charges */}
+            <div className="rounded-lg border border-border bg-muted/30 p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-foreground text-[11px]">
+                  Freight / Forwarding (₹)
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={0}
+                    step={50}
+                    value={freightAmount}
+                    onChange={(e) => setFreightAmount(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-20 rounded border border-input bg-background px-2 py-1 text-right font-mono text-xs"
+                  />
+                  <select
+                    title="GST on freight when billed extra"
+                    value={freightGstPct}
+                    onChange={(e) => setFreightGstPct(Number(e.target.value) || 0)}
+                    className="rounded border border-input bg-background px-1.5 py-1 text-[11px] font-semibold"
+                  >
+                    <option value={0}>0% GST</option>
+                    <option value={5}>5% GST</option>
+                    <option value={12}>12% GST</option>
+                    <option value={18}>18% GST</option>
+                  </select>
+                </div>
+              </div>
+              <input
+                type="text"
+                value={freightNote}
+                onChange={(e) => setFreightNote(e.target.value)}
+                placeholder="Note (e.g. Paid by Madrosc / To-Pay / Courier)"
+                className="w-full rounded border border-input bg-background px-2 py-1 text-[11px]"
+              />
+            </div>
+
             {totals.taxType === 'CGST_SGST' ? (
               <>
                 <div className="flex justify-between">
@@ -1407,6 +1515,77 @@ const ProformaGeneratorPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {savedModalProforma && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[1px] p-4"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setSavedModalProforma(null);
+            }
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="flex size-10 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                <CheckCircle2 className="size-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-foreground">
+                  Proforma Saved Successfully
+                </h3>
+                <p className="text-xs text-muted-foreground font-mono">
+                  {savedModalProforma.proformaNumber} · {formatINR(savedModalProforma.grandTotal)}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 pt-1">
+              <button
+                ref={downloadPdfBtnRef}
+                type="button"
+                onClick={() => {
+                  openProformaPrintWindow({
+                    proforma: savedModalProforma,
+                    company,
+                    isPendingApprovalWatermark:
+                      savedModalProforma.status === 'Pending Approval' ||
+                      savedModalProforma.items.some((it) => it.requiresApproval),
+                  });
+                }}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary py-2.5 text-sm font-bold text-primary-foreground hover:bg-primary-hover shadow-sm cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/40"
+              >
+                <Download className="size-4" />
+                Download PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  openProformaPrintWindow({
+                    proforma: savedModalProforma,
+                    company,
+                    isPendingApprovalWatermark:
+                      savedModalProforma.status === 'Pending Approval' ||
+                      savedModalProforma.items.some((it) => it.requiresApproval),
+                  });
+                }}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-border bg-background py-2.5 text-xs font-bold text-foreground hover:bg-muted cursor-pointer"
+              >
+                <Printer className="size-4" />
+                Print Proforma
+              </button>
+              <button
+                type="button"
+                onClick={() => setSavedModalProforma(null)}
+                className="rounded-xl py-2 text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/50 cursor-pointer"
+              >
+                Continue Editing / Close (Esc)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {selectedLead && (
         <RequestRateApprovalModal

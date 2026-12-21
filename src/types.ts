@@ -1025,6 +1025,7 @@ export interface ProformaItem {
   gstAmount: number;
   lineTotal: number;
   requiresApproval: boolean;
+  rateSourceNote?: string;
 }
 
 export type ProformaStatus = 'Draft' | 'Pending Approval' | 'Approved' | 'Shared' | 'Converted';
@@ -1055,6 +1056,10 @@ export interface LeadProforma {
   igstAmount: number;
   roundOff: number;
   grandTotal: number;
+  freightAmount?: number;
+  freightGstPct?: number;
+  freightGstAmount?: number;
+  freightNote?: string | null;
   validityDays: number;
   paymentTerms: string;
   notes: string;
