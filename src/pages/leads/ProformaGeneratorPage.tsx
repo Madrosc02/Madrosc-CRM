@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -22,6 +22,8 @@ import { computeDefaultFreeQty, numberToIndianWords } from '../../lib/leadsEngin
 import { openProformaPrintWindow } from '../../lib/proformaPrint';
 import { getEnterpriseSettings } from '../../lib/workspace';
 import { RequestRateApprovalModal } from '../../components/leads/RequestRateApprovalModal';
+import { MargProductSelectModal } from '../../components/leads/MargProductSelectModal';
+import { useCanonicalProducts } from '../../hooks/useCanonicalProducts';
 import type {
   AcquisitionRateApproval,
   Customer,
@@ -180,7 +182,19 @@ const ProformaGeneratorPage: React.FC = () => {
     [userSettings],
   );
   const companyHomeState = useMemo(() => detectCompanyState(company), [company]);
+  const { products: canonicalProducts } = useCanonicalProducts();
+  const effectiveCatalog = canonicalProducts.length > 0 ? canonicalProducts : pitchCatalogProducts;
   const actorName = userDisplayName || user?.email?.split('@')[0] || 'Executive';
+
+  // Phase 5A: Marg ERP-style keyboard-first entry state & refs
+  const [margModalOpen, setMargModalOpen] = useState(false);
+  const [margInitialQuery, setMargInitialQuery] = useState('');
+  const [autoOpenNextItem, setAutoOpenNextItem] = useState(true);
+  const entryItemRef = useRef<HTMLInputElement | null>(null);
+  const qtyRefs = useRef<Record<number, HTMLInputElement | null>>({});
+  const freeRefs = useRef<Record<number, HTMLInputElement | null>>({});
+  const rateRefs = useRef<Record<number, HTMLInputElement | null>>({});
+  const discRefs = useRef<Record<number, HTMLInputElement | null>>({});
 
   const paramLeadId = searchParams.get('leadId') || '';
   const paramCustomerId = searchParams.get('customerId') || '';
@@ -396,9 +410,11 @@ const ProformaGeneratorPage: React.FC = () => {
   };
 
   const handleAddProduct = (product: PitchCatalogProduct) => {
+    let targetRowIdx = items.length;
     setItems((prev) => {
       const existingIdx = prev.findIndex((it) => it.productId === product.id);
       if (existingIdx >= 0) {
+        targetRowIdx = existingIdx;
         return prev.map((it, idx) => {
           if (idx !== existingIdx) return it;
           const nextQty = it.qty + 10;
@@ -413,10 +429,18 @@ const ProformaGeneratorPage: React.FC = () => {
           );
         });
       }
+      targetRowIdx = prev.length;
       return [...prev, buildProformaItemFromProduct(product, rateBasis, leadApprovedRequests, 20)];
     });
     setSkuSearch('');
     setShowSkuDropdown(false);
+    setMargModalOpen(false);
+    setMargInitialQuery('');
+    window.setTimeout(() => {
+      const el = qtyRefs.current[targetRowIdx];
+      el?.focus();
+      el?.select();
+    }, 30);
   };
 
   const updateItemField = (
@@ -494,12 +518,24 @@ const ProformaGeneratorPage: React.FC = () => {
   const skuCandidates = useMemo(() => {
     const q = skuSearch.trim();
     const list = !q
-      ? pitchCatalogProducts
-      : searchProductsSmart(pitchCatalogProducts, q, { includeManufacturer: false }).map(
+      ? effectiveCatalog
+      : searchProductsSmart(effectiveCatalog, q, { includeManufacturer: false }).map(
           (m) => m.item,
         );
-    return list.slice(0, 10);
-  }, [pitchCatalogProducts, skuSearch]);
+    return list.slice(0, 25);
+  }, [effectiveCatalog, skuSearch]);
+
+  // Marg ERP-style Ctrl+W / Ctrl+S save shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'w' || e.key.toLowerCase() === 's')) {
+        e.preventDefault();
+        void handleSave();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const buildProformaPayload = (overrideStatus?: ProformaStatus): LeadProforma => {
     const resolvedStatus: ProformaStatus =
@@ -970,6 +1006,15 @@ const ProformaGeneratorPage: React.FC = () => {
             <h2 className="text-sm font-bold text-foreground">
               Proforma Line Items ({items.length} SKUs)
             </h2>
+            <label className="ml-2 inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoOpenNextItem}
+                onChange={(e) => setAutoOpenNextItem(e.target.checked)}
+                className="rounded border-input text-primary"
+              />
+              Auto-open next item
+            </label>
           </div>
 
           <div className="relative w-full sm:w-96">
@@ -1093,17 +1138,39 @@ const ProformaGeneratorPage: React.FC = () => {
                       </td>
                       <td className="px-2.5 py-2.5 text-right">
                         <input
+                          ref={(el) => {
+                            qtyRefs.current[idx] = el;
+                          }}
                           type="number"
                           min={1}
                           value={item.qty}
-                          onChange={(e) =>
-                            updateItemField(idx, { qty: Math.max(1, Number(e.target.value) || 1) })
-                          }
-                          className="w-16 rounded border border-input bg-background px-1.5 py-1 text-right font-mono font-semibold"
+                          onChange={(e) => {
+                            const nextQty = Math.max(1, Number(e.target.value) || 1);
+                            updateItemField(idx, {
+                              qty: nextQty,
+                              freeQty: computeDefaultFreeQty(nextQty, item.schemeLabel),
+                            });
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              updateItemField(idx, {
+                                freeQty: computeDefaultFreeQty(item.qty, item.schemeLabel),
+                              });
+                              window.setTimeout(() => {
+                                freeRefs.current[idx]?.focus();
+                                freeRefs.current[idx]?.select();
+                              }, 10);
+                            }
+                          }}
+                          className="w-16 rounded border border-input bg-background px-1.5 py-1 text-right font-mono font-semibold focus:border-primary focus:ring-1 focus:ring-primary/40"
                         />
                       </td>
                       <td className="px-2.5 py-2.5 text-right">
                         <input
+                          ref={(el) => {
+                            freeRefs.current[idx] = el;
+                          }}
                           type="number"
                           min={0}
                           value={item.freeQty}
@@ -1112,7 +1179,14 @@ const ProformaGeneratorPage: React.FC = () => {
                               freeQty: Math.max(0, Number(e.target.value) || 0),
                             })
                           }
-                          className="w-14 rounded border border-input bg-background px-1.5 py-1 text-right font-mono font-semibold text-emerald-700 dark:text-emerald-300"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              rateRefs.current[idx]?.focus();
+                              rateRefs.current[idx]?.select();
+                            }
+                          }}
+                          className="w-14 rounded border border-input bg-background px-1.5 py-1 text-right font-mono font-semibold text-emerald-700 dark:text-emerald-300 focus:border-primary focus:ring-1 focus:ring-primary/40"
                         />
                       </td>
                       <td className="px-2.5 py-2.5 text-right font-mono text-muted-foreground">
@@ -1120,6 +1194,9 @@ const ProformaGeneratorPage: React.FC = () => {
                       </td>
                       <td className="px-2.5 py-2.5 text-right">
                         <input
+                          ref={(el) => {
+                            rateRefs.current[idx] = el;
+                          }}
                           type="number"
                           step="0.5"
                           min={0}
@@ -1129,11 +1206,21 @@ const ProformaGeneratorPage: React.FC = () => {
                               appliedRate: Math.max(0, Number(e.target.value) || 0),
                             })
                           }
-                          className="w-20 rounded border border-input bg-background px-1.5 py-1 text-right font-mono font-bold text-foreground"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              discRefs.current[idx]?.focus();
+                              discRefs.current[idx]?.select();
+                            }
+                          }}
+                          className="w-20 rounded border border-input bg-background px-1.5 py-1 text-right font-mono font-bold text-foreground focus:border-primary focus:ring-1 focus:ring-primary/40"
                         />
                       </td>
                       <td className="px-2.5 py-2.5 text-right">
                         <input
+                          ref={(el) => {
+                            discRefs.current[idx] = el;
+                          }}
                           type="number"
                           step="0.5"
                           min={0}
@@ -1144,7 +1231,18 @@ const ProformaGeneratorPage: React.FC = () => {
                               discountPct: Math.max(0, Math.min(40, Number(e.target.value) || 0)),
                             })
                           }
-                          className="w-14 rounded border border-input bg-background px-1.5 py-1 text-right font-mono"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              if (autoOpenNextItem) {
+                                setMargInitialQuery('');
+                                setMargModalOpen(true);
+                              } else {
+                                entryItemRef.current?.focus();
+                              }
+                            }
+                          }}
+                          className="w-14 rounded border border-input bg-background px-1.5 py-1 text-right font-mono focus:border-primary focus:ring-1 focus:ring-primary/40"
                         />
                       </td>
                       <td className="px-2.5 py-2.5 text-right font-mono">{item.gstPct}%</td>
@@ -1168,9 +1266,72 @@ const ProformaGeneratorPage: React.FC = () => {
                   );
                 })
               )}
+              {/* Permanent Active Marg Fast-Entry Row */}
+              <tr className="bg-primary/5 dark:bg-primary/10 border-t-2 border-primary/30">
+                <td colSpan={12} className="px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded bg-primary px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-primary-foreground">
+                      Marg Fast-Entry
+                    </span>
+                    <input
+                      ref={entryItemRef}
+                      type="text"
+                      value=""
+                      readOnly={false}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val.trim()) {
+                          setMargInitialQuery(val);
+                          setMargModalOpen(true);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          setMargInitialQuery('');
+                          setMargModalOpen(true);
+                        }
+                      }}
+                      onClick={() => {
+                        setMargInitialQuery('');
+                        setMargModalOpen(true);
+                      }}
+                      placeholder="Press Enter or type initials to pick SKU (opens Product Master)..."
+                      className="flex-1 min-w-[260px] rounded-lg border-2 border-primary/50 bg-background px-3 py-1.5 text-xs font-semibold text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                    />
+                    <span className="hidden md:inline font-mono text-[10px] text-muted-foreground">
+                      Enter Pick · ↑↓ Move · Ctrl+W Save
+                    </span>
+                  </div>
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>
+
+        {/* Shortcut Legend Bar */}
+        <div className="px-4 py-2 border-t border-border bg-muted/30 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+          <span>
+            Showing <strong className="text-foreground">{effectiveCatalog.length}</strong> live canonical SKUs from Products master (exact MRP / PTS / PTR).
+          </span>
+          <span className="font-mono">
+            <kbd className="rounded border border-border bg-background px-1.5 py-0.5">Enter</kbd> Next Field / Open Item ·{' '}
+            <kbd className="rounded border border-border bg-background px-1.5 py-0.5">Esc</kbd> Close Picker ·{' '}
+            <kbd className="rounded border border-border bg-background px-1.5 py-0.5">Ctrl+W</kbd> Save Proforma
+          </span>
+        </div>
+
+        <MargProductSelectModal
+          isOpen={margModalOpen}
+          initialQuery={margInitialQuery}
+          products={effectiveCatalog}
+          rateBasis={rateBasis}
+          onSelect={handleAddProduct}
+          onClose={() => {
+            setMargModalOpen(false);
+            window.setTimeout(() => entryItemRef.current?.focus(), 10);
+          }}
+        />
 
         {/* Bottom Notes & GST Totals Summary */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 p-5 border-t border-border bg-muted/15">

@@ -570,37 +570,17 @@ export async function fetchPitchCatalogProductsFromDb(): Promise<PitchCatalogPro
   const overrides = loadPcdProductOverrides();
 
   const safeMap = (r: any): PitchCatalogProduct => {
-    const ov = overrides[r.id];
+    // PHASE 5A: Strict Single Source of Truth — zero invented 0.714/0.90 formulas, zero local override drift.
     const mrp = Number(r.mrp) || 0;
-    const ptr =
-      ov?.ptr && ov.ptr > 0
-        ? ov.ptr
-        : Number(r.ptr) > 0
-        ? Number(r.ptr)
-        : Math.round(mrp * 0.714 * 100) / 100;
-    const pts =
-      ov?.pts && ov.pts > 0
-        ? ov.pts
-        : Number(r.pts) > 0
-        ? Number(r.pts)
-        : Math.round(ptr * 0.9 * 100) / 100;
-    const dosage = inferDosageForm({
-      brandName: r.brand_name,
-      composition: r.composition || '',
-      packing: r.packing || '',
-      segment: r.segment || '',
-    });
-    const defaultScheme =
-      dosage === 'Injectables' || dosage === 'Syrups' ? '10+1' : dosage === 'Ointments' ? '10+2' : '10+1';
-    const schemeLabel = ov?.schemeLabel || r.scheme_text || defaultScheme;
-    const medicalUses =
-      ov?.clinicalUses ||
-      (Array.isArray(r.medical_uses)
-        ? r.medical_uses
-        : Array.isArray(r.clinical_uses)
-        ? r.clinical_uses
-        : []);
-    const lifecycleTag = ov?.lifecycleTag || r.lifecycle_tag || (r.is_new_launch ? 'New Launch' : 'Standard');
+    const ptr = Number(r.ptr) > 0 ? Number(r.ptr) : 0;
+    const pts = Number(r.pts) > 0 ? Number(r.pts) : ptr;
+    const schemeLabel = r.scheme_text ? String(r.scheme_text).trim() : 'Net';
+    const medicalUses = Array.isArray(r.medical_uses)
+      ? r.medical_uses
+      : Array.isArray(r.clinical_uses)
+      ? r.clinical_uses
+      : [];
+    const lifecycleTag = r.lifecycle_tag || (r.is_new_launch ? 'New Launch' : 'Standard');
     const rawStock =
       r.stock_qty !== null && r.stock_qty !== undefined
         ? Number(r.stock_qty)
@@ -640,7 +620,7 @@ export async function fetchPitchCatalogProductsFromDb(): Promise<PitchCatalogPro
       isSlowMovingOffer: Boolean(r.is_slow_moving_offer) || /(10\+2|5\+1|20\+3)/.test(schemeLabel),
       clinicalUses: medicalUses,
       lifecycleTag,
-      peakSeasonMonths: ov?.peakSeasonMonths || (Array.isArray(r.peak_season_months) ? r.peak_season_months : []),
+      peakSeasonMonths: Array.isArray(r.peak_season_months) ? r.peak_season_months : [],
       status: r.status === 'Inactive' ? 'Inactive' : 'Active',
     };
   };
@@ -1420,12 +1400,26 @@ export async function fetchTopDemandingProductsFromDb(): Promise<PitchCatalogPro
     await ensureAuthenticatedSession();
     const { data, error } = await supabase.rpc('fetch_top_demanding_products');
     if (error || !Array.isArray(data) || data.length === 0) return [];
-    const overrides = loadPcdProductOverrides();
     return data.map((r: any) => {
-      const ov = overrides[r.id];
+      // PHASE 5A: Exact live DB pricing — zero 0.714 / 0.90 derivation or local override drift.
       const mrp = Number(r.mrp) || 0;
-      const ptr = Number(r.ptr) || ov?.ptr || Math.round(mrp * 0.714 * 100) / 100;
-      const pts = Number(r.pts) || Math.round(ptr * 0.9 * 100) / 100;
+      const ptr = Number(r.ptr) > 0 ? Number(r.ptr) : 0;
+      const pts = Number(r.pts) > 0 ? Number(r.pts) : ptr;
+      const rawStock =
+        r.stock_qty !== null && r.stock_qty !== undefined ? Number(r.stock_qty) : null;
+      const stockQty = rawStock !== null && Number.isFinite(rawStock) ? rawStock : null;
+      const stockStatus: 'In Stock' | 'Low Stock' | 'Out of Stock' =
+        r.stock_status === 'Out of Stock' ||
+        r.stock_status === 'Low Stock' ||
+        r.stock_status === 'In Stock'
+          ? r.stock_status
+          : stockQty === null
+          ? 'In Stock'
+          : stockQty <= 0
+          ? 'Out of Stock'
+          : stockQty <= 50
+          ? 'Low Stock'
+          : 'In Stock';
       return {
         id: r.id,
         brandName: r.brand_name,
@@ -1437,7 +1431,11 @@ export async function fetchTopDemandingProductsFromDb(): Promise<PitchCatalogPro
         segment: r.segment || 'General',
         hsnCode: r.hsn_code || '30049099',
         gstPercentage: Number(r.gst_pct) || 12,
-        schemeLabel: r.scheme_text || ov?.schemeLabel || '10+1',
+        schemeLabel: r.scheme_text || 'Net',
+        stockQty,
+        stockStatus,
+        indicationSummary: r.indication_summary || undefined,
+        searchKeywords: Array.isArray(r.search_keywords) ? r.search_keywords : [],
         isNewLaunch: Boolean(r.is_new_launch),
         isSlowMovingOffer: Boolean(r.is_slow_moving_offer),
         clinicalUses: Array.isArray(r.medical_uses) ? r.medical_uses : [],

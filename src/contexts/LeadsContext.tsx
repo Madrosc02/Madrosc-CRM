@@ -668,41 +668,34 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     rateApprovals,
   ]);
 
-  // Build masked Pitch Catalog in Demo Mode from appProducts (strictly stripping landing cost, vendor, manufacturer)
+  // Build canonical masked Pitch Catalog (strictly stripping landing cost, vendor, manufacturer)
   const pitchCatalogProducts = useMemo<PitchCatalogProduct[]>(() => {
     if (!isDemoMode && livePitchProducts.length > 0) {
       return livePitchProducts;
     }
-    const overrides = loadPcdProductOverrides();
     return appProducts
-      .filter((p) => p.status === 'Active')
+      .filter((p) => p.status !== 'Inactive')
       .map((p) => {
-        const ov = overrides[p.id];
         const mrp = Number(p.mrp) || 0;
-        const ptr = ov?.ptr && ov.ptr > 0 ? ov.ptr : Math.round(mrp * 0.714 * 100) / 100;
-        const pts = ov?.pts && ov.pts > 0 ? ov.pts : Math.round(ptr * 0.9 * 100) / 100;
-        const dosage = inferDosageForm(p);
-        const defaultScheme =
-          dosage === 'Injectables' || dosage === 'Syrups'
-            ? '10+1'
-            : dosage === 'Ointments'
-            ? '10+2'
-            : '10+1';
+        const rawPtr = Number((p as any).ptr) || 0;
+        const rawPts = Number((p as any).pts) || rawPtr;
         return {
           id: p.id,
           brandName: p.brandName,
           composition: p.composition,
           mrp,
-          ptr,
-          pts,
+          ptr: rawPtr,
+          pts: rawPts,
           packing: p.packing,
           segment: p.segment || 'General',
-          hsnCode: p.hsnCode || '3004',
+          hsnCode: p.hsnCode || '30049099',
           gstPercentage: p.gstPercentage || 12,
-          schemeLabel: ov?.schemeLabel || defaultScheme,
-          clinicalUses: ov?.clinicalUses || p.clinicalUses || [],
-          lifecycleTag: ov?.lifecycleTag || p.lifecycleTag || 'Standard',
-          peakSeasonMonths: ov?.peakSeasonMonths || p.peakSeasonMonths || [],
+          schemeLabel: (p as any).schemeText || 'Net',
+          indicationSummary: p.indicationSummary || undefined,
+          searchKeywords: p.searchKeywords || [],
+          clinicalUses: p.clinicalUses || [],
+          lifecycleTag: p.lifecycleTag || 'Standard',
+          peakSeasonMonths: p.peakSeasonMonths || [],
           status: p.status,
         };
       });
