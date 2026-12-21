@@ -212,7 +212,7 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
         cityTown: r.district,
         source: 'Bulk CSV',
         campaignName: r.campaignName,
-        businessProfile: 'Existing Pharma Distributor',
+        businessProfile: 'Prospect · Wholesale Medical',
         licenseReadiness: r.gstin ? 'Verified 20B/21B + GST' : 'Applied / Under Process',
         gstin: r.gstin || undefined,
         expectedFirstOrderValue: r.expectedFirstOrderValue,

@@ -39,6 +39,7 @@ import {
   Settings2,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   Swords,
@@ -51,7 +52,10 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useLeads } from '../../contexts/LeadsContext';
 import { useToast } from '../../contexts/ToastContext';
 import {
+  formatBusinessProfileLabel,
   formatDurationMmSs,
+  formatLeadStageLabel,
+  getLeadAgeInfo,
   getMonopolyHoldStatus,
   getSlaStatus,
   LEAD_LOST_REASONS,
@@ -75,6 +79,8 @@ import type {
 import { TerritoryStatusPill } from '../../components/leads/TerritoryStatusPill';
 import { LeadDossierDrawer } from '../../components/leads/LeadDossierDrawer';
 import { ConvertLeadWizardModal } from '../../components/leads/ConvertLeadWizardModal';
+import { EditLeadModal } from '../../components/leads/EditLeadModal';
+import { SaltProductQuickSearch } from '../../components/leads/SaltProductQuickSearch';
 import { MarginSimulatorModal } from '../../components/leads/MarginSimulatorModal';
 import { RequestRateApprovalModal } from '../../components/leads/RequestRateApprovalModal';
 import {
@@ -203,7 +209,7 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [cursor, setCursor] = useState(0);
   const [autoAdvance, setAutoAdvance] = useState(true);
   const [pinnedLeadId, setPinnedLeadId] = useState<string | null>(() => searchParams.get('leadId'));
-  const [activeTab, setActiveTab] = useState<CallModeTabId>('overview');
+  const [activeTab, setActiveTab] = useState<CallModeTabId>('activity');
 
   // Persistent Cross-Tab Call Stopwatch
   const [callDurationSecs, setCallDurationSecs] = useState(0);
@@ -239,6 +245,7 @@ export const AcquisitionCallModePage: React.FC = () => {
   // Modals / Drawers
   const [usesModalBrand, setUsesModalBrand] = useState<{ brand: string; uses: string[] } | null>(null);
   const [dossierLeadId, setDossierLeadId] = useState<string | null>(null);
+  const [editLeadOpen, setEditLeadOpen] = useState(false);
   const [convertLead, setConvertLead] = useState<Lead | null>(null);
   const [sampleModalOpen, setSampleModalOpen] = useState(false);
   const [marginModalOpen, setMarginModalOpen] = useState(false);
@@ -387,7 +394,7 @@ export const AcquisitionCallModePage: React.FC = () => {
   );
 
   const sla = currentLead ? getSlaStatus(currentLead) : null;
-  const hold = currentLead ? getMonopolyHoldStatus(currentLead) : null;
+  const ageInfo = currentLead ? getLeadAgeInfo(currentLead.createdAt) : null;
   const selectedOutcome = UNIFIED_CALL_OUTCOMES[selectedOutcomeIdx] || UNIFIED_CALL_OUTCOMES[0];
   const effectiveNextStage: LeadStage | undefined = overrideStageOpen && manualStage
     ? manualStage
@@ -531,24 +538,6 @@ export const AcquisitionCallModePage: React.FC = () => {
     addToast('Demand notes saved.', 'success');
   };
 
-  const handleToggleMonopolyHold = async () => {
-    if (!currentLead || isTogglingHold) return;
-    setIsTogglingHold(true);
-    try {
-      if (hold?.isActiveHold) {
-        await releaseLeadMonopoly(currentLead.id);
-        addToast(`Released 72h monopoly hold on ${currentLead.district}`, 'info');
-      } else {
-        await reserveLeadMonopoly(currentLead.id);
-        addToast(`72-Hr Monopoly Hold activated for ${currentLead.district}`, 'success');
-      }
-    } catch (err) {
-      addToast(err instanceof Error ? err.message : 'Unable to toggle hold.', 'error');
-    } finally {
-      setIsTogglingHold(false);
-    }
-  };
-
   const handleToggleDndOptOut = async () => {
     if (!currentLead || isTogglingDnd) return;
     setIsTogglingDnd(true);
@@ -689,14 +678,13 @@ export const AcquisitionCallModePage: React.FC = () => {
   const queueTabs: { id: QueueFilterId; label: string; count: number }[] = [
     { id: 'priority_sla', label: 'Priority SLA', count: queues.priority_sla.length },
     { id: 'due_today', label: 'Due Today', count: queues.due_today.length },
-    { id: 'monopoly_expiring', label: 'Hold <24h', count: queues.monopoly_expiring.length },
     { id: 'sample_delivered', label: 'Sample Delivered', count: queues.sample_delivered.length },
     { id: 'all_my_leads', label: 'All My Leads', count: queues.all_my_leads.length },
   ];
 
   const mainTabs: { id: CallModeTabId; label: string; badge?: number }[] = [
-    { id: 'overview', label: 'Overview & Pitch', badge: currentCart.length || undefined },
     { id: 'activity', label: 'Activity & Call Log', badge: leadActivitiesFiltered.length || undefined },
+    { id: 'overview', label: 'Overview & Pitch', badge: currentCart.length || undefined },
     { id: 'territory', label: 'Territory Context' },
     {
       id: 'proformas',
@@ -891,10 +879,28 @@ export const AcquisitionCallModePage: React.FC = () => {
                   <span className="rounded-md border border-white/15 bg-white/10 px-2 py-0.5 font-mono font-bold text-sky-200">
                     {currentLead.leadCode}
                   </span>
-                  <span className="rounded-full border border-sky-400/35 bg-sky-500/20 px-2.5 py-0.5 font-semibold text-sky-200">
-                    {currentLead.stage}
+                  <span className="inline-flex items-center gap-1 rounded-full border border-sky-300/60 bg-sky-500/30 px-2.5 py-0.5 font-extrabold text-white shadow-xs">
+                    Stage: {formatLeadStageLabel(currentLead.stage)}
                   </span>
-                  {availability && <TerritoryStatusPill availability={availability} />}
+                  {ageInfo && (
+                    <>
+                      <span className="rounded-full border border-white/20 bg-white/10 px-2.5 py-0.5 font-semibold text-slate-200">
+                        Created: {ageInfo.formattedDate}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 font-bold tabular-nums ${
+                          ageInfo.tone === 'rose'
+                            ? 'border-rose-400/50 bg-rose-500/25 text-rose-200'
+                            : ageInfo.tone === 'amber'
+                            ? 'border-amber-400/50 bg-amber-500/25 text-amber-200'
+                            : 'border-slate-400/40 bg-slate-500/25 text-slate-100'
+                        }`}
+                      >
+                        {ageInfo.daysOld} {ageInfo.daysOld === 1 ? 'Day' : 'Days'} Old
+                      </span>
+                    </>
+                  )}
+                  {availability && <TerritoryStatusPill availability={availability} showInquiryCount />}
                   {sla?.isSlaBreached && (
                     <span className="rounded-full border border-rose-400/40 bg-rose-500/25 px-2.5 py-0.5 font-bold text-rose-200">
                       SLA Breached · {sla.label}
@@ -925,7 +931,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                 <p className="text-xs text-slate-300 flex flex-wrap items-center gap-x-2.5 gap-y-1">
                   <span className="font-semibold text-white">{currentLead.contactPerson}</span>
                   <span>·</span>
-                  <span>{currentLead.businessProfile}</span>
+                  <span>{formatBusinessProfileLabel(currentLead.businessProfile)}</span>
                   <span>·</span>
                   <span>
                     {currentLead.district}, {currentLead.state}
@@ -945,6 +951,15 @@ export const AcquisitionCallModePage: React.FC = () => {
 
               {/* Right Action Buttons */}
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setEditLeadOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/20 cursor-pointer"
+                >
+                  <Edit3 className="size-3.5 text-amber-300" />
+                  <span>Edit Lead</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => navigate(`/leads/proforma?leadId=${currentLead.id}`)}
@@ -1016,44 +1031,42 @@ export const AcquisitionCallModePage: React.FC = () => {
               <div className="rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Monopoly Lock &amp; Consent
+                    Partner Territory Status &amp; Consent
                   </p>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
                     <span
                       className={
-                        hold?.isActiveHold
-                          ? 'font-bold text-amber-300'
-                          : 'font-semibold text-slate-300'
+                        availability?.availabilityStatus === 'Locked'
+                          ? 'font-bold text-rose-300'
+                          : availability?.availabilityStatus === 'Non-Monopoly Open'
+                          ? 'font-semibold text-sky-300'
+                          : 'font-semibold text-emerald-300'
                       }
                     >
-                      {hold?.isActiveHold
-                        ? `72h Lock (${hold.hoursRemaining}h left)`
-                        : 'No Active Hold'}
+                      {availability?.availabilityStatus === 'Locked'
+                        ? 'Locked by Active Partner'
+                        : availability?.availabilityStatus === 'Non-Monopoly Open'
+                        ? 'Non-Monopoly Open'
+                        : 'Vacant · Monopoly Available'}
                     </span>
                     <span className="text-slate-500">·</span>
                     <span className={isDndBlocked ? 'text-rose-300 font-bold' : 'text-emerald-300'}>
                       {isDndBlocked ? 'Opted Out' : 'DPDP Opt-In'}
                     </span>
                   </div>
+                  {(availability?.activeLeadCount ?? 0) > 0 && (
+                    <p className="mt-0.5 text-[10px] text-indigo-200/90">
+                      {availability?.activeLeadCount} Active{' '}
+                      {availability?.activeLeadCount === 1 ? 'Inquiry' : 'Inquiries'} in District (Non-blocking)
+                    </p>
+                  )}
                 </div>
                 <div className="flex flex-col gap-1 shrink-0">
                   <button
                     type="button"
-                    disabled={isTogglingHold}
-                    onClick={() => void handleToggleMonopolyHold()}
-                    className={`rounded-md px-2 py-1 text-[10px] font-bold cursor-pointer ${
-                      hold?.isActiveHold
-                        ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40'
-                        : 'bg-white/15 text-white hover:bg-white/25'
-                    }`}
-                  >
-                    {hold?.isActiveHold ? 'Release Lock' : '72h Soft-Lock'}
-                  </button>
-                  <button
-                    type="button"
                     disabled={isTogglingDnd}
                     onClick={() => void handleToggleDndOptOut()}
-                    className="rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-white/20 cursor-pointer"
+                    className="rounded-md bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-slate-200 hover:bg-white/20 cursor-pointer"
                   >
                     {isDndBlocked ? 'Restore Opt-In' : 'Mark Opt-Out'}
                   </button>
@@ -1496,9 +1509,17 @@ export const AcquisitionCallModePage: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 2: ACTIVITY & CALL LOG (65% TIMELINE + 35% STREAMLINED CALL LOGGER) */}
+          {/* TAB 1: ACTIVITY & CALL LOG (DEFAULT TAB + LIVE SALT/STOCK QUICK-SEARCH) */}
           {activeTab === 'activity' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div className="space-y-4">
+              {/* Live Salt & Product Initials Quick-Search Bar */}
+              <SaltProductQuickSearch
+                products={pitchCatalogProducts}
+                cartIds={currentCartIds}
+                onToggleProforma={(product) => toggleProformaCartSku(currentLead.id, product)}
+              />
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               {/* Left 65% (7 cols): Filterable Chronological Timeline (NO Sequence/Cadence Box) */}
               <div className="lg:col-span-7 card-base overflow-hidden">
                 <div className="border-b border-border px-4 py-3 flex flex-wrap items-center justify-between gap-2">
@@ -1686,30 +1707,35 @@ export const AcquisitionCallModePage: React.FC = () => {
                     })}
                   </div>
 
-                  {/* Collapsed Rare Exception Override */}
-                  <div className="pt-1">
+                  {/* Highlighted Manual Stage Override Button */}
+                  <div className="pt-1.5">
                     <button
                       type="button"
                       onClick={() => setOverrideStageOpen((v) => !v)}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                        overrideStageOpen
+                          ? 'border-indigo-500 bg-indigo-600 text-white shadow-sm'
+                          : 'border-amber-500/50 bg-amber-50/90 text-amber-800 hover:bg-amber-100 dark:border-amber-400/50 dark:bg-amber-950/45 dark:text-amber-200 dark:hover:bg-amber-900/50'
+                      }`}
                     >
+                      <SlidersHorizontal className="size-3.5" />
+                      <span>Override Stage Manually</span>
                       <ChevronDown
                         className={`size-3 transition-transform ${
                           overrideStageOpen ? 'rotate-180' : ''
                         }`}
                       />
-                      Override stage manually
                     </button>
                     {overrideStageOpen && (
                       <select
                         value={manualStage}
                         onChange={(e) => setManualStage((e.target.value as LeadStage) || '')}
-                        className="mt-1.5 w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs"
+                        className="mt-2 w-full rounded-lg border border-indigo-400/60 bg-background px-2.5 py-2 text-xs font-semibold text-foreground"
                       >
                         <option value="">Use Outcome Auto-Stage ({selectedOutcome.stageHint})</option>
                         {LEAD_STAGES.filter((s) => s !== 'Converted').map((st) => (
                           <option key={st} value={st}>
-                            {st}
+                            {formatLeadStageLabel(st)}
                           </option>
                         ))}
                       </select>
@@ -1821,6 +1847,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                     {isLoggingCall ? 'Saving...' : 'Log Call & Next Lead'}
                   </button>
                 </div>
+              </div>
               </div>
             </div>
           )}
@@ -2297,6 +2324,11 @@ export const AcquisitionCallModePage: React.FC = () => {
         </>
       )}
 
+      <EditLeadModal
+        lead={currentLead}
+        isOpen={editLeadOpen}
+        onClose={() => setEditLeadOpen(false)}
+      />
       <LeadDossierDrawer
         leadId={dossierLeadId}
         onClose={() => setDossierLeadId(null)}

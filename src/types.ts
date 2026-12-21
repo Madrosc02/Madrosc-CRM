@@ -530,6 +530,10 @@ export type LeadSource =
   | 'Bulk CSV';
 
 export type LeadBusinessProfile =
+  | 'Prospect · Wholesale Medical'
+  | 'Prospect · Retail Chemist'
+  | 'Prospect · Field MR Startup'
+  | 'Prospect · Institutional Buyer'
   | 'Existing Pharma Distributor'
   | 'Retail Chemist Upgrading'
   | 'Experienced MR Starting PCD'
@@ -704,6 +708,7 @@ export interface DistrictAvailabilityInfo {
   reservedUntil?: string | null;
   hoursRemaining?: number | null;
   nonMonopolyCount: number;
+  activeLeadCount?: number;
 }
 
 export interface LeadDuplicateMatch {
@@ -748,6 +753,10 @@ export interface PitchCatalogProduct {
   hsnCode?: string;
   gstPercentage: number;
   schemeLabel: string;
+  stockQty?: number | null;
+  stockStatus?: 'In Stock' | 'Low Stock' | 'Out of Stock';
+  indicationSummary?: string;
+  searchKeywords?: string[];
   isNewLaunch?: boolean;
   isSlowMovingOffer?: boolean;
   clinicalUses: string[];

@@ -75,7 +75,7 @@ export const WebhookSetupModal: React.FC<WebhookSetupModalProps> = ({ isOpen, on
         cityTown: matched.district || simDistrict,
         source: simSource,
         campaignName: simCampaign,
-        businessProfile: 'Existing Pharma Distributor',
+        businessProfile: 'Prospect · Wholesale Medical',
         licenseReadiness: 'Applied / Under Process',
         expectedFirstOrderValue: 120000,
         interestedSegments: ['General', 'Gastro'],

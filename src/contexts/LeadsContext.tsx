@@ -110,6 +110,23 @@ interface LeadsContextType {
   addDemandedMolecule: (leadId: string, molecule: string) => Promise<void>;
   removeDemandedMolecule: (leadId: string, molecule: string) => Promise<void>;
   updateLeadDemandNotes: (leadId: string, demandNotes: string) => Promise<void>;
+  updateLeadDetails: (
+    leadId: string,
+    patch: Partial<{
+      firmName: string;
+      contactPerson: string;
+      phoneNormalized: string;
+      alternatePhone: string | null;
+      cityTown: string | null;
+      district: string;
+      state: string;
+      interestedSegments: string[];
+      licenseReadiness: Lead['licenseReadiness'];
+      expectedFirstOrderValue: number;
+      source: Lead['source'];
+      businessProfile: Lead['businessProfile'];
+    }>,
+  ) => Promise<Lead>;
   createPitchAsset: (input: {
     assetType: PitchAssetType;
     title: string;
@@ -756,9 +773,38 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const getDistrictAvailability = useCallback(
-    (state?: string | null, district?: string | null) =>
-      lookupDistrictAvailability(districtAvailabilityMap, state, district),
-    [districtAvailabilityMap],
+    (state?: string | null, district?: string | null): DistrictAvailabilityInfo | null => {
+      const base = lookupDistrictAvailability(districtAvailabilityMap, state, district);
+      if (!base) return null;
+      const stLower = String(state || '').trim().toLowerCase();
+      const distLower = String(district || '').trim().toLowerCase();
+      const activeLeadCount = leads.filter(
+        (l) =>
+          l.stage !== 'Converted' &&
+          l.stage !== 'Lost' &&
+          String(l.state || '').trim().toLowerCase() === stLower &&
+          String(l.district || '').trim().toLowerCase() === distLower,
+      ).length;
+      // Phase 4A: Leads NEVER lock or reserve a district. Only active Partner CRM Monopoly clients lock.
+      if (base.availabilityStatus === 'Monopoly Reserved') {
+        return {
+          ...base,
+          availabilityStatus:
+            base.nonMonopolyCount > 0 ? 'Non-Monopoly Open' : 'Vacant - Monopoly Available',
+          lockedByName: null,
+          entityType: null,
+          assignedTo: null,
+          reservedUntil: null,
+          hoursRemaining: null,
+          activeLeadCount,
+        };
+      }
+      return {
+        ...base,
+        activeLeadCount,
+      };
+    },
+    [districtAvailabilityMap, leads],
   );
 
   const checkDuplicate = useCallback(
@@ -1108,6 +1154,43 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       );
     },
     [isDemoMode],
+  );
+
+  const updateLeadDetails = useCallback(
+    async (
+      leadId: string,
+      patch: Partial<{
+        firmName: string;
+        contactPerson: string;
+        phoneNormalized: string;
+        alternatePhone: string | null;
+        cityTown: string | null;
+        district: string;
+        state: string;
+        interestedSegments: string[];
+        licenseReadiness: Lead['licenseReadiness'];
+        expectedFirstOrderValue: number;
+        source: Lead['source'];
+        businessProfile: Lead['businessProfile'];
+      }>,
+    ): Promise<Lead> => {
+      const target = leads.find((l) => l.id === leadId);
+      if (!target) throw new Error('Lead not found');
+      const nowIso = new Date().toISOString();
+      const merged: Lead = {
+        ...target,
+        ...patch,
+        updatedAt: nowIso,
+      };
+      if (isDemoMode) {
+        setLeads((prev) => prev.map((l) => (l.id === leadId ? merged : l)));
+        return merged;
+      }
+      const updated = await leadsApi.updateLeadInDb(leadId, patch);
+      setLeads((prev) => prev.map((l) => (l.id === leadId ? { ...updated, ...patch } : l)));
+      return { ...updated, ...patch };
+    },
+    [leads, isDemoMode],
   );
 
   const createPitchAsset = useCallback(
@@ -2921,6 +3004,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       addDemandedMolecule,
       removeDemandedMolecule,
       updateLeadDemandNotes,
+      updateLeadDetails,
       createPitchAsset,
       updatePitchAsset,
       reorderPitchAsset,
@@ -2995,6 +3079,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       addDemandedMolecule,
       removeDemandedMolecule,
       updateLeadDemandNotes,
+      updateLeadDetails,
       createPitchAsset,
       updatePitchAsset,
       reorderPitchAsset,

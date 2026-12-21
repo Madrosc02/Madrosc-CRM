@@ -46,12 +46,72 @@ export const LEAD_STAGES: LeadStage[] = [
 ];
 
 export const LEAD_BUSINESS_PROFILES: LeadBusinessProfile[] = [
-  'Existing Pharma Distributor',
-  'Retail Chemist Upgrading',
-  'Experienced MR Starting PCD',
-  'Hospital Supplier',
-  'Other',
+  'Prospect · Wholesale Medical',
+  'Prospect · Retail Chemist',
+  'Prospect · Field MR Startup',
+  'Prospect · Institutional Buyer',
 ];
+
+/**
+ * Clean display label for pipeline stages.
+ * Maps legacy 'Monopoly Reserved' rows to 'Closing / Docs Pending' without data loss.
+ */
+export function formatLeadStageLabel(stage?: LeadStage | string | null): string {
+  if (!stage) return 'New';
+  if (stage === 'Monopoly Reserved') return 'Closing / Docs Pending';
+  return stage;
+}
+
+/**
+ * Clean pre-onboarding business profile label.
+ * Never labels an unconverted prospect as an "Existing Pharma Distributor".
+ */
+export function formatBusinessProfileLabel(profile?: string | null): string {
+  if (!profile) return 'Prospect · Wholesale Medical';
+  switch (profile) {
+    case 'Existing Pharma Distributor':
+      return 'Prospect · Wholesale Medical';
+    case 'Retail Chemist Upgrading':
+      return 'Prospect · Retail Chemist';
+    case 'Experienced MR Starting PCD':
+      return 'Prospect · Field MR Startup';
+    case 'Hospital Supplier':
+      return 'Prospect · Institutional Buyer';
+    case 'Other':
+      return 'Prospect · Wholesale Medical';
+    default:
+      return profile;
+  }
+}
+
+/**
+ * Computes formatted creation date & live age in days for aging triage badges.
+ * - 0–7 days: neutral
+ * - 8–21 days: amber
+ * - 22+ days: rose
+ */
+export function getLeadAgeInfo(createdAt?: string | null): {
+  formattedDate: string;
+  daysOld: number;
+  tone: 'neutral' | 'amber' | 'rose';
+} {
+  if (!createdAt) {
+    return { formattedDate: '—', daysOld: 0, tone: 'neutral' };
+  }
+  const dt = new Date(createdAt);
+  if (Number.isNaN(dt.getTime())) {
+    return { formattedDate: '—', daysOld: 0, tone: 'neutral' };
+  }
+  const formattedDate = dt.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  const daysOld = Math.max(0, Math.floor((Date.now() - dt.getTime()) / 86_400_000));
+  const tone: 'neutral' | 'amber' | 'rose' =
+    daysOld >= 22 ? 'rose' : daysOld >= 8 ? 'amber' : 'neutral';
+  return { formattedDate, daysOld, tone };
+}
 
 export const LEAD_LICENSE_READINESS: LeadLicenseReadiness[] = [
   'Verified 20B/21B + GST',

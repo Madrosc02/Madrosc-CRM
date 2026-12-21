@@ -254,19 +254,6 @@ export const LeadFocusDialer: React.FC<LeadFocusDialerProps> = ({
             >
               360° Dossier
             </button>
-            {currentLead.stage !== 'Monopoly Reserved' && (
-              <button
-                type="button"
-                onClick={() =>
-                  void reserveLeadMonopoly(currentLead.id, 72)
-                    .then(() => addToast(`72h Monopoly hold locked for ${currentLead.district}.`, 'success'))
-                    .catch((e) => addToast(e?.message || 'Cannot reserve', 'error'))
-                }
-                className="inline-flex items-center gap-1 rounded-lg border border-amber-400/60 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-500/20 cursor-pointer"
-              >
-                <Clock className="size-3.5" /> Soft-Lock 72h
-              </button>
-            )}
             <button
               type="button"
               onClick={() => onOpenConvert(currentLead)}

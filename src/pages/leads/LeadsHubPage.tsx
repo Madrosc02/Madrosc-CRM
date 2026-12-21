@@ -19,7 +19,7 @@ import { indianStates } from '../../data/indianStatesAndDistricts';
 import { useLeads } from '../../contexts/LeadsContext';
 import { useToast } from '../../contexts/ToastContext';
 import {
-  getMonopolyHoldStatus,
+  formatLeadStageLabel,
   getSlaStatus,
   LEAD_EXECUTIVES,
   LEAD_LICENSE_READINESS,
@@ -143,12 +143,8 @@ export const LeadsHubPage: React.FC = () => {
       return;
     }
     if (targetStage === 'Monopoly Reserved') {
-      try {
-        await reserveLeadMonopoly(lead.id, 72);
-        addToast(`72-hour Monopoly soft-lock reserved for ${lead.district}.`, 'success');
-      } catch (err: any) {
-        addToast(err?.message || 'Cannot reserve Monopoly lock', 'error');
-      }
+      await updateLeadStage(lead.id, 'Monopoly Reserved');
+      addToast(`Moved ${lead.firmName} to Closing / Docs Pending.`, 'success');
       return;
     }
 
@@ -218,7 +214,7 @@ export const LeadsHubPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground">Leads &amp; Follow-Up Hub</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            7-stage acquisition pipeline, Speed-to-Lead focus dialer, 72h Monopoly soft-locks &amp; atomic onboarding
+            7-stage acquisition pipeline, Speed-to-Lead focus dialer, post-onboarding territory locks &amp; atomic onboarding
           </p>
         </div>
 
@@ -360,10 +356,9 @@ export const LeadsHubPage: React.FC = () => {
             className="rounded-lg border border-input bg-background px-2.5 py-1.5 text-foreground"
           >
             <option value="All">All Territory Status</option>
-            <option value="Vacant - Monopoly Available">Vacant - Monopoly Available</option>
+            <option value="Vacant - Monopoly Available">Vacant · Monopoly Available</option>
             <option value="Non-Monopoly Open">Non-Monopoly Open</option>
-            <option value="Monopoly Reserved">Monopoly Reserved</option>
-            <option value="Locked">Locked</option>
+            <option value="Locked">Locked by Active Partner</option>
           </select>
 
           <select
@@ -399,7 +394,7 @@ export const LeadsHubPage: React.FC = () => {
                     <span
                       className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-bold truncate max-w-[205px] ${STAGE_BADGE_STYLES[stage]}`}
                     >
-                      {stage}
+                      {formatLeadStageLabel(stage)}
                     </span>
                     <p className="mt-1 text-[11px] text-muted-foreground font-mono tabular-nums">
                       {formatINR(colVal)}
@@ -419,7 +414,6 @@ export const LeadsHubPage: React.FC = () => {
                     colLeads.map((lead) => {
                       const avail = getDistrictAvailability(lead.state, lead.district);
                       const sla = getSlaStatus(lead);
-                      const hold = getMonopolyHoldStatus(lead);
                       return (
                         <div
                           key={lead.id}
@@ -477,16 +471,14 @@ export const LeadsHubPage: React.FC = () => {
                           <div className="flex items-center justify-between text-[11px]">
                             <span
                               className={`font-semibold ${
-                                hold.isActiveHold
-                                  ? 'text-amber-700 dark:text-amber-300'
-                                  : sla.tone === 'rose'
+                                sla.tone === 'rose'
                                   ? 'text-rose-600 dark:text-rose-400'
                                   : sla.tone === 'amber'
                                   ? 'text-amber-700 dark:text-amber-300'
                                   : 'text-muted-foreground'
                               }`}
                             >
-                              {hold.isActiveHold ? `Monopoly: ${hold.label}` : sla.label}
+                              {sla.label}
                             </span>
                             <span className="text-[10px] text-muted-foreground tabular-nums">
                               Dials: {lead.callsConnected}/{lead.callAttempts}
@@ -595,7 +587,7 @@ export const LeadsHubPage: React.FC = () => {
                   >
                     {LEAD_STAGES.filter((s) => s !== 'Converted' && s !== 'Lost').map((st) => (
                       <option key={st} value={st}>
-                        {st}
+                        {formatLeadStageLabel(st)}
                       </option>
                     ))}
                   </select>
@@ -662,7 +654,6 @@ export const LeadsHubPage: React.FC = () => {
                 {filteredLeads.map((lead) => {
                   const avail = getDistrictAvailability(lead.state, lead.district);
                   const sla = getSlaStatus(lead);
-                  const hold = getMonopolyHoldStatus(lead);
                   return (
                     <tr
                       key={lead.id}
@@ -718,7 +709,7 @@ export const LeadsHubPage: React.FC = () => {
                         <span
                           className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-bold ${STAGE_BADGE_STYLES[lead.stage]}`}
                         >
-                          {lead.stage}
+                          {formatLeadStageLabel(lead.stage)}
                         </span>
                         {lead.sequenceStep > 0 && (
                           <p className="text-[10px] font-semibold text-purple-700 dark:text-purple-300">
@@ -729,16 +720,14 @@ export const LeadsHubPage: React.FC = () => {
                       <td className="px-3 py-3">
                         <span
                           className={`block font-semibold ${
-                            hold.isActiveHold
-                              ? 'text-amber-700 dark:text-amber-300'
-                              : sla.tone === 'rose'
+                            sla.tone === 'rose'
                               ? 'text-rose-600 dark:text-rose-400'
                               : sla.tone === 'amber'
                               ? 'text-amber-700 dark:text-amber-300'
                               : 'text-muted-foreground'
                           }`}
                         >
-                          {hold.isActiveHold ? `Monopoly: ${hold.label}` : sla.label}
+                          {sla.label}
                         </span>
                         <span className="text-[10px] text-muted-foreground tabular-nums">
                           {lead.callsConnected}/{lead.callAttempts} connected

@@ -291,7 +291,7 @@ export async function bulkCreateLeadsInDb(forms: LeadFormData[], isDemo: boolean
       city_town: form.cityTown?.trim() || null,
       source: form.source || 'Bulk CSV',
       campaign_name: form.campaignName?.trim() || null,
-      business_profile: form.businessProfile || 'Existing Pharma Distributor',
+      business_profile: form.businessProfile || 'Prospect · Wholesale Medical',
       license_readiness: form.licenseReadiness || 'Applied / Under Process',
       gstin: form.gstin ? normalizeGstinCode(form.gstin) : null,
       expected_first_order_value: Number(form.expectedFirstOrderValue) || 0,
@@ -322,6 +322,17 @@ export async function updateLeadInDb(
   patch: Partial<{
     stage: LeadStage;
     lostReason: LeadLostReason | null;
+    firmName: string;
+    contactPerson: string;
+    phoneNormalized: string;
+    alternatePhone: string | null;
+    cityTown: string | null;
+    district: string;
+    state: string;
+    source: Lead['source'];
+    businessProfile: Lead['businessProfile'];
+    interestedSegments: string[];
+    expectedFirstOrderValue: number;
     assignedTo: string;
     firstContactedAt: string | null;
     nextFollowupAt: string | null;
@@ -351,6 +362,17 @@ export async function updateLeadInDb(
 ): Promise<Lead> {
   await ensureAuthenticatedSession();
   const dbPatch: Record<string, any> = {};
+  if (patch.firmName !== undefined) dbPatch.firm_name = patch.firmName.trim();
+  if (patch.contactPerson !== undefined) dbPatch.contact_person = patch.contactPerson.trim();
+  if (patch.phoneNormalized !== undefined) dbPatch.phone_normalized = normalizeIndianPhone(patch.phoneNormalized);
+  if (patch.alternatePhone !== undefined) dbPatch.alternate_phone = patch.alternatePhone ? normalizeIndianPhone(patch.alternatePhone) : null;
+  if (patch.cityTown !== undefined) dbPatch.city_town = patch.cityTown ? patch.cityTown.trim() : null;
+  if (patch.district !== undefined) dbPatch.district = patch.district.trim();
+  if (patch.state !== undefined) dbPatch.state = patch.state.trim();
+  if (patch.source !== undefined) dbPatch.source = patch.source;
+  if (patch.businessProfile !== undefined) dbPatch.business_profile = patch.businessProfile;
+  if (patch.interestedSegments !== undefined) dbPatch.interested_segments = patch.interestedSegments;
+  if (patch.expectedFirstOrderValue !== undefined) dbPatch.expected_first_order_value = Number(patch.expectedFirstOrderValue) || 0;
   if (patch.stage !== undefined) dbPatch.stage = patch.stage;
   if (patch.lostReason !== undefined) dbPatch.lost_reason = patch.lostReason;
   if (patch.assignedTo !== undefined) dbPatch.assigned_to = patch.assignedTo;
@@ -579,6 +601,25 @@ export async function fetchPitchCatalogProductsFromDb(): Promise<PitchCatalogPro
         ? r.clinical_uses
         : []);
     const lifecycleTag = ov?.lifecycleTag || r.lifecycle_tag || (r.is_new_launch ? 'New Launch' : 'Standard');
+    const rawStock =
+      r.stock_qty !== null && r.stock_qty !== undefined
+        ? Number(r.stock_qty)
+        : r.current_stock !== null && r.current_stock !== undefined
+        ? Number(r.current_stock)
+        : r.closing_stock !== null && r.closing_stock !== undefined
+        ? Number(r.closing_stock)
+        : null;
+    const stockQty = rawStock !== null && Number.isFinite(rawStock) ? rawStock : null;
+    const stockStatus: 'In Stock' | 'Low Stock' | 'Out of Stock' =
+      r.stock_status === 'Out of Stock' || r.stock_status === 'Low Stock' || r.stock_status === 'In Stock'
+        ? r.stock_status
+        : stockQty === null
+        ? 'In Stock'
+        : stockQty <= 0
+        ? 'Out of Stock'
+        : stockQty <= 50
+        ? 'Low Stock'
+        : 'In Stock';
     return {
       id: r.id,
       brandName: r.brand_name,
@@ -591,6 +632,10 @@ export async function fetchPitchCatalogProductsFromDb(): Promise<PitchCatalogPro
       hsnCode: r.hsn_code || '3004',
       gstPercentage: Number(r.gst_percentage) || 12,
       schemeLabel,
+      stockQty,
+      stockStatus,
+      indicationSummary: r.indication_summary || undefined,
+      searchKeywords: Array.isArray(r.search_keywords) ? r.search_keywords : [],
       isNewLaunch: Boolean(r.is_new_launch) || lifecycleTag === 'New Launch',
       isSlowMovingOffer: Boolean(r.is_slow_moving_offer) || /(10\+2|5\+1|20\+3)/.test(schemeLabel),
       clinicalUses: medicalUses,
@@ -1171,6 +1216,7 @@ export async function fetchTerritoryWhitespaceView(): Promise<TerritoryWhitespac
       assignedTo: r.assigned_to ?? null,
       reservedUntil: r.reserved_until ?? null,
       nonMonopolyCount: Number(r.non_monopoly_count) || 0,
+      activeLeadCount: Number(r.active_lead_count) || 0,
       inquiryCount30d: Number(r.inquiry_count_30d) || 0,
       pipelineValue30d: Number(r.pipeline_value_30d) || 0,
       statePartnerCount: Number(r.state_partner_count) || 0,
@@ -1774,4 +1820,54 @@ export async function decideRateApprovalInDb(params: {
     .single();
   if (error) throw error;
   return mapRateApproval(data);
+}
+
+/**
+ * PHASE 4A: Fast live salt/brand/initials search RPC for Call Mode Activity & Call Log.
+ * Strictly cost-masked: NEVER returns landing_cost, purchase_rate, vendor_name, or manufacturer_name.
+ */
+export async function searchPitchProductsLiveFromDb(query: string): Promise<PitchCatalogProduct[]> {
+  await ensureAuthenticatedSession();
+  const q = query.trim();
+  const { data, error } = await supabase.rpc('search_pitch_products_live', {
+    p_query: q,
+  });
+  if (error || !Array.isArray(data)) {
+    return [];
+  }
+  return data.map((r: any) => {
+    const rawStock =
+      r.stock_qty !== null && r.stock_qty !== undefined ? Number(r.stock_qty) : null;
+    const stockQty = rawStock !== null && Number.isFinite(rawStock) ? rawStock : null;
+    const stockStatus: 'In Stock' | 'Low Stock' | 'Out of Stock' =
+      r.stock_status === 'Out of Stock' || r.stock_status === 'Low Stock' || r.stock_status === 'In Stock'
+        ? r.stock_status
+        : stockQty === null
+        ? 'In Stock'
+        : stockQty <= 0
+        ? 'Out of Stock'
+        : stockQty <= 50
+        ? 'Low Stock'
+        : 'In Stock';
+    return {
+      id: r.id,
+      brandName: r.brand_name,
+      composition: r.composition || '',
+      segment: r.segment || 'General',
+      packing: r.packing || '10x10',
+      mrp: Number(r.mrp) || 0,
+      ptr: Number(r.ptr) || 0,
+      pts: Number(r.pts) || 0,
+      gstPercentage: 12,
+      schemeLabel: r.scheme_text || 'Net',
+      stockQty,
+      stockStatus,
+      indicationSummary: r.indication_summary || undefined,
+      searchKeywords: Array.isArray(r.search_keywords) ? r.search_keywords : [],
+      clinicalUses: [],
+      lifecycleTag: 'Standard',
+      peakSeasonMonths: [],
+      status: 'Active',
+    };
+  });
 }

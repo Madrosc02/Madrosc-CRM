@@ -333,9 +333,9 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
                 >
                   {sla.label}
                 </span>
-                {hold.isActiveHold && (
-                  <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 font-semibold text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
-                    <Clock className="size-3.5" /> 72h Hold · {hold.label}
+                {availability && (availability.activeLeadCount ?? 0) > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-indigo-300 bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-800 dark:border-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-200">
+                    {availability.activeLeadCount} Active {availability.activeLeadCount === 1 ? 'Inquiry' : 'Inquiries'} in District
                   </span>
                 )}
               </div>
@@ -351,19 +351,6 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
                 >
                   <PhoneCall className="size-3.5" />
                   Dial in Call Mode
-                </button>
-                <button
-                  type="button"
-                  disabled={isUpdatingLock}
-                  onClick={handleToggleMonopolyLock}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                    lead.stage === 'Monopoly Reserved'
-                      ? 'border-amber-400 bg-amber-500/15 text-amber-800 hover:bg-amber-500/25 dark:text-amber-200'
-                      : 'border-border bg-background text-foreground hover:bg-muted'
-                  }`}
-                >
-                  <Clock className="size-3.5" />
-                  {lead.stage === 'Monopoly Reserved' ? 'Release 72h Hold' : 'Soft-Lock 72h Monopoly'}
                 </button>
                 <button
                   type="button"
