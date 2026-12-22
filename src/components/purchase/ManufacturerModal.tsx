@@ -9,6 +9,7 @@ import {
   getGstStateCode,
   INDIAN_STATE_GST_CODES,
   MANUFACTURING_SEGMENTS,
+  SCHEDULE_M_STATUSES,
 } from '../../utils/purchaseNormalization';
 
 interface ManufacturerModalProps {
@@ -50,6 +51,10 @@ export const ManufacturerModal: React.FC<ManufacturerModalProps> = ({
   const [paymentTerms, setPaymentTerms] = useState('30% Advance, 70% Against Dispatch / Bilty');
   const [leadTimeNewDays, setLeadTimeNewDays] = useState('45');
   const [leadTimeRepeatDays, setLeadTimeRepeatDays] = useState('25');
+  const [scheduleMStatus, setScheduleMStatus] = useState('Audit Pending');
+  const [lastAuditDate, setLastAuditDate] = useState('');
+  const [otifScore, setOtifScore] = useState('');
+  const [fssaiLicenseNo, setFssaiLicenseNo] = useState('');
   const [isActive, setIsActive] = useState(true);
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -77,6 +82,10 @@ export const ManufacturerModal: React.FC<ManufacturerModalProps> = ({
       setPaymentTerms(editing.payment_terms || '');
       setLeadTimeNewDays(String(editing.lead_time_new_days ?? 45));
       setLeadTimeRepeatDays(String(editing.lead_time_repeat_days ?? 25));
+      setScheduleMStatus(editing.schedule_m_status || 'Audit Pending');
+      setLastAuditDate(editing.last_audit_date || '');
+      setOtifScore(editing.otif_score !== null && editing.otif_score !== undefined ? String(editing.otif_score) : '');
+      setFssaiLicenseNo(editing.fssai_license_no || '');
       setIsActive(editing.is_active ?? true);
       setNotes(editing.notes || '');
     } else {
@@ -100,6 +109,10 @@ export const ManufacturerModal: React.FC<ManufacturerModalProps> = ({
       setPaymentTerms('30% Advance, 70% Against Dispatch / Bilty');
       setLeadTimeNewDays('45');
       setLeadTimeRepeatDays('25');
+      setScheduleMStatus('Audit Pending');
+      setLastAuditDate('');
+      setOtifScore('');
+      setFssaiLicenseNo('');
       setIsActive(true);
       setNotes('');
     }
@@ -157,6 +170,10 @@ export const ManufacturerModal: React.FC<ManufacturerModalProps> = ({
         payment_terms: paymentTerms.trim() || null,
         lead_time_new_days: Math.max(0, Number(leadTimeNewDays) || 45),
         lead_time_repeat_days: Math.max(0, Number(leadTimeRepeatDays) || 25),
+        schedule_m_status: scheduleMStatus || 'Audit Pending',
+        last_audit_date: lastAuditDate || null,
+        otif_score: otifScore.trim() ? Math.min(100, Math.max(0, Number(otifScore))) : null,
+        fssai_license_no: fssaiLicenseNo.trim() || null,
         is_active: isActive,
         notes: notes.trim() || null,
         updated_at: new Date().toISOString(),
@@ -398,6 +415,50 @@ export const ManufacturerModal: React.FC<ManufacturerModalProps> = ({
                   type="date"
                   value={certificationExpiry}
                   onChange={(e) => setCertificationExpiry(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-muted-foreground">Revised Schedule M Status</label>
+                <select
+                  value={scheduleMStatus}
+                  onChange={(e) => setScheduleMStatus(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-input bg-background px-2.5 py-2 text-foreground"
+                >
+                  {SCHEDULE_M_STATUSES.map((st) => (
+                    <option key={st} value={st}>{st}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="font-semibold text-muted-foreground">Last Audit Date</label>
+                <input
+                  type="date"
+                  value={lastAuditDate}
+                  onChange={(e) => setLastAuditDate(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-muted-foreground">OTIF Score (%)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.1"
+                  value={otifScore}
+                  onChange={(e) => setOtifScore(e.target.value)}
+                  placeholder="e.g. 94.5"
+                  className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-muted-foreground">FSSAI License No. (if Nutra)</label>
+                <input
+                  type="text"
+                  value={fssaiLicenseNo}
+                  onChange={(e) => setFssaiLicenseNo(e.target.value)}
+                  placeholder="100XXXXXXXXXXX"
                   className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground"
                 />
               </div>

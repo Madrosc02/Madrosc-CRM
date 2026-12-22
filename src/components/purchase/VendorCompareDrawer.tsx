@@ -5,6 +5,7 @@ import {
   MessageCircle,
   Phone,
   Plus,
+  Printer,
   Scale,
   X,
 } from 'lucide-react';
@@ -14,6 +15,7 @@ import {
   formatWhatsAppUrl,
   isQuoteStale,
 } from '../../utils/purchaseNormalization';
+import { openVendorComparisonPrintWindow } from '../../lib/purchaseOrderPrint';
 
 interface VendorCompareDrawerProps {
   isOpen: boolean;
@@ -67,13 +69,23 @@ export const VendorCompareDrawer: React.FC<VendorCompareDrawerProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted cursor-pointer"
-          >
-            <X className="size-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openVendorComparisonPrintWindow({ normalizedComposition, items })}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-bold text-foreground hover:bg-muted cursor-pointer"
+            >
+              <Printer className="size-3.5" />
+              Print / Export Comparison Sheet
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted cursor-pointer"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-5">

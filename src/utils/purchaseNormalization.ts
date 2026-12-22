@@ -68,6 +68,34 @@ export const APPROVAL_TYPES: ApprovalType[] = [
   'Cosmetic',
 ];
 
+export const SCHEDULE_M_STATUSES = [
+  'Verified Compliant',
+  'Audit Pending',
+  'Upgrade In Progress',
+  'High Risk - PO Blocked',
+] as const;
+
+export const PO_PRODUCTION_STAGES = [
+  'PO Issued',
+  'Confirmed on Mail',
+  'Artwork & Cylinder Pending',
+  'Artwork Approved',
+  'Under Production',
+  'QC / COA Ready',
+  'Dispatched / Bilty',
+  'GRN Received in Marg',
+  'Cancelled',
+] as const;
+
+export const PO_REGULATORY_SCOPES = [
+  'Drug / Pharma',
+  'Nutraceutical / FSSAI',
+  'Ayurvedic',
+  'Mixed',
+] as const;
+
+export const GST_SLABS = [0, 5, 12, 18] as const;
+
 export interface IndianStateGstCode {
   code: string;
   name: string;
@@ -246,6 +274,11 @@ export const PURCHASE_MAPPING_FIELDS: MappingFieldDef[] = [
     hints: ['regulatory', 'reg cat', 'drug', 'fssai', 'ayush', 'nutra', 'cosmetic'],
   },
   {
+    key: 'hsn_code',
+    label: 'HSN Code',
+    hints: ['hsn', 'sac', 'tariff'],
+  },
+  {
     key: 'quoted_rate',
     label: 'Quoted Rate (₹)',
     hints: ['rate', 'price', 'quote', 'cost', 'net rate', 'ex-factory', 'landing'],
@@ -358,4 +391,77 @@ export function parseNumericValue(raw: unknown): number | null {
   if (!cleaned) return null;
   const n = Number(cleaned);
   return Number.isFinite(n) ? n : null;
+}
+
+export function daysSinceDate(isoDate: string | null | undefined): number | null {
+  if (!isoDate) return null;
+  const dt = new Date(isoDate);
+  if (Number.isNaN(dt.getTime())) return null;
+  dt.setHours(0, 0, 0, 0);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.floor((today.getTime() - dt.getTime()) / 86_400_000);
+}
+
+export function addDaysToIsoDate(isoDate: string, days: number): string {
+  const dt = new Date(isoDate);
+  if (Number.isNaN(dt.getTime())) return isoDate;
+  dt.setDate(dt.getDate() + days);
+  return dt.toISOString().slice(0, 10);
+}
+
+export function isPoDelivered(stage: string | null | undefined): boolean {
+  return stage === 'GRN Received in Marg';
+}
+
+export function isPoClosed(stage: string | null | undefined): boolean {
+  return stage === 'GRN Received in Marg' || stage === 'Cancelled';
+}
+
+export function isPoOverdue(po: {
+  production_stage?: string | null;
+  artwork_approved_at?: string | null;
+  expected_delivery_date?: string | null;
+}): { overdue: boolean; daysSinceArtwork: number | null; reason: string | null } {
+  if (isPoClosed(po.production_stage)) {
+    return { overdue: false, daysSinceArtwork: daysSinceDate(po.artwork_approved_at), reason: null };
+  }
+  const daysArt = daysSinceDate(po.artwork_approved_at);
+  if (daysArt !== null && daysArt > 60) {
+    return {
+      overdue: true,
+      daysSinceArtwork: daysArt,
+      reason: `Artwork approved ${daysArt}d ago (>60d limit)`,
+    };
+  }
+  const daysPastExpected = daysSinceDate(po.expected_delivery_date);
+  if (daysPastExpected !== null && daysPastExpected > 0) {
+    return {
+      overdue: true,
+      daysSinceArtwork: daysArt,
+      reason: `${daysPastExpected}d past expected delivery`,
+    };
+  }
+  return { overdue: false, daysSinceArtwork: daysArt, reason: null };
+}
+
+export function buildLocalPoNumber(existingNumbers: string[]): string {
+  const now = new Date();
+  const month = now.getMonth() + 1;
+  const year = now.getFullYear();
+  const fyStart = month >= 4 ? year : year - 1;
+  const fyEnd = fyStart + 1;
+  const fyCode = `${String(fyStart).slice(-2)}${String(fyEnd).slice(-2)}`;
+  const prefix = `MDR-PO-${fyCode}-`;
+  let maxSeq = 0;
+  for (const num of existingNumbers) {
+    if (num && num.startsWith(prefix)) {
+      const m = num.match(/(\d+)$/);
+      if (m) {
+        const val = parseInt(m[1], 10);
+        if (val > maxSeq) maxSeq = val;
+      }
+    }
+  }
+  return `${prefix}${String(maxSeq + 1).padStart(4, '0')}`;
 }

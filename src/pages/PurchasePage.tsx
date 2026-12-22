@@ -3,11 +3,12 @@ import {
   AlertTriangle,
   Building2,
   ClipboardList,
+  Download,
   Factory,
   FileSpreadsheet,
   FlaskConical,
-  Layers,
   Lock,
+  Plus,
   RefreshCw,
   Search,
   ShoppingCart,
@@ -15,16 +16,24 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useToast } from '../contexts/ToastContext';
+import { formatINR } from '../lib/currencyFormat';
 import type {
   Manufacturer,
   ManufacturerApprovalWithVendor,
+  PurchaseOrder,
   PurchaseTabId,
   StagedPoItem,
 } from '../types/purchase';
-import { getExpiryStatus } from '../utils/purchaseNormalization';
+import {
+  getExpiryStatus,
+  isPoClosed,
+  isPoOverdue,
+} from '../utils/purchaseNormalization';
+import { downloadApprovalTemplateXlsx } from '../utils/purchaseExcelTemplate';
 import { ApprovalFinderTab } from '../components/purchase/ApprovalFinderTab';
 import { ManufacturersDirectoryTab } from '../components/purchase/ManufacturersDirectoryTab';
 import { ExcelApprovalUploaderTab } from '../components/purchase/ExcelApprovalUploaderTab';
+import { ProformaPosTab } from '../components/purchase/ProformaPosTab';
 import { ManufacturerModal } from '../components/purchase/ManufacturerModal';
 import { SingleApprovalModal } from '../components/purchase/SingleApprovalModal';
 import { VendorCompareDrawer } from '../components/purchase/VendorCompareDrawer';
@@ -48,8 +57,11 @@ export const PurchasePage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<PurchaseTabId>('finder');
   const [manufacturers, setManufacturers] = useState<Manufacturer[]>([]);
   const [approvals, setApprovals] = useState<ManufacturerApprovalWithVendor[]>([]);
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [schemaMissing, setSchemaMissing] = useState(false);
+  const [poSchemaMissing, setPoSchemaMissing] = useState(false);
+  const [requestedPoSubView, setRequestedPoSubView] = useState<'builder' | 'tracker' | 'reorder' | null>(null);
 
   // Filters / deep-link state between tabs
   const [finderMfgFilter, setFinderMfgFilter] = useState<string>('');
@@ -76,7 +88,7 @@ export const PurchasePage: React.FC = () => {
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      const [mfgRes, appRes] = await Promise.all([
+      const [mfgRes, appRes, poRes] = await Promise.all([
         supabase
           .from('manufacturers')
           .select('*')
@@ -89,12 +101,19 @@ export const PurchasePage: React.FC = () => {
               id, manufacturer_name, city, state, state_code,
               contact_person, phone, whatsapp, email,
               certifications, segments, payment_terms,
-              lead_time_new_days, lead_time_repeat_days, is_active
+              lead_time_new_days, lead_time_repeat_days,
+              schedule_m_status, otif_score, is_active
             )
           `)
           .eq('is_active', true)
           .order('updated_at', { ascending: false })
           .limit(3000),
+        supabase
+          .from('purchase_orders')
+          .select('*, items:purchase_order_items(*)')
+          .order('po_date', { ascending: false })
+          .order('created_at', { ascending: false })
+          .limit(500),
       ]);
 
       if (mfgRes.error) {
@@ -115,6 +134,20 @@ export const PurchasePage: React.FC = () => {
           return;
         }
         throw appRes.error;
+      }
+
+      if (poRes.error) {
+        const msg = String(poRes.error.message || poRes.error.code || '');
+        if (/relation .* does not exist|PGRST205|42P01/i.test(msg)) {
+          setPoSchemaMissing(true);
+          setPurchaseOrders([]);
+        } else {
+          setPoSchemaMissing(false);
+          setPurchaseOrders([]);
+        }
+      } else {
+        setPoSchemaMissing(false);
+        setPurchaseOrders((poRes.data || []) as PurchaseOrder[]);
       }
 
       setSchemaMissing(false);
@@ -145,20 +178,35 @@ export const PurchasePage: React.FC = () => {
       if (a.segment) segmentSet.add(a.segment);
     }
     let expiringCount = 0;
+    let schedMUnverified = 0;
     for (const m of activeMfgs) {
       const lic = getExpiryStatus(m.mfg_license_expiry, 60);
       const cert = getExpiryStatus(m.certification_expiry, 60);
       if (lic === 'expired' || lic === 'expiring_soon' || cert === 'expired' || cert === 'expiring_soon') {
         expiringCount += 1;
       }
+      if (m.schedule_m_status !== 'Verified Compliant') {
+        schedMUnverified += 1;
+      }
     }
+
+    const openPos = purchaseOrders.filter((po) => !isPoClosed(po.production_stage));
+    const openPoValue = openPos.reduce((sum, po) => sum + (Number(po.grand_total) || 0), 0);
+    const pendingMailCount = openPos.filter((po) => !po.mail_confirmed).length;
+    const overdueCount = openPos.filter((po) => isPoOverdue(po).overdue).length;
+
     return {
       activeManufacturers: activeMfgs.length,
       totalApprovals: approvals.length,
       segmentsCovered: segmentSet.size,
       expiringLicenses: expiringCount,
+      schedMUnverified,
+      openPoCount: openPos.length,
+      openPoValue,
+      pendingMailCount,
+      overdueCount,
     };
-  }, [manufacturers, approvals]);
+  }, [manufacturers, approvals, purchaseOrders]);
 
   const approvalCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -211,8 +259,8 @@ export const PurchasePage: React.FC = () => {
     addToast(`Staged ${item.raw_composition} for PO.`, 'success');
   };
 
-  const handleRemoveStaged = (approvalId: string) => {
-    setStagedItems((prev) => prev.filter((i) => i.approvalId !== approvalId));
+  const handleClearStagedForManufacturer = (mfgId: string) => {
+    setStagedItems((prev) => prev.filter((i) => i.manufacturerId !== mfgId));
   };
 
   const TABS: { id: PurchaseTabId; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
@@ -240,14 +288,46 @@ export const PurchasePage: React.FC = () => {
             Third-party manufacturing directory, instant salt-initials approval finder, multi-vendor rate comparison &amp; bulk Excel ingestion.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void fetchData()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
-        >
-          <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Refresh Vault
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setRequestedPoSubView('builder');
+              setActiveTab('proforma-pos');
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-primary-foreground hover:bg-primary-hover cursor-pointer shadow-sm"
+          >
+            <Plus className="size-3.5" />
+            New Proforma PO
+          </button>
+          <button
+            type="button"
+            onClick={() => downloadApprovalTemplateXlsx()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300 cursor-pointer"
+          >
+            <Download className="size-3.5" />
+            Download Excel Template
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingMfg(null);
+              setMfgModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs font-bold text-foreground hover:bg-muted cursor-pointer"
+          >
+            <Building2 className="size-3.5" />
+            + Add Manufacturer
+          </button>
+          <button
+            type="button"
+            onClick={() => void fetchData()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
+          >
+            <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh Vault
+          </button>
+        </div>
       </div>
 
       {/* Schema migration notice */}
@@ -263,15 +343,22 @@ export const PurchasePage: React.FC = () => {
         </div>
       )}
 
-      {/* Top KPI Strip */}
+      {/* Top MNC Procurement Risk KPI Strip (4 Cards) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
           <div className="flex items-center justify-between text-xs text-muted-foreground font-semibold">
-            <span>Active Manufacturers</span>
+            <span>Active Plants &amp; Compliance</span>
             <Building2 className="size-4 text-primary" />
           </div>
-          <div className="mt-2 text-2xl font-extrabold text-foreground">
-            {kpis.activeManufacturers.toLocaleString('en-IN')}
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-2xl font-extrabold text-foreground">
+              {kpis.activeManufacturers.toLocaleString('en-IN')}
+            </span>
+            {(kpis.expiringLicenses > 0 || kpis.schedMUnverified > 0) && (
+              <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-900/40 dark:text-rose-300">
+                {kpis.expiringLicenses > 0 ? `${kpis.expiringLicenses} exp <60d` : `${kpis.schedMUnverified} unverified`}
+              </span>
+            )}
           </div>
         </div>
 
@@ -280,36 +367,55 @@ export const PurchasePage: React.FC = () => {
             <span>Approved Formulations</span>
             <FlaskConical className="size-4 text-emerald-600" />
           </div>
-          <div className="mt-2 text-2xl font-extrabold text-foreground">
-            {kpis.totalApprovals.toLocaleString('en-IN')}
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-2xl font-extrabold text-foreground">
+              {kpis.totalApprovals.toLocaleString('en-IN')}
+            </span>
+            <span className="text-[11px] font-semibold text-muted-foreground">
+              {kpis.segmentsCovered} segments
+            </span>
           </div>
         </div>
 
         <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
           <div className="flex items-center justify-between text-xs text-muted-foreground font-semibold">
-            <span>Segments Covered</span>
-            <Layers className="size-4 text-blue-600" />
+            <span>Open PO Pipeline (₹)</span>
+            <ClipboardList className="size-4 text-blue-600" />
           </div>
           <div className="mt-2 text-2xl font-extrabold text-foreground">
-            {kpis.segmentsCovered.toLocaleString('en-IN')}
+            {formatINR(kpis.openPoValue)}
+          </div>
+          <div className="mt-0.5 text-[10px] text-muted-foreground font-semibold">
+            {kpis.openPoCount} active · {kpis.pendingMailCount} pending mail confirm
           </div>
         </div>
 
         <div
           className={`rounded-xl border p-4 shadow-sm ${
-            kpis.expiringLicenses > 0
-              ? 'border-amber-500/50 bg-amber-50/40 dark:bg-amber-950/20'
-              : 'border-border bg-card'
+            kpis.overdueCount > 0
+              ? 'border-rose-500/60 bg-rose-50/60 dark:bg-rose-950/30'
+              : 'border-emerald-500/40 bg-emerald-50/35 dark:bg-emerald-950/15'
           }`}
         >
           <div className="flex items-center justify-between text-xs text-muted-foreground font-semibold">
-            <span>Expiring Licenses (&lt;60d)</span>
+            <span>Production Risk Radar</span>
             <AlertTriangle
-              className={`size-4 ${kpis.expiringLicenses > 0 ? 'text-amber-600' : 'text-muted-foreground'}`}
+              className={`size-4 ${kpis.overdueCount > 0 ? 'text-rose-600' : 'text-emerald-600'}`}
             />
           </div>
-          <div className="mt-2 text-2xl font-extrabold text-foreground">
-            {kpis.expiringLicenses.toLocaleString('en-IN')}
+          <div className="mt-2 text-2xl font-extrabold">
+            {kpis.overdueCount > 0 ? (
+              <span className="text-rose-600 dark:text-rose-400">
+                {kpis.overdueCount} Overdue
+              </span>
+            ) : (
+              <span className="text-emerald-700 dark:text-emerald-400 text-lg">
+                All On Track
+              </span>
+            )}
+          </div>
+          <div className="mt-0.5 text-[10px] text-muted-foreground font-semibold">
+            60-day artwork-to-delivery monitor
           </div>
         </div>
       </div>
@@ -411,87 +517,17 @@ export const PurchasePage: React.FC = () => {
       )}
 
       {activeTab === 'proforma-pos' && (
-        <div className="space-y-4">
-          <div className="rounded-xl border border-primary/30 bg-primary/5 p-6 space-y-2">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-primary/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-primary">
-              Phase 7B Preview
-            </div>
-            <h3 className="text-base font-bold text-foreground">
-              Proforma PO Builder &amp; Production Tracker
-            </h3>
-            <p className="text-xs text-muted-foreground max-w-2xl">
-              Coming next in Phase 7B: convert staged approvals into printable GST-aware Purchase Orders, track artwork approvals, batch production milestones, advance payments, and GRN receipts directly inside this vault.
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
-            <div className="flex items-center justify-between border-b border-border px-4 py-3">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
-                Staged Items Ready for PO ({stagedItems.length})
-              </h4>
-              {stagedItems.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setStagedItems([])}
-                  className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
-                >
-                  Clear All
-                </button>
-              )}
-            </div>
-            {stagedItems.length === 0 ? (
-              <div className="p-8 text-center text-xs text-muted-foreground">
-                No items staged yet. Use <span className="font-semibold text-foreground">+ Stage for PO</span> from the Approval Finder tab to queue formulations.
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-border bg-muted/40 text-[10px] font-bold uppercase text-muted-foreground">
-                    <tr>
-                      <th className="px-4 py-2.5">Composition</th>
-                      <th className="px-4 py-2.5">Manufacturer</th>
-                      <th className="px-4 py-2.5">Packing</th>
-                      <th className="px-4 py-2.5 text-right">Quoted Rate</th>
-                      <th className="px-4 py-2.5 text-right">MOQ</th>
-                      <th className="px-4 py-2.5 text-right">Remove</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {stagedItems.map((item) => (
-                      <tr key={item.approvalId}>
-                        <td className="px-4 py-2.5 font-semibold text-foreground">
-                          {item.rawComposition}
-                        </td>
-                        <td className="px-4 py-2.5 text-muted-foreground">
-                          {item.manufacturerName}
-                          {item.city ? ` (${item.city})` : ''}
-                        </td>
-                        <td className="px-4 py-2.5 text-muted-foreground">
-                          {item.packing || item.dosageForm || '—'}
-                        </td>
-                        <td className="px-4 py-2.5 text-right font-semibold">
-                          {item.quotedRate !== null ? `₹${Number(item.quotedRate).toFixed(2)}` : 'Pending'}
-                        </td>
-                        <td className="px-4 py-2.5 text-right">
-                          {item.moq !== null ? Number(item.moq).toLocaleString('en-IN') : '—'}
-                        </td>
-                        <td className="px-4 py-2.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveStaged(item.approvalId)}
-                            className="rounded p-1 text-muted-foreground hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                          >
-                            <Trash2 className="size-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </div>
+        <ProformaPosTab
+          manufacturers={manufacturers}
+          approvals={approvals}
+          purchaseOrders={purchaseOrders}
+          poSchemaMissing={poSchemaMissing}
+          stagedItems={stagedItems}
+          onClearStagedForManufacturer={handleClearStagedForManufacturer}
+          onRefreshOrders={() => void fetchData()}
+          requestedSubView={requestedPoSubView}
+          onSubViewConsumed={() => setRequestedPoSubView(null)}
+        />
       )}
 
       {/* Persistent Client-Side PO Staging Tray Bar */}

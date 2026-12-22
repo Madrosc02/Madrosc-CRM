@@ -23,12 +23,18 @@ import {
   APPROVAL_TYPES,
   autoMapExcelHeaders,
   buildDedupeFingerprint,
+  getGstStateCode,
   MANUFACTURING_SEGMENTS,
   normalizeComposition,
   parseNumericValue,
   PURCHASE_MAPPING_FIELDS,
   REGULATORY_CATEGORIES,
 } from '../../utils/purchaseNormalization';
+import {
+  type DetectedHeaderMetadata,
+  downloadApprovalTemplateXlsx,
+  parseSheetWithTopHeaderDetection,
+} from '../../utils/purchaseExcelTemplate';
 
 interface ExcelApprovalUploaderTabProps {
   manufacturers: Manufacturer[];
@@ -51,6 +57,7 @@ interface ParsedPreviewRow {
   segment: string | null;
   regulatoryCategory: string;
   approvalType: string;
+  hsnCode: string;
   packing: string | null;
   quotedRate: number | null;
   rateUnit: string;
@@ -88,6 +95,8 @@ export const ExcelApprovalUploaderTab: React.FC<ExcelApprovalUploaderTabProps> =
   const [fallbackRegCategory, setFallbackRegCategory] = useState('Drug / Pharma');
   const [isCommitting, setIsCommitting] = useState(false);
   const [progressPct, setProgressPct] = useState(0);
+  const [detectedMeta, setDetectedMeta] = useState<DetectedHeaderMetadata | null>(null);
+  const [autoCreatingMfg, setAutoCreatingMfg] = useState(false);
   const [commitSummary, setCommitSummary] = useState<{
     newCount: number;
     updatedCount: number;
@@ -104,26 +113,45 @@ export const ExcelApprovalUploaderTab: React.FC<ExcelApprovalUploaderTabProps> =
   const loadSheetData = async (wb: XLSX.WorkBook, sheetName: string, mfgId: string) => {
     const ws = wb.Sheets[sheetName];
     if (!ws) return;
-    const jsonRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });
-    if (jsonRows.length === 0) {
+    const parsed = parseSheetWithTopHeaderDetection(ws);
+    if (parsed.rows.length === 0) {
       setHeaders([]);
       setRawRows([]);
-      addToast('Selected worksheet appears empty.', 'info');
+      setDetectedMeta(parsed.metadata.detected ? parsed.metadata : null);
+      addToast('Selected worksheet appears empty (or only contains the example row).', 'info');
       return;
     }
-    const cols = Object.keys(jsonRows[0]).filter((k) => k && !k.startsWith('__EMPTY'));
-    const allCols = cols.length > 0 ? cols : Object.keys(jsonRows[0]);
-    setHeaders(allCols);
-    setRawRows(jsonRows);
+
+    setHeaders(parsed.headers);
+    setRawRows(parsed.rows);
+    setDetectedMeta(parsed.metadata.detected ? parsed.metadata : null);
+
+    let resolvedMfgId = mfgId;
+    if (parsed.metadata.detected) {
+      if (parsed.metadata.defaultSegment && MANUFACTURING_SEGMENTS.includes(parsed.metadata.defaultSegment)) {
+        setFallbackSegment(parsed.metadata.defaultSegment);
+      }
+      if (parsed.metadata.manufacturerName) {
+        const needle = parsed.metadata.manufacturerName.trim().toLowerCase();
+        const exact = manufacturers.find(
+          (m) => m.manufacturer_name.trim().toLowerCase() === needle,
+        );
+        if (exact) {
+          resolvedMfgId = exact.id;
+          setManufacturerId(exact.id);
+          addToast(`Detected Manufacturer from Sheet Header: ${exact.manufacturer_name}`, 'success');
+        }
+      }
+    }
 
     // Check saved column layout for this manufacturer
     let savedMap: PurchaseColumnMap | null = null;
-    if (mfgId) {
+    if (resolvedMfgId) {
       try {
         const { data } = await supabase
           .from('purchase_upload_mappings')
           .select('column_map')
-          .eq('manufacturer_id', mfgId)
+          .eq('manufacturer_id', resolvedMfgId)
           .order('updated_at', { ascending: false })
           .limit(1)
           .maybeSingle();
@@ -134,7 +162,43 @@ export const ExcelApprovalUploaderTab: React.FC<ExcelApprovalUploaderTabProps> =
         // Ignore if table not yet migrated
       }
     }
-    setColumnMap(autoMapExcelHeaders(allCols, savedMap));
+    setColumnMap(autoMapExcelHeaders(parsed.headers, savedMap));
+  };
+
+  const handleAutoCreateManufacturer = async () => {
+    if (!detectedMeta?.manufacturerName) return;
+    setAutoCreatingMfg(true);
+    try {
+      const parts = (detectedMeta.plantCityState || '').split(',').map((s) => s.trim()).filter(Boolean);
+      const city = parts[0] || null;
+      const state = parts[1] || null;
+      const stateCode = state ? getGstStateCode(state) || null : null;
+      const { data, error } = await supabase
+        .from('manufacturers')
+        .insert({
+          manufacturer_name: detectedMeta.manufacturerName.trim(),
+          city,
+          state,
+          state_code: stateCode,
+          gstin: detectedMeta.gstin || null,
+          mfg_license_no: detectedMeta.mfgLicenseNo || null,
+          segments: detectedMeta.defaultSegment ? [detectedMeta.defaultSegment] : [],
+          is_active: true,
+          created_by: user?.id ?? null,
+        })
+        .select('*')
+        .single();
+      if (error) throw error;
+      if (data?.id) {
+        setManufacturerId(data.id);
+        addToast(`Created "${data.manufacturer_name}" and linked to this upload.`, 'success');
+        onUploadComplete();
+      }
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Failed to auto-create manufacturer.', 'error');
+    } finally {
+      setAutoCreatingMfg(false);
+    }
   };
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -202,11 +266,12 @@ export const ExcelApprovalUploaderTab: React.FC<ExcelApprovalUploaderTabProps> =
           segment: null,
           regulatoryCategory: fallbackRegCategory,
           approvalType: fallbackApprovalType,
+          hsnCode: '3004',
           packing: null,
           quotedRate: null,
           rateUnit: 'Per Strip / Unit',
           moq: null,
-          gstPercent: 12,
+          gstPercent: 5,
           notes: null,
           dedupeFingerprint: '',
         };
@@ -221,13 +286,14 @@ export const ExcelApprovalUploaderTab: React.FC<ExcelApprovalUploaderTabProps> =
       const segment = str('segment') || fallbackSegment || null;
       const regulatoryCategory = str('regulatory_category') || fallbackRegCategory || 'Drug / Pharma';
       const approvalType = str('approval_type') || fallbackApprovalType || 'State FDA';
+      const hsnCode = str('hsn_code') || '3004';
       const packing = str('packing') || null;
       const quotedRate = parseNumericValue(str('quoted_rate'));
       const rateUnit = str('rate_unit') || 'Per Strip / Unit';
       const moqRaw = parseNumericValue(str('moq'));
       const moq = moqRaw !== null ? Math.round(moqRaw) : null;
       const gstRaw = parseNumericValue(str('gst_percent'));
-      const gstPercent = gstRaw !== null ? gstRaw : 12;
+      const gstPercent = gstRaw !== null ? gstRaw : 5;
       const notes = str('notes') || null;
 
       const fingerprint = buildDedupeFingerprint(manufacturerId, normalized, dosageForm, packing);
@@ -243,6 +309,7 @@ export const ExcelApprovalUploaderTab: React.FC<ExcelApprovalUploaderTabProps> =
           segment,
           regulatoryCategory,
           approvalType,
+          hsnCode,
           packing,
           quotedRate,
           rateUnit,
@@ -277,6 +344,7 @@ export const ExcelApprovalUploaderTab: React.FC<ExcelApprovalUploaderTabProps> =
             segment,
             regulatoryCategory,
             approvalType,
+            hsnCode,
             packing,
             quotedRate,
             rateUnit,
@@ -297,6 +365,7 @@ export const ExcelApprovalUploaderTab: React.FC<ExcelApprovalUploaderTabProps> =
           segment,
           regulatoryCategory,
           approvalType,
+          hsnCode,
           packing,
           quotedRate,
           rateUnit,
@@ -316,6 +385,7 @@ export const ExcelApprovalUploaderTab: React.FC<ExcelApprovalUploaderTabProps> =
         segment,
         regulatoryCategory,
         approvalType,
+        hsnCode,
         packing,
         quotedRate,
         rateUnit,
@@ -391,6 +461,7 @@ export const ExcelApprovalUploaderTab: React.FC<ExcelApprovalUploaderTabProps> =
         segment: r.segment,
         regulatory_category: r.regulatoryCategory,
         approval_type: r.approvalType,
+        hsn_code: r.hsnCode || '3004',
         packing: r.packing,
         quoted_rate: r.quotedRate,
         rate_unit: r.rateUnit,
@@ -495,15 +566,40 @@ export const ExcelApprovalUploaderTab: React.FC<ExcelApprovalUploaderTabProps> =
       {/* Step 1: Select Manufacturer & Upload File */}
       {step === 1 && (
         <div className="rounded-xl border border-border bg-card p-6 shadow-sm space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-50/40 dark:bg-emerald-950/20 p-4">
+            <div>
+              <h3 className="text-xs font-bold text-foreground">
+                Smart Top-Header Excel Template (.xlsx)
+              </h3>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                Enter the manufacturer&apos;s Company Name, City/State, GSTIN &amp; License ONCE at the top of Sheet 1 — no need to repeat it on every salt row.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                downloadApprovalTemplateXlsx(
+                  manufacturers.find((m) => m.id === manufacturerId) || null,
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer whitespace-nowrap"
+            >
+              <Download className="size-3.5" />
+              Download Approval Template (.xlsx)
+            </button>
+          </div>
+
           <div className="max-w-xl space-y-2">
-            <label className="text-xs font-bold text-foreground">Select Third-Party Manufacturer *</label>
+            <label className="text-xs font-bold text-foreground">
+              Select Third-Party Manufacturer <span className="font-normal text-muted-foreground">(optional if using Top-Header Template)</span>
+            </label>
             <div className="flex items-center gap-2">
               <select
                 value={manufacturerId}
                 onChange={(e) => setManufacturerId(e.target.value)}
                 className="flex-1 rounded-xl border border-input bg-background px-3 py-2.5 text-sm text-foreground"
               >
-                <option value="">Choose manufacturer...</option>
+                <option value="">Auto-detect from template OR choose manufacturer...</option>
                 {manufacturers.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.manufacturer_name} {m.city ? `(${m.city})` : ''}
@@ -520,23 +616,16 @@ export const ExcelApprovalUploaderTab: React.FC<ExcelApprovalUploaderTabProps> =
             </div>
           </div>
 
-          <label
-            className={`flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-10 text-center transition-colors ${
-              manufacturerId
-                ? 'border-primary/50 bg-primary/5 hover:bg-primary/10 cursor-pointer'
-                : 'border-border bg-muted/25 opacity-60 cursor-not-allowed'
-            }`}
-          >
+          <label className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-primary/50 bg-primary/5 hover:bg-primary/10 p-10 text-center transition-colors cursor-pointer">
             <FileSpreadsheet className="size-10 text-primary mb-3" />
             <p className="text-sm font-bold text-foreground">
               Drop or click to upload `.xlsx`, `.xls`, or `.csv`
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
-              Multi-sheet Excel workbooks supported — parsed locally in your browser via SheetJS (`xlsx`).
+              Supports both Madrosc Top-Header Templates and standard flat manufacturer sheets (SheetJS).
             </p>
             <input
               type="file"
-              disabled={!manufacturerId}
               accept=".xlsx,.xls,.csv"
               onChange={handleFileSelected}
               className="hidden"
@@ -548,6 +637,55 @@ export const ExcelApprovalUploaderTab: React.FC<ExcelApprovalUploaderTabProps> =
       {/* Step 2: Smart Column Auto-Mapping */}
       {step === 2 && (
         <div className="rounded-xl border border-border bg-card p-5 shadow-sm space-y-4">
+          {detectedMeta?.detected && (
+            <div className="rounded-xl border border-emerald-500/40 bg-emerald-50/50 dark:bg-emerald-950/25 p-3.5 text-xs flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="font-bold text-emerald-800 dark:text-emerald-300">
+                  Detected Manufacturer from Sheet Header: {detectedMeta.manufacturerName || '(Blank in B2)'}
+                </p>
+                <p className="text-[11px] text-emerald-700/90 dark:text-emerald-300/80 mt-0.5">
+                  {[
+                    detectedMeta.plantCityState && `Location: ${detectedMeta.plantCityState}`,
+                    detectedMeta.gstin && `GSTIN: ${detectedMeta.gstin}`,
+                    detectedMeta.mfgLicenseNo && `Lic: ${detectedMeta.mfgLicenseNo}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || 'Top-header metadata block parsed automatically (example rows ignored).'}
+                </p>
+              </div>
+              {detectedMeta.manufacturerName && !manufacturerId && (
+                <button
+                  type="button"
+                  disabled={autoCreatingMfg}
+                  onClick={() => void handleAutoCreateManufacturer()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
+                >
+                  <Plus className="size-3.5" />
+                  {autoCreatingMfg
+                    ? 'Creating...'
+                    : `Auto-Create "${detectedMeta.manufacturerName}" & Continue Upload`}
+                </button>
+              )}
+            </div>
+          )}
+
+          {!manufacturerId && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-50/40 dark:bg-amber-950/20 p-3 text-xs">
+              <span className="font-bold text-amber-800 dark:text-amber-300">Select Manufacturer to continue:</span>
+              <select
+                value={manufacturerId}
+                onChange={(e) => setManufacturerId(e.target.value)}
+                className="flex-1 min-w-[200px] rounded-lg border border-input bg-background px-2.5 py-1.5 text-foreground"
+              >
+                <option value="">Choose manufacturer...</option>
+                {manufacturers.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.manufacturer_name} {m.city ? `(${m.city})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-foreground">
@@ -650,7 +788,7 @@ export const ExcelApprovalUploaderTab: React.FC<ExcelApprovalUploaderTabProps> =
             </label>
             <button
               type="button"
-              disabled={!columnMap.raw_composition}
+              disabled={!columnMap.raw_composition || !manufacturerId}
               onClick={() => setStep(3)}
               className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-primary-foreground hover:bg-primary-hover cursor-pointer disabled:opacity-50"
             >

@@ -11,6 +11,33 @@ export type ApprovalType =
   | 'Ayush'
   | 'Cosmetic';
 
+export type ScheduleMStatus =
+  | 'Verified Compliant'
+  | 'Audit Pending'
+  | 'Upgrade In Progress'
+  | 'High Risk - PO Blocked';
+
+export type PurchaseOrderType = 'New Order' | 'Repeat Order';
+
+export type PurchaseRegulatoryScope =
+  | 'Drug / Pharma'
+  | 'Nutraceutical / FSSAI'
+  | 'Ayurvedic'
+  | 'Mixed';
+
+export type PurchaseProductionStage =
+  | 'PO Issued'
+  | 'Confirmed on Mail'
+  | 'Artwork & Cylinder Pending'
+  | 'Artwork Approved'
+  | 'Under Production'
+  | 'QC / COA Ready'
+  | 'Dispatched / Bilty'
+  | 'GRN Received in Marg'
+  | 'Cancelled';
+
+export type PurchaseGstMode = 'CGST_SGST' | 'IGST';
+
 export interface Manufacturer {
   id: string;
   manufacturer_name: string;
@@ -33,6 +60,10 @@ export interface Manufacturer {
   payment_terms: string | null;
   lead_time_new_days: number | null;
   lead_time_repeat_days: number | null;
+  schedule_m_status?: ScheduleMStatus | string | null;
+  last_audit_date?: string | null;
+  otif_score?: number | null;
+  fssai_license_no?: string | null;
   is_active: boolean;
   notes: string | null;
   created_by: string | null;
@@ -50,6 +81,7 @@ export interface ManufacturerApproval {
   regulatory_category: RegulatoryCategory | string;
   approval_type: ApprovalType | string | null;
   packing: string | null;
+  hsn_code?: string | null;
   quoted_rate: number | null;
   rate_unit: string | null;
   moq: number | null;
@@ -81,6 +113,8 @@ export interface ManufacturerApprovalWithVendor extends ManufacturerApproval {
     | 'payment_terms'
     | 'lead_time_new_days'
     | 'lead_time_repeat_days'
+    | 'schedule_m_status'
+    | 'otif_score'
     | 'is_active'
   > | null;
 }
@@ -92,6 +126,7 @@ export type PurchaseMappingFieldKey =
   | 'packing'
   | 'approval_type'
   | 'regulatory_category'
+  | 'hsn_code'
   | 'quoted_rate'
   | 'rate_unit'
   | 'moq'
@@ -120,11 +155,115 @@ export interface StagedPoItem {
   dosageForm: string | null;
   segment: string | null;
   packing: string | null;
+  hsnCode?: string | null;
   quotedRate: number | null;
   rateUnit: string | null;
   moq: number | null;
   gstPercent: number | null;
   stagedAt: string;
+}
+
+export interface CompanySnapshot {
+  legalCompanyName: string;
+  officeAddress: string;
+  officialPhone: string;
+  officialEmail: string;
+  gstin: string;
+  dl20bNumber: string;
+  dl21bNumber: string;
+  fssaiNumber?: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankIfsc?: string;
+  upiId?: string;
+  logoDataUrl?: string;
+}
+
+export interface ManufacturerSnapshot {
+  id: string;
+  manufacturer_name: string;
+  plant_address?: string | null;
+  office_address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  state_code?: string | null;
+  gstin?: string | null;
+  mfg_license_no?: string | null;
+  fssai_license_no?: string | null;
+  contact_person?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  schedule_m_status?: string | null;
+}
+
+export interface PurchaseOrderItem {
+  id?: string;
+  purchase_order_id?: string;
+  line_no: number;
+  approval_id?: string | null;
+  product_id?: string | null;
+  brand_name: string;
+  composition: string;
+  dosage_form?: string | null;
+  packing: string;
+  hsn_code: string;
+  batch_qty: number;
+  qty_unit: string;
+  unit_rate: number;
+  gst_percent: number;
+  taxable_amount: number;
+  tax_amount: number;
+  line_total: number;
+  mrp_printed?: number | null;
+  packaging_notes?: string | null;
+}
+
+export interface PurchaseOrder {
+  id: string;
+  po_number: string;
+  po_date: string;
+  manufacturer_id: string;
+  order_type: PurchaseOrderType | string;
+  regulatory_scope: PurchaseRegulatoryScope | string;
+  production_stage: PurchaseProductionStage | string;
+  mail_confirmed: boolean;
+  mail_confirmed_at: string | null;
+  artwork_approved_at: string | null;
+  expected_delivery_date: string | null;
+  delivered_at: string | null;
+  coa_received: boolean;
+  bilty_number: string | null;
+  transporter_name: string | null;
+  gst_mode: PurchaseGstMode | string;
+  subtotal: number;
+  freight_charges: number;
+  freight_gst_percent: number;
+  cgst_total: number;
+  sgst_total: number;
+  igst_total: number;
+  round_off: number;
+  grand_total: number;
+  payment_terms: string | null;
+  delivery_terms: string | null;
+  artwork_cylinder_notes: string | null;
+  special_instructions: string | null;
+  company_snapshot: CompanySnapshot;
+  manufacturer_snapshot: ManufacturerSnapshot;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+  items?: PurchaseOrderItem[];
+}
+
+export interface PurchaseOrderStageLog {
+  id: string;
+  purchase_order_id: string;
+  from_stage: string | null;
+  to_stage: string;
+  note: string | null;
+  changed_by: string | null;
+  changed_by_email: string | null;
+  changed_at: string;
 }
 
 export type PurchaseTabId =

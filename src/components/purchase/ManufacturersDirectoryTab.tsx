@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
   FileSpreadsheet,
   MapPin,
   MessageCircle,
@@ -18,6 +19,7 @@ import {
   getExpiryStatus,
   MANUFACTURING_SEGMENTS,
 } from '../../utils/purchaseNormalization';
+import { downloadApprovalTemplateXlsx } from '../../utils/purchaseExcelTemplate';
 
 interface ManufacturersDirectoryTabProps {
   manufacturers: Manufacturer[];
@@ -232,6 +234,26 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
 
                 {/* Compliance Badges */}
                 <div className="flex flex-wrap gap-1.5">
+                  {m.schedule_m_status && (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        m.schedule_m_status === 'Verified Compliant'
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                          : m.schedule_m_status === 'High Risk - PO Blocked'
+                          ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'
+                          : m.schedule_m_status === 'Upgrade In Progress'
+                          ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                          : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                      }`}
+                    >
+                      Sched M: {m.schedule_m_status}
+                    </span>
+                  )}
+                  {m.otif_score !== null && m.otif_score !== undefined && (
+                    <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300">
+                      OTIF: {Number(m.otif_score).toFixed(1)}%
+                    </span>
+                  )}
                   {renderExpiryBadge('Lic', m.mfg_license_expiry)}
                   {renderExpiryBadge('Cert', m.certification_expiry)}
                   {m.certifications?.map((c) => (
@@ -314,6 +336,14 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
                     {count.toLocaleString('en-IN')} Approval{count === 1 ? '' : 's'} →
                   </button>
                   <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => downloadApprovalTemplateXlsx(m)}
+                      title={`Download pre-filled Excel template for ${m.manufacturer_name}`}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300 cursor-pointer"
+                    >
+                      <Download className="size-3" /> Template
+                    </button>
                     <button
                       type="button"
                       onClick={() => onEditManufacturer(m)}
