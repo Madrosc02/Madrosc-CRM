@@ -42,6 +42,108 @@ import { inferDosageForm, loadPcdProductOverrides } from '../lib/pcdUnitEconomic
 import { ensureAuthenticatedSession } from './api';
 import { normalizeGstinCode, normalizeIndianPhone } from '../lib/leadsEngine';
 
+const ALLOWED_DB_BUSINESS_PROFILES = new Set([
+  'Existing Pharma Distributor',
+  'Retail Chemist Upgrading',
+  'Experienced MR Starting PCD',
+  'Hospital Supplier',
+  'Other',
+]);
+
+const ALLOWED_DB_SOURCES = new Set([
+  'Meta Ads',
+  'IndiaMART',
+  'PharmaHopers',
+  'TradeIndia',
+  'Website',
+  'Referral',
+  'Walk-In / Direct',
+  'Bulk CSV',
+]);
+
+const ALLOWED_DB_LICENSE_READINESS = new Set([
+  'Verified 20B/21B + GST',
+  'Applied / Under Process',
+  'Third-Party Billing Tie-Up',
+]);
+
+const ALLOWED_DB_STAGES = new Set([
+  'New',
+  'Qualified',
+  'Price List / Sample Kit Sent',
+  'Pitching & Negotiation',
+  'Monopoly Reserved',
+  'Converted',
+  'Lost',
+]);
+
+function toDbBusinessProfile(raw?: string | null): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return 'Existing Pharma Distributor';
+  if (ALLOWED_DB_BUSINESS_PROFILES.has(s)) return s;
+  const lower = s.toLowerCase();
+  if (lower.includes('retail') || lower.includes('chemist')) return 'Retail Chemist Upgrading';
+  if (lower.includes('mr') || lower.includes('field') || lower.includes('startup')) return 'Experienced MR Starting PCD';
+  if (lower.includes('hospital') || lower.includes('institutional') || lower.includes('buyer')) return 'Hospital Supplier';
+  if (lower.includes('wholesale') || lower.includes('distributor') || lower.includes('medical') || lower.includes('stockist')) {
+    return 'Existing Pharma Distributor';
+  }
+  if (lower === 'other') return 'Other';
+  return 'Existing Pharma Distributor';
+}
+
+function toDbSource(raw?: string | null, fallback = 'Bulk CSV'): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return fallback;
+  if (ALLOWED_DB_SOURCES.has(s)) return s;
+  const lower = s.toLowerCase();
+  for (const allowed of ALLOWED_DB_SOURCES) {
+    if (allowed.toLowerCase() === lower) return allowed;
+  }
+  if (lower.includes('meta') || lower.includes('facebook') || lower.includes('fb') || lower.includes('instagram')) return 'Meta Ads';
+  if (lower.includes('indiamart')) return 'IndiaMART';
+  if (lower.includes('pharmahoper')) return 'PharmaHopers';
+  if (lower.includes('tradeindia')) return 'TradeIndia';
+  if (lower.includes('web')) return 'Website';
+  if (lower.includes('refer')) return 'Referral';
+  if (lower.includes('walk') || lower.includes('direct')) return 'Walk-In / Direct';
+  return fallback;
+}
+
+function toDbLicenseReadiness(raw?: string | null): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return 'Applied / Under Process';
+  if (ALLOWED_DB_LICENSE_READINESS.has(s)) return s;
+  const lower = s.toLowerCase();
+  if (lower.includes('verified') || lower.includes('20b') || lower.includes('21b')) return 'Verified 20B/21B + GST';
+  if (lower.includes('third') || lower.includes('tie')) return 'Third-Party Billing Tie-Up';
+  return 'Applied / Under Process';
+}
+
+function toDbStage(raw?: string | null): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return 'New';
+  if (ALLOWED_DB_STAGES.has(s)) return s;
+  return 'New';
+}
+
+function formatLeadsConstraintError(err: any): string {
+  const msg = String(err?.message || err || 'Failed to save lead(s).');
+  if (/leads_business_profile_check/i.test(msg)) {
+    return 'Import blocked: invalid Business Profile value (database requires Wholesale/Distributor, Retail Chemist, MR Startup, Hospital Supplier, or Other).';
+  }
+  if (/leads_source_check/i.test(msg)) {
+    return 'Import blocked: invalid Lead Source value.';
+  }
+  if (/leads_license_readiness_check/i.test(msg)) {
+    return 'Import blocked: invalid License Readiness value.';
+  }
+  if (/leads_stage_check/i.test(msg)) {
+    return 'Import blocked: invalid Lead Stage value.';
+  }
+  return msg;
+}
+
 const mapLead = (r: any): Lead => ({
   id: r.id,
   leadCode: r.lead_code,
@@ -240,14 +342,14 @@ export async function createLeadInDb(form: LeadFormData, isDemo: boolean): Promi
     alternate_phone: form.alternatePhone ? normalizeIndianPhone(form.alternatePhone) : null,
     whatsapp_number: form.whatsappNumber ? normalizeIndianPhone(form.whatsappNumber) : phone,
     email: form.email?.trim() || null,
-    state: form.state,
-    district: form.district,
+    state: form.state ? form.state.trim() : null,
+    district: form.district ? form.district.trim() : null,
     city_town: form.cityTown?.trim() || null,
-    source: form.source,
+    source: toDbSource(form.source, 'Walk-In / Direct'),
     campaign_name: form.campaignName?.trim() || null,
-    business_profile: form.businessProfile,
-    license_readiness: form.licenseReadiness,
-    gstin: form.gstin ? normalizeGstinCode(form.gstin) : null,
+    business_profile: toDbBusinessProfile(form.businessProfile),
+    license_readiness: toDbLicenseReadiness(form.licenseReadiness),
+    gstin: form.gstin ? normalizeGstinCode(form.gstin) || null : null,
     dl_20b_number: form.dl20bNumber?.trim() || null,
     dl_20b_expiry: form.dl20bExpiry || null,
     dl_21b_number: form.dl21bNumber?.trim() || null,
@@ -270,7 +372,7 @@ export async function createLeadInDb(form: LeadFormData, isDemo: boolean): Promi
     data = retry.data;
     error = retry.error;
   }
-  if (error) throw error;
+  if (error) throw new Error(formatLeadsConstraintError(error));
   return mapLead(data);
 }
 
@@ -282,24 +384,26 @@ export async function bulkCreateLeadsInDb(forms: LeadFormData[], isDemo: boolean
 
   const rows = forms.map((form) => {
     const phone = normalizeIndianPhone(form.phoneNormalized);
+    const cleanEmail = form.email?.trim() || null;
+    const cleanGstin = form.gstin ? normalizeGstinCode(form.gstin) || null : null;
     return {
       firm_name: form.firmName.trim(),
-      contact_person: form.contactPerson.trim(),
+      contact_person: form.contactPerson.trim() || 'Proprietor',
       phone_normalized: phone,
-      alternate_phone: form.alternatePhone ? normalizeIndianPhone(form.alternatePhone) : null,
-      whatsapp_number: form.whatsappNumber ? normalizeIndianPhone(form.whatsappNumber) : phone,
-      email: form.email?.trim() || null,
+      alternate_phone: form.alternatePhone ? normalizeIndianPhone(form.alternatePhone) || null : null,
+      whatsapp_number: form.whatsappNumber ? normalizeIndianPhone(form.whatsappNumber) || phone : phone,
+      email: cleanEmail,
       state: form.state ? form.state.trim() : null,
       district: form.district ? form.district.trim() : null,
       city_town: form.cityTown?.trim() || null,
       location_confirmed: form.locationConfirmed ?? Boolean(form.state && form.district),
       raw_location_hint: form.rawLocationHint?.trim() || null,
       firm_name_confirmed: form.firmNameConfirmed ?? true,
-      source: form.source || 'Bulk CSV',
+      source: toDbSource(form.source, 'Bulk CSV'),
       campaign_name: form.campaignName?.trim() || null,
-      business_profile: form.businessProfile || 'Prospect · Wholesale Medical',
-      license_readiness: form.licenseReadiness || 'Applied / Under Process',
-      gstin: form.gstin ? normalizeGstinCode(form.gstin) : null,
+      business_profile: toDbBusinessProfile(form.businessProfile),
+      license_readiness: toDbLicenseReadiness(form.licenseReadiness),
+      gstin: cleanGstin,
       expected_first_order_value: Number(form.expectedFirstOrderValue) || 0,
       interested_segments: form.interestedSegments || [],
       stage: 'New',
@@ -307,7 +411,7 @@ export async function bulkCreateLeadsInDb(forms: LeadFormData[], isDemo: boolean
       assigned_at: nowIso,
       next_followup_at: nextFollowup,
       whatsapp_opt_in: form.whatsappOptIn ?? true,
-      consent_source: form.consentSource || form.source || 'Bulk CSV',
+      consent_source: form.consentSource || toDbSource(form.source, 'Bulk CSV'),
       is_demo: isDemo,
     };
   });
@@ -328,7 +432,7 @@ export async function bulkCreateLeadsInDb(forms: LeadFormData[], isDemo: boolean
     data = retry.data;
     error = retry.error;
   }
-  if (error) throw error;
+  if (error) throw new Error(formatLeadsConstraintError(error));
   return (data || []).map(mapLead);
 }
 
@@ -390,11 +494,11 @@ export async function updateLeadInDb(
   if (patch.locationConfirmed !== undefined) dbPatch.location_confirmed = patch.locationConfirmed;
   if (patch.rawLocationHint !== undefined) dbPatch.raw_location_hint = patch.rawLocationHint ? patch.rawLocationHint.trim() : null;
   if (patch.firmNameConfirmed !== undefined) dbPatch.firm_name_confirmed = patch.firmNameConfirmed;
-  if (patch.source !== undefined) dbPatch.source = patch.source;
-  if (patch.businessProfile !== undefined) dbPatch.business_profile = patch.businessProfile;
+  if (patch.source !== undefined) dbPatch.source = toDbSource(patch.source, 'Bulk CSV');
+  if (patch.businessProfile !== undefined) dbPatch.business_profile = toDbBusinessProfile(patch.businessProfile);
   if (patch.interestedSegments !== undefined) dbPatch.interested_segments = patch.interestedSegments;
   if (patch.expectedFirstOrderValue !== undefined) dbPatch.expected_first_order_value = Number(patch.expectedFirstOrderValue) || 0;
-  if (patch.stage !== undefined) dbPatch.stage = patch.stage;
+  if (patch.stage !== undefined) dbPatch.stage = toDbStage(patch.stage);
   if (patch.lostReason !== undefined) dbPatch.lost_reason = patch.lostReason;
   if (patch.assignedTo !== undefined) dbPatch.assigned_to = patch.assignedTo;
   if (patch.firstContactedAt !== undefined) dbPatch.first_contacted_at = patch.firstContactedAt;
