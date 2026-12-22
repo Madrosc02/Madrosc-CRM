@@ -5,6 +5,7 @@ export type PartnerModuleKey =
   | 'clients'
   | 'products'
   | 'party_ledger'
+  | 'marg_daily_sync'
   | 'reports'
   | 'settings'
   | 'admin_panel';
@@ -54,6 +55,7 @@ export const PARTNER_CRM_MODULE_DEFS: PermissionItemDef<PartnerModuleKey>[] = [
   { key: 'clients', label: 'Clients', description: 'Active franchise partners directory' },
   { key: 'products', label: 'Products', description: 'Product master & portfolio catalog' },
   { key: 'party_ledger', label: 'Party Ledger', description: 'Outstanding dues & Marg statements' },
+  { key: 'marg_daily_sync', label: 'Marg Daily Sync', description: 'Daily Sale Register, Stock/Batch & Receipt uploads' },
   { key: 'reports', label: 'Reports Studio', description: 'Custom reports & printable exports' },
   { key: 'settings', label: 'Settings', description: 'Workspace preferences & templates' },
   { key: 'admin_panel', label: 'Admin Governance Panel', description: 'Team, permissions & audit controls' },
@@ -104,6 +106,7 @@ export function getDefaultVisibleModules(
     clients: hasPartner,
     products: hasPartner,
     party_ledger: hasPartner,
+    marg_daily_sync: hasPartner && (isSuperAdmin || enterpriseRole === 'accounts_billing'),
     reports: hasPartner && (isSuperAdmin || isManager),
     settings: isSuperAdmin || isManager,
     admin_panel: isSuperAdmin,

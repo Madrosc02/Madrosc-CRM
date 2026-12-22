@@ -44,6 +44,30 @@ function getStockPill(product: PitchCatalogProduct): { label: string; className:
   };
 }
 
+const NEAR_EXPIRY_PILL = (product: PitchCatalogProduct) => {
+  const nearest = (product as any).nearestExpiryDate as string | undefined;
+  const nearQty = Number((product as any).nearExpiryQty) || 0;
+  if (!nearest || nearQty <= 0) return null;
+  const days = Math.floor((new Date(nearest).getTime() - Date.now()) / 86_400_000);
+  if (days > 180) return null;
+  const dt = new Date(nearest);
+  const mmYy = Number.isNaN(dt.getTime())
+    ? ''
+    : `${String(dt.getMonth() + 1).padStart(2, '0')}/${String(dt.getFullYear()).slice(-2)}`;
+  const isPriority = days <= 120;
+  return (
+    <span
+      className={`inline-flex rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+        isPriority
+          ? 'border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300'
+          : 'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+      }`}
+    >
+      {isPriority ? 'Priority Push' : 'Near Expiry'} · {mmYy} · {Math.round(nearQty)}u
+    </span>
+  );
+};
+
 /**
  * PHASE 5A: Marg ERP-style Keyboard-First Product Master Selection Overlay.
  * Strictly cost/manufacturer-masked for Leads & Acquisition.
@@ -205,6 +229,7 @@ export const MargProductSelectModal: React.FC<MargProductSelectModalProps> = ({
                           <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
                             {sanitizePharmaText(product.packing)}
                           </span>
+                          {NEAR_EXPIRY_PILL(product)}
                           {isActive && (
                             <CornerDownLeft className="size-3.5 text-primary shrink-0" />
                           )}

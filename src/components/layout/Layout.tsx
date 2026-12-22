@@ -22,6 +22,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/call-mode': 'Call Mode',
   '/clients': 'Clients',
   '/ledger': 'Party Ledger',
+  '/marg-sync': 'Marg Daily Sync',
   '/products': 'Products',
   '/reports': 'Reports',
   '/settings': 'Settings',
@@ -44,7 +45,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     };
   }, []);
   const { user, userRole, workspaceAccess, selectWorkspace, signOut } = useAuth();
-  const { canViewModule, isSuperAdmin } = useUserPermissions();
+  const { canViewModule, hasAuthority, isSuperAdmin } = useUserPermissions();
   const { theme, toggleTheme } = useTheme();
   const {
     isDemoMode,
@@ -92,6 +93,9 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         : []),
     ];
     const opsItems: NavSection['items'] = [
+      ...(isSuperAdmin || hasAuthority('can_upload_marg_ledger') || canViewModule('marg_daily_sync')
+        ? [{ id: 'marg-sync', label: 'Marg Daily Sync', icon: 'sync' as const, href: '/marg-sync' }]
+        : []),
       ...(canViewModule('reports')
         ? [{ id: 'reports', label: 'Reports', icon: 'reports' as const, href: '/reports' }]
         : []),
@@ -106,7 +110,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       { id: 'core', label: 'Workspace', items: coreItems },
       { id: 'operations', label: 'Operations', items: opsItems },
     ];
-  }, [canViewModule, isSuperAdmin]);
+  }, [canViewModule, hasAuthority, isSuperAdmin]);
 
   const pendingTasks = useMemo(() => tasks.filter((t) => !t.completed).slice(0, 5), [tasks]);
   const overdueCount = useMemo(
