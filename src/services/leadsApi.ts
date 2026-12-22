@@ -1771,20 +1771,82 @@ const mapProforma = (r: any): LeadProforma => ({
   isDemo: Boolean(r.is_demo),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
+  deletedAt: r.deleted_at ?? null,
+  deletedBy: r.deleted_by ?? null,
+  deleteReason: r.delete_reason ?? null,
+  revisionNo: Number(r.revision_no) || 1,
+  lastEditedAt: r.last_edited_at ?? null,
+  lastEditedBy: r.last_edited_by ?? null,
 });
 
-export async function fetchLeadProformasFromDb(isDemo: boolean): Promise<LeadProforma[]> {
+export async function fetchLeadProformasFromDb(
+  isDemo: boolean,
+  includeDeleted = false,
+): Promise<LeadProforma[]> {
   await ensureAuthenticatedSession();
-  const { data, error } = await supabase
+  let query = supabase
     .from('lead_proformas')
     .select('*')
     .eq('is_demo', isDemo)
     .order('created_at', { ascending: false });
+  if (!includeDeleted) {
+    query = query.is('deleted_at', null);
+  }
+  let { data, error } = await query;
+  // Backward-compatible fallback if Phase 7C SQL migration hasn't been applied yet
+  if (error && /deleted_at|column .* does not exist/i.test(error.message || '')) {
+    const retry = await supabase
+      .from('lead_proformas')
+      .select('*')
+      .eq('is_demo', isDemo)
+      .order('created_at', { ascending: false });
+    data = retry.data;
+    error = retry.error;
+  }
   if (error) {
     if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
     throw error;
   }
   return (data || []).map(mapProforma);
+}
+
+export async function softDeleteLeadProformaInDb(
+  proformaId: string,
+  reason?: string,
+): Promise<void> {
+  await ensureAuthenticatedSession();
+  const { data: userData } = await supabase.auth.getUser();
+  const { error } = await supabase
+    .from('lead_proformas')
+    .update({
+      deleted_at: new Date().toISOString(),
+      deleted_by: userData?.user?.id ?? null,
+      delete_reason: reason?.trim() || null,
+    })
+    .eq('id', proformaId);
+  if (error) throw error;
+}
+
+export async function restoreLeadProformaInDb(proformaId: string): Promise<void> {
+  await ensureAuthenticatedSession();
+  const { error } = await supabase
+    .from('lead_proformas')
+    .update({
+      deleted_at: null,
+      deleted_by: null,
+      delete_reason: null,
+    })
+    .eq('id', proformaId);
+  if (error) throw error;
+}
+
+export async function purgeLeadProformaForeverInDb(proformaId: string): Promise<void> {
+  await ensureAuthenticatedSession();
+  const { error } = await supabase
+    .from('lead_proformas')
+    .delete()
+    .eq('id', proformaId);
+  if (error) throw error;
 }
 
 export async function upsertLeadProformaInDb(
@@ -1831,12 +1893,29 @@ export async function upsertLeadProformaInDb(
   };
 
   if (proforma.id && !proforma.id.startsWith('demo-')) {
-    const { data, error } = await supabase
+    const { data: userData } = await supabase.auth.getUser();
+    const updatePayload: Record<string, any> = {
+      ...payload,
+      revision_no: (proforma.revisionNo || 1) + 1,
+      last_edited_at: new Date().toISOString(),
+      last_edited_by: userData?.user?.id ?? null,
+    };
+    let { data, error } = await supabase
       .from('lead_proformas')
-      .update(payload)
+      .update(updatePayload)
       .eq('id', proforma.id)
       .select()
       .single();
+    if (error && /revision_no|last_edited|column .* does not exist/i.test(error.message || '')) {
+      const retry = await supabase
+        .from('lead_proformas')
+        .update(payload)
+        .eq('id', proforma.id)
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
     return mapProforma(data);
   }

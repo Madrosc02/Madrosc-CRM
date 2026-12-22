@@ -1075,6 +1075,12 @@ export interface LeadProforma {
   isDemo: boolean;
   createdAt: string;
   updatedAt: string;
+  deletedAt?: string | null;
+  deletedBy?: string | null;
+  deleteReason?: string | null;
+  revisionNo?: number;
+  lastEditedAt?: string | null;
+  lastEditedBy?: string | null;
 }
 
 export type RateApprovalRequestType =

@@ -8,16 +8,19 @@ import {
   History,
   Mail,
   PackageSearch,
+  Pencil,
   Plus,
   Printer,
   RefreshCw,
   Repeat,
+  RotateCcw,
   Save,
   Search,
   ShieldAlert,
   Trash2,
   X,
 } from 'lucide-react';
+import { PharmaSearchCombobox, type PharmaSearchOption } from '../common/PharmaSearchCombobox';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -159,14 +162,18 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
   requestedSubView,
   onSubViewConsumed,
 }) => {
-  const { user } = useAuth();
+  const { user, enterpriseRole } = useAuth();
   const { addToast } = useToast();
   const { products: canonicalProducts, loading: loadingProducts } = useCanonicalProducts();
+  const isSuperAdmin =
+    enterpriseRole === 'super_admin' ||
+    String(user?.email || '').toLowerCase() === 'mirmehrajahmad31@gmail.com';
 
   const [subView, setSubView] = useState<PoSubView>('tracker');
 
   // --- Builder state ---
   const [editingPoId, setEditingPoId] = useState<string | null>(null);
+  const [editingRevisionNo, setEditingRevisionNo] = useState<number>(1);
   const [poNumber, setPoNumber] = useState('');
   const [poDate, setPoDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [manufacturerId, setManufacturerId] = useState('');
@@ -198,6 +205,11 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
   const [filterStage, setFilterStage] = useState('');
   const [filterMail, setFilterMail] = useState('');
   const [filterOverdueOnly, setFilterOverdueOnly] = useState(false);
+  const [showDeletedPos, setShowDeletedPos] = useState(false);
+  const [deleteTargetPo, setDeleteTargetPo] = useState<PurchaseOrder | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deletingPo, setDeletingPo] = useState(false);
+  const [purgeTargetPo, setPurgeTargetPo] = useState<PurchaseOrder | null>(null);
   const [timelinePo, setTimelinePo] = useState<PurchaseOrder | null>(null);
   const [timelineLogs, setTimelineLogs] = useState<PurchaseOrderStageLog[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
@@ -340,27 +352,41 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
     }
   };
 
-  const filteredMfgApprovals = useMemo(() => {
+  const approvalComboOptions = useMemo<PharmaSearchOption[]>(() => {
     if (!manufacturerId) return [];
-    const pool = approvals.filter((a) => a.manufacturer_id === manufacturerId);
-    const q = approvalSearch.trim();
-    if (!q) return pool.slice(0, 12);
-    return pool
-      .filter((a) => matchesInitialsQuery(q, a.normalized_composition, a.raw_composition))
-      .slice(0, 12);
-  }, [approvals, manufacturerId, approvalSearch]);
+    return approvals
+      .filter((a) => a.manufacturer_id === manufacturerId)
+      .map((a) => ({
+        id: a.id,
+        group: 'Manufacturer Approved Salts',
+        label: a.raw_composition,
+        sublabel: `${a.packing || a.dosage_form || '—'} · HSN ${a.hsn_code || '3004'} · MOQ ${a.moq ?? '—'}`,
+        badge: a.quoted_rate ? `₹${Number(a.quoted_rate).toFixed(2)}` : 'Quote?',
+        badgeTone: a.quoted_rate ? 'emerald' : 'amber',
+        searchText: `${a.raw_composition} ${a.normalized_composition} ${a.packing || ''}`,
+        value: a.raw_composition,
+        payload: a,
+      }));
+  }, [approvals, manufacturerId]);
 
-  const filteredCatalog = useMemo(() => {
-    const q = catalogSearch.trim().toLowerCase();
-    if (!q) return [];
-    return canonicalProducts
-      .filter(
-        (p) =>
-          p.brandName.toLowerCase().includes(q) ||
-          (p.composition || '').toLowerCase().includes(q),
-      )
-      .slice(0, 10);
-  }, [canonicalProducts, catalogSearch]);
+  const catalogComboOptions = useMemo<PharmaSearchOption[]>(() => {
+    return canonicalProducts.map((p) => ({
+      id: p.id,
+      group: 'Madrosc Live Products Catalog',
+      label: p.brandName,
+      sublabel: `${p.composition || '—'} · ${p.packing || '—'}`,
+      badge: p.stockStatus || `MRP ₹${Number(p.mrp || 0).toFixed(2)}`,
+      badgeTone:
+        p.stockStatus === 'Out of Stock'
+          ? 'rose'
+          : p.stockStatus === 'Low Stock'
+          ? 'amber'
+          : 'emerald',
+      searchText: `${p.brandName} ${p.composition || ''} ${p.packing || ''}`,
+      value: p.brandName,
+      payload: p,
+    }));
+  }, [canonicalProducts]);
 
   const addFromApproval = (a: ManufacturerApprovalWithVendor) => {
     const stale = isQuoteStale(a.rate_updated_at);
@@ -447,6 +473,7 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
 
   const resetBuilder = () => {
     setEditingPoId(null);
+    setEditingRevisionNo(1);
     setPoNumber('');
     setPoDate(new Date().toISOString().slice(0, 10));
     setOrderType('Repeat Order');
@@ -527,14 +554,28 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
 
         let savedPo: PurchaseOrder;
         if (editingPoId) {
+          const nextRev = (editingRevisionNo || 1) + 1;
           const { data, error } = await supabase
             .from('purchase_orders')
-            .update(poPayload)
+            .update({
+              ...poPayload,
+              revision_no: nextRev,
+              last_edited_at: nowIso,
+              last_edited_by: user?.id ?? null,
+            })
             .eq('id', editingPoId)
             .select('*')
             .single();
           if (error) throw error;
           await supabase.from('purchase_order_items').delete().eq('purchase_order_id', editingPoId);
+          await supabase.from('purchase_order_stage_logs').insert({
+            purchase_order_id: editingPoId,
+            from_stage: (data as PurchaseOrder).production_stage,
+            to_stage: (data as PurchaseOrder).production_stage,
+            note: `PO edited by Super Admin (Rev ${nextRev})`,
+            changed_by: user?.id ?? null,
+            changed_by_email: user?.email ?? null,
+          });
           savedPo = data as PurchaseOrder;
         } else {
           const { data, error } = await supabase
@@ -736,9 +777,106 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
     }
   };
 
+  const handleEditExistingPo = (po: PurchaseOrder) => {
+    setEditingPoId(po.id);
+    setEditingRevisionNo(po.revision_no || 1);
+    setPoNumber(po.po_number);
+    setPoDate(po.po_date);
+    setManufacturerId(po.manufacturer_id);
+    setOrderType((po.order_type as PurchaseOrderType) || 'Repeat Order');
+    setRegulatoryScope((po.regulatory_scope as PurchaseRegulatoryScope) || 'Drug / Pharma');
+    setGstMode((po.gst_mode as PurchaseGstMode) || 'IGST');
+    setMailConfirmed(Boolean(po.mail_confirmed));
+    setExpectedDeliveryDate(po.expected_delivery_date || '');
+    setFreightCharges(String(po.freight_charges ?? 0));
+    setFreightGstPercent(String(po.freight_gst_percent ?? 5));
+    setPaymentTerms(po.payment_terms || '');
+    setDeliveryTerms(po.delivery_terms || '');
+    setArtworkCylinderNotes(po.artwork_cylinder_notes || '');
+    setSpecialInstructions(po.special_instructions || '');
+    setComplianceOverride(false);
+    setItems(
+      (po.items && po.items.length > 0
+        ? po.items.map((it, idx) => computeLineItem({ ...it, line_no: idx + 1 }, idx + 1))
+        : [emptyLineItem(1)]),
+    );
+    setSubView('builder');
+  };
+
+  const handleSoftDeletePo = async () => {
+    if (!deleteTargetPo) return;
+    setDeletingPo(true);
+    try {
+      const { error } = await supabase
+        .from('purchase_orders')
+        .update({
+          deleted_at: new Date().toISOString(),
+          deleted_by: user?.id ?? null,
+          delete_reason: deleteReason.trim() || null,
+        })
+        .eq('id', deleteTargetPo.id);
+      if (error) throw error;
+      addToast(`Moved ${deleteTargetPo.po_number} to Deleted POs.`, 'success');
+      setDeleteTargetPo(null);
+      setDeleteReason('');
+      onRefreshOrders();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Failed to delete PO.', 'error');
+    } finally {
+      setDeletingPo(false);
+    }
+  };
+
+  const handleRestorePo = async (po: PurchaseOrder) => {
+    try {
+      const { error } = await supabase
+        .from('purchase_orders')
+        .update({
+          deleted_at: null,
+          deleted_by: null,
+          delete_reason: null,
+        })
+        .eq('id', po.id);
+      if (error) throw error;
+      addToast(`Restored ${po.po_number}.`, 'success');
+      onRefreshOrders();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Failed to restore PO.', 'error');
+    }
+  };
+
+  const handlePurgePoForever = async () => {
+    if (!purgeTargetPo) return;
+    setDeletingPo(true);
+    try {
+      const { error } = await supabase
+        .from('purchase_orders')
+        .delete()
+        .eq('id', purgeTargetPo.id);
+      if (error) throw error;
+      addToast(`Permanently deleted ${purgeTargetPo.po_number}.`, 'success');
+      setPurgeTargetPo(null);
+      onRefreshOrders();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Failed to permanently delete PO.', 'error');
+    } finally {
+      setDeletingPo(false);
+    }
+  };
+
+  const activeOrders = useMemo(
+    () => purchaseOrders.filter((po) => !po.deleted_at),
+    [purchaseOrders],
+  );
+  const deletedOrders = useMemo(
+    () => purchaseOrders.filter((po) => Boolean(po.deleted_at)),
+    [purchaseOrders],
+  );
+
   const filteredOrders = useMemo(() => {
+    const source = showDeletedPos ? deletedOrders : activeOrders;
     const q = trackerSearch.trim().toLowerCase();
-    return purchaseOrders.filter((po) => {
+    return source.filter((po) => {
       if (filterMfg && po.manufacturer_id !== filterMfg) return false;
       if (filterOrderType && po.order_type !== filterOrderType) return false;
       if (filterStage && po.production_stage !== filterStage) return false;
@@ -751,11 +889,11 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
       }
       return true;
     });
-  }, [purchaseOrders, trackerSearch, filterMfg, filterOrderType, filterStage, filterMail, filterOverdueOnly]);
+  }, [activeOrders, deletedOrders, showDeletedPos, trackerSearch, filterMfg, filterOrderType, filterStage, filterMail, filterOverdueOnly]);
 
   // --- Marg Low-Stock Reorder Queue ---
   const reorderQueue = useMemo(() => {
-    const openPos = purchaseOrders.filter((po) => !isPoClosed(po.production_stage));
+    const openPos = activeOrders.filter((po) => !isPoClosed(po.production_stage));
     return canonicalProducts
       .filter((p) => p.stockQty !== null && p.stockQty !== undefined && Number(p.stockQty) <= 50)
       .map((p) => {
@@ -913,7 +1051,9 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
               <div>
                 <h3 className="text-sm font-bold text-foreground">
-                  {editingPoId ? `Editing PO ${poNumber}` : 'New Proforma Purchase Order'}
+                  {editingPoId
+                    ? `Editing PO #${poNumber} (Rev ${editingRevisionNo})`
+                    : 'New Proforma Purchase Order'}
                 </h3>
                 <p className="text-[11px] text-muted-foreground">
                   Keyboard-first Marg-style entry: Tab/Enter across cells · Ctrl+End to Save &amp; Preview A4 PDF · Immutable letterhead snapshot saved on commit.
@@ -924,7 +1064,7 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
                 onClick={resetBuilder}
                 className="text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
               >
-                Reset Form
+                {editingPoId ? 'Cancel Edit' : 'Reset Form'}
               </button>
             </div>
 
@@ -1037,83 +1177,39 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
               </div>
             )}
 
-            {/* Quick Pre-load Search Bars */}
+            {/* Quick Pre-load Search Bars (PharmaSearchCombobox) */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1 text-xs">
-              <div className="relative">
-                <label className="font-semibold text-muted-foreground">
+              <div>
+                <label className="font-semibold text-muted-foreground block mb-1">
                   Quick Add from Manufacturer&apos;s Approved List (initials search)
                 </label>
-                <div className="relative mt-1">
-                  <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
-                  <input
-                    type="text"
-                    disabled={!manufacturerId}
-                    value={approvalSearch}
-                    onChange={(e) => setApprovalSearch(e.target.value)}
-                    placeholder={manufacturerId ? 'Type salt initials e.g. acec para...' : 'Select a manufacturer first'}
-                    className="w-full rounded-lg border border-input bg-background pl-8 pr-3 py-2 text-foreground disabled:opacity-50"
-                  />
-                </div>
-                {manufacturerId && approvalSearch.trim() && filteredMfgApprovals.length > 0 && (
-                  <div className="absolute z-20 mt-1 w-full max-h-56 overflow-y-auto rounded-lg border border-border bg-card shadow-xl divide-y divide-border">
-                    {filteredMfgApprovals.map((a) => (
-                      <button
-                        key={a.id}
-                        type="button"
-                        onClick={() => addFromApproval(a)}
-                        className="w-full text-left px-3 py-2 hover:bg-muted cursor-pointer flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-semibold text-foreground truncate">{a.raw_composition}</div>
-                          <div className="text-[10px] text-muted-foreground">
-                            {a.packing || a.dosage_form || '—'} · HSN {a.hsn_code || '3004'} · MOQ {a.moq ?? '—'}
-                          </div>
-                        </div>
-                        <span className="font-bold text-primary whitespace-nowrap">
-                          {a.quoted_rate ? `₹${Number(a.quoted_rate).toFixed(2)}` : 'Quote?'}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <PharmaSearchCombobox
+                  value={approvalSearch}
+                  onChange={setApprovalSearch}
+                  onSelect={(opt) => {
+                    if (opt.payload) addFromApproval(opt.payload as ManufacturerApprovalWithVendor);
+                  }}
+                  options={approvalComboOptions}
+                  disabled={!manufacturerId}
+                  placeholder={manufacturerId ? 'Type salt initials e.g. acec para, cef...' : 'Select a manufacturer first'}
+                  inputClassName="w-full rounded-lg border border-input bg-background pl-9 pr-8 py-2 text-xs text-foreground disabled:opacity-50"
+                />
               </div>
 
-              <div className="relative">
-                <label className="font-semibold text-muted-foreground">
+              <div>
+                <label className="font-semibold text-muted-foreground block mb-1">
                   Quick Add from Madrosc Live Products Catalog
                 </label>
-                <div className="relative mt-1">
-                  <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
-                  <input
-                    type="text"
-                    value={catalogSearch}
-                    onChange={(e) => setCatalogSearch(e.target.value)}
-                    placeholder={loadingProducts ? 'Loading catalog...' : 'Search brand name or composition...'}
-                    className="w-full rounded-lg border border-input bg-background pl-8 pr-3 py-2 text-foreground"
-                  />
-                </div>
-                {catalogSearch.trim() && filteredCatalog.length > 0 && (
-                  <div className="absolute z-20 mt-1 w-full max-h-56 overflow-y-auto rounded-lg border border-border bg-card shadow-xl divide-y divide-border">
-                    {filteredCatalog.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => addFromCatalog(p)}
-                        className="w-full text-left px-3 py-2 hover:bg-muted cursor-pointer flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-semibold text-foreground truncate">{p.brandName}</div>
-                          <div className="text-[10px] text-muted-foreground truncate">
-                            {p.composition} · {p.packing}
-                          </div>
-                        </div>
-                        <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
-                          MRP ₹{Number(p.mrp || 0).toFixed(2)}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <PharmaSearchCombobox
+                  value={catalogSearch}
+                  onChange={setCatalogSearch}
+                  onSelect={(opt) => {
+                    if (opt.payload) addFromCatalog(opt.payload as (typeof canonicalProducts)[number]);
+                  }}
+                  options={catalogComboOptions}
+                  placeholder={loadingProducts ? 'Loading catalog...' : 'Type brand initials or salt...'}
+                  inputClassName="w-full rounded-lg border border-input bg-background pl-9 pr-8 py-2 text-xs text-foreground"
+                />
               </div>
             </div>
           </div>
@@ -1450,6 +1546,20 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
               />
               Overdue Only
             </label>
+            {isSuperAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowDeletedPos((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-bold cursor-pointer ${
+                  showDeletedPos
+                    ? 'border-rose-500 bg-rose-600 text-white'
+                    : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Trash2 className="size-3" />
+                Deleted POs ({deletedOrders.length})
+              </button>
+            )}
           </div>
 
           <div className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
@@ -1572,41 +1682,87 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
                           </td>
                           <td className="px-3 py-2.5 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => openPurchaseOrderPrintWindow({ po })}
-                                title="View / Download A4 PDF"
-                                className="rounded p-1.5 border border-border bg-background hover:bg-muted text-foreground cursor-pointer"
-                              >
-                                <Printer className="size-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void navigator.clipboard.writeText(buildPoWhatsAppSummary(po));
-                                  addToast(`Copied WhatsApp / Email summary for ${po.po_number}.`, 'success');
-                                }}
-                                title="Copy WhatsApp / Email PO Dispatch Summary"
-                                className="rounded p-1.5 border border-border bg-background hover:bg-muted text-foreground cursor-pointer"
-                              >
-                                <Copy className="size-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleReorderAsRepeat(po)}
-                                title="Re-Order as Repeat PO"
-                                className="rounded p-1.5 border border-border bg-background hover:bg-primary/10 text-primary cursor-pointer"
-                              >
-                                <Repeat className="size-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void openTimeline(po)}
-                                title="Stage Audit Timeline"
-                                className="rounded p-1.5 border border-border bg-background hover:bg-muted text-foreground cursor-pointer"
-                              >
-                                <History className="size-3.5" />
-                              </button>
+                              {showDeletedPos && isSuperAdmin ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleRestorePo(po)}
+                                    title="Restore PO"
+                                    className="inline-flex items-center gap-1 rounded px-2 py-1 border border-emerald-500/40 bg-emerald-500/10 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                                  >
+                                    <RotateCcw className="size-3" /> Restore
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setPurgeTargetPo(po)}
+                                    title="Delete Forever"
+                                    className="inline-flex items-center gap-1 rounded px-2 py-1 border border-rose-500/40 bg-rose-500/10 text-[10px] font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                                  >
+                                    <Trash2 className="size-3" /> Delete Forever
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => openPurchaseOrderPrintWindow({ po })}
+                                    title="View / Download A4 PDF"
+                                    className="rounded p-1.5 border border-border bg-background hover:bg-muted text-foreground cursor-pointer"
+                                  >
+                                    <Printer className="size-3.5" />
+                                  </button>
+                                  {isSuperAdmin && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleEditExistingPo(po)}
+                                      title="Edit PO (Super Admin)"
+                                      className="rounded p-1.5 border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 cursor-pointer"
+                                    >
+                                      <Pencil className="size-3.5" />
+                                    </button>
+                                  )}
+                                  {isSuperAdmin && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setDeleteTargetPo(po);
+                                        setDeleteReason('');
+                                      }}
+                                      title="Delete PO (Super Admin)"
+                                      className="rounded p-1.5 border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 cursor-pointer"
+                                    >
+                                      <Trash2 className="size-3.5" />
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void navigator.clipboard.writeText(buildPoWhatsAppSummary(po));
+                                      addToast(`Copied WhatsApp / Email summary for ${po.po_number}.`, 'success');
+                                    }}
+                                    title="Copy WhatsApp / Email PO Dispatch Summary"
+                                    className="rounded p-1.5 border border-border bg-background hover:bg-muted text-foreground cursor-pointer"
+                                  >
+                                    <Copy className="size-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleReorderAsRepeat(po)}
+                                    title="Re-Order as Repeat PO"
+                                    className="rounded p-1.5 border border-border bg-background hover:bg-primary/10 text-primary cursor-pointer"
+                                  >
+                                    <Repeat className="size-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void openTimeline(po)}
+                                    title="Stage Audit Timeline"
+                                    className="rounded p-1.5 border border-border bg-background hover:bg-muted text-foreground cursor-pointer"
+                                  >
+                                    <History className="size-3.5" />
+                                  </button>
+                                </>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1701,6 +1857,79 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Soft-Delete PO Confirmation Modal (Super Admin) */}
+      {deleteTargetPo && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl space-y-3 text-xs">
+            <h3 className="text-sm font-bold text-foreground">Delete Purchase Order?</h3>
+            <div className="rounded-lg border border-border bg-muted/40 p-3 space-y-1">
+              <div><strong>PO #:</strong> {deleteTargetPo.po_number}</div>
+              <div><strong>Manufacturer:</strong> {deleteTargetPo.manufacturer_snapshot?.manufacturer_name || '—'}</div>
+              <div><strong>Date:</strong> {deleteTargetPo.po_date} · <strong>Total:</strong> {formatINR(deleteTargetPo.grand_total)}</div>
+            </div>
+            <div>
+              <label className="font-semibold text-muted-foreground">Reason (optional)</label>
+              <input
+                type="text"
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                placeholder="e.g. Test PO / Duplicate entry"
+                className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground"
+              />
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Safe soft-delete: hides from active lists, KPIs, and Marg reorder guards. You can restore or permanently purge it anytime under <strong>Deleted POs</strong>.
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeleteTargetPo(null)}
+                className="rounded-lg border border-border px-3 py-1.5 font-semibold hover:bg-muted cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingPo}
+                onClick={() => void handleSoftDeletePo()}
+                className="rounded-lg bg-rose-600 px-3.5 py-1.5 font-bold text-white hover:bg-rose-700 cursor-pointer disabled:opacity-50"
+              >
+                {deletingPo ? 'Deleting...' : 'Delete PO'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Permanent Purge Confirmation Modal (Super Admin) */}
+      {purgeTargetPo && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
+          <div className="w-full max-w-md rounded-xl border border-rose-500/50 bg-card p-5 shadow-2xl space-y-3 text-xs">
+            <h3 className="text-sm font-bold text-rose-600">Permanently Delete PO Forever?</h3>
+            <p className="text-muted-foreground">
+              This will permanently remove <strong>{purgeTargetPo.po_number}</strong> and its line items from Supabase. This cannot be undone.
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPurgeTargetPo(null)}
+                className="rounded-lg border border-border px-3 py-1.5 font-semibold hover:bg-muted cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingPo}
+                onClick={() => void handlePurgePoForever()}
+                className="rounded-lg bg-rose-700 px-3.5 py-1.5 font-bold text-white hover:bg-rose-800 cursor-pointer disabled:opacity-50"
+              >
+                {deletingPo ? 'Purging...' : 'Delete Forever'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

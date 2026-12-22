@@ -6,9 +6,9 @@ import {
   Phone,
   Plus,
   Scale,
-  Search,
   X,
 } from 'lucide-react';
+import { PharmaSearchCombobox, type PharmaSearchOption } from '../common/PharmaSearchCombobox';
 import type { Manufacturer, ManufacturerApprovalWithVendor } from '../../types/purchase';
 import {
   APPROVAL_TYPES,
@@ -78,7 +78,49 @@ export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
     return ordered.length > 0 ? ordered : MANUFACTURING_SEGMENTS.slice(0, 7);
   }, [approvals]);
 
+  const searchOptions = useMemo<PharmaSearchOption[]>(() => {
+    const saltMap = new Map<string, { raw: string; vendors: Set<string> }>();
+    for (const a of approvals) {
+      const key = a.normalized_composition;
+      if (!key) continue;
+      if (!saltMap.has(key)) {
+        saltMap.set(key, { raw: a.raw_composition, vendors: new Set() });
+      }
+      saltMap.get(key)!.vendors.add(a.manufacturer_id);
+    }
+
+    const opts: PharmaSearchOption[] = [];
+    saltMap.forEach((info, norm) => {
+      const count = info.vendors.size;
+      opts.push({
+        id: `salt-${norm}`,
+        group: 'Matching Salts / Compositions',
+        label: info.raw,
+        sublabel: norm !== info.raw.toLowerCase() ? norm : undefined,
+        badge: `${count} Plant${count === 1 ? '' : 's'}`,
+        badgeTone: 'emerald',
+        searchText: `${info.raw} ${norm}`,
+        value: info.raw,
+      });
+    });
+
+    for (const m of manufacturers) {
+      opts.push({
+        id: `mfg-${m.id}`,
+        group: 'Matching Manufacturers',
+        label: m.manufacturer_name,
+        sublabel: [m.city, m.state].filter(Boolean).join(', ') || undefined,
+        badge: m.schedule_m_status || undefined,
+        badgeTone: m.schedule_m_status === 'Verified Compliant' ? 'blue' : 'slate',
+        searchText: `${m.manufacturer_name} ${m.city || ''} ${m.state || ''}`,
+        value: m.manufacturer_name,
+      });
+    }
+    return opts;
+  }, [approvals, manufacturers]);
+
   const filtered = useMemo(() => {
+    const qLower = debouncedQuery.trim().toLowerCase();
     return approvals.filter((a) => {
       if (initialManufacturerFilter && a.manufacturer_id !== initialManufacturerFilter) return false;
       if (selectedSegment !== 'All' && a.segment !== selectedSegment) return false;
@@ -90,8 +132,11 @@ export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
       if (onlyQuoted && (a.quoted_rate === null || a.quoted_rate === undefined || Number(a.quoted_rate) <= 0)) {
         return false;
       }
-      if (!matchesInitialsQuery(debouncedQuery, a.normalized_composition, a.raw_composition)) {
-        return false;
+      if (qLower) {
+        const mfgMatch = (a.manufacturer?.manufacturer_name || '').toLowerCase().includes(qLower);
+        if (!mfgMatch && !matchesInitialsQuery(debouncedQuery, a.normalized_composition, a.raw_composition)) {
+          return false;
+        }
       }
       return true;
     });
@@ -110,30 +155,18 @@ export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
       {/* Prominent Global Initials Search Bar */}
       <div className="rounded-xl border border-border bg-card p-4 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[260px]">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-            <input
-              ref={searchInputRef}
-              type="text"
+          <div className="flex-1 min-w-[260px]">
+            <PharmaSearchCombobox
+              inputRef={searchInputRef}
               value={rawQuery}
-              onChange={(e) => setRawQuery(e.target.value)}
-              placeholder="Type salt initials (e.g. acec, cef, rab dom, methyl, azith)..."
-              className="w-full rounded-xl border border-input bg-background pl-10 pr-9 py-2.5 text-sm font-medium text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+              onChange={setRawQuery}
+              onSelect={(opt) => {
+                setRawQuery(opt.value);
+                setDebouncedQuery(opt.value);
+              }}
+              options={searchOptions}
+              placeholder="Type salt initials or manufacturer (e.g. acec, cef, rab dom, amox clav)..."
             />
-            {rawQuery && (
-              <button
-                type="button"
-                onClick={() => {
-                  setRawQuery('');
-                  setDebouncedQuery('');
-                  searchInputRef.current?.focus();
-                }}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:bg-muted cursor-pointer"
-                aria-label="Clear search"
-              >
-                <X className="size-3.5" />
-              </button>
-            )}
           </div>
           <button
             type="button"

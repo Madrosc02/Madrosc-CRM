@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { PharmaSearchCombobox, type PharmaSearchOption } from '../common/PharmaSearchCombobox';
 import { useToast } from '../../contexts/ToastContext';
 import { calculateProductMetrics } from '../../utils/productAnalytics';
 import {
@@ -592,24 +593,46 @@ const ProductsPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative flex-1 min-w-[230px] max-w-md">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-              <input
-                type="text"
-                placeholder="Smart search: Brand, Salt, 'pain killer', 'zyme syp', Manufacturer, HSN..."
+            <div className="flex-1 min-w-[240px] max-w-lg">
+              <PharmaSearchCombobox
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-9 pr-8 py-2 bg-white dark:bg-[#0e1525] border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 text-xs font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+                onChange={setSearchTerm}
+                onSelect={(opt) => setSearchTerm(opt.value)}
+                options={(() => {
+                  const opts: PharmaSearchOption[] = [];
+                  const saltCounts = new Map<string, number>();
+                  for (const p of products) {
+                    const s = (p.composition || '').trim();
+                    if (!s) continue;
+                    saltCounts.set(s, (saltCounts.get(s) || 0) + 1);
+                    const qty = Number((p as any).stockQty ?? (p as any).stock_qty ?? (p as any).stock ?? 0);
+                    opts.push({
+                      id: `brand-${p.id}`,
+                      group: 'Matching Brands',
+                      label: p.brandName,
+                      sublabel: `${s} · ${p.packing || '—'}`,
+                      badge: qty <= 0 ? 'Out' : qty <= 50 ? 'Low' : 'In Stock',
+                      badgeTone: qty <= 0 ? 'rose' : qty <= 50 ? 'amber' : 'emerald',
+                      searchText: `${p.brandName} ${s} ${p.packing || ''}`,
+                      value: p.brandName,
+                    });
+                  }
+                  saltCounts.forEach((count, salt) => {
+                    opts.push({
+                      id: `salt-${salt}`,
+                      group: 'Matching Salts / Compositions',
+                      label: salt,
+                      badge: `${count} Product${count === 1 ? '' : 's'}`,
+                      badgeTone: 'blue',
+                      searchText: salt,
+                      value: salt,
+                    });
+                  });
+                  return opts;
+                })()}
+                placeholder="Type brand or salt initials (e.g. cef, amox clav, rab dom)..."
+                inputClassName="w-full pl-9 pr-8 py-2 bg-white dark:bg-[#0e1525] border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 text-xs font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
               />
-              {searchTerm && (
-                <button
-                  type="button"
-                  onClick={() => setSearchTerm('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
             </div>
 
             <select

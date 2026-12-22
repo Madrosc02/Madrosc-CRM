@@ -190,7 +190,7 @@ export const PurchasePage: React.FC = () => {
       }
     }
 
-    const openPos = purchaseOrders.filter((po) => !isPoClosed(po.production_stage));
+    const openPos = purchaseOrders.filter((po) => !po.deleted_at && !isPoClosed(po.production_stage));
     const openPoValue = openPos.reduce((sum, po) => sum + (Number(po.grand_total) || 0), 0);
     const pendingMailCount = openPos.filter((po) => !po.mail_confirmed).length;
     const overdueCount = openPos.filter((po) => isPoOverdue(po).overdue).length;

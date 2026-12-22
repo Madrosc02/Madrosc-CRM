@@ -252,6 +252,12 @@ export interface PurchaseOrder {
   created_by: string | null;
   created_at: string;
   updated_at: string;
+  deleted_at?: string | null;
+  deleted_by?: string | null;
+  delete_reason?: string | null;
+  revision_no?: number;
+  last_edited_at?: string | null;
+  last_edited_by?: string | null;
   items?: PurchaseOrderItem[];
 }
 

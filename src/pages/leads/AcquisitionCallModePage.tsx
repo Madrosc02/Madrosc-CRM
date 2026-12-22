@@ -77,6 +77,7 @@ import type {
   RateApprovalStatus,
 } from '../../types';
 import { TerritoryStatusPill } from '../../components/leads/TerritoryStatusPill';
+import { AdminPiDeleteButton } from '../../components/leads/AdminPiDeleteControls';
 import { QuickConfirmLeadBar } from '../../components/leads/QuickConfirmLeadBar';
 import { LeadDossierDrawer } from '../../components/leads/LeadDossierDrawer';
 import { ConvertLeadWizardModal } from '../../components/leads/ConvertLeadWizardModal';
@@ -2084,6 +2085,10 @@ export const AcquisitionCallModePage: React.FC = () => {
                               >
                                 Edit / View
                               </button>
+                              <AdminPiDeleteButton
+                                proforma={pf}
+                                onChanged={() => window.location.reload()}
+                              />
                               <button
                                 type="button"
                                 onClick={() =>
