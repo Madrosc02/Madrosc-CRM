@@ -127,8 +127,29 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
     navigate('/dashboard');
   };
 
+  const isProformaRoute = location.pathname.startsWith('/leads/proforma');
+  const dlpShieldActive = !isSuperAdmin && !isProformaRoute;
+
+  // Phase 6A: Block Ctrl+P / Cmd+P printing of lead lists for non-Super Admin users
+  React.useEffect(() => {
+    if (!dlpShieldActive) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        window.alert('Lead list printing & bulk export is disabled by Madrosc Security Policy.');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [dlpShieldActive]);
+
   return (
-    <div className="flex min-h-dvh w-full max-w-full overflow-x-clip bg-background text-foreground font-sans">
+    <div
+      className={cn(
+        'flex min-h-dvh w-full max-w-full overflow-x-clip bg-background text-foreground font-sans',
+        dlpShieldActive && 'select-none print:hidden',
+      )}
+    >
       {/* Mobile Backdrop */}
       <div
         aria-hidden="true"

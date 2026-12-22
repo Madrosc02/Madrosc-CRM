@@ -336,6 +336,9 @@ export const UserPermissionsDrawer: React.FC<UserPermissionsDrawerProps> = ({
             <h3 className="text-xs font-extrabold uppercase tracking-wider text-foreground">
               Section B — Functional Authorities &amp; Sensitive Actions
             </h3>
+            <div className="rounded-lg border border-amber-500/40 bg-amber-50/75 dark:bg-amber-950/35 px-3 py-2 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+              Leads data downloads are strictly locked to Super Admin only; executives may only download Proforma PDFs.
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-xl border border-border p-3.5">
               {USER_AUTHORITY_DEFS.map((a) => {
                 const checked = isOwner ? true : Boolean(userAuthorities[a.key]);

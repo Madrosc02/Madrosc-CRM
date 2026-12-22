@@ -163,6 +163,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     (data.email || userEmail || '').split('@')[0] ||
                     'Executive';
 
+                const isOwnerEmail =
+                    (data.email || userEmail || '').trim().toLowerCase() === PROTECTED_OWNER_EMAIL;
+                const isDeactivated = !isOwnerEmail && data.is_active === false;
+
+                if (isDeactivated) {
+                    setUserRole('user');
+                    setEnterpriseRole(resolvedEnterprise);
+                    setUserDisplayName(resolvedName);
+                    setUserStatus('rejected');
+                    setWorkspaceAccess(resolvedAccess);
+                    setAuthError('Account Access Revoked — Contact Management');
+                    void supabase.auth.signOut();
+                    return;
+                }
+
                 setUserRole(resolvedRole);
                 setEnterpriseRole(resolvedEnterprise);
                 setUserDisplayName(resolvedName);

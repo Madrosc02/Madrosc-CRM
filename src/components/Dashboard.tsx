@@ -8,6 +8,7 @@ import { buildStateFilterOptions, indianStatesAndDistricts, resolveMasterStateNa
 import type { Customer, Invoice, Payment, Sale, Task } from '../types';
 import { ActionQueueDrawer } from './crm-dashboard/action-queue-drawer';
 import { AddClientDialog } from './crm-dashboard/add-client-dialog';
+import { SilentPartnerChurnRadarCard } from './dashboard/SilentPartnerChurnRadarCard';
 import { AttentionCard } from './crm-dashboard/attention-card';
 import { DashboardSkeleton } from './crm-dashboard/dashboard-skeleton';
 import { DivisionRevenueCard } from './crm-dashboard/division-revenue-card';
@@ -2368,6 +2369,8 @@ const Dashboard: React.FC = () => {
           )}
         </div>
       </OverlayDialog>
+
+      <SilentPartnerChurnRadarCard />
 
       <PartnerComparisonDrawer
         open={compareDrawerPartnerIds.length >= 2}

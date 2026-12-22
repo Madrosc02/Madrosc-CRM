@@ -51,6 +51,7 @@ import {
 import type { AcquisitionTask, AcquisitionTaskStatus, Lead } from '../../types';
 import { AddLeadDrawer } from '../../components/leads/AddLeadDrawer';
 import { CreateAndTagTaskModal } from '../../components/leads/CreateAndTagTaskModal';
+import { UnpaidProformasAlertPanel } from '../../components/leads/UnpaidProformasAlertPanel';
 import { LeadDossierDrawer } from '../../components/leads/LeadDossierDrawer';
 import { RateApprovalsQueuePanel } from '../../components/leads/RateApprovalsQueuePanel';
 import { ConvertLeadWizardModal } from '../../components/leads/ConvertLeadWizardModal';
@@ -975,6 +976,9 @@ export const AcquisitionDashboardPage: React.FC = () => {
           </p>
         </div>
       </div>
+
+      {/* PHASE 6A: Unpaid Proformas (>48h Follow-Up) */}
+      <UnpaidProformasAlertPanel proformas={leadProformas} />
 
       {/* ROW 3 — EXECUTIVE CHARTS ROW (2 SIDE-BY-SIDE CARDS) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

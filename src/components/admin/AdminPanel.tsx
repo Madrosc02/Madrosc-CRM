@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Shield,
   ShieldCheck,
+  ShieldOff,
   SlidersHorizontal,
   Swords,
   Target,
@@ -62,6 +63,7 @@ import { DataVaultSecurityTab } from './DataVaultSecurityTab';
 import { RolePermissionMatrixTab } from './RolePermissionMatrixTab';
 import { TeamAccessTab } from './TeamAccessTab';
 import { UserPermissionsDrawer } from './UserPermissionsDrawer';
+import { OffboardUserModal } from './OffboardUserModal';
 import { CompanyPitchAssetsTab } from './CompanyPitchAssetsTab';
 import { BattlecardsManagerTab } from './BattlecardsManagerTab';
 import { CollateralVaultManagerTab } from './CollateralVaultManagerTab';
@@ -133,6 +135,7 @@ const AdminPanel: React.FC = () => {
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [isAddUserOpen, setIsAddUserOpen] = useState(false);
   const [permissionsTargetUser, setPermissionsTargetUser] = useState<AdminUserRecord | null>(null);
+  const [offboardTargetUser, setOffboardTargetUser] = useState<AdminUserRecord | null>(null);
   const [sessionCredentials, setSessionCredentials] = useState<
     Record<string, SessionCredentialEntry>
   >(() => getAdminSessionCredentialMap());
@@ -851,7 +854,7 @@ const AdminPanel: React.FC = () => {
                           {u.status === 'approved' ? 'Active' : u.status}
                         </span>
                       </td>
-                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap space-x-1.5">
                         <button
                           type="button"
                           onClick={() => setPermissionsTargetUser(u)}
@@ -860,6 +863,16 @@ const AdminPanel: React.FC = () => {
                           <SlidersHorizontal className="size-3.5" />
                           Configure Access &amp; Authorities
                         </button>
+                        {!u.isProtectedOwner && u.status === 'approved' && (
+                          <button
+                            type="button"
+                            onClick={() => setOffboardTargetUser(u)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-50/85 dark:bg-rose-950/40 px-2.5 py-1.5 text-[11px] font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-600 hover:text-white transition-colors cursor-pointer"
+                          >
+                            <ShieldOff className="size-3.5" />
+                            Offboard / Kill Switch
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -892,6 +905,13 @@ const AdminPanel: React.FC = () => {
             isOpen={Boolean(permissionsTargetUser)}
             onClose={() => setPermissionsTargetUser(null)}
             onSaved={() => void loadGovernanceData()}
+          />
+          <OffboardUserModal
+            targetUser={offboardTargetUser}
+            isOpen={Boolean(offboardTargetUser)}
+            performedBy={actorEmail}
+            onClose={() => setOffboardTargetUser(null)}
+            onOffboarded={() => void loadGovernanceData()}
           />
         </div>
       )}
