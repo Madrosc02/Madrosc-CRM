@@ -69,8 +69,8 @@ export const ConvertLeadWizardModal: React.FC<ConvertLeadWizardModalProps> = ({
       setDl21bNumber(lead.dl21bNumber || '');
       setDl21bExpiry(lead.dl21bExpiry || '');
       setAdminOverride(false);
-      setState(lead.state);
-      setDistrict(lead.district);
+      setState(lead.state || '');
+      setDistrict(lead.district || '');
       setTerritoryLockType(lead.territoryLockType || 'Monopoly');
       setCreditLimit('300000');
       setCreditDays('30');
@@ -113,10 +113,15 @@ export const ConvertLeadWizardModal: React.FC<ConvertLeadWizardModalProps> = ({
   const cleanGstin = normalizeGstinCode(gstin);
   const step1Valid =
     adminOverride ||
-    (isValidGstin(cleanGstin) && dl20bNumber.trim().length > 0 && dl21bNumber.trim().length > 0);
+    (lead.firmNameConfirmed !== false &&
+      isValidGstin(cleanGstin) &&
+      dl20bNumber.trim().length > 0 &&
+      dl21bNumber.trim().length > 0);
 
   const step2Valid =
-    Boolean(state && district && allocatedExec) && !monopolyBlockedReason;
+    lead.firmNameConfirmed !== false &&
+    Boolean(state && district && allocatedExec) &&
+    !monopolyBlockedReason;
 
   const handlePromote = async () => {
     if (!step2Valid || isSubmitting) return;
@@ -174,6 +179,23 @@ export const ConvertLeadWizardModal: React.FC<ConvertLeadWizardModalProps> = ({
             <X className="size-5" />
           </button>
         </div>
+
+        {(lead.firmNameConfirmed === false || !lead.state || !lead.district || lead.locationConfirmed === false) && !conversionSuccess && (
+          <div className="mx-6 mt-4 flex items-start gap-2 rounded-xl border border-amber-400/60 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+            <AlertTriangle className="size-4 shrink-0 mt-0.5 text-amber-600" />
+            <div>
+              <p className="font-bold">Complete unconfirmed lead details before converting</p>
+              <p className="mt-0.5">
+                {lead.firmNameConfirmed === false
+                  ? 'Confirm the real Firm Name in Acquisition Call Mode / Edit Lead before creating a Partner CRM account. '
+                  : ''}
+                {!state || !district
+                  ? 'Select a valid State and District in Step 2 before promoting this lead.'
+                  : ''}
+              </p>
+            </div>
+          </div>
+        )}
 
         {conversionSuccess ? (
           <div className="p-8 text-center space-y-5">

@@ -51,9 +51,12 @@ const mapLead = (r: any): Lead => ({
   alternatePhone: r.alternate_phone ?? null,
   whatsappNumber: r.whatsapp_number ?? null,
   email: r.email ?? null,
-  state: r.state,
-  district: r.district,
+  state: r.state ?? null,
+  district: r.district ?? null,
   cityTown: r.city_town ?? null,
+  locationConfirmed: r.location_confirmed !== undefined ? Boolean(r.location_confirmed) : Boolean(r.state && r.district),
+  rawLocationHint: r.raw_location_hint ?? null,
+  firmNameConfirmed: r.firm_name_confirmed !== undefined ? Boolean(r.firm_name_confirmed) : true,
   source: r.source,
   campaignName: r.campaign_name ?? null,
   businessProfile: r.business_profile || 'Existing Pharma Distributor',
@@ -286,9 +289,12 @@ export async function bulkCreateLeadsInDb(forms: LeadFormData[], isDemo: boolean
       alternate_phone: form.alternatePhone ? normalizeIndianPhone(form.alternatePhone) : null,
       whatsapp_number: form.whatsappNumber ? normalizeIndianPhone(form.whatsappNumber) : phone,
       email: form.email?.trim() || null,
-      state: form.state,
-      district: form.district,
+      state: form.state ? form.state.trim() : null,
+      district: form.district ? form.district.trim() : null,
       city_town: form.cityTown?.trim() || null,
+      location_confirmed: form.locationConfirmed ?? Boolean(form.state && form.district),
+      raw_location_hint: form.rawLocationHint?.trim() || null,
+      firm_name_confirmed: form.firmNameConfirmed ?? true,
       source: form.source || 'Bulk CSV',
       campaign_name: form.campaignName?.trim() || null,
       business_profile: form.businessProfile || 'Prospect · Wholesale Medical',
@@ -308,7 +314,16 @@ export async function bulkCreateLeadsInDb(forms: LeadFormData[], isDemo: boolean
 
   let { data, error } = await supabase.from('leads').insert(rows).select();
   if (error && /column .* does not exist|schema cache/i.test(error.message || '')) {
-    const legacyRows = rows.map(({ whatsapp_opt_in: _w, consent_source: _c, ...rest }) => rest);
+    const legacyRows = rows.map(
+      ({
+        whatsapp_opt_in: _w,
+        consent_source: _c,
+        location_confirmed: _lc,
+        raw_location_hint: _rh,
+        firm_name_confirmed: _fc,
+        ...rest
+      }) => rest,
+    );
     const retry = await supabase.from('leads').insert(legacyRows).select();
     data = retry.data;
     error = retry.error;
@@ -327,8 +342,11 @@ export async function updateLeadInDb(
     phoneNormalized: string;
     alternatePhone: string | null;
     cityTown: string | null;
-    district: string;
-    state: string;
+    district: string | null;
+    state: string | null;
+    locationConfirmed: boolean;
+    rawLocationHint: string | null;
+    firmNameConfirmed: boolean;
     source: Lead['source'];
     businessProfile: Lead['businessProfile'];
     interestedSegments: string[];
@@ -367,8 +385,11 @@ export async function updateLeadInDb(
   if (patch.phoneNormalized !== undefined) dbPatch.phone_normalized = normalizeIndianPhone(patch.phoneNormalized);
   if (patch.alternatePhone !== undefined) dbPatch.alternate_phone = patch.alternatePhone ? normalizeIndianPhone(patch.alternatePhone) : null;
   if (patch.cityTown !== undefined) dbPatch.city_town = patch.cityTown ? patch.cityTown.trim() : null;
-  if (patch.district !== undefined) dbPatch.district = patch.district.trim();
-  if (patch.state !== undefined) dbPatch.state = patch.state.trim();
+  if (patch.district !== undefined) dbPatch.district = patch.district ? patch.district.trim() : null;
+  if (patch.state !== undefined) dbPatch.state = patch.state ? patch.state.trim() : null;
+  if (patch.locationConfirmed !== undefined) dbPatch.location_confirmed = patch.locationConfirmed;
+  if (patch.rawLocationHint !== undefined) dbPatch.raw_location_hint = patch.rawLocationHint ? patch.rawLocationHint.trim() : null;
+  if (patch.firmNameConfirmed !== undefined) dbPatch.firm_name_confirmed = patch.firmNameConfirmed;
   if (patch.source !== undefined) dbPatch.source = patch.source;
   if (patch.businessProfile !== undefined) dbPatch.business_profile = patch.businessProfile;
   if (patch.interestedSegments !== undefined) dbPatch.interested_segments = patch.interestedSegments;

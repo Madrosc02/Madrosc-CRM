@@ -314,9 +314,9 @@ const ProformaGeneratorPage: React.FC = () => {
     setBillToFirm(lead.firmName);
     setBillToContact(lead.contactPerson);
     setBillToPhone(lead.phoneNormalized);
-    setBillToAddress(`${lead.district}, ${lead.state}`);
-    setBillToDistrict(lead.district);
-    setBillToState(lead.state);
+    setBillToAddress([lead.district, lead.state].filter(Boolean).join(', '));
+    setBillToDistrict(lead.district || '');
+    setBillToState(lead.state || '');
     setBillToGstin(lead.gstin || '');
     setBillToDl20b(lead.dl20bNumber || '');
     setBillToDl21b(lead.dl21bNumber || '');

@@ -77,6 +77,7 @@ import type {
   RateApprovalStatus,
 } from '../../types';
 import { TerritoryStatusPill } from '../../components/leads/TerritoryStatusPill';
+import { QuickConfirmLeadBar } from '../../components/leads/QuickConfirmLeadBar';
 import { LeadDossierDrawer } from '../../components/leads/LeadDossierDrawer';
 import { ConvertLeadWizardModal } from '../../components/leads/ConvertLeadWizardModal';
 import { EditLeadModal } from '../../components/leads/EditLeadModal';
@@ -359,7 +360,7 @@ export const AcquisitionCallModePage: React.FC = () => {
 
   // Fetch Weather & Regional News (only runs when lead territory changes or refresh clicked)
   useEffect(() => {
-    if (!currentLead) {
+    if (!currentLead || !currentLead.district || !currentLead.state) {
       setAreaPulse(null);
       return;
     }
@@ -968,9 +969,15 @@ export const AcquisitionCallModePage: React.FC = () => {
                   <span>{formatBusinessProfileLabel(currentLead.businessProfile)}</span>
                   <span>·</span>
                   <span>
-                    {currentLead.district}, {currentLead.state}
+                    {currentLead.district && currentLead.state
+                      ? `${currentLead.district}, ${currentLead.state}`
+                      : currentLead.rawLocationHint
+                      ? `Location Pending (Clue: "${currentLead.rawLocationHint}")`
+                      : 'Location Pending'}
                   </span>
                 </p>
+
+                <QuickConfirmLeadBar lead={currentLead} />
 
                 {/* Single-Line Last Contact Amber Strip */}
                 {lastCallSummary && (

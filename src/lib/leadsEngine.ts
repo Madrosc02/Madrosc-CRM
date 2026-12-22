@@ -406,6 +406,7 @@ export function buildDistrictAvailabilityMap(params: {
   for (const lead of leads) {
     if (lead.isDemo !== isDemoMode) continue;
     if (lead.stage !== 'Monopoly Reserved' || !lead.monopolyReservedUntil) continue;
+    if (!lead.state || !lead.district) continue;
     const hrs = getHoursUntil(lead.monopolyReservedUntil);
     if (hrs === null || hrs <= 0) continue;
 
@@ -503,8 +504,8 @@ export function checkDuplicateLocally(params: {
         firmName: l.firmName,
         stage: l.stage,
         assignedTo: l.assignedTo,
-        district: l.district,
-        state: l.state,
+        district: l.district || undefined,
+        state: l.state || undefined,
       };
     }
   }
@@ -558,9 +559,12 @@ export function renderLeadWhatsAppTemplate(rawBody: string, lead: Lead, execOver
     .replace(/\{\{\s*firm_name\s*\}\}/gi, lead.firmName)
     .replace(/\{\{\s*partner_name\s*\}\}/gi, lead.firmName)
     .replace(/\{\{\s*contact_person\s*\}\}/gi, lead.contactPerson)
-    .replace(/\{\{\s*district\s*\}\}/gi, lead.district)
-    .replace(/\{\{\s*state\s*\}\}/gi, lead.state)
-    .replace(/\{\{\s*territory\s*\}\}/gi, `${lead.district}, ${lead.state}`)
+    .replace(/\{\{\s*district\s*\}\}/gi, lead.district || 'your district')
+    .replace(/\{\{\s*state\s*\}\}/gi, lead.state || 'your state')
+    .replace(
+      /\{\{\s*territory\s*\}\}/gi,
+      lead.district && lead.state ? `${lead.district}, ${lead.state}` : lead.rawLocationHint || 'your territory',
+    )
     .replace(/\{\{\s*exec_name\s*\}\}/gi, execName)
     .replace(/\{\{\s*owner_name\s*\}\}/gi, execName)
     .replace(/\{\{\s*segments\s*\}\}/gi, segments);
@@ -736,7 +740,7 @@ export function buildWhatsAppPitchMessage(params: {
 
   lines.push(
     '',
-    `Reply *"LOCK ${lead.district.toUpperCase()}"* or share your Form 20B/21B & GSTIN to reserve *${lead.district}* Monopoly rights & dispatch your Visual Aid + Sample Kit today.`,
+    `Reply *"LOCK ${(lead.district || 'TERRITORY').toUpperCase()}"* or share your Form 20B/21B & GSTIN to reserve *${lead.district || 'your district'}* Monopoly rights & dispatch your Visual Aid + Sample Kit today.`,
   );
 
   return lines.join('\n');
@@ -858,6 +862,7 @@ export function buildTerritoryWhitespaceList(params: {
   const leadDemandMap = new Map<string, { count: number; value: number }>();
   for (const l of leads) {
     if (l.isDemo !== isDemoMode) continue;
+    if (!l.state || !l.district) continue;
     const createdMs = new Date(l.createdAt).getTime();
     if (!Number.isNaN(createdMs) && createdMs < thirtyDaysAgoMs) continue;
     const key = buildDistrictKey(l.state, l.district);

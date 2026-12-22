@@ -28,7 +28,14 @@ const TIER_BADGE: Record<WhitespaceOpportunityTier, string> = {
 };
 
 export const TerritoryRadarPage: React.FC = () => {
-  const { territoryWhitespaceList } = useLeads();
+  const { territoryWhitespaceList, leads } = useLeads();
+  const pendingLocationLeadsCount = useMemo(
+    () =>
+      leads.filter(
+        (l) => l.stage !== 'Converted' && l.stage !== 'Lost' && (!l.state || !l.district || l.locationConfirmed === false),
+      ).length,
+    [leads],
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedState, setSelectedState] = useState('All');
   const [statusFilter, setStatusFilter] = useState<'All' | DistrictAvailabilityStatus>('All');
@@ -87,6 +94,11 @@ export const TerritoryRadarPage: React.FC = () => {
           <p className="text-sm text-muted-foreground mt-1">
             Live monopoly availability, 30-day Meta/Portal inquiry heat &amp; Whitespace Opportunity Score across{' '}
             {summary.total} districts (<code>v_territory_whitespace</code>)
+            {pendingLocationLeadsCount > 0 && (
+              <span className="ml-2 inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                {pendingLocationLeadsCount} lead{pendingLocationLeadsCount === 1 ? '' : 's'} awaiting district confirmation
+              </span>
+            )}
           </p>
         </div>
 

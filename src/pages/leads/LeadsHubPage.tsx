@@ -87,6 +87,7 @@ export const LeadsHubPage: React.FC = () => {
   const [availFilter, setAvailFilter] = useState<'All' | DistrictAvailabilityStatus>('All');
   const [licenseFilter, setLicenseFilter] = useState('All');
   const [slaDueOnly, setSlaDueOnly] = useState(false);
+  const [needsDetailsOnly, setNeedsDetailsOnly] = useState(false);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkExec, setBulkExec] = useState<string>(LEAD_EXECUTIVES[0] || '');
@@ -117,8 +118,13 @@ export const LeadsHubPage: React.FC = () => {
         const sla = getSlaStatus(l);
         if (!sla.isDueToday && !sla.isSlaBreached && l.stage !== 'New') return false;
       }
+      if (needsDetailsOnly) {
+        const missingLoc = l.locationConfirmed === false || !l.state || !l.district;
+        const missingFirm = l.firmNameConfirmed === false;
+        if (!missingLoc && !missingFirm) return false;
+      }
       if (q) {
-        const hay = `${l.firmName} ${l.contactPerson} ${l.phoneNormalized} ${l.district} ${l.state} ${l.leadCode}`.toLowerCase();
+        const hay = `${l.firmName} ${l.contactPerson} ${l.phoneNormalized} ${l.district || ''} ${l.state || ''} ${l.rawLocationHint || ''} ${l.leadCode}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -132,6 +138,7 @@ export const LeadsHubPage: React.FC = () => {
     licenseFilter,
     availFilter,
     slaDueOnly,
+    needsDetailsOnly,
     getDistrictAvailability,
   ]);
 
@@ -291,6 +298,18 @@ export const LeadsHubPage: React.FC = () => {
             >
               <Clock className="size-3.5" />
               SLA Due / Follow-Up Today
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setNeedsDetailsOnly((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                needsDetailsOnly
+                  ? 'border-amber-400 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                  : 'border-border bg-background text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              Needs Details / Location Pending
             </button>
 
             <div className="flex rounded-lg border border-border bg-muted/60 p-1">
@@ -453,13 +472,28 @@ export const LeadsHubPage: React.FC = () => {
                                 {lead.firmName}
                               </h3>
                               <p className="text-xs text-muted-foreground truncate">
-                                {lead.contactPerson} · {lead.district}, {lead.state}
+                                {lead.contactPerson} ·{' '}
+                                {lead.district && lead.state
+                                  ? `${lead.district}, ${lead.state}`
+                                  : lead.rawLocationHint
+                                  ? `Hint: ${lead.rawLocationHint}`
+                                  : 'Location Pending'}
                               </p>
                             </div>
                           </div>
 
                           <div className="flex flex-wrap gap-1.5">
-                            <TerritoryStatusPill availability={avail} compact />
+                            {(lead.locationConfirmed === false || !lead.state || !lead.district) && (
+                              <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                Location Pending
+                              </span>
+                            )}
+                            {lead.firmNameConfirmed === false && (
+                              <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                Firm Pending
+                              </span>
+                            )}
+                            {avail && <TerritoryStatusPill availability={avail} compact />}
                             <span className="rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[10px] font-medium text-foreground">
                               {lead.licenseReadiness === 'Verified 20B/21B + GST'
                                 ? '20B/21B Verified'
@@ -720,10 +754,28 @@ export const LeadsHubPage: React.FC = () => {
                         )}
                       </td>
                       <td className="px-3 py-3 space-y-1">
-                        <p className="font-medium text-foreground">
-                          {lead.district}, {lead.state}
-                        </p>
-                        <TerritoryStatusPill availability={avail} compact />
+                        {lead.district && lead.state ? (
+                          <p className="font-medium text-foreground">
+                            {lead.district}, {lead.state}
+                          </p>
+                        ) : (
+                          <div className="space-y-0.5">
+                            <span className="inline-block rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                              Location Pending
+                            </span>
+                            {lead.rawLocationHint && (
+                              <p className="text-[10px] text-amber-700 dark:text-amber-300">
+                                Hint: {lead.rawLocationHint}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                        {lead.firmNameConfirmed === false && (
+                          <span className="inline-block rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                            Firm Pending
+                          </span>
+                        )}
+                        {avail && <TerritoryStatusPill availability={avail} compact />}
                       </td>
                       <td className="px-3 py-3 space-y-1">
                         <span
