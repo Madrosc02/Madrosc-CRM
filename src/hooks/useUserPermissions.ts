@@ -21,6 +21,7 @@ export function useUserPermissions() {
     workspaceAccess,
     visibleModules,
     userAuthorities,
+    canAccessPurchase,
   } = useAuth();
 
   const isSuperAdmin = useMemo(() => {
@@ -72,8 +73,17 @@ export function useUserPermissions() {
     [isSuperAdmin, userAuthorities, defaultAuthorities],
   );
 
+  const hasPurchaseAccess = useMemo(() => {
+    const email = (user?.email || '').trim().toLowerCase();
+    if (email === PROTECTED_OWNER_EMAIL) return true;
+    // Strict trade-secret firewall: Leads-only users NEVER get Purchase access
+    if (workspaceAccess === 'leads_acquisition') return false;
+    return Boolean(canAccessPurchase);
+  }, [user?.email, workspaceAccess, canAccessPurchase]);
+
   return {
     isSuperAdmin,
+    hasPurchaseAccess,
     canViewModule,
     hasAuthority,
     visibleModules,

@@ -1,0 +1,340 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FileSpreadsheet,
+  MapPin,
+  MessageCircle,
+  Pencil,
+  Phone,
+  Plus,
+  Search,
+} from 'lucide-react';
+import type { Manufacturer } from '../../types/purchase';
+import {
+  daysUntilExpiry,
+  formatTelUrl,
+  formatWhatsAppUrl,
+  getExpiryStatus,
+  MANUFACTURING_SEGMENTS,
+} from '../../utils/purchaseNormalization';
+
+interface ManufacturersDirectoryTabProps {
+  manufacturers: Manufacturer[];
+  approvalCounts: Map<string, number>;
+  onAddManufacturer: () => void;
+  onEditManufacturer: (m: Manufacturer) => void;
+  onUploadForManufacturer: (manufacturerId: string) => void;
+  onViewApprovals: (manufacturerId: string) => void;
+  loading: boolean;
+}
+
+export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps> = ({
+  manufacturers,
+  approvalCounts,
+  onAddManufacturer,
+  onEditManufacturer,
+  onUploadForManufacturer,
+  onViewApprovals,
+  loading,
+}) => {
+  const [search, setSearch] = useState('');
+  const [selectedSegments, setSelectedSegments] = useState<string[]>([]);
+  const [complianceFilter, setComplianceFilter] = useState<'all' | 'expiring'>('all');
+  const [showInactive, setShowInactive] = useState(false);
+
+  const toggleSegment = (seg: string) => {
+    setSelectedSegments((prev) =>
+      prev.includes(seg) ? prev.filter((s) => s !== seg) : [...prev, seg],
+    );
+  };
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return manufacturers.filter((m) => {
+      if (!showInactive && !m.is_active) return false;
+      if (q) {
+        const hay = `${m.manufacturer_name} ${m.city || ''} ${m.state || ''} ${m.gstin || ''} ${m.mfg_license_no || ''} ${m.contact_person || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (selectedSegments.length > 0) {
+        const segs = m.segments || [];
+        if (!selectedSegments.some((s) => segs.includes(s))) return false;
+      }
+      if (complianceFilter === 'expiring') {
+        const licStatus = getExpiryStatus(m.mfg_license_expiry, 60);
+        const certStatus = getExpiryStatus(m.certification_expiry, 60);
+        if (
+          licStatus !== 'expired' &&
+          licStatus !== 'expiring_soon' &&
+          certStatus !== 'expired' &&
+          certStatus !== 'expiring_soon'
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [manufacturers, showInactive, search, selectedSegments, complianceFilter]);
+
+  const renderExpiryBadge = (label: string, isoDate: string | null) => {
+    const status = getExpiryStatus(isoDate, 60);
+    if (status === 'missing') return null;
+    const days = daysUntilExpiry(isoDate);
+    if (status === 'expired') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-900/40 dark:text-rose-300">
+          <AlertTriangle className="size-2.5" /> {label}: Expired ({isoDate})
+        </span>
+      );
+    }
+    if (status === 'expiring_soon') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+          <AlertTriangle className="size-2.5" /> {label}: {days}d left
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+        <CheckCircle2 className="size-2.5" /> {label}: Valid ({isoDate})
+      </span>
+    );
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-border bg-card p-4 shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 min-w-[240px]">
+            <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search manufacturer name, city, GSTIN, or license no..."
+              className="w-full rounded-xl border border-input bg-background pl-9 pr-3 py-2 text-xs text-foreground"
+            />
+          </div>
+
+          <select
+            value={complianceFilter}
+            onChange={(e) => setComplianceFilter(e.target.value as 'all' | 'expiring')}
+            className="rounded-lg border border-input bg-background px-3 py-2 text-xs font-semibold text-foreground"
+          >
+            <option value="all">All Compliance Status</option>
+            <option value="expiring">Expiring &lt;60 Days / Expired</option>
+          </select>
+
+          <label className="inline-flex items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs font-semibold text-foreground cursor-pointer">
+            <input
+              type="checkbox"
+              checked={showInactive}
+              onChange={(e) => setShowInactive(e.target.checked)}
+              className="rounded border-input text-primary"
+            />
+            Show Inactive
+          </label>
+
+          <button
+            type="button"
+            onClick={onAddManufacturer}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-primary-foreground hover:bg-primary-hover cursor-pointer"
+          >
+            <Plus className="size-4" />
+            Add Manufacturer
+          </button>
+        </div>
+
+        {/* Multi-select segment pills */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {MANUFACTURING_SEGMENTS.map((seg) => {
+            const active = selectedSegments.includes(seg);
+            return (
+              <button
+                key={seg}
+                type="button"
+                onClick={() => toggleSegment(seg)}
+                className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold transition-colors cursor-pointer ${
+                  active
+                    ? 'border-primary bg-primary/15 text-primary'
+                    : 'border-border bg-background text-muted-foreground hover:bg-muted'
+                }`}
+              >
+                {seg}
+              </button>
+            );
+          })}
+          {selectedSegments.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSelectedSegments([])}
+              className="text-[11px] font-semibold text-primary hover:underline ml-1 cursor-pointer"
+            >
+              Clear ({selectedSegments.length})
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Cards Grid */}
+      {loading ? (
+        <div className="rounded-xl border border-border bg-card p-10 text-center text-xs text-muted-foreground">
+          Loading manufacturers directory...
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="rounded-xl border border-border bg-card p-12 text-center">
+          <p className="text-sm font-semibold text-foreground">No manufacturers match your filters</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Click &ldquo;Add Manufacturer&rdquo; to register your first third-party manufacturing plant.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {filtered.map((m) => {
+            const count = approvalCounts.get(m.id) || 0;
+            const telUrl = formatTelUrl(m.phone);
+            const waUrl = formatWhatsAppUrl(
+              m.whatsapp || m.phone,
+              `Hi ${m.contact_person || 'Team'}, reaching out from Madrosc Pharma procurement.`,
+            );
+
+            return (
+              <div
+                key={m.id}
+                className={`flex flex-col rounded-xl border bg-card p-4 shadow-sm space-y-3 ${
+                  m.is_active ? 'border-border' : 'border-dashed border-muted-foreground/40 opacity-75'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-foreground truncate">
+                      {m.manufacturer_name}
+                    </h3>
+                    <p className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground">
+                      <MapPin className="size-3 shrink-0" />
+                      <span className="truncate">
+                        {[m.city, m.state].filter(Boolean).join(', ') || 'Location N/A'}
+                        {m.state_code ? ` (${m.state_code})` : ''}
+                      </span>
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${
+                      m.is_active
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-muted text-muted-foreground'
+                    }`}
+                  >
+                    {m.is_active ? 'Active' : 'Inactive'}
+                  </span>
+                </div>
+
+                {/* Compliance Badges */}
+                <div className="flex flex-wrap gap-1.5">
+                  {renderExpiryBadge('Lic', m.mfg_license_expiry)}
+                  {renderExpiryBadge('Cert', m.certification_expiry)}
+                  {m.certifications?.map((c) => (
+                    <span
+                      key={c}
+                      className="rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[10px] font-semibold text-foreground"
+                    >
+                      {c}
+                    </span>
+                  ))}
+                </div>
+
+                {/* Segments */}
+                {m.segments && m.segments.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {m.segments.slice(0, 5).map((s) => (
+                      <span
+                        key={s}
+                        className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary"
+                      >
+                        {s}
+                      </span>
+                    ))}
+                    {m.segments.length > 5 && (
+                      <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                        +{m.segments.length - 5}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2 rounded-lg border border-border/60 bg-muted/20 p-2.5 text-[11px]">
+                  <div>
+                    <span className="block text-muted-foreground">Lead Time</span>
+                    <span className="font-bold text-foreground">
+                      New: {m.lead_time_new_days ?? 45}d / Rep: {m.lead_time_repeat_days ?? 25}d
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    <span className="block text-muted-foreground">GSTIN</span>
+                    <span className="font-mono font-semibold text-foreground">
+                      {m.gstin || '—'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Contact & Quick Actions */}
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <div className="truncate text-muted-foreground">
+                    {m.contact_person || 'No primary contact'}
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {telUrl && (
+                      <a
+                        href={telUrl}
+                        className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[10px] font-semibold text-foreground hover:bg-muted"
+                      >
+                        <Phone className="size-2.5" /> Call
+                      </a>
+                    )}
+                    {waUrl && (
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                      >
+                        <MessageCircle className="size-2.5" /> WA
+                      </a>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mt-auto flex items-center justify-between gap-2 border-t border-border pt-3">
+                  <button
+                    type="button"
+                    onClick={() => onViewApprovals(m.id)}
+                    className="text-xs font-bold text-primary hover:underline cursor-pointer"
+                  >
+                    {count.toLocaleString('en-IN')} Approval{count === 1 ? '' : 's'} →
+                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onEditManufacturer(m)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-[11px] font-semibold hover:bg-muted cursor-pointer"
+                    >
+                      <Pencil className="size-3" /> Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUploadForManufacturer(m.id)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-primary/10 px-2.5 py-1.5 text-[11px] font-bold text-primary hover:bg-primary/20 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="size-3" /> Upload
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};

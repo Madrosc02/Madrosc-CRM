@@ -67,6 +67,7 @@ interface AuthContextType {
     activeWorkspace: ActiveWorkspace | null;
     visibleModules: VisibleModulesMap | null;
     userAuthorities: UserAuthoritiesMap | null;
+    canAccessPurchase: boolean | null;
     authError: string | null;
     selectWorkspace: (ws: ActiveWorkspace | null) => void;
     refreshAuthSession: () => Promise<Session | null>;
@@ -87,6 +88,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const [activeWorkspace, setActiveWorkspace] = useState<ActiveWorkspace | null>(() => readStoredWorkspace());
     const [visibleModules, setVisibleModules] = useState<VisibleModulesMap | null>(null);
     const [userAuthorities, setUserAuthorities] = useState<UserAuthoritiesMap | null>(null);
+    const [canAccessPurchase, setCanAccessPurchase] = useState<boolean | null>(null);
     const [authError, setAuthError] = useState<string | null>(null);
     const activeUserIdRef = useRef<string | null>(null);
     const isMountedRef = useRef(true);
@@ -142,6 +144,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     setUserDisplayName(userEmail?.split('@')[0] || 'Executive');
                     setUserStatus('approved');
                     setWorkspaceAccess(fallbackAccess);
+                    setCanAccessPurchase(isOwner);
                     if (fallbackAccess !== 'both') {
                         selectWorkspace('partner_crm');
                     }
@@ -192,6 +195,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     data.user_authorities && typeof data.user_authorities === 'object'
                         ? data.user_authorities
                         : null,
+                );
+                setCanAccessPurchase(
+                    isOwnerEmail || data.can_access_purchase === true,
                 );
 
                 if (resolvedAccess === 'partner_crm') {
@@ -249,6 +255,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 setWorkspaceAccess(null);
                 setVisibleModules(null);
                 setUserAuthorities(null);
+                setCanAccessPurchase(null);
                 setAuthError(null);
             }
         };
@@ -340,6 +347,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setUserDisplayName(null);
             setUserStatus(null);
             setWorkspaceAccess(null);
+            setCanAccessPurchase(null);
             selectWorkspace(null);
 
             const keysToRemove: string[] = [];
@@ -367,6 +375,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         activeWorkspace,
         visibleModules,
         userAuthorities,
+        canAccessPurchase,
         authError,
         selectWorkspace,
         refreshAuthSession,

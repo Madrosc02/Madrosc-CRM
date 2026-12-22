@@ -1,6 +1,7 @@
 import { NavLink } from 'react-router-dom'
 import {
   BookOpen,
+  Factory,
   FileText,
   LayoutGrid,
   LogOut,
@@ -26,6 +27,7 @@ const NAV_ICONS: Record<NavIconKey, LucideIcon> = {
   clients: Users,
   ledger: BookOpen,
   sync: RefreshCw,
+  purchase: Factory,
   products: Package,
   reports: FileText,
   settings: Settings,

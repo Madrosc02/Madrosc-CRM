@@ -6,6 +6,7 @@ export type PartnerModuleKey =
   | 'products'
   | 'party_ledger'
   | 'marg_daily_sync'
+  | 'purchase'
   | 'reports'
   | 'settings'
   | 'admin_panel';
@@ -36,6 +37,7 @@ export type UserAuthorityKey =
   | 'can_reassign_leads'
   | 'can_override_monopoly'
   | 'can_upload_marg_ledger'
+  | 'can_access_purchase'
   | 'can_manage_schemes_and_gifts'
   | 'can_manage_users';
 
@@ -56,6 +58,7 @@ export const PARTNER_CRM_MODULE_DEFS: PermissionItemDef<PartnerModuleKey>[] = [
   { key: 'products', label: 'Products', description: 'Product master & portfolio catalog' },
   { key: 'party_ledger', label: 'Party Ledger', description: 'Outstanding dues & Marg statements' },
   { key: 'marg_daily_sync', label: 'Marg Daily Sync', description: 'Daily Sale Register, Stock/Batch & Receipt uploads' },
+  { key: 'purchase', label: 'Purchase & Manufacturing Vault', description: 'Trade-Secret Restricted: 3rd-party manufacturers, salt approvals & rates' },
   { key: 'reports', label: 'Reports Studio', description: 'Custom reports & printable exports' },
   { key: 'settings', label: 'Settings', description: 'Workspace preferences & templates' },
   { key: 'admin_panel', label: 'Admin Governance Panel', description: 'Team, permissions & audit controls' },
@@ -86,6 +89,7 @@ export const USER_AUTHORITY_DEFS: PermissionItemDef<UserAuthorityKey>[] = [
   { key: 'can_reassign_leads', label: 'Can Reassign Leads Across Team' },
   { key: 'can_override_monopoly', label: 'Can Override Monopoly Territory' },
   { key: 'can_upload_marg_ledger', label: 'Can Upload & Reconcile Marg Ledger' },
+  { key: 'can_access_purchase', label: 'Purchase & Manufacturing Vault (Trade-Secret Restricted)' },
   { key: 'can_manage_schemes_and_gifts', label: 'Can Manage Company Offers & FY Gift Slabs' },
   { key: 'can_manage_users', label: 'Can Manage Users & Permissions' },
 ];
@@ -107,6 +111,7 @@ export function getDefaultVisibleModules(
     products: hasPartner,
     party_ledger: hasPartner,
     marg_daily_sync: hasPartner && (isSuperAdmin || enterpriseRole === 'accounts_billing'),
+    purchase: isSuperAdmin,
     reports: hasPartner && (isSuperAdmin || isManager),
     settings: isSuperAdmin || isManager,
     admin_panel: isSuperAdmin,
@@ -143,6 +148,7 @@ export function getDefaultUserAuthorities(
     can_reassign_leads: isSuperAdmin || isManager,
     can_override_monopoly: isSuperAdmin,
     can_upload_marg_ledger: isSuperAdmin || isAccounts,
+    can_access_purchase: isSuperAdmin,
     can_manage_schemes_and_gifts: isSuperAdmin,
     can_manage_users: isSuperAdmin,
   };

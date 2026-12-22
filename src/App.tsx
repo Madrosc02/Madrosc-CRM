@@ -1,6 +1,8 @@
 import React, { Suspense } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { useAuth } from './contexts/AuthContext';
+import { useToast } from './contexts/ToastContext';
+import { useUserPermissions } from './hooks/useUserPermissions';
 import { isSupabaseConfigured } from './lib/supabase';
 import Layout from './components/layout/Layout';
 import { AcquisitionLayout } from './components/leads/AcquisitionLayout';
@@ -17,6 +19,7 @@ const AnalyticsPage = React.lazy(() => import('./components/analytics/AnalyticsP
 const ClientsPage = React.lazy(() => import('./components/ClientsPage'));
 const PartyLedgerPage = React.lazy(() => import('./pages/PartyLedgerPage'));
 const MargDailySyncPage = React.lazy(() => import('./pages/MargDailySyncPage'));
+const PurchasePage = React.lazy(() => import('./pages/PurchasePage'));
 const ProductsPage = React.lazy(() => import('./components/products/ProductsPage'));
 const ReportsPage = React.lazy(() => import('./components/ReportsPage'));
 const SettingsPage = React.lazy(() => import('./components/SettingsPage'));
@@ -74,6 +77,31 @@ const AdminRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         return <div className="flex h-full items-center justify-center p-12"><Spinner className="w-8 h-8" /></div>;
     }
     if (userRole !== 'admin') return <Navigate to="/dashboard" replace />;
+    return <>{children}</>;
+};
+
+const PurchaseRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+    const { loading, canAccessPurchase, workspaceAccess } = useAuth();
+    const { hasPurchaseAccess } = useUserPermissions();
+    const { addToast } = useToast();
+    const warnedRef = React.useRef(false);
+
+    const isPending = loading || (canAccessPurchase === null && workspaceAccess === null);
+    const blocked = !isPending && !hasPurchaseAccess;
+
+    React.useEffect(() => {
+        if (blocked && !warnedRef.current) {
+            warnedRef.current = true;
+            addToast('Access Restricted: Purchase & Manufacturing Vault requires explicit authorization.', 'error');
+        }
+    }, [blocked, addToast]);
+
+    if (isPending) {
+        return <div className="flex h-full items-center justify-center p-12"><Spinner className="w-8 h-8" /></div>;
+    }
+    if (blocked) {
+        return <Navigate to={workspaceAccess === 'leads_acquisition' ? '/leads/dashboard' : '/dashboard'} replace />;
+    }
     return <>{children}</>;
 };
 
@@ -146,6 +174,7 @@ const PartnerWorkspaceShell: React.FC = () => {
                     <Route path="/ledger" element={<PartyLedgerPage />} />
                     <Route path="/ledger/:clientId" element={<PartyLedgerPage />} />
                     <Route path="/marg-sync" element={<MargDailySyncPage />} />
+                    <Route path="/purchase" element={<PurchaseRoute><PurchasePage /></PurchaseRoute>} />
                     <Route path="/products" element={<ProductsPage />} />
                     <Route path="/reports" element={<ReportsPage />} />
                     <Route path="/settings" element={<SettingsPage />} />

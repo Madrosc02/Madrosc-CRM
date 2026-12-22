@@ -35,6 +35,7 @@ export const UserPermissionsDrawer: React.FC<UserPermissionsDrawerProps> = ({
   const [isActive, setIsActive] = useState(true);
   const [visibleModules, setVisibleModules] = useState<VisibleModulesMap>({});
   const [userAuthorities, setUserAuthorities] = useState<UserAuthoritiesMap>({});
+  const [canAccessPurchase, setCanAccessPurchase] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -48,42 +49,56 @@ export const UserPermissionsDrawer: React.FC<UserPermissionsDrawerProps> = ({
     setIsLoading(true);
     void (async () => {
       try {
-        const { data } = await supabase
+        const { data, error: fetchErr } = await supabase
           .from('user_roles')
-          .select('display_name, is_active, workspace_access, visible_modules, user_authorities')
+          .select('display_name, is_active, workspace_access, visible_modules, user_authorities, can_access_purchase')
           .eq('user_id', user.id)
           .single();
         if (cancelled) return;
         const defaultMods = getDefaultVisibleModules(user.enterpriseRole, user.portalAccess);
         const defaultAuths = getDefaultUserAuthorities(user.enterpriseRole);
 
-        if (data) {
-          if (data.display_name && String(data.display_name).trim()) {
-            setDisplayName(String(data.display_name).trim());
+        let roleRow: any = data;
+        if (fetchErr && /column|schema cache|42703|PGRST204/i.test(String(fetchErr.message || fetchErr.code || ''))) {
+          const fallback = await supabase
+            .from('user_roles')
+            .select('display_name, is_active, workspace_access, visible_modules, user_authorities')
+            .eq('user_id', user.id)
+            .single();
+          roleRow = fallback.data;
+        }
+        if (cancelled) return;
+
+        if (roleRow) {
+          if (roleRow.display_name && String(roleRow.display_name).trim()) {
+            setDisplayName(String(roleRow.display_name).trim());
           }
-          if (typeof data.is_active === 'boolean') {
-            setIsActive(user.isProtectedOwner ? true : data.is_active);
+          if (typeof roleRow.is_active === 'boolean') {
+            setIsActive(user.isProtectedOwner ? true : roleRow.is_active);
           }
           if (
-            data.workspace_access === 'partner_crm' ||
-            data.workspace_access === 'leads_acquisition' ||
-            data.workspace_access === 'both'
+            roleRow.workspace_access === 'partner_crm' ||
+            roleRow.workspace_access === 'leads_acquisition' ||
+            roleRow.workspace_access === 'both'
           ) {
             setWorkspaceAccess(
-              user.isProtectedOwner ? 'both' : (data.workspace_access as PortalAccess),
+              user.isProtectedOwner ? 'both' : (roleRow.workspace_access as PortalAccess),
             );
           }
           const dbMods =
-            data.visible_modules && typeof data.visible_modules === 'object'
-              ? (data.visible_modules as VisibleModulesMap)
+            roleRow.visible_modules && typeof roleRow.visible_modules === 'object'
+              ? (roleRow.visible_modules as VisibleModulesMap)
               : {};
           const dbAuths =
-            data.user_authorities && typeof data.user_authorities === 'object'
-              ? (data.user_authorities as UserAuthoritiesMap)
+            roleRow.user_authorities && typeof roleRow.user_authorities === 'object'
+              ? (roleRow.user_authorities as UserAuthoritiesMap)
               : {};
-          setVisibleModules({ ...defaultMods, ...dbMods });
-          setUserAuthorities({ ...defaultAuths, ...dbAuths });
+          const purchaseFlag = Boolean(user.isProtectedOwner || roleRow.can_access_purchase === true);
+          setCanAccessPurchase(purchaseFlag);
+          setVisibleModules({ ...defaultMods, ...dbMods, purchase: purchaseFlag });
+          setUserAuthorities({ ...defaultAuths, ...dbAuths, can_access_purchase: purchaseFlag });
         } else {
+          setCanAccessPurchase(Boolean(user.isProtectedOwner));
           setVisibleModules(defaultMods);
           setUserAuthorities(defaultAuths);
         }
@@ -103,15 +118,30 @@ export const UserPermissionsDrawer: React.FC<UserPermissionsDrawerProps> = ({
 
   const toggleModule = (key: AppModuleKey) => {
     if (isOwner) return;
+    if (key === 'purchase') {
+      const next = !canAccessPurchase;
+      setCanAccessPurchase(next);
+      setVisibleModules((prev) => ({ ...prev, purchase: next }));
+      setUserAuthorities((prev) => ({ ...prev, can_access_purchase: next }));
+      return;
+    }
     setVisibleModules((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   const toggleAuthority = (key: UserAuthorityKey) => {
     if (isOwner) return;
+    if (key === 'can_access_purchase') {
+      const next = !canAccessPurchase;
+      setCanAccessPurchase(next);
+      setVisibleModules((prev) => ({ ...prev, purchase: next }));
+      setUserAuthorities((prev) => ({ ...prev, can_access_purchase: next }));
+      return;
+    }
     setUserAuthorities((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   const handleResetToDefaults = () => {
+    setCanAccessPurchase(false);
     setVisibleModules(getDefaultVisibleModules(user.enterpriseRole, workspaceAccess));
     setUserAuthorities(getDefaultUserAuthorities(user.enterpriseRole));
     addToast('Reset toggles to role defaults. Click Save Permissions to apply.', 'info');
@@ -127,12 +157,13 @@ export const UserPermissionsDrawer: React.FC<UserPermissionsDrawerProps> = ({
         is_active: isOwner ? true : isActive,
         workspace_access: ws,
         portal_access: ws === 'leads_acquisition' ? 'acquisition_portal' : ws,
+        can_access_purchase: isOwner ? true : canAccessPurchase,
         visible_modules: isOwner
           ? getDefaultVisibleModules('super_admin', 'both')
-          : visibleModules,
+          : { ...visibleModules, purchase: canAccessPurchase },
         user_authorities: isOwner
           ? getDefaultUserAuthorities('super_admin')
-          : userAuthorities,
+          : { ...userAuthorities, can_access_purchase: canAccessPurchase },
       };
       const { error } = await supabase
         .from('user_roles')
@@ -267,11 +298,14 @@ export const UserPermissionsDrawer: React.FC<UserPermissionsDrawerProps> = ({
                   Partner CRM Modules
                 </p>
                 {PARTNER_CRM_MODULE_DEFS.map((m) => {
-                  const checked = isOwner ? true : Boolean(visibleModules[m.key]);
+                  const checked = isOwner ? true : m.key === 'purchase' ? canAccessPurchase : Boolean(visibleModules[m.key]);
+                  const isTradeSecret = m.key === 'purchase';
                   return (
                     <label
                       key={m.key}
-                      className="flex items-start gap-2.5 rounded-lg px-2 py-1.5 hover:bg-muted/40 cursor-pointer"
+                      className={`flex items-start gap-2.5 rounded-lg px-2 py-1.5 hover:bg-muted/40 cursor-pointer ${
+                        isTradeSecret ? 'border border-amber-500/40 bg-amber-50/50 dark:bg-amber-950/20' : ''
+                      }`}
                     >
                       <input
                         type="checkbox"
@@ -281,8 +315,13 @@ export const UserPermissionsDrawer: React.FC<UserPermissionsDrawerProps> = ({
                         className="mt-0.5 rounded border-input text-primary"
                       />
                       <span className="min-w-0">
-                        <span className="block font-semibold text-foreground leading-tight">
-                          {m.label}
+                        <span className="flex flex-wrap items-center gap-1.5 font-semibold text-foreground leading-tight">
+                          <span>{m.label}</span>
+                          {isTradeSecret && (
+                            <span className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                              Trade-Secret Restricted
+                            </span>
+                          )}
                         </span>
                         {m.description && (
                           <span className="block text-[10px] text-muted-foreground">

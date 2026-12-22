@@ -1,0 +1,361 @@
+import type {
+  ApprovalType,
+  PurchaseColumnMap,
+  PurchaseMappingFieldKey,
+  RegulatoryCategory,
+} from '../types/purchase';
+
+export const MANUFACTURING_SEGMENTS: string[] = [
+  'Injectables (Inj)',
+  'Softgel',
+  'Beta-Lactam (Beta)',
+  'Non-Beta',
+  'General (Tabs/Caps)',
+  'Syrups / Liquids',
+  'Dry Syrups',
+  'Ointments / External',
+  'Nutraceutical / FSSAI',
+  'Ayurvedic',
+  'Ophthalmic / Drops',
+  'Derma',
+  'Respules / Inhalers',
+  'Sachets / Powders',
+  'Dental / Oral Care',
+];
+
+export const CERTIFICATIONS_LIST: string[] = [
+  'WHO-GMP',
+  'ISO 9001',
+  'FSSAI',
+  'GLP',
+  'GMP',
+  'Ayush',
+  'ISO 22000',
+  'Schedule M',
+];
+
+export const DOSAGE_FORMS: string[] = [
+  'Tablet',
+  'Capsule',
+  'Injection',
+  'Softgel',
+  'Syrup',
+  'Dry Syrup',
+  'Ointment',
+  'Cream',
+  'Gel',
+  'Drops',
+  'Sachet',
+  'Powder',
+  'Respule',
+  'Inhaler',
+  'Lotion / Soap',
+  'Other',
+];
+
+export const REGULATORY_CATEGORIES: RegulatoryCategory[] = [
+  'Drug / Pharma',
+  'Nutraceutical / FSSAI',
+  'Ayurvedic',
+  'Cosmetic',
+];
+
+export const APPROVAL_TYPES: ApprovalType[] = [
+  'State FDA',
+  'DCGI',
+  'FSSAI',
+  'Ayush',
+  'Cosmetic',
+];
+
+export interface IndianStateGstCode {
+  code: string;
+  name: string;
+}
+
+export const INDIAN_STATE_GST_CODES: IndianStateGstCode[] = [
+  { code: '01', name: 'Jammu and Kashmir' },
+  { code: '02', name: 'Himachal Pradesh' },
+  { code: '03', name: 'Punjab' },
+  { code: '04', name: 'Chandigarh' },
+  { code: '05', name: 'Uttarakhand' },
+  { code: '06', name: 'Haryana' },
+  { code: '07', name: 'Delhi' },
+  { code: '08', name: 'Rajasthan' },
+  { code: '09', name: 'Uttar Pradesh' },
+  { code: '10', name: 'Bihar' },
+  { code: '11', name: 'Sikkim' },
+  { code: '12', name: 'Arunachal Pradesh' },
+  { code: '13', name: 'Nagaland' },
+  { code: '14', name: 'Manipur' },
+  { code: '15', name: 'Mizoram' },
+  { code: '16', name: 'Tripura' },
+  { code: '17', name: 'Meghalaya' },
+  { code: '18', name: 'Assam' },
+  { code: '19', name: 'West Bengal' },
+  { code: '20', name: 'Jharkhand' },
+  { code: '21', name: 'Odisha' },
+  { code: '22', name: 'Chhattisgarh' },
+  { code: '23', name: 'Madhya Pradesh' },
+  { code: '24', name: 'Gujarat' },
+  { code: '26', name: 'Dadra and Nagar Haveli and Daman and Diu' },
+  { code: '27', name: 'Maharashtra' },
+  { code: '29', name: 'Karnataka' },
+  { code: '30', name: 'Goa' },
+  { code: '31', name: 'Lakshadweep' },
+  { code: '32', name: 'Kerala' },
+  { code: '33', name: 'Tamil Nadu' },
+  { code: '34', name: 'Puducherry' },
+  { code: '35', name: 'Andaman and Nicobar Islands' },
+  { code: '36', name: 'Telangana' },
+  { code: '37', name: 'Andhra Pradesh' },
+  { code: '38', name: 'Ladakh' },
+];
+
+export function getGstStateCode(stateName: string | null | undefined): string {
+  if (!stateName) return '';
+  const target = stateName.trim().toLowerCase();
+  const match = INDIAN_STATE_GST_CODES.find((s) => s.name.toLowerCase() === target);
+  return match?.code ?? '';
+}
+
+/**
+ * Smart Composition Normalizer
+ * Keeps raw_composition untouched elsewhere; returns a clean lowercase salt key
+ * stripped of pharmacopoeia tags (IP, BP, USP, Ph.Eur.), "eq. to" phrases, and extra punctuation.
+ *
+ * Example:
+ *  "Aceclofenac IP 100mg + Paracetamol IP 325mg"
+ *  -> "aceclofenac 100mg + paracetamol 325mg"
+ */
+export function normalizeComposition(raw: string | null | undefined): string {
+  if (!raw) return '';
+  let s = String(raw).toLowerCase();
+
+  // Standardize unicode dashes/slashes/ampersands and combination connectors
+  s = s
+    .replace(/\u00a0/g, ' ')
+    .replace(/[()[\]{}]/g, ' ')
+    .replace(/\s*(?:&|\band\b|\bwith\b)\s*/g, ' + ')
+    .replace(/\s*\+\s*/g, ' + ');
+
+  // Remove pharmacopoeia standards as standalone tokens
+  s = s.replace(/\b(?:i\.?p\.?|b\.?p\.?|u\.?s\.?p\.?|ph\.?\s*eur\.?|in\s*house|ih|n\.?f\.?i\.?)\b/gi, ' ');
+
+  // Remove redundant "eq. to" / "equivalent to" noise
+  s = s.replace(/\b(?:eq\.?\s*to|equivalent\s+to)\b/gi, ' ');
+
+  // Clean commas/semicolons/colons/extra punctuation while preserving +, ., /, %
+  s = s.replace(/[,;:*'"`~]+/g, ' ');
+
+  // Normalize spacing around + and collapse multiple spaces
+  s = s
+    .replace(/\s*\+\s*/g, ' + ')
+    .replace(/\s+/g, ' ')
+    .replace(/^\+\s*|\s*\+$/g, '')
+    .trim();
+
+  // Tighten unit spacing like "100 mg" -> "100mg", "5 ml" -> "5ml", "500 mcg" -> "500mcg"
+  s = s.replace(/(\d+(?:\.\d+)?)\s+(mg|mcg|gm|g|ml|iu|%|w\/v|w\/w|v\/v)\b/gi, '$1$2');
+
+  return s;
+}
+
+/**
+ * Deterministic deduplication fingerprint for ON CONFLICT upsert safety.
+ */
+export function buildDedupeFingerprint(
+  manufacturerId: string,
+  normalizedComposition: string,
+  dosageForm?: string | null,
+  packing?: string | null,
+): string {
+  const mfg = (manufacturerId || '').trim().toLowerCase();
+  const comp = (normalizedComposition || '').trim().toLowerCase();
+  const form = (dosageForm || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const pack = (packing || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return `${mfg}|${comp}|${form}|${pack}`;
+}
+
+/**
+ * Multi-token initials / prefix search matcher.
+ * Every space-separated token typed by the user must match a word start (or substring)
+ * inside normalizedComposition or rawComposition.
+ *
+ * Examples:
+ *  - "acec para" matches "aceclofenac 100mg + paracetamol 325mg"
+ *  - "rab dom" matches "rabeprazole sodium 20mg + domperidone 30mg sr"
+ *  - "cef" matches "cefixime 200mg"
+ */
+export function matchesInitialsQuery(
+  query: string,
+  normalizedComposition: string,
+  rawComposition?: string | null,
+): boolean {
+  const q = (query || '').trim().toLowerCase();
+  if (!q) return true;
+  const tokens = q.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return true;
+
+  const haystack = `${normalizedComposition || ''} ${(rawComposition || '').toLowerCase()}`;
+  const words = haystack.split(/[^a-z0-9.]+/).filter(Boolean);
+
+  return tokens.every((token) => {
+    if (words.some((w) => w.startsWith(token))) return true;
+    return haystack.includes(token);
+  });
+}
+
+export interface MappingFieldDef {
+  key: PurchaseMappingFieldKey;
+  label: string;
+  required?: boolean;
+  hints: string[];
+}
+
+export const PURCHASE_MAPPING_FIELDS: MappingFieldDef[] = [
+  {
+    key: 'raw_composition',
+    label: 'Composition / Salt',
+    required: true,
+    hints: ['composition', 'salt', 'molecule', 'generic', 'formula', 'ingredient', 'product', 'item', 'description'],
+  },
+  {
+    key: 'dosage_form',
+    label: 'Dosage Form',
+    hints: ['dosage', 'form', 'type', 'category', 'tab', 'cap', 'inj'],
+  },
+  {
+    key: 'segment',
+    label: 'Segment / Section',
+    hints: ['segment', 'section', 'division', 'department', 'group', 'plant'],
+  },
+  {
+    key: 'packing',
+    label: 'Packing',
+    hints: ['pack', 'packing', 'pack size', 'size', 'presentation'],
+  },
+  {
+    key: 'approval_type',
+    label: 'Approval Type',
+    hints: ['approval', 'license', 'lic', 'dcgi', 'fda', 'authority'],
+  },
+  {
+    key: 'regulatory_category',
+    label: 'Regulatory Category',
+    hints: ['regulatory', 'reg cat', 'drug', 'fssai', 'ayush', 'nutra', 'cosmetic'],
+  },
+  {
+    key: 'quoted_rate',
+    label: 'Quoted Rate (₹)',
+    hints: ['rate', 'price', 'quote', 'cost', 'net rate', 'ex-factory', 'landing'],
+  },
+  {
+    key: 'rate_unit',
+    label: 'Rate Unit',
+    hints: ['unit', 'uom', 'per'],
+  },
+  {
+    key: 'moq',
+    label: 'MOQ',
+    hints: ['moq', 'min order', 'min qty', 'minimum', 'batch size', 'order qty'],
+  },
+  {
+    key: 'gst_percent',
+    label: 'GST %',
+    hints: ['gst', 'tax', 'vat'],
+  },
+  {
+    key: 'notes',
+    label: 'Notes / Remarks',
+    hints: ['note', 'remark', 'comment', 'spec', 'special'],
+  },
+];
+
+export function autoMapExcelHeaders(
+  headers: string[],
+  savedMap?: PurchaseColumnMap | null,
+): PurchaseColumnMap {
+  const result: PurchaseColumnMap = {};
+  const headerSet = new Set(headers);
+
+  // First apply saved mapping if those headers exist in the current file
+  if (savedMap && typeof savedMap === 'object') {
+    for (const field of PURCHASE_MAPPING_FIELDS) {
+      const savedHeader = savedMap[field.key];
+      if (savedHeader && headerSet.has(savedHeader)) {
+        result[field.key] = savedHeader;
+      }
+    }
+  }
+
+  // Fuzzy match remaining unmapped fields
+  const usedHeaders = new Set<string>(Object.values(result).filter(Boolean) as string[]);
+  for (const field of PURCHASE_MAPPING_FIELDS) {
+    if (result[field.key]) continue;
+    const found = headers.find((h) => {
+      if (usedHeaders.has(h)) return false;
+      const lower = h.trim().toLowerCase();
+      return field.hints.some((hint) => lower === hint || lower.includes(hint));
+    });
+    if (found) {
+      result[field.key] = found;
+      usedHeaders.add(found);
+    }
+  }
+
+  return result;
+}
+
+export function daysUntilExpiry(isoDate: string | null | undefined): number | null {
+  if (!isoDate) return null;
+  const dt = new Date(isoDate);
+  if (Number.isNaN(dt.getTime())) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.ceil((dt.getTime() - today.getTime()) / 86_400_000);
+}
+
+export type ExpiryStatus = 'expired' | 'expiring_soon' | 'valid' | 'missing';
+
+export function getExpiryStatus(isoDate: string | null | undefined, thresholdDays = 60): ExpiryStatus {
+  const days = daysUntilExpiry(isoDate);
+  if (days === null) return 'missing';
+  if (days < 0) return 'expired';
+  if (days <= thresholdDays) return 'expiring_soon';
+  return 'valid';
+}
+
+export function isQuoteStale(rateUpdatedAt: string | null | undefined, maxDays = 90): boolean {
+  if (!rateUpdatedAt) return false;
+  const dt = new Date(rateUpdatedAt);
+  if (Number.isNaN(dt.getTime())) return false;
+  const ageDays = (Date.now() - dt.getTime()) / 86_400_000;
+  return ageDays > maxDays;
+}
+
+export function sanitizePhone(phone: string | null | undefined): string {
+  return String(phone || '').replace(/[^\d]/g, '');
+}
+
+export function formatWhatsAppUrl(phone: string | null | undefined, text?: string): string | null {
+  let digits = sanitizePhone(phone);
+  if (!digits) return null;
+  if (digits.length === 10) digits = `91${digits}`;
+  const query = text ? `?text=${encodeURIComponent(text)}` : '';
+  return `https://wa.me/${digits}${query}`;
+}
+
+export function formatTelUrl(phone: string | null | undefined): string | null {
+  const cleaned = String(phone || '').replace(/[^\d+]/g, '');
+  if (!cleaned) return null;
+  return `tel:${cleaned}`;
+}
+
+export function parseNumericValue(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const cleaned = String(raw).replace(/[₹,\s%]/g, '').trim();
+  if (!cleaned) return null;
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : null;
+}
