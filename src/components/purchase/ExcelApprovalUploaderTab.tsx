@@ -33,6 +33,7 @@ import {
 import {
   type DetectedHeaderMetadata,
   downloadApprovalTemplateXlsx,
+  parseCityAndStateFromHeader,
   parseSheetWithTopHeaderDetection,
 } from '../../utils/purchaseExcelTemplate';
 
@@ -97,6 +98,13 @@ export const ExcelApprovalUploaderTab: React.FC<ExcelApprovalUploaderTabProps> =
   const [progressPct, setProgressPct] = useState(0);
   const [detectedMeta, setDetectedMeta] = useState<DetectedHeaderMetadata | null>(null);
   const [autoCreatingMfg, setAutoCreatingMfg] = useState(false);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [qaName, setQaName] = useState('');
+  const [qaCity, setQaCity] = useState('');
+  const [qaState, setQaState] = useState('');
+  const [qaGstin, setQaGstin] = useState('');
+  const [qaLicense, setQaLicense] = useState('');
+  const [qaSegment, setQaSegment] = useState('General (Tabs/Caps)');
   const [commitSummary, setCommitSummary] = useState<{
     newCount: number;
     updatedCount: number;
@@ -165,20 +173,69 @@ export const ExcelApprovalUploaderTab: React.FC<ExcelApprovalUploaderTabProps> =
     setColumnMap(autoMapExcelHeaders(parsed.headers, savedMap));
   };
 
+  const openQuickAddPreFilled = () => {
+    const loc = parseCityAndStateFromHeader(detectedMeta?.plantCityState || '');
+    setQaName(detectedMeta?.manufacturerName || '');
+    setQaCity(loc.city || '');
+    setQaState(loc.state || 'Himachal Pradesh');
+    setQaGstin(detectedMeta?.gstin || '');
+    setQaLicense(detectedMeta?.mfgLicenseNo || '');
+    setQaSegment(detectedMeta?.defaultSegment || fallbackSegment || 'General (Tabs/Caps)');
+    setQuickAddOpen(true);
+  };
+
+  const handleQuickAddSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = qaName.trim();
+    if (!cleanName) {
+      addToast('Manufacturer name is required.', 'error');
+      return;
+    }
+    setAutoCreatingMfg(true);
+    try {
+      const stateVal = qaState.trim() || null;
+      const stateCode = stateVal ? getGstStateCode(stateVal) || null : null;
+      const { data, error } = await supabase
+        .from('manufacturers')
+        .insert({
+          manufacturer_name: cleanName,
+          city: qaCity.trim() || null,
+          state: stateVal,
+          state_code: stateCode,
+          gstin: qaGstin.trim().toUpperCase() || null,
+          mfg_license_no: qaLicense.trim() || null,
+          segments: qaSegment ? [qaSegment] : [],
+          is_active: true,
+          created_by: user?.id ?? null,
+        })
+        .select('*')
+        .single();
+      if (error) throw error;
+      if (data?.id) {
+        setManufacturerId(data.id);
+        setQuickAddOpen(false);
+        addToast(`Added "${data.manufacturer_name}" and linked to this upload.`, 'success');
+        onUploadComplete();
+      }
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Failed to create manufacturer.', 'error');
+    } finally {
+      setAutoCreatingMfg(false);
+    }
+  };
+
   const handleAutoCreateManufacturer = async () => {
     if (!detectedMeta?.manufacturerName) return;
     setAutoCreatingMfg(true);
     try {
-      const parts = (detectedMeta.plantCityState || '').split(',').map((s) => s.trim()).filter(Boolean);
-      const city = parts[0] || null;
-      const state = parts[1] || null;
-      const stateCode = state ? getGstStateCode(state) || null : null;
+      const loc = parseCityAndStateFromHeader(detectedMeta.plantCityState || '');
+      const stateCode = loc.state ? getGstStateCode(loc.state) || null : null;
       const { data, error } = await supabase
         .from('manufacturers')
         .insert({
           manufacturer_name: detectedMeta.manufacturerName.trim(),
-          city,
-          state,
+          city: loc.city,
+          state: loc.state,
           state_code: stateCode,
           gstin: detectedMeta.gstin || null,
           mfg_license_no: detectedMeta.mfgLicenseNo || null,
@@ -296,7 +353,7 @@ export const ExcelApprovalUploaderTab: React.FC<ExcelApprovalUploaderTabProps> =
       const gstPercent = gstRaw !== null ? gstRaw : 5;
       const notes = str('notes') || null;
 
-      const fingerprint = buildDedupeFingerprint(manufacturerId, normalized, dosageForm, packing);
+      const fingerprint = buildDedupeFingerprint(manufacturerId, normalized, dosageForm, packing, notes);
 
       if (seenInFile.has(fingerprint)) {
         return {
@@ -684,7 +741,98 @@ export const ExcelApprovalUploaderTab: React.FC<ExcelApprovalUploaderTabProps> =
                   </option>
                 ))}
               </select>
+              <button
+                type="button"
+                onClick={openQuickAddPreFilled}
+                className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700 cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="size-3.5" />
+                + Quick Add Manufacturer
+              </button>
             </div>
+          )}
+
+          {quickAddOpen && (
+            <form
+              onSubmit={handleQuickAddSave}
+              className="rounded-xl border border-primary/40 bg-primary/5 p-4 text-xs space-y-3"
+            >
+              <div className="flex items-center justify-between">
+                <h4 className="font-bold text-foreground">Quick Add Manufacturer (keeps uploaded sheet &amp; mappings)</h4>
+                <button
+                  type="button"
+                  onClick={() => setQuickAddOpen(false)}
+                  className="text-[11px] font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="sm:col-span-2">
+                  <label className="font-semibold text-muted-foreground">Company / Plant Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={qaName}
+                    onChange={(e) => setQaName(e.target.value)}
+                    placeholder="e.g. Polestar Power Industries (Pharma Division)"
+                    className="mt-1 w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-foreground"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-muted-foreground">Default Segment</label>
+                  <select
+                    value={qaSegment}
+                    onChange={(e) => setQaSegment(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-foreground"
+                  >
+                    {MANUFACTURING_SEGMENTS.map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="font-semibold text-muted-foreground">City</label>
+                  <input
+                    type="text"
+                    value={qaCity}
+                    onChange={(e) => setQaCity(e.target.value)}
+                    placeholder="e.g. Baddi"
+                    className="mt-1 w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-foreground"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-muted-foreground">State</label>
+                  <input
+                    type="text"
+                    value={qaState}
+                    onChange={(e) => setQaState(e.target.value)}
+                    placeholder="e.g. Himachal Pradesh"
+                    className="mt-1 w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-foreground"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-muted-foreground">GSTIN (Optional)</label>
+                  <input
+                    type="text"
+                    value={qaGstin}
+                    onChange={(e) => setQaGstin(e.target.value.toUpperCase())}
+                    placeholder="02XXXXX..."
+                    className="mt-1 w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono text-foreground"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="submit"
+                  disabled={autoCreatingMfg}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 font-bold text-white hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
+                >
+                  <Plus className="size-3.5" />
+                  {autoCreatingMfg ? 'Creating...' : 'Save & Link Manufacturer'}
+                </button>
+              </div>
+            </form>
           )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>

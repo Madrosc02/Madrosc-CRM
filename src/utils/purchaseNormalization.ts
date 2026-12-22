@@ -189,20 +189,56 @@ export function normalizeComposition(raw: string | null | undefined): string {
   return s;
 }
 
+const DOSAGE_VARIANT_MODIFIERS: { pattern: RegExp; key: string }[] = [
+  { pattern: /\bmouth\s*dissolving\b/i, key: 'mouth dissolving' },
+  { pattern: /\bfilm\s*coated\b/i, key: 'film coated' },
+  { pattern: /\bwith\s*lb\b/i, key: 'with lb' },
+  { pattern: /\bdry\s*powder\b/i, key: 'dry powder' },
+  { pattern: /\bdispersible\b/i, key: 'dispersible' },
+  { pattern: /\bchewable\b/i, key: 'chewable' },
+  { pattern: /\benteric\b/i, key: 'enteric' },
+  { pattern: /\binjectable\b/i, key: 'injectable' },
+  { pattern: /\bdt\b/i, key: 'dt' },
+  { pattern: /\bsr\b/i, key: 'sr' },
+  { pattern: /\ber\b/i, key: 'er' },
+  { pattern: /\bcr\b/i, key: 'cr' },
+  { pattern: /\bmr\b/i, key: 'mr' },
+  { pattern: /\bmd\b/i, key: 'md' },
+];
+
+export function extractDosageVariantFromNotes(notes?: string | null): string {
+  if (!notes) return '';
+  const matched: string[] = [];
+  for (const mod of DOSAGE_VARIANT_MODIFIERS) {
+    if (mod.pattern.test(notes)) {
+      // Avoid duplicating both "dispersible" and "dt" when written as "Dispersible tablet (DT)"
+      const canonical = mod.key === 'dispersible' ? 'dt' : mod.key;
+      if (!matched.includes(canonical)) {
+        matched.push(canonical);
+      }
+    }
+  }
+  return matched.sort().join('+');
+}
+
 /**
  * Deterministic deduplication fingerprint for ON CONFLICT upsert safety.
+ * Includes recognized dosage/release variant modifiers from Notes (e.g., DT vs Film Coated vs SR)
+ * while keeping fingerprints unchanged when no variant modifier is present.
  */
 export function buildDedupeFingerprint(
   manufacturerId: string,
   normalizedComposition: string,
   dosageForm?: string | null,
   packing?: string | null,
+  notes?: string | null,
 ): string {
   const mfg = (manufacturerId || '').trim().toLowerCase();
   const comp = (normalizedComposition || '').trim().toLowerCase();
   const form = (dosageForm || '').trim().toLowerCase().replace(/\s+/g, ' ');
   const pack = (packing || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  return `${mfg}|${comp}|${form}|${pack}`;
+  const variant = extractDosageVariantFromNotes(notes);
+  return variant ? `${mfg}|${comp}|${form}|${pack}|${variant}` : `${mfg}|${comp}|${form}|${pack}`;
 }
 
 /**

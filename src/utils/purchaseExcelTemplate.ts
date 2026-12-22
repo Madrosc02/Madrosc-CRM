@@ -143,6 +143,81 @@ export function isExampleTemplateRow(rowObj: Record<string, unknown>): boolean {
   );
 }
 
+const INDIAN_STATE_ABBR_TO_NAME: Record<string, string> = {
+  'h.p': 'Himachal Pradesh',
+  hp: 'Himachal Pradesh',
+  'u.k': 'Uttarakhand',
+  uk: 'Uttarakhand',
+  'u.p': 'Uttar Pradesh',
+  up: 'Uttar Pradesh',
+  'm.p': 'Madhya Pradesh',
+  mp: 'Madhya Pradesh',
+  'a.p': 'Andhra Pradesh',
+  ap: 'Andhra Pradesh',
+  't.n': 'Tamil Nadu',
+  tn: 'Tamil Nadu',
+  'w.b': 'West Bengal',
+  wb: 'West Bengal',
+  'j&k': 'Jammu and Kashmir',
+  'j.k': 'Jammu and Kashmir',
+  jk: 'Jammu and Kashmir',
+  pb: 'Punjab',
+  hr: 'Haryana',
+  ch: 'Chandigarh',
+  dl: 'Delhi',
+  gj: 'Gujarat',
+  mh: 'Maharashtra',
+  rj: 'Rajasthan',
+  ka: 'Karnataka',
+  kl: 'Kerala',
+  ts: 'Telangana',
+  cg: 'Chhattisgarh',
+  jh: 'Jharkhand',
+  od: 'Odisha',
+  br: 'Bihar',
+  as: 'Assam',
+};
+
+export function parseCityAndStateFromHeader(raw: string): {
+  city: string | null;
+  state: string | null;
+} {
+  const cleaned = (raw || '').trim();
+  if (!cleaned) return { city: null, state: null };
+
+  const parts = cleaned.split(/[,/|-]+/).map((s) => s.trim()).filter(Boolean);
+  const city = parts[0] || null;
+  const rawState = parts.length > 1 ? parts.slice(1).join(' ').trim() : '';
+
+  const normalizeState = (s: string): string | null => {
+    const t = s.trim();
+    if (!t) return null;
+    const key = t.toLowerCase().replace(/\.+$/g, '').trim();
+    if (INDIAN_STATE_ABBR_TO_NAME[key]) return INDIAN_STATE_ABBR_TO_NAME[key];
+    const noDots = key.replace(/\./g, '');
+    if (INDIAN_STATE_ABBR_TO_NAME[noDots]) return INDIAN_STATE_ABBR_TO_NAME[noDots];
+    return t;
+  };
+
+  return {
+    city,
+    state: rawState ? normalizeState(rawState) : null,
+  };
+}
+
+function isPlaceholderMetaValue(val: string): boolean {
+  const t = val.trim();
+  if (!t) return true;
+  if (t.startsWith('[')) return true;
+  const upper = t.toUpperCase();
+  return (
+    upper.includes('EXAMPLE') ||
+    upper.includes('ENTER COMPANY') ||
+    upper.includes('TYPE HERE') ||
+    upper.includes('YOUR COMPANY')
+  );
+}
+
 /**
  * Inspects Rows 1-8 of a worksheet for the Madrosc Top-Header Template metadata block.
  * Backward-compatible: returns detected=false for flat sheets so existing flows work unchanged.
@@ -169,7 +244,7 @@ export function parseSheetWithTopHeaderDetection(ws: XLSX.WorkSheet): {
     };
   }
 
-  // Look for the template marker or the exact metadata label in rows 0..5
+  // Look for the template marker or metadata labels in rows 0..5
   const topText = aoa
     .slice(0, 6)
     .map((r) => String((r as unknown[])?.[0] ?? '').trim())
@@ -178,7 +253,8 @@ export function parseSheetWithTopHeaderDetection(ws: XLSX.WorkSheet): {
 
   const looksLikeTemplate =
     topText.includes('MADROSC PHARMA') ||
-    (topText.includes('MANUFACTURER / COMPANY NAME') && topText.includes('PLANT CITY'));
+    ((topText.includes('MANUFACTURER') || topText.includes('COMPANY NAME')) &&
+      (topText.includes('PLANT CITY') || topText.includes('LOCATION') || topText.includes('GSTIN')));
 
   if (!looksLikeTemplate) {
     const jsonRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });
@@ -201,22 +277,43 @@ export function parseSheetWithTopHeaderDetection(ws: XLSX.WorkSheet): {
     };
   }
 
+  // Safely read first non-empty, non-placeholder cell across columns B..F (indices 1..5)
+  // to handle merged metadata cells like B2:E2 and B3:E3 cleanly.
   const readMetaValue = (keywords: string[]): string => {
     for (let i = 0; i < Math.min(7, aoa.length); i += 1) {
-      const row = aoa[i] as unknown[];
-      const label = String(row?.[0] ?? '').trim().toLowerCase();
+      const row = (aoa[i] || []) as unknown[];
+      const label = String(row?.[0] ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
       if (keywords.some((k) => label.includes(k))) {
-        return String(row?.[1] ?? '').trim();
+        for (let c = 1; c <= 5; c += 1) {
+          const rawVal = String(row?.[c] ?? '').trim();
+          if (rawVal && !isPlaceholderMetaValue(rawVal)) {
+            return rawVal;
+          }
+        }
       }
     }
     return '';
   };
 
-  const manufacturerName = readMetaValue(['manufacturer / company', 'company name', 'manufacturer name']);
-  const plantCityState = readMetaValue(['plant city', 'city & state', 'city/state']);
+  const manufacturerName = readMetaValue([
+    'manufacturer / company',
+    'manufacturer/company',
+    'company / manufacturer',
+    'company name',
+    'manufacturer name',
+    'manufacturer',
+    'firm name',
+  ]);
+  const plantCityState = readMetaValue([
+    'plant city',
+    'city & state',
+    'city/state',
+    'location',
+    'address',
+  ]);
   const gstin = readMetaValue(['gstin']);
-  const mfgLicenseNo = readMetaValue(['mfg. license', 'mfg license', 'license no']);
-  const defaultSegment = readMetaValue(['default segment']);
+  const mfgLicenseNo = readMetaValue(['mfg. license', 'mfg license', 'license no', 'dl no']);
+  const defaultSegment = readMetaValue(['default segment', 'segment']);
 
   // Find the formulation header row (typically index 7 = Row 8)
   let headerRowIndex = -1;
