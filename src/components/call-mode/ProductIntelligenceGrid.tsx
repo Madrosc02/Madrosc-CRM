@@ -637,9 +637,9 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
         });
         const recByProdId = new Map(crossSellRecs.map((r) => [r.product.id, r]));
 
-        const billedKeys = new Set(billing.map((b) => b.brandName.trim().toLowerCase()));
+        const billedKeys = new Set(billing.map((b) => (b.brandName || '').trim().toLowerCase()).filter(Boolean));
         const unbilledCatalog = products.filter(
-            (p) => p.status !== 'Inactive' && !billedKeys.has(p.brandName.trim().toLowerCase()),
+            (p) => p.status !== 'Inactive' && !billedKeys.has((p.brandName || '').trim().toLowerCase()),
         );
 
         const scoredRecommended = unbilledCatalog.map((prod) => {
@@ -683,7 +683,7 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                   : 'blue';
 
             const score = (isActiveSister ? 60 : 0) + (isSeasonalOrNew ? 30 : 0) + (rec ? 20 : 0);
-            const buyerCount = buyerCountByBrandKey.get(prod.brandName.trim().toLowerCase()) || 0;
+            const buyerCount = buyerCountByBrandKey.get((prod.brandName || '').trim().toLowerCase()) || 0;
 
             return {
                 score,

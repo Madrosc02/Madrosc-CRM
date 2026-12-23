@@ -55,11 +55,11 @@ function getApprovedRateOverride(
   rateBasis: 'PTS' | 'PTR',
   approvedRequests: AcquisitionRateApproval[],
 ): { approvedRate: number | null; approval: AcquisitionRateApproval | null } {
-  const brandLower = product.brandName.toLowerCase();
+  const brandLower = (product.brandName || '').toLowerCase();
   const matched = approvedRequests.find((req) => {
     if (req.status !== 'Approved') return false;
-    const summary = req.productSummary.toLowerCase();
-    return summary.includes(brandLower) || brandLower.includes(summary.split('(')[0].trim());
+    const summary = (req.productSummary || '').toLowerCase();
+    return Boolean(brandLower) && (summary.includes(brandLower) || brandLower.includes(summary.split('(')[0].trim()));
   });
   if (!matched) return { approvedRate: null, approval: null };
 

@@ -69,6 +69,7 @@ const CallMode: React.FC = () => {
         tasks,
         quotes,
         healthSummaries,
+        loading,
         addRemark,
         updateCustomer,
         saveQuote,
@@ -80,11 +81,14 @@ const CallMode: React.FC = () => {
     const { user, userRole } = useAuth();
     const { addToast } = useToast();
     const navigate = useNavigate();
-    const [searchParams] = useSearchParams();
+    const [searchParams, setSearchParams] = useSearchParams();
     const requestedCustomerId = searchParams.get('customerId');
     const requestedPitchSkus = searchParams.get('pitchSkus');
 
     const [currentIndex, setCurrentIndex] = useState(0);
+    const [activeCustomerId, setActiveCustomerId] = useState<string | null>(
+        () => searchParams.get('customerId'),
+    );
     const [isAnimating, setIsAnimating] = useState(false);
     const [selectedTier, setSelectedTier] = useState<string>('All');
     const [selectedState, setSelectedState] = useState<string>('All');
@@ -111,11 +115,13 @@ const CallMode: React.FC = () => {
     const handleStateFilterChange = (nextState: string) => {
         setSelectedState(nextState);
         setSelectedDistrict('All');
+        setActiveCustomerId(null);
         setCurrentIndex(0);
     };
 
     const handleDistrictFilterChange = (nextDistrict: string) => {
         setSelectedDistrict(nextDistrict);
+        setActiveCustomerId(null);
         setCurrentIndex(0);
     };
 
@@ -129,6 +135,9 @@ const CallMode: React.FC = () => {
     const scrollPositionsRef = useRef({ left: 0, right: 0, main: 0 });
     const executionRowRef = useRef<HTMLDivElement>(null);
     const remarkTextareaRef = useRef<HTMLTextAreaElement>(null);
+    const navTimerRef = useRef<number | null>(null);
+    const hydratedCustomerParamRef = useRef<string | null>(null);
+    const filteredCustomersRef = useRef<typeof customers>([]);
 
     const filteredCustomers = useMemo(() => {
         let base = customers;
@@ -151,12 +160,31 @@ const CallMode: React.FC = () => {
         return base.filter((c) => c.tier === selectedTier);
     }, [customers, selectedTier, selectedState, selectedDistrict]);
 
+    filteredCustomersRef.current = filteredCustomers;
+
     useEffect(() => {
-        if (requestedCustomerId && filteredCustomers.length > 0) {
-            const idx = filteredCustomers.findIndex((c) => c.id === requestedCustomerId);
-            if (idx >= 0) {
-                setCurrentIndex(idx);
+        return () => {
+            if (navTimerRef.current !== null) {
+                window.clearTimeout(navTimerRef.current);
             }
+        };
+    }, []);
+
+    // Hydrate ?customerId= only ONCE per distinct deep-link parameter so saving remarks,
+    // changing owner, or background re-fetches never snap the user back to the initial partner.
+    useEffect(() => {
+        if (!requestedCustomerId) {
+            hydratedCustomerParamRef.current = null;
+            return;
+        }
+        if (hydratedCustomerParamRef.current === requestedCustomerId) return;
+        if (filteredCustomers.length === 0) return;
+
+        const idx = filteredCustomers.findIndex((c) => c.id === requestedCustomerId);
+        if (idx >= 0) {
+            hydratedCustomerParamRef.current = requestedCustomerId;
+            setActiveCustomerId(requestedCustomerId);
+            setCurrentIndex(idx);
         }
     }, [requestedCustomerId, filteredCustomers]);
 
@@ -173,13 +201,23 @@ const CallMode: React.FC = () => {
         }
     }, [requestedPitchSkus, products, addToast]);
 
-    useEffect(() => {
-        if (filteredCustomers.length > 0 && currentIndex >= filteredCustomers.length) {
-            setCurrentIndex(filteredCustomers.length - 1);
+    const resolvedIndex = useMemo(() => {
+        if (filteredCustomers.length === 0) return 0;
+        if (activeCustomerId) {
+            const foundIdx = filteredCustomers.findIndex((c) => c.id === activeCustomerId);
+            if (foundIdx >= 0) return foundIdx;
         }
-    }, [filteredCustomers.length, currentIndex]);
+        return Math.min(Math.max(0, currentIndex), filteredCustomers.length - 1);
+    }, [filteredCustomers, activeCustomerId, currentIndex]);
 
-    const currentCustomer = filteredCustomers[currentIndex];
+    useEffect(() => {
+        if (filteredCustomers.length === 0) return;
+        if (currentIndex !== resolvedIndex) {
+            setCurrentIndex(resolvedIndex);
+        }
+    }, [filteredCustomers.length, resolvedIndex, currentIndex]);
+
+    const currentCustomer = filteredCustomers[resolvedIndex];
     const partnerMeta = useMemo(
         () => (currentCustomer ? extractPartnerMeta(currentCustomer) : null),
         [currentCustomer],
@@ -292,23 +330,47 @@ const CallMode: React.FC = () => {
         }, 120);
     }, []);
 
+    const navigateToQueueIndex = useCallback(
+        (targetIndex: number) => {
+            const list = filteredCustomersRef.current;
+            if (list.length === 0) return;
+            const bounded = Math.min(Math.max(0, targetIndex), list.length - 1);
+            const target = list[bounded];
+            if (!target) return;
+
+            if (navTimerRef.current !== null) {
+                window.clearTimeout(navTimerRef.current);
+            }
+            setIsAnimating(true);
+            navTimerRef.current = window.setTimeout(() => {
+                setActiveCustomerId(target.id);
+                setCurrentIndex(bounded);
+                if (requestedCustomerId && requestedCustomerId !== target.id) {
+                    const nextParams = new URLSearchParams(searchParams);
+                    nextParams.set('customerId', target.id);
+                    hydratedCustomerParamRef.current = target.id;
+                    setSearchParams(nextParams, { replace: true });
+                }
+                setIsAnimating(false);
+                navTimerRef.current = null;
+            }, 150);
+        },
+        [requestedCustomerId, searchParams, setSearchParams],
+    );
+
     const handleNext = useCallback(() => {
-        if (isAnimating || currentIndex >= filteredCustomers.length - 1) return;
-        setIsAnimating(true);
-        setTimeout(() => {
-            setCurrentIndex((prev) => (prev < filteredCustomers.length - 1 ? prev + 1 : prev));
-            setIsAnimating(false);
-        }, 200);
-    }, [filteredCustomers.length, currentIndex, isAnimating]);
+        if (resolvedIndex >= filteredCustomers.length - 1) return;
+        navigateToQueueIndex(resolvedIndex + 1);
+    }, [filteredCustomers.length, resolvedIndex, navigateToQueueIndex]);
 
     const handlePrevious = useCallback(() => {
-        if (isAnimating || currentIndex <= 0) return;
-        setIsAnimating(true);
-        setTimeout(() => {
-            setCurrentIndex((prev) => (prev > 0 ? prev - 1 : prev));
-            setIsAnimating(false);
-        }, 200);
-    }, [currentIndex, isAnimating]);
+        if (resolvedIndex <= 0) return;
+        navigateToQueueIndex(resolvedIndex - 1);
+    }, [resolvedIndex, navigateToQueueIndex]);
+
+    const handleBackToFirst = useCallback(() => {
+        navigateToQueueIndex(0);
+    }, [navigateToQueueIndex]);
 
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
@@ -330,6 +392,7 @@ const CallMode: React.FC = () => {
 
     const handleTierChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
         setSelectedTier(e.target.value);
+        setActiveCustomerId(null);
         setCurrentIndex(0);
     };
 
@@ -420,7 +483,7 @@ const CallMode: React.FC = () => {
     const handleNoteSaved = () => {
         setCallState('ready');
         setCallDuration(0);
-        if (autoAdvance && currentIndex < filteredCustomers.length - 1) {
+        if (autoAdvance && resolvedIndex < filteredCustomers.length - 1) {
             handleNext();
         }
     };
@@ -564,7 +627,7 @@ const CallMode: React.FC = () => {
         addToast(`Exported ${quoteObj.quoteNo} for Marg ERP`, 'success');
     };
 
-    if (!currentCustomer && filteredCustomers.length > 0) {
+    if ((loading && customers.length === 0) || (!currentCustomer && filteredCustomers.length > 0)) {
         return (
             <div className="fixed inset-0 lg:left-60 z-40 flex items-center justify-center bg-background text-muted-foreground">
                 Loading Call Mode cockpit…
@@ -595,7 +658,7 @@ const CallMode: React.FC = () => {
     return (
         <div className="fixed inset-0 lg:left-60 z-40 flex flex-col overflow-hidden bg-background text-foreground font-sans">
             <CallModeHeader
-                currentIndex={currentIndex}
+                currentIndex={resolvedIndex}
                 totalCustomers={filteredCustomers.length}
                 currentCustomer={currentCustomer}
                 selectedTier={selectedTier}
@@ -638,7 +701,7 @@ const CallMode: React.FC = () => {
                         }`}
                     >
                         <CallModeHeroBanner
-                            currentIndex={currentIndex}
+                            currentIndex={resolvedIndex}
                             totalCustomers={filteredCustomers.length}
                             customer={currentCustomer}
                             partnerMeta={partnerMeta}
@@ -894,12 +957,14 @@ const CallMode: React.FC = () => {
             />
 
             <CustomerNavigator
-                currentIndex={currentIndex}
+                currentIndex={resolvedIndex}
                 totalCustomers={filteredCustomers.length}
                 autoAdvance={autoAdvance}
                 onToggleAutoAdvance={() => setAutoAdvance((prev) => !prev)}
                 handlePrevious={handlePrevious}
                 handleNext={handleNext}
+                onBackToFirst={handleBackToFirst}
+                onReturnToDashboard={handleExit}
             />
 
             {/* Slide-Over In-Call Quote & Marg ERP Drawer */}

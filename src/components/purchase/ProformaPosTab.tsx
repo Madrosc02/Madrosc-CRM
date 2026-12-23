@@ -920,12 +920,12 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
     return canonicalProducts
       .filter((p) => p.stockQty !== null && p.stockQty !== undefined && Number(p.stockQty) <= 50)
       .map((p) => {
-        const brandKey = p.brandName.trim().toLowerCase();
+        const brandKey = (p.brandName || '').trim().toLowerCase();
         const normComp = normalizeComposition(p.composition);
         const existingOpenPo = openPos.find((po) =>
           (po.items || []).some(
             (it) =>
-              it.brand_name.trim().toLowerCase() === brandKey ||
+              (it.brand_name || '').trim().toLowerCase() === brandKey ||
               (normComp && normalizeComposition(it.composition) === normComp),
           ),
         );

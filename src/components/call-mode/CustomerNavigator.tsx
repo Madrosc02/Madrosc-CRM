@@ -8,6 +8,8 @@ interface CustomerNavigatorProps {
     onToggleAutoAdvance: () => void;
     handlePrevious: () => void;
     handleNext: () => void;
+    onBackToFirst?: () => void;
+    onReturnToDashboard?: () => void;
 }
 
 export const CustomerNavigator: React.FC<CustomerNavigatorProps> = ({
@@ -17,9 +19,44 @@ export const CustomerNavigator: React.FC<CustomerNavigatorProps> = ({
     onToggleAutoAdvance,
     handlePrevious,
     handleNext,
+    onBackToFirst,
+    onReturnToDashboard,
 }) => {
+    const isAtEnd = totalCustomers > 0 && currentIndex >= totalCustomers - 1;
+
     return (
         <footer className="sticky bottom-0 z-30 border-t border-border bg-card/95 px-4 py-2.5 text-foreground backdrop-blur md:px-6">
+            {isAtEnd && (
+                <div
+                    role="status"
+                    className="mx-auto mb-2 flex max-w-[1680px] flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-900 dark:text-emerald-200"
+                >
+                    <span className="font-semibold">
+                        End of queue reached ({totalCustomers}/{totalCustomers})
+                    </span>
+                    <div className="flex items-center gap-2">
+                        {onBackToFirst && totalCustomers > 1 && (
+                            <button
+                                type="button"
+                                onClick={onBackToFirst}
+                                className="rounded-md border border-emerald-500/40 bg-card px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-muted cursor-pointer"
+                            >
+                                Back to #1
+                            </button>
+                        )}
+                        {onReturnToDashboard && (
+                            <button
+                                type="button"
+                                onClick={onReturnToDashboard}
+                                className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+                            >
+                                Return to Dashboard
+                            </button>
+                        )}
+                    </div>
+                </div>
+            )}
+
             <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-3">
                 <div className="hidden sm:flex items-center gap-2 text-xs text-muted-foreground">
                     <span className="rounded border border-border bg-muted/60 px-2 py-0.5 font-mono text-[11px] text-foreground">
@@ -51,7 +88,7 @@ export const CustomerNavigator: React.FC<CustomerNavigatorProps> = ({
                     <button
                         type="button"
                         onClick={handleNext}
-                        disabled={currentIndex >= totalCustomers - 1}
+                        disabled={totalCustomers === 0 || currentIndex >= totalCustomers - 1}
                         className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-500 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                     >
                         Next

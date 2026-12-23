@@ -129,12 +129,12 @@ export async function extractPdfRawText(file: File): Promise<string> {
 }
 
 export function matchBrandToProduct(brandName: string, products: Product[]): Product | undefined {
-  const norm = brandName.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  const norm = (brandName || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
   if (!norm) return undefined;
   return (
-    products.find((p) => p.brandName.trim().toLowerCase().replace(/[^a-z0-9]/g, '') === norm) ||
+    products.find((p) => (p.brandName || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '') === norm) ||
     products.find((p) => {
-      const pNorm = p.brandName.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+      const pNorm = (p.brandName || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
       return pNorm.length >= 4 && (norm.includes(pNorm) || pNorm.includes(norm));
     })
   );

@@ -193,6 +193,7 @@ export const AcquisitionCallModePage: React.FC = () => {
     releaseLeadMonopoly,
     dispatchSampleKit,
     toggleLeadDndOptOut,
+    refreshLeads,
   } = useLeads();
   const { addToast } = useToast();
 
@@ -211,6 +212,7 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [cursor, setCursor] = useState(0);
   const [autoAdvance, setAutoAdvance] = useState(true);
   const [pinnedLeadId, setPinnedLeadId] = useState<string | null>(() => searchParams.get('leadId'));
+  const lastSelfNavLeadIdRef = useRef<string | null>(null);
   const [activeTab, setActiveTab] = useState<CallModeTabId>('activity');
 
   // Persistent Cross-Tab Call Stopwatch
@@ -264,13 +266,14 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [pulseLoading, setPulseLoading] = useState(false);
   const [pulseRefreshTick, setPulseRefreshTick] = useState(0);
 
-  // Sync URL ?leadId=...
+  // Sync URL ?leadId=... only for external deep links (never hijack queueFilter on Next/Previous)
   useEffect(() => {
     const paramId = searchParams.get('leadId');
-    if (paramId) {
-      setPinnedLeadId(paramId);
-      setQueueFilter('all_my_leads');
-    }
+    if (!paramId) return;
+    if (lastSelfNavLeadIdRef.current === paramId) return;
+    lastSelfNavLeadIdRef.current = paramId;
+    setPinnedLeadId(paramId);
+    setQueueFilter('all_my_leads');
   }, [searchParams]);
 
   // Persistent timer interval across all 4 tabs
@@ -513,17 +516,27 @@ export const AcquisitionCallModePage: React.FC = () => {
     );
   }, [matchedCatalog, productSubTab, catalogSearch]);
 
-  // Stepper Helpers
+  // Stepper Helpers (bounded — never silently wrap or switch queueFilter)
+  const jumpToQueueIndex = (targetIdx: number) => {
+    if (activeQueue.length === 0) return;
+    const bounded = Math.min(Math.max(0, targetIdx), activeQueue.length - 1);
+    const nextTarget = activeQueue[bounded];
+    if (!nextTarget) return;
+    lastSelfNavLeadIdRef.current = nextTarget.id;
+    setPinnedLeadId(nextTarget.id);
+    setCursor(bounded);
+    setSearchParams({ leadId: nextTarget.id }, { replace: true });
+  };
+
   const stepLead = (delta: number) => {
     if (activeQueue.length === 0) return;
-    setPinnedLeadId(null);
-    const nextIdx = (safeIndex + delta + activeQueue.length) % activeQueue.length;
-    setCursor(nextIdx);
-    const nextTarget = activeQueue[nextIdx];
-    if (nextTarget) setSearchParams({ leadId: nextTarget.id }, { replace: true });
+    const nextIdx = safeIndex + delta;
+    if (nextIdx < 0 || nextIdx >= activeQueue.length) return;
+    jumpToQueueIndex(nextIdx);
   };
 
   const handleQueueTabClick = (filterId: QueueFilterId) => {
+    lastSelfNavLeadIdRef.current = null;
     setPinnedLeadId(null);
     setQueueFilter(filterId);
     setCursor(0);
@@ -663,7 +676,7 @@ export const AcquisitionCallModePage: React.FC = () => {
         `Logged "${selectedOutcome.outcome}" for ${currentLead.firmName}`,
         'success',
       );
-      if (advanceAfterSave || autoAdvance) {
+      if ((advanceAfterSave || autoAdvance) && safeIndex < activeQueue.length - 1) {
         stepLead(1);
       }
     } catch (err) {
@@ -840,8 +853,9 @@ export const AcquisitionCallModePage: React.FC = () => {
             <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-muted/40 px-1.5 py-1 text-xs">
               <button
                 type="button"
+                disabled={safeIndex <= 0}
                 onClick={() => stepLead(-1)}
-                className="rounded p-1 hover:bg-background cursor-pointer"
+                className="rounded p-1 hover:bg-background disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 title="Previous Lead"
               >
                 <ChevronLeft className="size-3.5" />
@@ -851,8 +865,9 @@ export const AcquisitionCallModePage: React.FC = () => {
               </span>
               <button
                 type="button"
+                disabled={safeIndex >= activeQueue.length - 1}
                 onClick={() => stepLead(1)}
-                className="rounded p-1 hover:bg-background cursor-pointer"
+                className="rounded p-1 hover:bg-background disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 title="Next Lead"
               >
                 <ChevronRight className="size-3.5" />
@@ -2087,7 +2102,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                               </button>
                               <AdminPiDeleteButton
                                 proforma={pf}
-                                onChanged={() => window.location.reload()}
+                                onChanged={() => void refreshLeads()}
                               />
                               <button
                                 type="button"
@@ -2196,38 +2211,71 @@ export const AcquisitionCallModePage: React.FC = () => {
 
       {/* STICKY BOTTOM NAVIGATION FOOTER ACROSS ALL 4 TABS */}
       {activeQueue.length > 0 && (
-        <div className="sticky bottom-2 z-20 rounded-xl border border-border bg-card/95 backdrop-blur-md px-4 py-2.5 shadow-lg flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => stepLead(-1)}
-              className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-bold text-foreground hover:bg-muted cursor-pointer"
+        <div className="sticky bottom-2 z-20 rounded-xl border border-border bg-card/95 backdrop-blur-md px-4 py-2.5 shadow-lg space-y-2">
+          {safeIndex >= activeQueue.length - 1 && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-900 dark:text-emerald-200"
             >
-              <ChevronLeft className="size-3.5" />
-              Previous
-            </button>
-            <span className="px-2 text-xs font-bold text-foreground tabular-nums">
-              Lead {safeIndex + 1} / {activeQueue.length}
-            </span>
-            <button
-              type="button"
-              onClick={() => stepLead(1)}
-              className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-bold text-foreground hover:bg-muted cursor-pointer"
-            >
-              Next
-              <ChevronRight className="size-3.5" />
-            </button>
-          </div>
+              <span className="font-semibold">
+                End of queue reached ({activeQueue.length}/{activeQueue.length})
+              </span>
+              <div className="flex items-center gap-2">
+                {activeQueue.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => jumpToQueueIndex(0)}
+                    className="rounded-md border border-emerald-500/40 bg-card px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-muted cursor-pointer"
+                  >
+                    Back to #1
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => navigate('/leads/dashboard')}
+                  className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+                >
+                  Return to Dashboard
+                </button>
+              </div>
+            </div>
+          )}
 
-          <label className="inline-flex items-center gap-2 text-xs font-semibold text-foreground cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={autoAdvance}
-              onChange={(e) => setAutoAdvance(e.target.checked)}
-              className="rounded border-input text-primary"
-            />
-            Auto-advance on save
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={safeIndex <= 0}
+                onClick={() => stepLead(-1)}
+                className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-bold text-foreground hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <ChevronLeft className="size-3.5" />
+                Previous
+              </button>
+              <span className="px-2 text-xs font-bold text-foreground tabular-nums">
+                Lead {safeIndex + 1} / {activeQueue.length}
+              </span>
+              <button
+                type="button"
+                disabled={safeIndex >= activeQueue.length - 1}
+                onClick={() => stepLead(1)}
+                className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-bold text-foreground hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                Next
+                <ChevronRight className="size-3.5" />
+              </button>
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-foreground cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoAdvance}
+                onChange={(e) => setAutoAdvance(e.target.checked)}
+                className="rounded border-input text-primary"
+              />
+              Auto-advance on save
+            </label>
+          </div>
         </div>
       )}
 

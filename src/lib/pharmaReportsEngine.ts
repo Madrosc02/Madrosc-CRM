@@ -523,7 +523,7 @@ export function buildGstr1ReportData(params: {
 }): Gstr1ReportData {
   const { scopedCustomers, invoices, products, startDate, endDate } = params;
   const custById = new Map(scopedCustomers.map((c) => [c.id, c]));
-  const prodByBrand = new Map(products.map((p) => [p.brandName.trim().toLowerCase(), p]));
+  const prodByBrand = new Map(products.map((p) => [(p.brandName || '').trim().toLowerCase(), p]));
 
   const relevantInvoices = invoices
     .filter((inv) => {
@@ -1098,7 +1098,7 @@ export function buildTerritoryMarginReportData(params: {
   const skuRows: SkuMarginLeakageRow[] = products
     .filter((p) => p.status !== 'Inactive')
     .map((p) => {
-      const billed = skuSalesMap.get(p.brandName.trim().toLowerCase()) || { units: 0, revenue: 0 };
+      const billed = skuSalesMap.get((p.brandName || '').trim().toLowerCase()) || { units: 0, revenue: 0 };
       const econ = getPcdUnitEconomics(p, billed.units / 3, overrides);
       const freeVal = Math.round(billed.revenue * (econ.schemeDilutionPct / 100));
       const riskTag: SkuMarginLeakageRow['riskTag'] =
@@ -1211,7 +1211,7 @@ export function buildManagementBoardPackData(params: {
   });
 
   // Top SKUs in period
-  const prodByBrand = new Map(products.map((p) => [p.brandName.trim().toLowerCase(), p]));
+  const prodByBrand = new Map(products.map((p) => [(p.brandName || '').trim().toLowerCase(), p]));
   const skuMap = new Map<string, { brandName: string; segment: string; units: number; revenue: number }>();
   for (const inv of invoices) {
     if (!scopedIds.has(inv.customerId)) continue;

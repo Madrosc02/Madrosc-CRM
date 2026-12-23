@@ -720,13 +720,13 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return [...pitchCatalogProducts]
       .map((p) => ({
         ...p,
-        unitsSold90d: unitsByBrand.get(p.brandName.trim().toLowerCase()) || 0,
+        unitsSold90d: unitsByBrand.get((p.brandName || '').trim().toLowerCase()) || 0,
       }))
       .sort(
         (a, b) =>
           (b.unitsSold90d || 0) - (a.unitsSold90d || 0) ||
           Number(Boolean(b.isNewLaunch)) - Number(Boolean(a.isNewLaunch)) ||
-          a.brandName.localeCompare(b.brandName),
+          (a.brandName || '').localeCompare(b.brandName || ''),
       )
       .map((p, idx) => ({
         ...p,
@@ -2575,7 +2575,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           if (!q) return true;
           const phoneDigits = normalizeIndianPhone(c.contact || '');
           return (
-            c.firmName.toLowerCase().includes(q) ||
+            (c.firmName || '').toLowerCase().includes(q) ||
             (c.personName || '').toLowerCase().includes(q) ||
             (digits.length > 0 && phoneDigits.includes(digits))
           );

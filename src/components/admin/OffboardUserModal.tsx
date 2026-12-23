@@ -36,7 +36,7 @@ export const OffboardUserModal: React.FC<OffboardUserModalProps> = ({
         (m) =>
           targetUser &&
           m.userId !== targetUser.id &&
-          m.email.toLowerCase() !== targetUser.email.toLowerCase() &&
+          (m.email || '').toLowerCase() !== (targetUser.email || '').toLowerCase() &&
           m.isActive,
       ),
     [members, targetUser],

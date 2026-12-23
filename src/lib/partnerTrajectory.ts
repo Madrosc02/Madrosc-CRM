@@ -239,7 +239,10 @@ export function buildPartnerComparisonProfile(params: {
 
   // 1. Product Category Mix (from InvoiceItem -> Product.segment; fallback to tags)
   const productByBrand = new Map<string, Product>()
-  products.forEach((p) => productByBrand.set(p.brandName.trim().toLowerCase(), p))
+  products.forEach((p) => {
+    const key = (p.brandName || '').trim().toLowerCase()
+    if (key) productByBrand.set(key, p)
+  })
 
   const segmentTotals = new Map<string, number>()
   let totalItemAmount = 0
@@ -249,7 +252,7 @@ export function buildPartnerComparisonProfile(params: {
   invoices.forEach((inv) => {
     ;(inv.items || []).forEach((item) => {
       const amt = Number(item.amount) || 0
-      const prod = productByBrand.get(item.productName.trim().toLowerCase())
+      const prod = productByBrand.get((item.productName || '').trim().toLowerCase())
       const segment = prod?.segment || 'General Pharma'
       segmentTotals.set(segment, (segmentTotals.get(segment) ?? 0) + amt)
       totalItemAmount += amt

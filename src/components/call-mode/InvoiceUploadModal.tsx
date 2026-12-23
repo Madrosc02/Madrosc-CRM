@@ -175,7 +175,7 @@ export const InvoiceUploadModal: React.FC<InvoiceUploadModalProps> = ({ isOpen, 
                                 <div className="col-span-2 p-4 bg-blue-50 rounded-lg border border-blue-200 flex items-center justify-between">
                                     <div>
                                         <p className="text-xs font-bold text-blue-600 uppercase">Grand Total (Added to Outstanding)</p>
-                                        <p className="text-3xl font-bold text-blue-900">₹{parsedData.totalAmount.toLocaleString()}</p>
+                                        <p className="text-3xl font-bold text-blue-900">₹{Number(parsedData.totalAmount || 0).toLocaleString()}</p>
                                     </div>
                                 </div>
                             </div>
@@ -202,8 +202,8 @@ export const InvoiceUploadModal: React.FC<InvoiceUploadModalProps> = ({ isOpen, 
                                                 <td className="px-4 py-3 font-medium text-slate-800">{item.productName}</td>
                                                 <td className="px-4 py-3 text-slate-600">{item.pack}</td>
                                                 <td className="px-4 py-3 text-slate-600 text-right">{item.quantity}</td>
-                                                <td className="px-4 py-3 text-slate-600 text-right">₹{item.rate.toFixed(2)}</td>
-                                                <td className="px-4 py-3 font-medium text-slate-800 text-right">₹{item.amount.toLocaleString()}</td>
+                                                <td className="px-4 py-3 text-slate-600 text-right">₹{Number(item.rate || 0).toFixed(2)}</td>
+                                                <td className="px-4 py-3 font-medium text-slate-800 text-right">₹{Number(item.amount || 0).toLocaleString()}</td>
                                             </tr>
                                         ))}
                                     </tbody>

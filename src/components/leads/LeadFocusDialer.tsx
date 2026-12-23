@@ -94,8 +94,8 @@ export const LeadFocusDialer: React.FC<LeadFocusDialerProps> = ({
       setNextFollowup('');
       setNextStage('');
       addToast(`Logged call for ${currentLead.firmName}`, 'success');
-      if (advance && dialQueue.length > 1) {
-        setCursor((prev) => (prev + 1 < dialQueue.length ? prev + 1 : 0));
+      if (advance && safeIndex < dialQueue.length - 1) {
+        setCursor(safeIndex + 1);
       }
     } catch (err: any) {
       addToast(err?.message || 'Failed to log call', 'error');
@@ -181,17 +181,17 @@ export const LeadFocusDialer: React.FC<LeadFocusDialerProps> = ({
           </span>
           <button
             type="button"
-            disabled={dialQueue.length <= 1}
-            onClick={() => setCursor((prev) => (prev - 1 + dialQueue.length) % dialQueue.length)}
-            className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold hover:bg-muted disabled:opacity-40 cursor-pointer"
+            disabled={safeIndex <= 0}
+            onClick={() => setCursor((prev) => Math.max(0, prev - 1))}
+            className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
             <ChevronLeft className="size-3.5" /> Prev
           </button>
           <button
             type="button"
-            disabled={dialQueue.length <= 1}
-            onClick={() => setCursor((prev) => (prev + 1) % dialQueue.length)}
-            className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold hover:bg-muted disabled:opacity-40 cursor-pointer"
+            disabled={safeIndex >= dialQueue.length - 1}
+            onClick={() => setCursor((prev) => Math.min(dialQueue.length - 1, prev + 1))}
+            className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
             Next <ChevronRight className="size-3.5" />
           </button>

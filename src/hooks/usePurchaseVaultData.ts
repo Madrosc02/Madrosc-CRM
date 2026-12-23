@@ -100,6 +100,10 @@ export function usePurchaseVaultData() {
         } else {
           setPoSchemaMissing(false);
           setPurchaseOrders([]);
+          addToast(
+            poRes.error.message || 'Unable to load Purchase Orders right now.',
+            'error',
+          );
         }
       } else {
         setPoSchemaMissing(false);

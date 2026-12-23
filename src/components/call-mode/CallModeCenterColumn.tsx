@@ -118,7 +118,8 @@ export const CallModeCenterColumn: React.FC<CallModeCenterColumnProps> = ({
         customerInvoices.forEach((inv) => {
             const invMs = new Date(inv.date).getTime();
             (inv.items || []).forEach((item) => {
-                const key = item.productName.trim().toLowerCase();
+                const key = (item.productName || '').trim().toLowerCase();
+                if (!key) return;
                 const prev = skuStats.get(key) || { qty: 0, lastDateMs: 0 };
                 prev.qty += Number(item.quantity) || 0;
                 if (!Number.isNaN(invMs) && invMs > prev.lastDateMs) {
@@ -132,7 +133,7 @@ export const CallModeCenterColumn: React.FC<CallModeCenterColumnProps> = ({
 
         return activeProducts
             .map((product): ClassifiedSku => {
-                const stat = skuStats.get(product.brandName.trim().toLowerCase());
+                const stat = skuStats.get((product.brandName || '').trim().toLowerCase());
                 const daysSinceSku =
                     stat && stat.lastDateMs > 0
                         ? Math.floor((nowMs - stat.lastDateMs) / (1000 * 60 * 60 * 24))

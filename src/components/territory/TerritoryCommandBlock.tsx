@@ -85,8 +85,8 @@ export const TerritoryCommandBlock: React.FC<TerritoryCommandBlockProps> = ({
         r.districts.some(
           (d) =>
             d.district.toLowerCase().includes(q) ||
-            d.monopolyPartners.some((p) => p.firmName.toLowerCase().includes(q)) ||
-            d.nonMonopolyPartners.some((p) => p.firmName.toLowerCase().includes(q)),
+            d.monopolyPartners.some((p) => (p.firmName || '').toLowerCase().includes(q)) ||
+            d.nonMonopolyPartners.some((p) => (p.firmName || '').toLowerCase().includes(q)),
         ),
     );
   }, [summary.rows, searchQuery]);
@@ -104,8 +104,8 @@ export const TerritoryCommandBlock: React.FC<TerritoryCommandBlockProps> = ({
       if (q && !activeDrillRow.state.toLowerCase().includes(q)) {
         const matchDist = d.district.toLowerCase().includes(q);
         const matchPartner =
-          d.monopolyPartners.some((p) => p.firmName.toLowerCase().includes(q)) ||
-          d.nonMonopolyPartners.some((p) => p.firmName.toLowerCase().includes(q));
+          d.monopolyPartners.some((p) => (p.firmName || '').toLowerCase().includes(q)) ||
+          d.nonMonopolyPartners.some((p) => (p.firmName || '').toLowerCase().includes(q));
         return matchDist || matchPartner;
       }
       return true;

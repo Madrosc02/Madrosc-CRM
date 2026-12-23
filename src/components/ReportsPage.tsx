@@ -313,7 +313,7 @@ const ReportsPage: React.FC = () => {
       if (!cust) return;
       const st = buildPartyStatementData({ customer: cust, sales, invoices, payments: allPayments, startDate, endDate });
       downloadExcelCsv(
-        `party_statement_${st.firmName.replace(/[^a-z0-9]/gi, '_')}`,
+        `party_statement_${(st.firmName || 'party').replace(/[^a-z0-9]/gi, '_')}`,
         ['Date', 'Ref #', 'Type', 'Narration', 'Debit (INR)', 'Credit (INR)', 'Balance (INR)'],
         [
           ['Opening', '—', 'Opening', 'Brought Forward', 0, 0, st.openingBalance],

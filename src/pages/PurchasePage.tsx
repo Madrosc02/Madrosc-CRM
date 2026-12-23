@@ -169,7 +169,8 @@ export const PurchasePage: React.FC = () => {
   const productByBrandKey = useMemo(() => {
     const map = new Map<string, { franchiseRate: number; mrp: number }>();
     for (const p of canonicalProducts) {
-      const key = p.brandName.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const key = (p.brandName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (!key) continue;
       const franchiseRate = Number((p as any).purchaseRate || (p as any).ptr || 0);
       map.set(key, { franchiseRate, mrp: Number(p.mrp) || 0 });
     }

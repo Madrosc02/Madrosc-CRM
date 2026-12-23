@@ -40,7 +40,8 @@ function buildLocalSummary(
   const productById = new Map<string, Product>();
   products.forEach((p) => {
     productById.set(p.id, p);
-    productByName.set(p.brandName.trim().toLowerCase(), p);
+    const brandKey = (p.brandName || '').trim().toLowerCase();
+    if (brandKey) productByName.set(brandKey, p);
   });
 
   type Acc = {
