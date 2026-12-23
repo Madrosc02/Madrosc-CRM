@@ -5,6 +5,8 @@ import {
   ClipboardList,
   Download,
   Factory,
+  FilePlus2,
+  FileSpreadsheet,
   Lock,
   Plus,
   RefreshCw,
@@ -19,6 +21,8 @@ interface PurchaseHeaderBarProps {
   loading?: boolean;
   onRefresh: () => void;
   onGeneratePo: () => void;
+  onLogManualPo?: () => void;
+  onImportPoRegister?: () => void;
   onAddManufacturer?: () => void;
 }
 
@@ -30,6 +34,8 @@ export const PurchaseHeaderBar: React.FC<PurchaseHeaderBarProps> = ({
   loading = false,
   onRefresh,
   onGeneratePo,
+  onLogManualPo,
+  onImportPoRegister,
   onAddManufacturer,
 }) => {
   const location = useLocation();
@@ -112,8 +118,30 @@ export const PurchaseHeaderBar: React.FC<PurchaseHeaderBarProps> = ({
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] hover:bg-slate-800 dark:bg-primary dark:hover:bg-primary-hover px-3.5 py-2 text-xs font-bold text-white shadow-sm cursor-pointer transition-colors"
           >
             <Plus className="size-3.5" />
-            + Generate PO
+            Generate PO
           </button>
+
+          {mode === 'orders' && onLogManualPo && (
+            <button
+              type="button"
+              onClick={onLogManualPo}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50/80 hover:bg-blue-100 dark:border-blue-500/40 dark:bg-blue-950/30 dark:hover:bg-blue-900/40 px-3 py-2 text-xs font-bold text-blue-800 dark:text-blue-300 cursor-pointer transition-colors"
+            >
+              <FilePlus2 className="size-3.5" />
+              + Log Manual PO
+            </button>
+          )}
+
+          {mode === 'orders' && onImportPoRegister && (
+            <button
+              type="button"
+              onClick={onImportPoRegister}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50/80 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-950/30 dark:hover:bg-emerald-900/40 px-3 py-2 text-xs font-bold text-emerald-800 dark:text-emerald-300 cursor-pointer transition-colors"
+            >
+              <FileSpreadsheet className="size-3.5" />
+              Import PO Register (.xlsx)
+            </button>
+          )}
 
           {mode === 'vendors' && (
             <>

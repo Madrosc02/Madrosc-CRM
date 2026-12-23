@@ -45,6 +45,9 @@ import { PurchaseHeaderBar } from '../components/purchase/PurchaseHeaderBar';
 import { SharedPoBuilderModal } from '../components/purchase/SharedPoBuilderModal';
 import { OrderControlDrawer } from '../components/purchase/OrderControlDrawer';
 import { GrnProductSyncModal } from '../components/purchase/GrnProductSyncModal';
+import { ManualPoModal } from '../components/purchase/ManualPoModal';
+import { PurchaseRegisterImporterModal } from '../components/purchase/PurchaseRegisterImporterModal';
+import { ManufacturerModal } from '../components/purchase/ManufacturerModal';
 
 type OrdersSubView = 'active' | 'overdue' | 'delivered' | 'reorder' | 'deleted';
 
@@ -124,6 +127,12 @@ export const PurchasePage: React.FC = () => {
   const [deleteTargetPo, setDeleteTargetPo] = useState<PurchaseOrder | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
   const [deletingPo, setDeletingPo] = useState(false);
+
+  // Phase 7E: Manual PO Entry & Historical PO Master Excel Importer
+  const [manualPoOpen, setManualPoOpen] = useState(false);
+  const [importerOpen, setImporterOpen] = useState(false);
+  const [quickMfgModalOpen, setQuickMfgModalOpen] = useState(false);
+  const [newlyCreatedMfgId, setNewlyCreatedMfgId] = useState<string | null>(null);
 
   const selectedPo = useMemo(
     () => purchaseOrders.find((p) => p.id === selectedPoId) || null,
@@ -345,6 +354,8 @@ export const PurchasePage: React.FC = () => {
         loading={loading}
         onRefresh={() => void fetchData()}
         onGeneratePo={() => openPoBuilder({ subView: 'builder' })}
+        onLogManualPo={() => setManualPoOpen(true)}
+        onImportPoRegister={() => setImporterOpen(true)}
       />
 
       {schemaMissing && (
@@ -806,6 +817,16 @@ export const PurchasePage: React.FC = () => {
                               Rev {po.revision_no}
                             </span>
                           )}
+                          {po.entry_source === 'Manual Entry' && (
+                            <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[9px] font-bold text-indigo-700">
+                              Manual
+                            </span>
+                          )}
+                          {po.entry_source === 'Excel Import' && (
+                            <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700">
+                              Imported
+                            </span>
+                          )}
                         </div>
                       </td>
 
@@ -1107,6 +1128,37 @@ export const PurchasePage: React.FC = () => {
         stagedItems={stagedItems}
         onClearStagedForManufacturer={clearStagedForManufacturer}
         onRefreshOrders={() => void fetchData()}
+      />
+
+      {/* Phase 7E: Quick Manual PO Entry Modal */}
+      <ManualPoModal
+        isOpen={manualPoOpen}
+        onClose={() => setManualPoOpen(false)}
+        manufacturers={manufacturers}
+        existingOrders={purchaseOrders}
+        onSaved={() => void fetchData()}
+        onQuickAddManufacturer={() => setQuickMfgModalOpen(true)}
+        newlyCreatedManufacturerId={newlyCreatedMfgId}
+      />
+
+      {/* Phase 7E: Historical PO Master Excel Importer */}
+      <PurchaseRegisterImporterModal
+        isOpen={importerOpen}
+        onClose={() => setImporterOpen(false)}
+        manufacturers={manufacturers}
+        existingOrders={purchaseOrders}
+        onImported={() => void fetchData()}
+      />
+
+      {/* Quick Add Manufacturer Modal (triggered from Manual PO Entry) */}
+      <ManufacturerModal
+        isOpen={quickMfgModalOpen}
+        editing={null}
+        onClose={() => setQuickMfgModalOpen(false)}
+        onSaved={(saved) => {
+          setNewlyCreatedMfgId(saved.id);
+          void fetchData();
+        }}
       />
 
       {/* Super-Admin Soft Delete Confirm Modal */}

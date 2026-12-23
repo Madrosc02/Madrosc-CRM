@@ -290,6 +290,9 @@ export interface PurchaseOrder {
   purchase_invoice_pdf_url?: string | null;
   products_synced_at?: string | null;
   products_sync_summary?: ProductsSyncSummary | null;
+  // Phase 7E: Entry Source & Cylinder / Inventory note
+  entry_source?: 'CRM Builder' | 'Manual Entry' | 'Excel Import' | string;
+  cylinder_inventory_note?: string | null;
   items?: PurchaseOrderItem[];
 }
 
