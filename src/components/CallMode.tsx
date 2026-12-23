@@ -1,9 +1,10 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { LayoutGrid, MapPin, Package, PhoneCall } from 'lucide-react';
+import { LayoutGrid, MapPin, Package, PhoneCall, RotateCcw, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { resolveResumeQueueIndex, useCallModeSession } from '../hooks/useCallModeSession';
 import { AI_ASSISTANT_TOGGLE_EVENT } from './ai/AIChatAssistant';
 import { CallModeHeader, type CallTimerState } from './call-mode/CallModeHeader';
 import { CallModeHeroBanner } from './call-mode/CallModeHeroBanner';
@@ -84,11 +85,29 @@ const CallMode: React.FC = () => {
     const [searchParams, setSearchParams] = useSearchParams();
     const requestedCustomerId = searchParams.get('customerId');
     const requestedPitchSkus = searchParams.get('pitchSkus');
+    const requestedStartFresh = searchParams.get('start') === '1';
+
+    const {
+        session: callSession,
+        remoteReady: sessionRemoteReady,
+        isFromPreviousDay,
+        calledTodayCount,
+        recordPosition,
+        markCalled,
+        restartSession,
+    } = useCallModeSession('partner_crm');
 
     const [currentIndex, setCurrentIndex] = useState(0);
     const [activeCustomerId, setActiveCustomerId] = useState<string | null>(
         () => searchParams.get('customerId'),
     );
+    const [skipCalledToday, setSkipCalledToday] = useState(true);
+    const [resumeBanner, setResumeBanner] = useState<{
+        text: string;
+        dismissed: boolean;
+    } | null>(null);
+    const sessionHydratedRef = useRef(false);
+    const filtersRestoredRef = useRef(false);
     const [isAnimating, setIsAnimating] = useState(false);
     const [selectedTier, setSelectedTier] = useState<string>('All');
     const [selectedState, setSelectedState] = useState<string>('All');
@@ -217,11 +236,87 @@ const CallMode: React.FC = () => {
         }
     }, [filteredCustomers.length, resolvedIndex, currentIndex]);
 
+    // Restore saved filters once when entering without an explicit customerId or start=1
+    useEffect(() => {
+        if (filtersRestoredRef.current) return;
+        if (requestedCustomerId || requestedStartFresh) {
+            filtersRestoredRef.current = true;
+            if (requestedStartFresh) {
+                restartSession({ tier: 'All', state: 'All', district: 'All' });
+                setSearchParams({}, { replace: true });
+            }
+            return;
+        }
+        if (!sessionRemoteReady && !callSession) return;
+        filtersRestoredRef.current = true;
+        if (callSession?.activeFilters) {
+            const f = callSession.activeFilters;
+            if (f.tier && f.tier !== 'All') setSelectedTier(f.tier);
+            if (f.state && f.state !== 'All') setSelectedState(f.state);
+            if (f.district && f.district !== 'All') setSelectedDistrict(f.district);
+        }
+    }, [requestedCustomerId, requestedStartFresh, sessionRemoteReady, callSession, restartSession, setSearchParams]);
+
+    // Smart Resume: jump to SAME customer (left midway) or NEXT uncalled customer (completed)
+    useEffect(() => {
+        if (sessionHydratedRef.current) return;
+        if (requestedCustomerId || requestedStartFresh) {
+            sessionHydratedRef.current = true;
+            return;
+        }
+        if (filteredCustomers.length === 0) return;
+        if (!sessionRemoteReady && !callSession) return;
+
+        sessionHydratedRef.current = true;
+        if (!callSession?.lastEntityId) return;
+
+        const target = resolveResumeQueueIndex(filteredCustomers, callSession, skipCalledToday);
+        if (!target.entity) return;
+
+        setActiveCustomerId(target.entity.id);
+        setCurrentIndex(target.index);
+
+        const calledCount = callSession.calledTodayIds.length;
+        const lastLabel = callSession.lastEntityName || 'previous partner';
+        const prefix = isFromPreviousDay ? 'Yesterday checkpoint' : 'Resumed';
+        const detail =
+            target.reason === 'next'
+                ? `${prefix} at #${target.index + 1} of ${filteredCustomers.length} (after ${lastLabel})`
+                : `${prefix} at #${target.index + 1} of ${filteredCustomers.length} (${target.entity.firmName || target.entity.name})`;
+        setResumeBanner({
+            text: `${detail}${calledCount > 0 ? ` · ${calledCount} called today` : ''}`,
+            dismissed: false,
+        });
+    }, [
+        filteredCustomers,
+        requestedCustomerId,
+        requestedStartFresh,
+        sessionRemoteReady,
+        callSession,
+        skipCalledToday,
+        isFromPreviousDay,
+    ]);
+
     const currentCustomer = filteredCustomers[resolvedIndex];
     const partnerMeta = useMemo(
         () => (currentCustomer ? extractPartnerMeta(currentCustomer) : null),
         [currentCustomer],
     );
+
+    // Record current position checkpoint whenever active partner or filters change
+    useEffect(() => {
+        if (!currentCustomer || !sessionHydratedRef.current) return;
+        recordPosition({
+            entityId: currentCustomer.id,
+            entityName: currentCustomer.firmName || currentCustomer.name,
+            index: resolvedIndex,
+            activeFilters: {
+                tier: selectedTier,
+                state: selectedState,
+                district: selectedDistrict,
+            },
+        });
+    }, [currentCustomer?.id, resolvedIndex, selectedTier, selectedState, selectedDistrict, recordPosition]);
 
     // Reset timer, live quote tray & independent scroll panes when active partner switches
     useEffect(() => {
@@ -360,8 +455,19 @@ const CallMode: React.FC = () => {
 
     const handleNext = useCallback(() => {
         if (resolvedIndex >= filteredCustomers.length - 1) return;
-        navigateToQueueIndex(resolvedIndex + 1);
-    }, [filteredCustomers.length, resolvedIndex, navigateToQueueIndex]);
+        let nextIdx = resolvedIndex + 1;
+        if (skipCalledToday && callSession?.calledTodayIds.length) {
+            const calledSet = new Set(callSession.calledTodayIds);
+            while (nextIdx < filteredCustomers.length && calledSet.has(filteredCustomers[nextIdx].id)) {
+                nextIdx += 1;
+            }
+            if (nextIdx >= filteredCustomers.length) {
+                addToast('All remaining partners in this queue are already called today.', 'info');
+                nextIdx = filteredCustomers.length - 1;
+            }
+        }
+        navigateToQueueIndex(nextIdx);
+    }, [filteredCustomers, resolvedIndex, skipCalledToday, callSession, addToast, navigateToQueueIndex]);
 
     const handlePrevious = useCallback(() => {
         if (resolvedIndex <= 0) return;
@@ -369,8 +475,14 @@ const CallMode: React.FC = () => {
     }, [resolvedIndex, navigateToQueueIndex]);
 
     const handleBackToFirst = useCallback(() => {
+        restartSession({
+            tier: selectedTier,
+            state: selectedState,
+            district: selectedDistrict,
+        });
+        setResumeBanner(null);
         navigateToQueueIndex(0);
-    }, [navigateToQueueIndex]);
+    }, [navigateToQueueIndex, restartSession, selectedTier, selectedState, selectedDistrict]);
 
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
@@ -483,6 +595,18 @@ const CallMode: React.FC = () => {
     const handleNoteSaved = () => {
         setCallState('ready');
         setCallDuration(0);
+        if (currentCustomer) {
+            markCalled({
+                entityId: currentCustomer.id,
+                entityName: currentCustomer.firmName || currentCustomer.name,
+                index: resolvedIndex,
+                activeFilters: {
+                    tier: selectedTier,
+                    state: selectedState,
+                    district: selectedDistrict,
+                },
+            });
+        }
         if (autoAdvance && resolvedIndex < filteredCustomers.length - 1) {
             handleNext();
         }
@@ -694,6 +818,39 @@ const CallMode: React.FC = () => {
                 onScroll={(e) => handlePaneScroll('main', e.currentTarget.scrollTop)}
                 className="flex-1 flex flex-col gap-3 overflow-y-auto lg:overflow-hidden px-4 py-3 md:px-5"
             >
+                {resumeBanner && !resumeBanner.dismissed && (
+                    <div className="mx-auto flex w-full max-w-[1680px] shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-1.5 text-xs text-emerald-900 dark:text-emerald-200">
+                        <span className="font-semibold">{resumeBanner.text}</span>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <label className="inline-flex items-center gap-1.5 text-[11px] font-medium cursor-pointer select-none">
+                                <input
+                                    type="checkbox"
+                                    checked={skipCalledToday}
+                                    onChange={(e) => setSkipCalledToday(e.target.checked)}
+                                    className="h-3.5 w-3.5 rounded border-emerald-500/40 text-emerald-600"
+                                />
+                                Skip Called Today ({calledTodayCount})
+                            </label>
+                            <button
+                                type="button"
+                                onClick={handleBackToFirst}
+                                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-card px-2 py-0.5 text-[11px] font-semibold text-foreground hover:bg-muted cursor-pointer"
+                            >
+                                <RotateCcw className="h-3 w-3" />
+                                Restart from #1
+                            </button>
+                            <button
+                                type="button"
+                                aria-label="Dismiss resume banner"
+                                onClick={() => setResumeBanner((prev) => (prev ? { ...prev, dismissed: true } : null))}
+                                className="rounded p-0.5 hover:bg-emerald-500/20 cursor-pointer"
+                            >
+                                <X className="h-3.5 w-3.5" />
+                            </button>
+                        </div>
+                    </div>
+                )}
+
                 {currentCustomer && partnerMeta && partnerLedger && partnerTrajectory && (
                     <div
                         className={`transition-all duration-200 shrink-0 ${

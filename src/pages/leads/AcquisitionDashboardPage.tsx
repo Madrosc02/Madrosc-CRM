@@ -38,6 +38,8 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useApp } from '../../contexts/AppContext';
 import { useLeads } from '../../contexts/LeadsContext';
 import { useToast } from '../../contexts/ToastContext';
+import { ResumeCallSessionBanner } from '../../components/call-mode/ResumeCallSessionBanner';
+import { useCallModeSession } from '../../hooks/useCallModeSession';
 import { formatINR, formatLakhs } from '../../lib/currencyFormat';
 import {
   formatDailyAvgTalkTime,
@@ -156,6 +158,11 @@ const TASK_STATUS_BADGE: Record<AcquisitionTaskStatus, string> = {
 export const AcquisitionDashboardPage: React.FC = () => {
   const navigate = useNavigate();
   const { addToast } = useToast();
+  const {
+    session: callModeSession,
+    isFromPreviousDay: callSessionPrevDay,
+    restartSession: restartCallSession,
+  } = useCallModeSession('leads_acquisition');
   const { enterpriseRole, userDisplayName, user } = useAuth();
   const { customers, sales } = useApp();
   const {
@@ -780,6 +787,17 @@ export const AcquisitionDashboardPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      <ResumeCallSessionBanner
+        session={callModeSession}
+        isFromPreviousDay={callSessionPrevDay}
+        entityLabel="Lead"
+        onResume={() => navigate('/leads/call-mode')}
+        onStartFromFirst={() => {
+          restartCallSession();
+          navigate('/leads/call-mode?start=1');
+        }}
+      />
 
       {/* ROW 1 — TARGET ATTAINMENT & BUSINESS GENERATED (4 CARDS) */}
       <FadeIn>

@@ -66,7 +66,8 @@ import {
 import { formatINR, formatLakhs } from '../../lib/currencyFormat';
 import { openProformaPrintWindow } from '../../lib/proformaPrint';
 import { getEnterpriseSettings } from '../../lib/workspace';
-import { locationService, type AreaPulseData } from '../../services/locationService';
+import { LocalAreaPulseCard } from '../../components/call-mode/LocalAreaPulseCard';
+import { resolveResumeQueueIndex, useCallModeSession } from '../../hooks/useCallModeSession';
 import type {
   Lead,
   LeadActivityType,
@@ -124,39 +125,6 @@ function toLocalDatetimeInputValue(date: Date): string {
   )}:${pad(date.getMinutes())}`;
 }
 
-function WeatherGlyph({ condition, className = 'size-5' }: { condition: string; className?: string }) {
-  const c = condition.toLowerCase();
-  if (c.includes('thunder')) return <CloudLightning className={`${className} text-amber-500`} />;
-  if (c.includes('rain') || c.includes('shower')) return <CloudRain className={`${className} text-blue-500`} />;
-  if (c.includes('drizzle')) return <CloudDrizzle className={`${className} text-sky-500`} />;
-  if (c.includes('fog')) return <CloudFog className={`${className} text-slate-400`} />;
-  if (c.includes('cloud')) return <Cloud className={`${className} text-slate-400`} />;
-  return <Sun className={`${className} text-amber-500`} />;
-}
-
-function deriveSeasonalPharmaCue(weather: AreaPulseData['weather'], areaLabel: string): string {
-  const temp = weather?.temperature;
-  const cond = (weather?.condition || '').toLowerCase();
-  const humidity = weather?.humidity ?? 0;
-  const rainLikely =
-    /rain|drizzle|shower|thunder/.test(cond) ||
-    (weather?.forecast5d || []).some((d) => d.precipProb >= 45);
-
-  if (rainLikely) {
-    return `Monsoon / Wet Spell in ${areaLabel}: Antibiotics, Gastro & Antifungal demand surge — lead with MADRO-CEF, PANMAD-DSR & DERMAMAD.`;
-  }
-  if (/fog|mist/.test(cond) || (typeof temp === 'number' && temp <= 19)) {
-    return `Cold / Foggy conditions (${temp ?? '--'}°C) in ${areaLabel}: Respiratory, Anti-Allergic & Ortho pain demand surge — pitch PEDIAMAD & ORTHOMAD.`;
-  }
-  if (typeof temp === 'number' && temp >= 34) {
-    return `High Heat (${temp}°C) in ${areaLabel}: GI, PPI & Electrolyte demand surge — lead with PANMAD-DSR & VITAMAD-GOLD.`;
-  }
-  if (humidity >= 70) {
-    return `High Humidity (${humidity}%) in ${areaLabel}: Dermatology & Anti-Infective velocity rising — highlight DERMAMAD CREAM (10+2).`;
-  }
-  return `Steady seasonal demand in ${areaLabel}: Lead with high-margin Cardio-Diabetic (CARDIOMAD-AM, GLUCOMAD-M1) & Gastro core.`;
-}
-
 function matchesTimelineFilter(type: LeadActivityType, filter: TimelineFilterId): boolean {
   if (filter === 'all') return true;
   if (filter === 'Calls') return type === 'Call' || type === 'WhatsApp Pitch' || type === 'Price List Shared';
@@ -166,6 +134,14 @@ function matchesTimelineFilter(type: LeadActivityType, filter: TimelineFilterId)
   if (filter === 'Monopoly Locks') return type === 'Monopoly Reserved';
   return true;
 }
+
+const VALID_QUEUE_FILTERS: QueueFilterId[] = [
+  'priority_sla',
+  'due_today',
+  'monopoly_expiring',
+  'sample_delivered',
+  'all_my_leads',
+];
 
 export const AcquisitionCallModePage: React.FC = () => {
   const navigate = useNavigate();
@@ -208,11 +184,26 @@ export const AcquisitionCallModePage: React.FC = () => {
   );
 
   // Queue & Tab State
+  const requestedStartFresh = searchParams.get('start') === '1';
+  const {
+    session: callSession,
+    remoteReady: sessionRemoteReady,
+    isFromPreviousDay,
+    calledTodayCount,
+    recordPosition,
+    markCalled,
+    restartSession,
+  } = useCallModeSession('leads_acquisition');
+
   const [queueFilter, setQueueFilter] = useState<QueueFilterId>('priority_sla');
   const [cursor, setCursor] = useState(0);
   const [autoAdvance, setAutoAdvance] = useState(true);
+  const [skipCalledToday, setSkipCalledToday] = useState(true);
   const [pinnedLeadId, setPinnedLeadId] = useState<string | null>(() => searchParams.get('leadId'));
   const lastSelfNavLeadIdRef = useRef<string | null>(null);
+  const sessionHydratedRef = useRef(false);
+  const filtersRestoredRef = useRef(false);
+  const [resumeBanner, setResumeBanner] = useState<{ text: string; dismissed: boolean } | null>(null);
   const [activeTab, setActiveTab] = useState<CallModeTabId>('activity');
 
   // Persistent Cross-Tab Call Stopwatch
@@ -261,11 +252,6 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [awbNumber, setAwbNumber] = useState('');
   const [isDispatchingKit, setIsDispatchingKit] = useState(false);
 
-  // Tab 3 (Territory Context) State
-  const [areaPulse, setAreaPulse] = useState<AreaPulseData | null>(null);
-  const [pulseLoading, setPulseLoading] = useState(false);
-  const [pulseRefreshTick, setPulseRefreshTick] = useState(0);
-
   // Sync URL ?leadId=... only for external deep links (never hijack queueFilter on Next/Previous)
   useEffect(() => {
     const paramId = searchParams.get('leadId');
@@ -275,6 +261,26 @@ export const AcquisitionCallModePage: React.FC = () => {
     setPinnedLeadId(paramId);
     setQueueFilter('all_my_leads');
   }, [searchParams]);
+
+  // Restore saved queueFilter once when entering without an explicit leadId or start=1
+  useEffect(() => {
+    if (filtersRestoredRef.current) return;
+    const paramId = searchParams.get('leadId');
+    if (paramId || requestedStartFresh) {
+      filtersRestoredRef.current = true;
+      if (requestedStartFresh) {
+        restartSession({ queueFilter: 'priority_sla' });
+        setSearchParams({}, { replace: true });
+      }
+      return;
+    }
+    if (!sessionRemoteReady && !callSession) return;
+    filtersRestoredRef.current = true;
+    const savedFilter = callSession?.activeFilters?.queueFilter as QueueFilterId | undefined;
+    if (savedFilter && VALID_QUEUE_FILTERS.includes(savedFilter)) {
+      setQueueFilter(savedFilter);
+    }
+  }, [searchParams, requestedStartFresh, sessionRemoteReady, callSession, restartSession, setSearchParams]);
 
   // Persistent timer interval across all 4 tabs
   useEffect(() => {
@@ -362,35 +368,57 @@ export const AcquisitionCallModePage: React.FC = () => {
     setNextFollowup(toLocalDatetimeInputValue(tomorrow));
   }, [currentLead?.id]);
 
-  // Fetch Weather & Regional News (only runs when lead territory changes or refresh clicked)
+  // Smart Resume: jump to SAME lead (left midway) or NEXT uncalled lead (completed)
   useEffect(() => {
-    if (!currentLead || !currentLead.district || !currentLead.state) {
-      setAreaPulse(null);
+    if (sessionHydratedRef.current) return;
+    if (searchParams.get('leadId') || requestedStartFresh) {
+      sessionHydratedRef.current = true;
       return;
     }
-    let cancelled = false;
-    setPulseLoading(true);
-    locationService
-      .getAreaPulse(
-        currentLead.cityTown || currentLead.district,
-        currentLead.district,
-        currentLead.state,
-        { forceRefresh: pulseRefreshTick > 0 },
-      )
-      .then((pulse) => {
-        if (!cancelled) setAreaPulse(pulse);
-      })
-      .catch(() => {
-        if (!cancelled) setAreaPulse(null);
-      })
-      .finally(() => {
-        if (!cancelled) setPulseLoading(false);
-      });
+    if (activeQueue.length === 0) return;
+    if (!sessionRemoteReady && !callSession) return;
 
-    return () => {
-      cancelled = true;
-    };
-  }, [currentLead?.district, currentLead?.state, pulseRefreshTick]);
+    sessionHydratedRef.current = true;
+    if (!callSession?.lastEntityId) return;
+
+    const target = resolveResumeQueueIndex(activeQueue, callSession, skipCalledToday);
+    if (!target.entity) return;
+
+    lastSelfNavLeadIdRef.current = target.entity.id;
+    setPinnedLeadId(target.entity.id);
+    setCursor(target.index);
+
+    const calledCount = callSession.calledTodayIds.length;
+    const lastLabel = callSession.lastEntityName || 'previous lead';
+    const prefix = isFromPreviousDay ? 'Yesterday checkpoint' : 'Resumed';
+    const detail =
+      target.reason === 'next'
+        ? `${prefix} at #${target.index + 1} of ${activeQueue.length} (after ${lastLabel})`
+        : `${prefix} at #${target.index + 1} of ${activeQueue.length} (${target.entity.firmName})`;
+    setResumeBanner({
+      text: `${detail}${calledCount > 0 ? ` · ${calledCount} called today` : ''}`,
+      dismissed: false,
+    });
+  }, [
+    activeQueue,
+    searchParams,
+    requestedStartFresh,
+    sessionRemoteReady,
+    callSession,
+    skipCalledToday,
+    isFromPreviousDay,
+  ]);
+
+  // Persist current lead checkpoint whenever active lead or queue filter changes
+  useEffect(() => {
+    if (!currentLead || !sessionHydratedRef.current) return;
+    recordPosition({
+      entityId: currentLead.id,
+      entityName: currentLead.firmName,
+      index: safeIndex,
+      activeFilters: { queueFilter },
+    });
+  }, [currentLead?.id, safeIndex, queueFilter, recordPosition]);
 
   // Lead-scoped derived data
   const availability = useMemo(
@@ -530,7 +558,17 @@ export const AcquisitionCallModePage: React.FC = () => {
 
   const stepLead = (delta: number) => {
     if (activeQueue.length === 0) return;
-    const nextIdx = safeIndex + delta;
+    let nextIdx = safeIndex + delta;
+    if (delta > 0 && skipCalledToday && callSession?.calledTodayIds.length) {
+      const calledSet = new Set(callSession.calledTodayIds);
+      while (nextIdx < activeQueue.length && calledSet.has(activeQueue[nextIdx].id)) {
+        nextIdx += 1;
+      }
+      if (nextIdx >= activeQueue.length) {
+        addToast('All remaining leads in this queue are already called today.', 'info');
+        nextIdx = activeQueue.length - 1;
+      }
+    }
     if (nextIdx < 0 || nextIdx >= activeQueue.length) return;
     jumpToQueueIndex(nextIdx);
   };
@@ -672,6 +710,12 @@ export const AcquisitionCallModePage: React.FC = () => {
 
       setIsTimerRunning(false);
       setCallDurationSecs(0);
+      markCalled({
+        entityId: currentLead.id,
+        entityName: currentLead.firmName,
+        index: safeIndex,
+        activeFilters: { queueFilter },
+      });
       addToast(
         `Logged "${selectedOutcome.outcome}" for ${currentLead.firmName}`,
         'success',
@@ -876,6 +920,44 @@ export const AcquisitionCallModePage: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Smart Resume Top Pill */}
+      {resumeBanner && !resumeBanner.dismissed && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-900 dark:text-emerald-200">
+          <span className="font-semibold">{resumeBanner.text}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-[11px] font-medium cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={skipCalledToday}
+                onChange={(e) => setSkipCalledToday(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-emerald-500/40 text-emerald-600"
+              />
+              Skip Called Today ({calledTodayCount})
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                restartSession({ queueFilter });
+                setResumeBanner(null);
+                jumpToQueueIndex(0);
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-card px-2 py-0.5 text-[11px] font-semibold text-foreground hover:bg-muted cursor-pointer"
+            >
+              <RotateCcw className="size-3" />
+              Restart from #1
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss resume banner"
+              onClick={() => setResumeBanner((prev) => (prev ? { ...prev, dismissed: true } : null))}
+              className="rounded p-0.5 hover:bg-emerald-500/20 cursor-pointer"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Collapsible Objection Battlecards Drawer (strictly outside Overview & Pitch) */}
       {battlecardsDrawerOpen && (
@@ -1909,120 +1991,13 @@ export const AcquisitionCallModePage: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 3: TERRITORY CONTEXT (2-COLUMN WEATHER + REGIONAL PHARMA NEWS) */}
+          {/* TAB 3: TERRITORY CONTEXT (UNIFIED LIVE INDIA WEATHER + FRESH TIERED NEWS) */}
           {activeTab === 'territory' && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Left: Live Local Weather + 5-Day Forecast + Seasonal Pharma Demand Cue */}
-              <div className="card-base p-5 space-y-4">
-                <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
-                  <div>
-                    <h2 className="text-sm font-bold text-foreground">
-                      Local Climate &amp; Seasonal Demand Pulse
-                    </h2>
-                    <p className="text-xs text-muted-foreground">
-                      {currentLead.district}, {currentLead.state}
-                    </p>
-                  </div>
-                  {pulseLoading && <Spinner className="size-4" />}
-                </div>
-
-                {areaPulse?.weather ? (
-                  <div className="space-y-4">
-                    <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-muted/35 p-4">
-                      <div className="flex items-center gap-3">
-                        <WeatherGlyph condition={areaPulse.weather.condition} className="size-10" />
-                        <div>
-                          <p className="text-2xl font-extrabold text-foreground tabular-nums">
-                            {areaPulse.weather.temperature}°C
-                          </p>
-                          <p className="text-xs font-semibold text-muted-foreground">
-                            {areaPulse.weather.condition} · Humidity {areaPulse.weather.humidity}%
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    {areaPulse.weather.forecast5d && areaPulse.weather.forecast5d.length > 0 && (
-                      <div className="grid grid-cols-5 gap-2">
-                        {areaPulse.weather.forecast5d.slice(0, 5).map((day) => (
-                          <div
-                            key={day.date}
-                            className="rounded-xl border border-border bg-muted/25 p-2.5 text-center space-y-1"
-                          >
-                            <p className="text-[11px] font-bold text-muted-foreground">
-                              {new Date(day.date).toLocaleDateString('en-IN', { weekday: 'short' })}
-                            </p>
-                            <div className="flex justify-center">
-                              <WeatherGlyph condition={day.condition} className="size-5" />
-                            </div>
-                            <p className="text-xs font-bold text-foreground tabular-nums">
-                              {day.tempMax}° / {day.tempMin}°
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="rounded-xl border border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/30 p-3.5 text-xs text-emerald-900 dark:text-emerald-200 leading-relaxed">
-                      <strong>Seasonal Pharma Demand Cue:</strong>{' '}
-                      {deriveSeasonalPharmaCue(
-                        areaPulse.weather,
-                        `${currentLead.district}, ${currentLead.state}`,
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-xs text-muted-foreground py-6 text-center">
-                    Fetching live meteorological feed for {currentLead.district}...
-                  </p>
-                )}
-              </div>
-
-              {/* Right: Regional Healthcare & Pharma News */}
-              <div className="card-base p-5 space-y-3">
-                <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
-                  <div className="flex items-center gap-2">
-                    <Newspaper className="size-4 text-primary" />
-                    <h2 className="text-sm font-bold text-foreground">
-                      Regional Healthcare &amp; Pharma News ({currentLead.state})
-                    </h2>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setPulseRefreshTick((t) => t + 1)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-semibold hover:bg-muted cursor-pointer"
-                  >
-                    <RefreshCw className={`size-3.5 ${pulseLoading ? 'animate-spin' : ''}`} />
-                    Refresh
-                  </button>
-                </div>
-
-                {areaPulse?.news && areaPulse.news.length > 0 ? (
-                  <div className="divide-y divide-border">
-                    {areaPulse.news.map((item, idx) => (
-                      <a
-                        key={`${item.url}-${idx}`}
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="block py-3 hover:bg-muted/30 rounded-lg px-2 transition-colors"
-                      >
-                        <p className="text-xs font-bold text-foreground hover:text-primary leading-snug">
-                          {item.title}
-                        </p>
-                        <p className="mt-1 text-[11px] text-muted-foreground">
-                          {item.source} · {item.time}
-                        </p>
-                      </a>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-muted-foreground py-6 text-center">
-                    No verified regional headlines loaded right now. Click Refresh to retry.
-                  </p>
-                )}
-              </div>
-            </div>
+            <LocalAreaPulseCard
+              city={currentLead.cityTown || currentLead.district || undefined}
+              district={currentLead.district || undefined}
+              state={currentLead.state || undefined}
+            />
           )}
 
           {/* TAB 4: PROFORMA INVOICES & APPROVALS */}

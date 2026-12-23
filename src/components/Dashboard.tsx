@@ -8,6 +8,8 @@ import { buildStateFilterOptions, indianStatesAndDistricts, resolveMasterStateNa
 import type { Customer, Invoice, Payment, Sale, Task } from '../types';
 import { ActionQueueDrawer } from './crm-dashboard/action-queue-drawer';
 import { AddClientDialog } from './crm-dashboard/add-client-dialog';
+import { ResumeCallSessionBanner } from './call-mode/ResumeCallSessionBanner';
+import { useCallModeSession } from '../hooks/useCallModeSession';
 import { SilentPartnerChurnRadarCard } from './dashboard/SilentPartnerChurnRadarCard';
 import { AttentionCard } from './crm-dashboard/attention-card';
 import { DashboardSkeleton } from './crm-dashboard/dashboard-skeleton';
@@ -436,6 +438,11 @@ const Dashboard: React.FC = () => {
   const { user, userRole, authError, session, signOut } = useAuth();
   const { addToast } = useToast();
   const navigate = useNavigate();
+  const {
+    session: callModeSession,
+    isFromPreviousDay: callSessionPrevDay,
+    restartSession: restartCallSession,
+  } = useCallModeSession('partner_crm');
 
   const [filters, setFilters] = useState<DashboardFilters>({
     period: 'this-month',
@@ -2043,6 +2050,17 @@ const Dashboard: React.FC = () => {
         onRefresh={retryLoadData}
         onFilterChange={setFilters}
         onCreateNew={() => setIsAddClientOpen(true)}
+      />
+
+      <ResumeCallSessionBanner
+        session={callModeSession}
+        isFromPreviousDay={callSessionPrevDay}
+        entityLabel="Client"
+        onResume={() => navigate('/call-mode')}
+        onStartFromFirst={() => {
+          restartCallSession();
+          navigate('/call-mode?start=1');
+        }}
       />
 
       {loading ? (
