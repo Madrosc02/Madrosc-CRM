@@ -668,6 +668,28 @@ export const GrnProductSyncModal: React.FC<GrnProductSyncModalProps> = ({
                             }
                             className="w-full rounded border border-slate-300 dark:border-border bg-white dark:bg-background px-1.5 py-1 text-right text-[11px] tabular-nums"
                           />
+                          {(() => {
+                            const poItem = (po.items || []).find((it) => it.id === row.poItemId);
+                            const ordered = poItem ? Number(poItem.batch_qty) || 0 : 0;
+                            if (!ordered || ordered <= 0) return null;
+                            const diff = Number(row.receivedQty || 0) - ordered;
+                            if (Math.abs(diff) < 0.01) {
+                              return (
+                                <div className="mt-0.5 text-right text-[9px] font-semibold text-emerald-600 tabular-nums">
+                                  Exact ({ordered})
+                                </div>
+                              );
+                            }
+                            return (
+                              <div
+                                className={`mt-0.5 text-right text-[9px] font-bold tabular-nums ${
+                                  diff < 0 ? 'text-rose-600' : 'text-blue-600'
+                                }`}
+                              >
+                                {diff > 0 ? `+${diff} excess` : `${diff} short`}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="px-2 py-2 align-top">
                           <input

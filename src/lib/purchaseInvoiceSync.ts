@@ -515,6 +515,15 @@ export async function executeGrnReceiveAndProductSync(
 
       createdBrands.push(cleanBrand);
     }
+
+    // Phase 7F: Persist actual received_qty on purchase_order_items for yield variance reconciliation
+    if (row.poItemId && Number.isFinite(row.receivedQty)) {
+      await supabase
+        .from('purchase_order_items')
+        .update({ received_qty: Math.max(0, row.receivedQty) })
+        .eq('id', row.poItemId)
+        .then(() => {});
+    }
   }
 
   const firstBatch = selectedRows.find((r) => r.batchNo.trim())?.batchNo.trim() || null;

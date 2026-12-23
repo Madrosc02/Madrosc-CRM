@@ -6,6 +6,8 @@ import {
   ClipboardCheck,
   ClipboardList,
   Clock,
+  Columns3,
+  Download,
   FileText,
   IndianRupee,
   Mail,
@@ -27,7 +29,9 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { formatINR } from '../lib/currencyFormat';
 import { openPurchaseOrderPrintWindow } from '../lib/purchaseOrderPrint';
+import { exportFilteredPosToXlsx } from '../lib/poRegisterExport';
 import { usePurchaseVaultData } from '../hooks/usePurchaseVaultData';
+import { useCanonicalProducts } from '../hooks/useCanonicalProducts';
 import type { PurchaseOrder } from '../types/purchase';
 import {
   ACTIVE_PIPELINE_STAGES,
@@ -50,6 +54,35 @@ import { PurchaseRegisterImporterModal } from '../components/purchase/PurchaseRe
 import { ManufacturerModal } from '../components/purchase/ManufacturerModal';
 
 type OrdersSubView = 'active' | 'overdue' | 'delivered' | 'reorder' | 'deleted';
+
+const PO_COLUMNS_STORAGE_KEY = 'madrosc_po_columns_v1';
+
+interface PoColumnPrefs {
+  cylinder: boolean;
+  remarks: boolean;
+  margin: boolean;
+  followUp: boolean;
+  eway: boolean;
+}
+
+const DEFAULT_COL_PREFS: PoColumnPrefs = {
+  cylinder: true,
+  remarks: true,
+  margin: false,
+  followUp: false,
+  eway: false,
+};
+
+function loadPoColumnPrefs(): PoColumnPrefs {
+  try {
+    const raw = localStorage.getItem(PO_COLUMNS_STORAGE_KEY);
+    if (!raw) return DEFAULT_COL_PREFS;
+    const parsed = JSON.parse(raw);
+    return { ...DEFAULT_COL_PREFS, ...parsed };
+  } catch {
+    return DEFAULT_COL_PREFS;
+  }
+}
 
 const STAGE_PROGRESS: Record<string, number> = {
   'PO Issued': 14,
@@ -116,6 +149,34 @@ export const PurchasePage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [preProdOnly, setPreProdOnly] = useState(false);
   const [arrivingOnly, setArrivingOnly] = useState(false);
+  const [followUpDueOnly, setFollowUpDueOnly] = useState(false);
+  const [columnsMenuOpen, setColumnsMenuOpen] = useState(false);
+  const [colPrefs, setColPrefs] = useState<PoColumnPrefs>(() => loadPoColumnPrefs());
+  const { products: canonicalProducts } = useCanonicalProducts();
+
+  const toggleColPref = (key: keyof PoColumnPrefs) => {
+    setColPrefs((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem(PO_COLUMNS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const productByBrandKey = useMemo(() => {
+    const map = new Map<string, { franchiseRate: number; mrp: number }>();
+    for (const p of canonicalProducts) {
+      const key = p.brandName.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const franchiseRate = Number((p as any).purchaseRate || (p as any).ptr || 0);
+      map.set(key, { franchiseRate, mrp: Number(p.mrp) || 0 });
+    }
+    return map;
+  }, [canonicalProducts]);
+
+  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
   // Modals & Drawers
   const [selectedPoId, setSelectedPoId] = useState<string | null>(null);
@@ -235,6 +296,17 @@ export const PurchasePage: React.FC = () => {
     return list.map((item) => ({ ...item, pct: Math.max(6, Math.round((item.value / maxVal) * 100)) }));
   }, [nonCancelledPos]);
 
+  const followUpDueCount = useMemo(
+    () =>
+      nonCancelledPos.filter(
+        (po) =>
+          !isPoClosed(po.production_stage) &&
+          po.next_follow_up_date &&
+          po.next_follow_up_date <= todayIso,
+      ).length,
+    [nonCancelledPos, todayIso],
+  );
+
   const resetTableFilters = () => {
     setStageFilter('');
     setMfgFilter('');
@@ -243,6 +315,7 @@ export const PurchasePage: React.FC = () => {
     setSearchQuery('');
     setPreProdOnly(false);
     setArrivingOnly(false);
+    setFollowUpDueOnly(false);
   };
 
   // Filtered Orders for Section 3 Master Table
@@ -269,6 +342,9 @@ export const PurchasePage: React.FC = () => {
       if (paymentFilter && (po.payment_status || 'Unpaid') !== paymentFilter) return false;
       if (preProdOnly && !preProdStages.has(po.production_stage)) return false;
       if (arrivingOnly && !isArrivingWithinDays(po, 14)) return false;
+      if (followUpDueOnly && (!po.next_follow_up_date || po.next_follow_up_date > todayIso)) {
+        return false;
+      }
       if (q) {
         const itemsText = (po.items || [])
           .map((i) => `${i.brand_name} ${i.composition}`)
@@ -288,6 +364,8 @@ export const PurchasePage: React.FC = () => {
     paymentFilter,
     preProdOnly,
     arrivingOnly,
+    followUpDueOnly,
+    todayIso,
     searchQuery,
   ]);
 
@@ -341,7 +419,14 @@ export const PurchasePage: React.FC = () => {
   };
 
   const hasActiveFilter = Boolean(
-    stageFilter || mfgFilter || orderTypeFilter || paymentFilter || preProdOnly || arrivingOnly || searchQuery,
+    stageFilter ||
+      mfgFilter ||
+      orderTypeFilter ||
+      paymentFilter ||
+      preProdOnly ||
+      arrivingOnly ||
+      followUpDueOnly ||
+      searchQuery,
   );
 
   return (
@@ -668,6 +753,23 @@ export const PurchasePage: React.FC = () => {
                 <PackageSearch className="size-3.5" />
                 Marg Reorder Queue
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSubView('active');
+                  setFollowUpDueOnly((v) => !v);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold cursor-pointer transition-colors ${
+                  followUpDueOnly
+                    ? 'border-amber-500 bg-amber-500 text-white'
+                    : followUpDueCount > 0
+                      ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <Clock className="size-3.5" />
+                Follow-Up Due Today ({followUpDueCount})
+              </button>
               {isSuperAdmin && (
                 <button
                   type="button"
@@ -740,6 +842,83 @@ export const PurchasePage: React.FC = () => {
               <option value="Partially Paid">Partially Paid</option>
               <option value="Fully Paid">Fully Paid</option>
             </select>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setColumnsMenuOpen((o) => !o)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-border bg-white dark:bg-card px-2.5 py-1.5 text-xs font-bold text-slate-700 dark:text-foreground hover:bg-slate-50 cursor-pointer"
+              >
+                <Columns3 className="size-3.5" /> Columns
+              </button>
+              {columnsMenuOpen && (
+                <div className="absolute right-0 mt-1.5 z-30 w-56 rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card p-2.5 shadow-xl space-y-1.5 text-xs">
+                  <div className="px-1.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Toggle Extra Columns
+                  </div>
+                  <label className="flex items-center gap-2 rounded px-1.5 py-1 hover:bg-slate-50 dark:hover:bg-muted cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={colPrefs.cylinder}
+                      onChange={() => toggleColPref('cylinder')}
+                      className="size-3.5 accent-[#0F172A]"
+                    />
+                    Cylinder / Inv
+                  </label>
+                  <label className="flex items-center gap-2 rounded px-1.5 py-1 hover:bg-slate-50 dark:hover:bg-muted cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={colPrefs.remarks}
+                      onChange={() => toggleColPref('remarks')}
+                      className="size-3.5 accent-[#0F172A]"
+                    />
+                    Last Remark / Note
+                  </label>
+                  <label className="flex items-center gap-2 rounded px-1.5 py-1 hover:bg-slate-50 dark:hover:bg-muted cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={colPrefs.followUp}
+                      onChange={() => toggleColPref('followUp')}
+                      className="size-3.5 accent-[#0F172A]"
+                    />
+                    Next Follow-Up
+                  </label>
+                  <label className="flex items-center gap-2 rounded px-1.5 py-1 hover:bg-slate-50 dark:hover:bg-muted cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={colPrefs.eway}
+                      onChange={() => toggleColPref('eway')}
+                      className="size-3.5 accent-[#0F172A]"
+                    />
+                    E-Way Bill / Bilty
+                  </label>
+                  {isSuperAdmin && (
+                    <label className="flex items-center gap-2 rounded px-1.5 py-1 hover:bg-amber-50 dark:hover:bg-amber-950/20 cursor-pointer border-t border-slate-100 pt-1.5">
+                      <input
+                        type="checkbox"
+                        checked={colPrefs.margin}
+                        onChange={() => toggleColPref('margin')}
+                        className="size-3.5 accent-amber-600"
+                      />
+                      <span className="font-semibold text-amber-800 dark:text-amber-300">
+                        Rate · MRP · Margin % (Admin)
+                      </span>
+                    </label>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                exportFilteredPosToXlsx(filteredOrders);
+                addToast(`Exported ${filteredOrders.length} PO(s) to Excel (.xlsx).`, 'success');
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1.5 text-xs font-bold text-emerald-800 cursor-pointer"
+            >
+              <Download className="size-3.5" /> Export (.xlsx)
+            </button>
           </div>
         </div>
 
@@ -754,6 +933,13 @@ export const PurchasePage: React.FC = () => {
                 <th className="px-3 py-2.5 text-right">Order Value &amp; Balance</th>
                 <th className="px-3 py-2.5">Production Stage</th>
                 <th className="px-3 py-2.5">Timeline / Days</th>
+                {colPrefs.cylinder && <th className="px-2.5 py-2.5">Cylinder / Inv</th>}
+                {colPrefs.remarks && <th className="px-2.5 py-2.5">Last Remark</th>}
+                {colPrefs.followUp && <th className="px-2.5 py-2.5">Next Follow-Up</th>}
+                {colPrefs.eway && <th className="px-2.5 py-2.5">E-Way / Bilty</th>}
+                {isSuperAdmin && colPrefs.margin && (
+                  <th className="px-2.5 py-2.5 text-right">Rate · MRP · Margin</th>
+                )}
                 <th className="px-3 py-2.5 text-center">Checkpoints</th>
                 <th className="px-3.5 py-2.5 text-right">Quick Actions</th>
               </tr>
@@ -761,7 +947,7 @@ export const PurchasePage: React.FC = () => {
             <tbody className="divide-y divide-slate-100 dark:divide-border">
               {filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center text-xs text-slate-400">
+                  <td colSpan={14} className="px-4 py-12 text-center text-xs text-slate-400">
                     {loading
                       ? 'Loading Purchase Control Tower...'
                       : 'No purchase orders match the selected filters.'}
@@ -849,13 +1035,16 @@ export const PurchasePage: React.FC = () => {
                       </td>
 
                       {/* 3. Order Items Summary */}
-                      <td className="px-3 py-3 align-top max-w-[200px]" title={allBrandsTooltip}>
+                      <td className="px-3 py-3 align-top max-w-[205px]" title={allBrandsTooltip}>
                         <div className="font-bold text-slate-800 dark:text-foreground truncate">
                           {primaryItem?.brand_name || '—'}
                         </div>
-                        <div className="mt-0.5 text-[10px] text-slate-500 truncate">
-                          {primaryItem?.composition || ''}
-                        </div>
+                        {primaryItem && (
+                          <div className="mt-0.5 text-[10px] font-semibold text-slate-600 dark:text-muted-foreground tabular-nums truncate">
+                            {Number(primaryItem.batch_qty || 0).toLocaleString('en-IN')} ×{' '}
+                            {primaryItem.packing || '—'}
+                          </div>
+                        )}
                         {moreCount > 0 && (
                           <span className="mt-1 inline-block rounded-full bg-slate-100 dark:bg-muted px-2 py-0.5 text-[9.5px] font-bold text-slate-600 dark:text-muted-foreground">
                             +{moreCount} more item{moreCount === 1 ? '' : 's'}
@@ -920,35 +1109,135 @@ export const PurchasePage: React.FC = () => {
                               </div>
                             )}
                           </div>
-                        ) : overdueInfo.overdue ? (
-                          <div className="space-y-0.5">
-                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700 tabular-nums">
-                              <AlertTriangle className="size-3" /> {daysShown}d Overdue
-                            </span>
-                            <div className="text-[10px] text-rose-600 tabular-nums">
-                              ETA: {po.expected_delivery_date || '—'}
-                            </div>
-                          </div>
-                        ) : daysShown >= 45 ? (
-                          <div className="space-y-0.5">
-                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 tabular-nums">
-                              <Clock className="size-3" /> {daysShown}d elapsed
-                            </span>
-                            <div className="text-[10px] text-slate-500 tabular-nums">
-                              ETA: {po.expected_delivery_date || '—'}
-                            </div>
-                          </div>
                         ) : (
                           <div className="space-y-0.5">
-                            <div className="text-[11px] font-bold text-slate-800 dark:text-foreground tabular-nums">
-                              {daysShown}d elapsed
-                            </div>
-                            <div className="text-[10px] text-slate-500 tabular-nums">
-                              ETA: {po.expected_delivery_date || '—'}
-                            </div>
+                            {overdueInfo.overdue ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700 tabular-nums">
+                                <AlertTriangle className="size-3" /> {daysShown}d Overdue
+                              </span>
+                            ) : daysShown >= 45 ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 tabular-nums">
+                                <Clock className="size-3" /> {daysShown}d elapsed
+                              </span>
+                            ) : (
+                              <div className="text-[11px] font-bold text-slate-800 dark:text-foreground tabular-nums">
+                                PO: {daysSinceDate(po.po_date) ?? 0}d
+                              </div>
+                            )}
+                            {daysArt !== null && (
+                              <div className="text-[9.5px] text-slate-500 tabular-nums">
+                                Art: {daysArt}d
+                              </div>
+                            )}
+                            {po.next_follow_up_date && po.next_follow_up_date <= todayIso && (
+                              <span className="inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">
+                                Follow-Up Due
+                              </span>
+                            )}
                           </div>
                         )}
                       </td>
+
+                      {/* Optional: Cylinder / Inv */}
+                      {colPrefs.cylinder && (
+                        <td className="px-2.5 py-3 align-top whitespace-nowrap">
+                          {po.cylinder_inventory_note ? (
+                            <span className="inline-block rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 text-[9.5px] font-bold text-indigo-800 dark:bg-indigo-950/30 dark:text-indigo-300">
+                              {po.cylinder_inventory_note}
+                            </span>
+                          ) : (
+                            <span className="text-slate-300 text-[10px]">—</span>
+                          )}
+                        </td>
+                      )}
+
+                      {/* Optional: Last Remark / Note */}
+                      {colPrefs.remarks && (
+                        <td
+                          className="px-2.5 py-3 align-top max-w-[160px]"
+                          title={po.special_instructions || ''}
+                        >
+                          <div className="truncate text-[10.5px] text-slate-600 dark:text-muted-foreground">
+                            {po.special_instructions || <span className="text-slate-300">—</span>}
+                          </div>
+                        </td>
+                      )}
+
+                      {/* Optional: Next Follow-Up */}
+                      {colPrefs.followUp && (
+                        <td className="px-2.5 py-3 align-top whitespace-nowrap text-[10.5px] tabular-nums">
+                          {po.next_follow_up_date ? (
+                            <span
+                              className={
+                                !delivered && po.next_follow_up_date <= todayIso
+                                  ? 'font-bold text-rose-600'
+                                  : 'text-slate-700 dark:text-foreground'
+                              }
+                            >
+                              {po.next_follow_up_date}
+                            </span>
+                          ) : (
+                            <span className="text-slate-300">—</span>
+                          )}
+                        </td>
+                      )}
+
+                      {/* Optional: E-Way Bill / Bilty */}
+                      {colPrefs.eway && (
+                        <td className="px-2.5 py-3 align-top whitespace-nowrap text-[10px] font-mono">
+                          {po.eway_bill_no || po.bilty_number ? (
+                            <div className="space-y-0.5">
+                              {po.eway_bill_no && (
+                                <div className="text-slate-700 dark:text-foreground">
+                                  EWB: {po.eway_bill_no}
+                                </div>
+                              )}
+                              {po.bilty_number && (
+                                <div className="text-teal-700">LR: {po.bilty_number}</div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-300">—</span>
+                          )}
+                        </td>
+                      )}
+
+                      {/* Optional (Super Admin Only): Rate · MRP · Gross Margin % */}
+                      {isSuperAdmin && colPrefs.margin && (
+                        <td className="px-2.5 py-3 align-top text-right whitespace-nowrap tabular-nums">
+                          {(() => {
+                            const rate = Number(primaryItem?.unit_rate || 0);
+                            const prodKey = (primaryItem?.brand_name || '')
+                              .toLowerCase()
+                              .replace(/[^a-z0-9]/g, '');
+                            const matched = productByBrandKey.get(prodKey);
+                            const mrp = Number(primaryItem?.mrp_printed || matched?.mrp || 0);
+                            const sellRate = Number(matched?.franchiseRate || 0);
+                            const marginPct =
+                              sellRate > 0 && rate > 0
+                                ? Math.round(((sellRate - rate) / sellRate) * 100)
+                                : null;
+                            return (
+                              <div className="space-y-0.5 text-[10px]">
+                                <div className="font-bold text-slate-800 dark:text-foreground">
+                                  ₹{rate.toFixed(2)} {mrp > 0 ? `· ₹${mrp}` : ''}
+                                </div>
+                                {marginPct !== null && (
+                                  <span
+                                    className={`inline-block rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                                      marginPct >= 30
+                                        ? 'bg-emerald-100 text-emerald-700'
+                                        : 'bg-amber-100 text-amber-800'
+                                    }`}
+                                  >
+                                    {marginPct}% GM
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </td>
+                      )}
 
                       {/* 7. Checkpoints */}
                       <td className="px-3 py-3 align-top">

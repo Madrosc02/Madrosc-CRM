@@ -54,6 +54,8 @@ export const OrderControlDrawer: React.FC<OrderControlDrawerProps> = ({
 
   // Payment state
   const [advancePaid, setAdvancePaid] = useState('0');
+  const [creditAdjAmount, setCreditAdjAmount] = useState('0');
+  const [creditAdjNote, setCreditAdjNote] = useState('');
   const [paymentStatus, setPaymentStatus] = useState<PurchasePaymentStatus>('Unpaid');
   const [paymentRef, setPaymentRef] = useState('');
   const [lastPaymentDate, setLastPaymentDate] = useState('');
@@ -63,10 +65,12 @@ export const OrderControlDrawer: React.FC<OrderControlDrawerProps> = ({
   const [mailConfirmed, setMailConfirmed] = useState(false);
   const [artworkApprovedAt, setArtworkApprovedAt] = useState('');
   const [expectedDeliveryDate, setExpectedDeliveryDate] = useState('');
+  const [nextFollowUpDate, setNextFollowUpDate] = useState('');
   const [coaReceived, setCoaReceived] = useState(false);
   const [dispatchDate, setDispatchDate] = useState('');
   const [transporterName, setTransporterName] = useState('');
   const [biltyNumber, setBiltyNumber] = useState('');
+  const [ewayBillNo, setEwayBillNo] = useState('');
   const [vendorInvoiceNo, setVendorInvoiceNo] = useState('');
   const [vendorInvoiceDate, setVendorInvoiceDate] = useState('');
   const [batchNumber, setBatchNumber] = useState('');
@@ -82,6 +86,8 @@ export const OrderControlDrawer: React.FC<OrderControlDrawerProps> = ({
   useEffect(() => {
     if (!po) return;
     setAdvancePaid(String(po.advance_paid ?? 0));
+    setCreditAdjAmount(String(po.credit_adjustment_amount ?? 0));
+    setCreditAdjNote(po.credit_adjustment_note || '');
     setPaymentStatus(
       (po.payment_status as PurchasePaymentStatus) ||
         computePaymentStatus(po.grand_total, Number(po.advance_paid ?? 0)),
@@ -92,10 +98,12 @@ export const OrderControlDrawer: React.FC<OrderControlDrawerProps> = ({
     setMailConfirmed(Boolean(po.mail_confirmed));
     setArtworkApprovedAt(po.artwork_approved_at || '');
     setExpectedDeliveryDate(po.expected_delivery_date || '');
+    setNextFollowUpDate(po.next_follow_up_date || '');
     setCoaReceived(Boolean(po.coa_received));
     setDispatchDate(po.dispatch_date || '');
     setTransporterName(po.transporter_name || '');
     setBiltyNumber(po.bilty_number || '');
+    setEwayBillNo(po.eway_bill_no || '');
     setVendorInvoiceNo(po.vendor_invoice_no || '');
     setVendorInvoiceDate(po.vendor_invoice_date || '');
     setBatchNumber(po.batch_number || '');
@@ -118,7 +126,8 @@ export const OrderControlDrawer: React.FC<OrderControlDrawerProps> = ({
 
   const grandTotal = Number(po.grand_total) || 0;
   const parsedAdvance = Math.max(0, Number(advancePaid) || 0);
-  const balanceDue = Math.max(0, grandTotal - parsedAdvance);
+  const parsedCreditAdj = Math.max(0, Number(creditAdjAmount) || 0);
+  const balanceDue = Math.max(0, grandTotal - parsedAdvance - parsedCreditAdj);
   const overdueInfo = isPoOverdue(po);
   const delivered = isPoDelivered(po.production_stage);
   const daysElapsed =
@@ -182,28 +191,30 @@ export const OrderControlDrawer: React.FC<OrderControlDrawerProps> = ({
     setSavingPayment(true);
     try {
       const computedStatus =
-        paymentStatus || computePaymentStatus(grandTotal, parsedAdvance);
-      const { error } = await supabase
+        paymentStatus || computePaymentStatus(grandTotal, parsedAdvance + parsedCreditAdj);
+      const basePay = {
+        advance_paid: parsedAdvance,
+        payment_status: computedStatus,
+        payment_reference: paymentRef.trim() || null,
+        last_payment_date: lastPaymentDate || null,
+        updated_at: new Date().toISOString(),
+      };
+      const extPay = {
+        ...basePay,
+        credit_adjustment_amount: parsedCreditAdj,
+        credit_adjustment_note: creditAdjNote.trim() || null,
+      };
+      let { error } = await supabase
         .from('purchase_orders')
-        .update({
-          advance_paid: parsedAdvance,
-          payment_status: computedStatus,
-          payment_reference: paymentRef.trim() || null,
-          last_payment_date: lastPaymentDate || null,
-          updated_at: new Date().toISOString(),
-        })
+        .update(extPay)
         .eq('id', po.id);
 
-      if (error) {
-        if (/column .* does not exist/i.test(error.message || '')) {
-          addToast(
-            'Run migration_phase7d_purchase_control_tower.sql in Supabase SQL Editor to enable payment tracking columns.',
-            'error',
-          );
-          return;
-        }
-        throw error;
+      if (error && /column .* does not exist/i.test(error.message || '')) {
+        const retry = await supabase.from('purchase_orders').update(basePay).eq('id', po.id);
+        error = retry.error;
       }
+
+      if (error) throw error;
 
       addToast(`Payment details saved for ${po.po_number}.`, 'success');
       onUpdated();
@@ -235,6 +246,8 @@ export const OrderControlDrawer: React.FC<OrderControlDrawerProps> = ({
         batch_number: batchNumber.trim() || null,
         mfg_date: mfgDate || null,
         expiry_date: expiryDate || null,
+        next_follow_up_date: nextFollowUpDate || null,
+        eway_bill_no: ewayBillNo.trim() || null,
       };
 
       const { error } = await supabase
@@ -369,6 +382,13 @@ export const OrderControlDrawer: React.FC<OrderControlDrawerProps> = ({
                 href={waUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => {
+                  void supabase
+                    .from('purchase_orders')
+                    .update({ last_follow_up_at: new Date().toISOString() })
+                    .eq('id', po.id)
+                    .then(() => onUpdated());
+                }}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50/70 px-2.5 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100"
               >
                 <MessageCircle className="size-3.5" /> WhatsApp Follow-Up
@@ -471,6 +491,35 @@ export const OrderControlDrawer: React.FC<OrderControlDrawerProps> = ({
                   value={lastPaymentDate}
                   onChange={(e) => setLastPaymentDate(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 dark:border-border bg-background px-2 py-1.5 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 border-t border-slate-100 dark:border-border">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Credit Adjustment (₹)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={creditAdjAmount}
+                  onChange={(e) => setCreditAdjAmount(e.target.value)}
+                  placeholder="0"
+                  className="w-full rounded-lg border border-slate-300 dark:border-border bg-background px-2.5 py-1.5 text-xs font-bold tabular-nums"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                  Credit Adjustment Note (e.g., cancelled PO advance transfer)
+                </label>
+                <input
+                  type="text"
+                  value={creditAdjNote}
+                  onChange={(e) => setCreditAdjNote(e.target.value)}
+                  placeholder="e.g., DM Pharma advance adjusted from PO-018"
+                  className="w-full rounded-lg border border-slate-300 dark:border-border bg-background px-2.5 py-1.5 text-xs"
                 />
               </div>
             </div>
@@ -636,6 +685,29 @@ export const OrderControlDrawer: React.FC<OrderControlDrawerProps> = ({
                   value={expiryDate}
                   onChange={(e) => setExpiryDate(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 dark:border-border bg-background px-2 py-1 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                  Next Follow-Up Date
+                </label>
+                <input
+                  type="date"
+                  value={nextFollowUpDate}
+                  onChange={(e) => setNextFollowUpDate(e.target.value)}
+                  className="w-full rounded-lg border border-amber-300 dark:border-amber-500/40 bg-amber-50/40 dark:bg-amber-950/20 px-2 py-1 text-xs font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                  E-Way Bill No.
+                </label>
+                <input
+                  type="text"
+                  value={ewayBillNo}
+                  onChange={(e) => setEwayBillNo(e.target.value)}
+                  placeholder="12-digit E-Way No."
+                  className="w-full rounded-lg border border-slate-300 dark:border-border bg-background px-2 py-1 text-xs font-mono"
                 />
               </div>
             </div>

@@ -216,6 +216,7 @@ export interface PurchaseOrderItem {
   line_total: number;
   mrp_printed?: number | null;
   packaging_notes?: string | null;
+  received_qty?: number | null;
 }
 
 export type PurchasePaymentStatus =
@@ -293,6 +294,12 @@ export interface PurchaseOrder {
   // Phase 7E: Entry Source & Cylinder / Inventory note
   entry_source?: 'CRM Builder' | 'Manual Entry' | 'Excel Import' | string;
   cylinder_inventory_note?: string | null;
+  // Phase 7F: Follow-Up Tracker, E-Way Bill & Vendor Credit Adjustment
+  next_follow_up_date?: string | null;
+  last_follow_up_at?: string | null;
+  eway_bill_no?: string | null;
+  credit_adjustment_note?: string | null;
+  credit_adjustment_amount?: number;
   items?: PurchaseOrderItem[];
 }
 
