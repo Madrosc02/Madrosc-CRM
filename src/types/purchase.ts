@@ -218,6 +218,24 @@ export interface PurchaseOrderItem {
   packaging_notes?: string | null;
 }
 
+export type PurchasePaymentStatus =
+  | 'Unpaid'
+  | 'Advance Paid'
+  | 'Partially Paid'
+  | 'Fully Paid';
+
+export interface ProductsSyncSummary {
+  created_count?: number;
+  updated_count?: number;
+  skipped_count?: number;
+  synced_by_email?: string;
+  synced_at?: string;
+  stock_updated?: boolean;
+  pdf_attached?: boolean;
+  created_brands?: string[];
+  updated_brands?: string[];
+}
+
 export interface PurchaseOrder {
   id: string;
   po_number: string;
@@ -258,6 +276,20 @@ export interface PurchaseOrder {
   revision_no?: number;
   last_edited_at?: string | null;
   last_edited_by?: string | null;
+  // Phase 7D: Cash-flow, Batch Traceability, Purchase PDF & Products Sync
+  advance_paid?: number;
+  payment_status?: PurchasePaymentStatus | string;
+  payment_reference?: string | null;
+  last_payment_date?: string | null;
+  batch_number?: string | null;
+  mfg_date?: string | null;
+  expiry_date?: string | null;
+  dispatch_date?: string | null;
+  vendor_invoice_no?: string | null;
+  vendor_invoice_date?: string | null;
+  purchase_invoice_pdf_url?: string | null;
+  products_synced_at?: string | null;
+  products_sync_summary?: ProductsSyncSummary | null;
   items?: PurchaseOrderItem[];
 }
 
@@ -277,3 +309,5 @@ export type PurchaseTabId =
   | 'manufacturers'
   | 'uploader'
   | 'proforma-pos';
+
+export type VendorTabId = 'finder' | 'manufacturers' | 'uploader';

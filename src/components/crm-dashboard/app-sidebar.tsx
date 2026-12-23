@@ -1,6 +1,8 @@
-import { NavLink } from 'react-router-dom'
+import { useState } from 'react'
+import { NavLink, useLocation } from 'react-router-dom'
 import {
   BookOpen,
+  ChevronDown,
   Factory,
   FileText,
   LayoutGrid,
@@ -53,6 +55,13 @@ export function AppSidebar({
   onSignOut,
   onMobileClose,
 }: AppSidebarProps) {
+  const location = useLocation()
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({})
+
+  const toggleGroup = (id: string, currentlyOpen: boolean) => {
+    setExpandedGroups((prev) => ({ ...prev, [id]: !currentlyOpen }))
+  }
+
   return (
     <>
       <div
@@ -103,6 +112,65 @@ export function AppSidebar({
               <ul className="flex flex-col gap-0.5">
                 {section.items.map((item) => {
                   const Icon = NAV_ICONS[item.icon]
+                  if (item.children && item.children.length > 0) {
+                    const isChildRouteActive = item.children.some(
+                      (c) => location.pathname === c.href || location.pathname.startsWith(`${c.href}/`),
+                    )
+                    const isOpen =
+                      expandedGroups[item.id] !== undefined
+                        ? expandedGroups[item.id]
+                        : isChildRouteActive
+                    return (
+                      <li key={item.id} className="flex flex-col gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => toggleGroup(item.id, isOpen)}
+                          className={cn(
+                            'flex w-full items-center justify-between rounded-md px-3 py-2 text-sm transition-colors cursor-pointer',
+                            'focus-visible:outline-2 focus-visible:outline-sidebar-ring',
+                            isChildRouteActive
+                              ? 'bg-sidebar-accent/70 font-medium text-sidebar-accent-foreground'
+                              : 'hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground',
+                          )}
+                        >
+                          <span className="flex items-center gap-3">
+                            <Icon className="size-4 shrink-0" aria-hidden="true" />
+                            {item.label}
+                          </span>
+                          <ChevronDown
+                            className={cn(
+                              'size-3.5 text-sidebar-muted transition-transform duration-150',
+                              isOpen ? 'rotate-180' : '',
+                            )}
+                          />
+                        </button>
+                        {isOpen && (
+                          <ul className="ml-6 flex flex-col gap-0.5 border-l border-sidebar-border pl-2.5 py-0.5">
+                            {item.children.map((child) => (
+                              <li key={child.id}>
+                                <NavLink
+                                  to={child.href}
+                                  end
+                                  onClick={onMobileClose}
+                                  className={({ isActive }) =>
+                                    cn(
+                                      'flex items-center rounded-md px-2.5 py-1.5 text-xs transition-colors',
+                                      'focus-visible:outline-2 focus-visible:outline-sidebar-ring',
+                                      isActive
+                                        ? 'bg-sidebar-accent font-semibold text-sidebar-accent-foreground'
+                                        : 'text-sidebar-foreground/80 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground',
+                                    )
+                                  }
+                                >
+                                  {child.label}
+                                </NavLink>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    )
+                  }
                   return (
                     <li key={item.id}>
                       <NavLink

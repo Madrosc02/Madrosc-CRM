@@ -10,6 +10,7 @@ import {
   Phone,
   Plus,
   Search,
+  ClipboardList,
 } from 'lucide-react';
 import type { Manufacturer } from '../../types/purchase';
 import {
@@ -28,6 +29,7 @@ interface ManufacturersDirectoryTabProps {
   onEditManufacturer: (m: Manufacturer) => void;
   onUploadForManufacturer: (manufacturerId: string) => void;
   onViewApprovals: (manufacturerId: string) => void;
+  onCreatePoForManufacturer?: (manufacturerId: string) => void;
   loading: boolean;
 }
 
@@ -38,6 +40,7 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
   onEditManufacturer,
   onUploadForManufacturer,
   onViewApprovals,
+  onCreatePoForManufacturer,
   loading,
 }) => {
   const [search, setSearch] = useState('');
@@ -358,6 +361,16 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
                     >
                       <FileSpreadsheet className="size-3" /> Upload
                     </button>
+                    {onCreatePoForManufacturer && (
+                      <button
+                        type="button"
+                        onClick={() => onCreatePoForManufacturer(m.id)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#0F172A] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-slate-800 dark:bg-primary cursor-pointer"
+                        title={`Generate PO for ${m.manufacturer_name}`}
+                      >
+                        <ClipboardList className="size-3" /> Create PO
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

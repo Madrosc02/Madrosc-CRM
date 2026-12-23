@@ -23,7 +23,8 @@ const ROUTE_TITLES: Record<string, string> = {
   '/clients': 'Clients',
   '/ledger': 'Party Ledger',
   '/marg-sync': 'Marg Daily Sync',
-  '/purchase': 'Purchase',
+  '/purchase': 'Purchase Control Tower',
+  '/purchase/vendors': 'Vendors & Approvals',
   '/products': 'Products',
   '/reports': 'Reports',
   '/settings': 'Settings',
@@ -95,7 +96,26 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     ];
     const opsItems: NavSection['items'] = [
       ...(hasPurchaseAccess
-        ? [{ id: 'purchase', label: 'Purchase', icon: 'purchase' as const, href: '/purchase' }]
+        ? [
+            {
+              id: 'purchase',
+              label: 'Purchase',
+              icon: 'purchase' as const,
+              href: '/purchase',
+              children: [
+                {
+                  id: 'purchase-orders',
+                  label: 'Orders & Dashboard',
+                  href: '/purchase',
+                },
+                {
+                  id: 'purchase-vendors',
+                  label: 'Vendors & Approvals',
+                  href: '/purchase/vendors',
+                },
+              ],
+            },
+          ]
         : []),
       ...(isSuperAdmin || hasAuthority('can_upload_marg_ledger') || canViewModule('marg_daily_sync')
         ? [{ id: 'marg-sync', label: 'Marg Daily Sync', icon: 'sync' as const, href: '/marg-sync' }]

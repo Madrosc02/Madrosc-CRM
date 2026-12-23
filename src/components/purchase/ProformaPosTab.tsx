@@ -48,6 +48,7 @@ import type {
 import {
   addDaysToIsoDate,
   buildLocalPoNumber,
+  findLastPoUnitRate,
   getExpiryStatus,
   GST_SLABS,
   isPoClosed,
@@ -72,6 +73,9 @@ interface ProformaPosTabProps {
   onRefreshOrders: () => void;
   requestedSubView?: PoSubView | null;
   onSubViewConsumed?: () => void;
+  initialManufacturerId?: string | null;
+  initialEditPo?: PurchaseOrder | null;
+  initialRepeatPo?: PurchaseOrder | null;
 }
 
 function emptyLineItem(lineNo: number): PurchaseOrderItem {
@@ -161,6 +165,9 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
   onRefreshOrders,
   requestedSubView,
   onSubViewConsumed,
+  initialManufacturerId,
+  initialEditPo,
+  initialRepeatPo,
 }) => {
   const { user, enterpriseRole } = useAuth();
   const { addToast } = useToast();
@@ -220,6 +227,22 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
       onSubViewConsumed?.();
     }
   }, [requestedSubView, onSubViewConsumed]);
+
+  useEffect(() => {
+    if (initialManufacturerId && !initialEditPo && !initialRepeatPo) {
+      setManufacturerId(initialManufacturerId);
+      setSubView('builder');
+    }
+  }, [initialManufacturerId, initialEditPo, initialRepeatPo]);
+
+  useEffect(() => {
+    if (initialEditPo) {
+      handleEditExistingPo(initialEditPo);
+    } else if (initialRepeatPo) {
+      handleReorderAsRepeat(initialRepeatPo);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialEditPo?.id, initialRepeatPo?.id]);
 
   const selectedManufacturer = useMemo(
     () => manufacturers.find((m) => m.id === manufacturerId) || null,
@@ -1288,8 +1311,43 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
                           step="0.01"
                           value={it.unit_rate}
                           onChange={(e) => updateItemField(idx, 'unit_rate', Number(e.target.value))}
-                          className="w-full rounded border border-input bg-background px-2 py-1 text-right text-[11px]"
+                          className="w-full rounded border border-input bg-background px-2 py-1 text-right text-[11px] tabular-nums"
                         />
+                        {(() => {
+                          const bench = findLastPoUnitRate(purchaseOrders, {
+                            excludePoId: editingPoId,
+                            brandName: it.brand_name,
+                            composition: it.composition,
+                          });
+                          if (!bench) return null;
+                          const curr = Number(it.unit_rate) || 0;
+                          const deltaPct =
+                            bench.unitRate > 0 && curr > 0
+                              ? ((curr - bench.unitRate) / bench.unitRate) * 100
+                              : null;
+                          const isHigher = deltaPct !== null && deltaPct > 0.5;
+                          const isLower = deltaPct !== null && deltaPct < -0.5;
+                          return (
+                            <div
+                              title={`Last ordered on ${bench.poNumber} (${bench.poDate})`}
+                              className={`mt-0.5 text-right text-[9px] font-bold tabular-nums whitespace-nowrap ${
+                                isHigher
+                                  ? 'text-amber-700 dark:text-amber-400'
+                                  : isLower
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'text-slate-500 dark:text-muted-foreground'
+                              }`}
+                            >
+                              Last: ₹{bench.unitRate.toFixed(2)}
+                              {deltaPct !== null && Math.abs(deltaPct) >= 0.5 && (
+                                <span className="ml-0.5">
+                                  ({deltaPct > 0 ? '+' : ''}
+                                  {deltaPct.toFixed(1)}%)
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="px-2 py-1.5">
                         <select

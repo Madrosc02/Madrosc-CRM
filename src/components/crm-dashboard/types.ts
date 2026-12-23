@@ -18,6 +18,7 @@ export interface NavItem {
   label: string
   icon: NavIconKey
   href: string
+  children?: Omit<NavItem, 'icon'>[]
 }
 
 export interface NavSection {

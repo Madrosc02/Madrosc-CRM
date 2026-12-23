@@ -20,6 +20,7 @@ const ClientsPage = React.lazy(() => import('./components/ClientsPage'));
 const PartyLedgerPage = React.lazy(() => import('./pages/PartyLedgerPage'));
 const MargDailySyncPage = React.lazy(() => import('./pages/MargDailySyncPage'));
 const PurchasePage = React.lazy(() => import('./pages/PurchasePage'));
+const PurchaseVendorsPage = React.lazy(() => import('./pages/PurchaseVendorsPage'));
 const ProductsPage = React.lazy(() => import('./components/products/ProductsPage'));
 const ReportsPage = React.lazy(() => import('./components/ReportsPage'));
 const SettingsPage = React.lazy(() => import('./components/SettingsPage'));
@@ -175,6 +176,7 @@ const PartnerWorkspaceShell: React.FC = () => {
                     <Route path="/ledger/:clientId" element={<PartyLedgerPage />} />
                     <Route path="/marg-sync" element={<MargDailySyncPage />} />
                     <Route path="/purchase" element={<PurchaseRoute><PurchasePage /></PurchaseRoute>} />
+                    <Route path="/purchase/vendors" element={<PurchaseRoute><PurchaseVendorsPage /></PurchaseRoute>} />
                     <Route path="/products" element={<ProductsPage />} />
                     <Route path="/reports" element={<ReportsPage />} />
                     <Route path="/settings" element={<SettingsPage />} />

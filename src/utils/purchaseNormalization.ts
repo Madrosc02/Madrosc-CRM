@@ -501,3 +501,119 @@ export function buildLocalPoNumber(existingNumbers: string[]): string {
   }
   return `${prefix}${String(maxSeq + 1).padStart(4, '0')}`;
 }
+
+export const ACTIVE_PIPELINE_STAGES = [
+  'PO Issued',
+  'Confirmed on Mail',
+  'Artwork & Cylinder Pending',
+  'Artwork Approved',
+  'Under Production',
+  'QC / COA Ready',
+  'Dispatched / Bilty',
+] as const;
+
+export const SHORT_STAGE_LABELS: Record<string, string> = {
+  'PO Issued': 'PO Issued',
+  'Confirmed on Mail': 'Mail Confirmed',
+  'Artwork & Cylinder Pending': 'Artwork Pending',
+  'Artwork Approved': 'Artwork Approved',
+  'Under Production': 'Under Production',
+  'QC / COA Ready': 'QC / COA Ready',
+  'Dispatched / Bilty': 'Dispatched / Bilty',
+  'GRN Received in Marg': 'GRN Received',
+  Cancelled: 'Cancelled',
+};
+
+export function computePaymentStatus(
+  grandTotal: number,
+  advancePaid: number,
+): 'Unpaid' | 'Advance Paid' | 'Partially Paid' | 'Fully Paid' {
+  const total = Number(grandTotal) || 0;
+  const paid = Math.max(0, Number(advancePaid) || 0);
+  if (paid <= 0) return 'Unpaid';
+  if (total > 0 && paid >= total - 1) return 'Fully Paid';
+  if (total > 0 && paid / total <= 0.45) return 'Advance Paid';
+  return 'Partially Paid';
+}
+
+export function getCurrentIndianFyBounds(): { startIso: string; endIso: string; label: string } {
+  const now = new Date();
+  const m = now.getMonth() + 1;
+  const y = now.getFullYear();
+  const fyStart = m >= 4 ? y : y - 1;
+  const fyEnd = fyStart + 1;
+  return {
+    startIso: `${fyStart}-04-01`,
+    endIso: `${fyEnd}-03-31`,
+    label: `FY ${String(fyStart).slice(-2)}-${String(fyEnd).slice(-2)}`,
+  };
+}
+
+export function isDateInCurrentMonth(isoDate: string | null | undefined): boolean {
+  if (!isoDate) return false;
+  const now = new Date();
+  const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  return isoDate.startsWith(ym);
+}
+
+export function isArrivingWithinDays(
+  po: {
+    production_stage?: string | null;
+    expected_delivery_date?: string | null;
+  },
+  maxDays = 14,
+): boolean {
+  if (isPoClosed(po.production_stage)) return false;
+  if (po.production_stage === 'Dispatched / Bilty') return true;
+  const days = daysUntilExpiry(po.expected_delivery_date);
+  return days !== null && days >= 0 && days <= maxDays;
+}
+
+export function findLastPoUnitRate(
+  purchaseOrders: Array<{
+    id: string;
+    po_date: string;
+    po_number: string;
+    deleted_at?: string | null;
+    production_stage?: string | null;
+    items?: Array<{
+      brand_name?: string | null;
+      composition?: string | null;
+      unit_rate?: number | null;
+    }>;
+  }>,
+  params: {
+    excludePoId?: string | null;
+    brandName?: string;
+    composition?: string;
+  },
+): { unitRate: number; poNumber: string; poDate: string } | null {
+  const targetBrand = (params.brandName || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  const targetComp = normalizeComposition(params.composition || '');
+  if (!targetBrand && !targetComp) return null;
+
+  const sorted = [...purchaseOrders]
+    .filter(
+      (po) =>
+        po.id !== params.excludePoId &&
+        !po.deleted_at &&
+        po.production_stage !== 'Cancelled',
+    )
+    .sort((a, b) => (b.po_date || '').localeCompare(a.po_date || ''));
+
+  for (const po of sorted) {
+    for (const it of po.items || []) {
+      const rate = Number(it.unit_rate) || 0;
+      if (rate <= 0) continue;
+      const b = (it.brand_name || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+      const c = normalizeComposition(it.composition || '');
+      if (
+        (targetBrand && targetBrand.length >= 3 && b === targetBrand) ||
+        (targetComp && targetComp.length >= 6 && c === targetComp)
+      ) {
+        return { unitRate: rate, poNumber: po.po_number, poDate: po.po_date };
+      }
+    }
+  }
+  return null;
+}
