@@ -1,5 +1,6 @@
 // Cloudflare Pages Function: /api/territory-intel
-// Live India-locked Open-Meteo Weather + Fresh Tiered Google News RSS (no API keys required).
+// Live India-locked Open-Meteo Weather + Multi-Source Direct Publisher RSS & GDELT News Engine
+// Zero dependency on news.google.com (blocked with HTTP 503 on Cloudflare egress IPs).
 
 interface PagesFunctionContext {
   request: Request;
@@ -45,7 +46,7 @@ interface WeatherPayload {
   forecast3d: ForecastDay[];
 }
 
-type NewsBadge = 'District' | 'State' | 'Pharma & Health' | 'India' | 'World';
+type NewsBadge = 'District' | 'State' | 'Pharma' | 'India' | 'World';
 
 interface TieredNewsItem {
   id: string;
@@ -56,10 +57,16 @@ interface TieredNewsItem {
   pubDateMs: number;
   relativeTime: string;
   scopeBadge: NewsBadge;
+  scope: NewsBadge;
 }
 
 const MAX_ARTICLE_AGE_MS = 14 * 24 * 60 * 60 * 1000;
-const FETCH_TIMEOUT_MS = 5500;
+const FETCH_TIMEOUT_MS = 5000;
+
+const REQUEST_HEADERS: Record<string, string> = {
+  'User-Agent': 'Mozilla/5.0 (compatible; MadroscCRM/1.0; +https://madrosc.com)',
+  Accept: 'application/rss+xml, application/xml, text/xml, application/json;q=0.9, */*;q=0.8',
+};
 
 const STATE_ALIASES: Record<string, string[]> = {
   'jammu and kashmir': ['jammu and kashmir', 'jammu & kashmir', 'j&k', 'jk'],
@@ -126,6 +133,35 @@ const STATE_CAPITALS: Record<string, string> = {
   puducherry: 'Puducherry',
 };
 
+// Direct The Hindu regional RSS state slugs
+const THE_HINDU_STATE_SLUGS: Record<string, string> = {
+  punjab: 'punjab',
+  haryana: 'haryana',
+  'uttar pradesh': 'uttar-pradesh',
+  'madhya pradesh': 'madhya-pradesh',
+  maharashtra: 'maharashtra',
+  gujarat: 'gujarat',
+  rajasthan: 'rajasthan',
+  karnataka: 'karnataka',
+  'tamil nadu': 'tamil-nadu',
+  kerala: 'kerala',
+  'andhra pradesh': 'andhra-pradesh',
+  telangana: 'telangana',
+  bihar: 'bihar',
+  'west bengal': 'west-bengal',
+  'jammu and kashmir': 'jammu-and-kashmir',
+  'himachal pradesh': 'himachal-pradesh',
+  uttarakhand: 'uttarakhand',
+  delhi: 'delhi',
+  chandigarh: 'chandigarh',
+  assam: 'assam',
+  odisha: 'odisha',
+  jharkhand: 'jharkhand',
+  chhattisgarh: 'chhattisgarh',
+  goa: 'goa',
+  puducherry: 'puducherry',
+};
+
 function normalizeStateKey(raw: string): string {
   return String(raw || '')
     .toLowerCase()
@@ -133,6 +169,16 @@ function normalizeStateKey(raw: string): string {
     .replace(/[^a-z\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function getCanonicalStateKey(state: string): string {
+  const ns = normalizeStateKey(state);
+  if (!ns) return '';
+  if (THE_HINDU_STATE_SLUGS[ns]) return ns;
+  for (const [canonical, aliases] of Object.entries(STATE_ALIASES)) {
+    if (aliases.map(normalizeStateKey).includes(ns)) return canonical;
+  }
+  return ns;
 }
 
 function statesMatch(a: string, b: string): boolean {
@@ -190,20 +236,52 @@ function formatUpdatedIst(now: Date): string {
   }
 }
 
-function decodeXmlEntities(input: string): string {
+function decodeHtmlEntities(input: string): string {
   return String(input || '')
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
-    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&#0*39;|&apos;|&#8217;|&#8216;/gi, "'")
+    .replace(/&#8220;|&#8221;|&ldquo;|&rdquo;/gi, '"')
+    .replace(/&#8211;|&#8212;|&ndash;|&mdash;/gi, '-')
+    .replace(/&hellip;|&#8230;/gi, '...')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec)))
     .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => String.fromCharCode(parseInt(hex, 16)))
     .replace(/<[^>]+>/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function extractTagText(block: string, tagPattern: string): string {
+  const re = new RegExp(`<${tagPattern}\\b[^>]*>([\\s\\S]*?)<\\/${tagPattern}>`, 'i');
+  return (block.match(re)?.[1] || '').trim();
+}
+
+function extractFeedLink(block: string): string {
+  // Atom <link rel="alternate" href="..."/> or <link href="..."/>
+  const altHref = block.match(/<link\b[^>]*rel=["']alternate["'][^>]*href=["']([^"']+)["'][^>]*\/?>/i)?.[1];
+  if (altHref) return decodeHtmlEntities(altHref);
+  const anyHref = block.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*\/?>/i)?.[1];
+  if (anyHref) return decodeHtmlEntities(anyHref);
+  // RSS <link>...</link>
+  const rssLink = extractTagText(block, 'link');
+  return decodeHtmlEntities(rssLink);
+}
+
+function unwrapBingNewsUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.hostname.includes('bing.com') && parsed.searchParams.get('url')) {
+      const target = parsed.searchParams.get('url')!;
+      if (/^https?:\/\//i.test(target)) return target;
+    }
+  } catch {
+    // Keep original URL
+  }
+  return rawUrl;
 }
 
 function formatRelativeTime(pubDateMs: number, nowMs: number): string {
@@ -218,21 +296,45 @@ function formatRelativeTime(pubDateMs: number, nowMs: number): string {
   return `${days}d ago`;
 }
 
+function parseGdeltSeenDate(raw: string): number {
+  // GDELT format: YYYYMMDDTHHMMSSZ
+  const m = String(raw || '').match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/);
+  if (!m) return Date.parse(raw);
+  return Date.UTC(
+    Number(m[1]),
+    Number(m[2]) - 1,
+    Number(m[3]),
+    Number(m[4]),
+    Number(m[5]),
+    Number(m[6]),
+  );
+}
+
+function cleanPublisherFromDomain(domain: string): string {
+  return String(domain || '')
+    .replace(/^www\./i, '')
+    .replace(/\.(com|in|co\.in|org|net|news)$/i, '')
+    .replace(/[._-]+/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .trim();
+}
+
 async function fetchWithTimeout(url: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, {
       signal: controller.signal,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; MadroscCRM/1.0; +https://main.madrosc-crm.pages.dev)',
-        Accept: 'application/rss+xml, application/xml, text/xml, application/json;q=0.9, */*;q=0.8',
-      },
+      headers: REQUEST_HEADERS,
     });
   } finally {
     clearTimeout(timer);
   }
 }
+
+// ============================================================================
+// WEATHER (INDIA-LOCKED OPEN-METEO — UNCHANGED)
+// ============================================================================
 
 async function geocodeIndia(query: string, preferredState: string): Promise<{
   latitude: number;
@@ -375,51 +477,135 @@ async function fetchLiveWeather(district: string, state: string): Promise<Weathe
   };
 }
 
-function parseRssXml(xml: string, scopeBadge: NewsBadge, nowMs: number): TieredNewsItem[] {
+// ============================================================================
+// BULLETPROOF RSS / ATOM + CDATA XML & GDELT PARSERS
+// ============================================================================
+
+function parseFeedXml(
+  xml: string,
+  defaultSource: string,
+  scope: NewsBadge,
+  nowMs: number,
+  isBingFeed = false,
+): TieredNewsItem[] {
   const items: TieredNewsItem[] = [];
+  const blocks: string[] = [];
+
+  // RSS <item> blocks
   const itemRegex = /<item\b[^>]*>([\s\S]*?)<\/item>/gi;
-  let match: RegExpExecArray | null;
-
-  while ((match = itemRegex.exec(xml)) !== null) {
-    const block = match[1];
-    const rawTitle = (block.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '').trim();
-    const rawLink = (block.match(/<link\b[^>]*>([\s\S]*?)<\/link>/i)?.[1] || '').trim();
-    const rawPubDate = (block.match(/<pubDate\b[^>]*>([\s\S]*?)<\/pubDate>/i)?.[1] || '').trim();
-    const rawSource = (block.match(/<source\b[^>]*>([\s\S]*?)<\/source>/i)?.[1] || '').trim();
-
-    if (!rawTitle || !rawLink || !rawPubDate) continue;
-
-    const pubDateMs = Date.parse(decodeXmlEntities(rawPubDate));
-    if (!Number.isFinite(pubDateMs)) continue;
-    // Strictly reject any article older than 14 days
-    if (nowMs - pubDateMs > MAX_ARTICLE_AGE_MS) continue;
-    // Reject bogus far-future timestamps (> 1 day ahead)
-    if (pubDateMs - nowMs > 24 * 60 * 60 * 1000) continue;
-
-    const decodedSource = decodeXmlEntities(rawSource);
-    let cleanTitle = decodeXmlEntities(rawTitle);
-    if (decodedSource && cleanTitle.endsWith(` - ${decodedSource}`)) {
-      cleanTitle = cleanTitle.slice(0, -(decodedSource.length + 3)).trim();
-    } else {
-      cleanTitle = cleanTitle.replace(/\s*-\s*[A-Za-z0-9 .&'|]+$/, '').trim() || cleanTitle;
+  let m: RegExpExecArray | null;
+  while ((m = itemRegex.exec(xml)) !== null) {
+    blocks.push(m[1]);
+  }
+  // Atom <entry> blocks (if no RSS <item> found)
+  if (blocks.length === 0) {
+    const entryRegex = /<entry\b[^>]*>([\s\S]*?)<\/entry>/gi;
+    while ((m = entryRegex.exec(xml)) !== null) {
+      blocks.push(m[1]);
     }
+  }
 
-    const link = decodeXmlEntities(rawLink);
-    if (!/^https?:\/\//i.test(link)) continue;
+  for (const block of blocks) {
+    const rawTitle = extractTagText(block, 'title');
+    const rawLink = extractFeedLink(block);
+    const rawDate =
+      extractTagText(block, 'pubDate') ||
+      extractTagText(block, 'dc:date') ||
+      extractTagText(block, 'published') ||
+      extractTagText(block, 'updated');
+    const rawSource =
+      extractTagText(block, 'News:Source') ||
+      extractTagText(block, 'source') ||
+      extractTagText(block, 'dc:creator') ||
+      extractTagText(block, 'author');
+
+    if (!rawTitle || !rawLink) continue;
+
+    let pubDateMs = rawDate ? Date.parse(decodeHtmlEntities(rawDate)) : NaN;
+    if (!Number.isFinite(pubDateMs)) continue;
+    if (nowMs - pubDateMs > MAX_ARTICLE_AGE_MS) continue;
+    if (pubDateMs - nowMs > 24 * 60 * 60 * 1000) pubDateMs = nowMs;
+
+    const cleanTitle = decodeHtmlEntities(rawTitle);
+    const cleanSource = decodeHtmlEntities(rawSource) || defaultSource;
+    const unwrappedLink = isBingFeed ? unwrapBingNewsUrl(rawLink) : rawLink;
+    if (!/^https?:\/\//i.test(unwrappedLink)) continue;
 
     items.push({
-      id: `${scopeBadge}-${pubDateMs}-${cleanTitle.slice(0, 24).replace(/\W+/g, '')}`,
+      id: `${scope}-${pubDateMs}-${cleanTitle.slice(0, 24).replace(/\W+/g, '')}`,
       title: cleanTitle,
-      source: decodedSource || 'Google News',
-      url: link,
+      source: cleanSource.slice(0, 60),
+      url: unwrappedLink,
       pubDateIso: new Date(pubDateMs).toISOString(),
       pubDateMs,
       relativeTime: formatRelativeTime(pubDateMs, nowMs),
-      scopeBadge,
+      scopeBadge: scope,
+      scope,
     });
   }
 
   return items;
+}
+
+async function fetchDirectFeed(
+  url: string,
+  defaultSource: string,
+  scope: NewsBadge,
+  nowMs: number,
+  isBingFeed = false,
+): Promise<TieredNewsItem[]> {
+  try {
+    const res = await fetchWithTimeout(url);
+    if (!res.ok) return [];
+    const xml = await res.text();
+    if (!xml || (!/<item\b/i.test(xml) && !/<entry\b/i.test(xml))) return [];
+    return parseFeedXml(xml, defaultSource, scope, nowMs, isBingFeed);
+  } catch {
+    return [];
+  }
+}
+
+async function fetchGdeltArticles(
+  url: string,
+  scope: NewsBadge,
+  nowMs: number,
+): Promise<TieredNewsItem[]> {
+  try {
+    const res = await fetchWithTimeout(url);
+    if (!res.ok) return [];
+    const json = (await res.json()) as { articles?: any[] };
+    if (!Array.isArray(json?.articles)) return [];
+
+    const items: TieredNewsItem[] = [];
+    for (const art of json.articles) {
+      const title = decodeHtmlEntities(String(art?.title || ''));
+      const link = String(art?.url || '').trim();
+      if (!title || !/^https?:\/\//i.test(link)) continue;
+
+      let pubDateMs = parseGdeltSeenDate(String(art?.seendate || ''));
+      if (!Number.isFinite(pubDateMs)) continue;
+      if (nowMs - pubDateMs > MAX_ARTICLE_AGE_MS) continue;
+      if (pubDateMs - nowMs > 24 * 60 * 60 * 1000) pubDateMs = nowMs;
+
+      const source =
+        cleanPublisherFromDomain(String(art?.domain || '')) || 'India News';
+
+      items.push({
+        id: `gdelt-${scope}-${pubDateMs}-${title.slice(0, 22).replace(/\W+/g, '')}`,
+        title,
+        source,
+        url: link,
+        pubDateIso: new Date(pubDateMs).toISOString(),
+        pubDateMs,
+        relativeTime: formatRelativeTime(pubDateMs, nowMs),
+        scopeBadge: scope,
+        scope,
+      });
+    }
+    return items;
+  } catch {
+    return [];
+  }
 }
 
 function dedupeAndSortNewestFirst(items: TieredNewsItem[], limit: number): TieredNewsItem[] {
@@ -441,16 +627,29 @@ function dedupeAndSortNewestFirst(items: TieredNewsItem[], limit: number): Tiere
   return out;
 }
 
-async function fetchGoogleRss(url: string, scopeBadge: NewsBadge, nowMs: number): Promise<TieredNewsItem[]> {
-  try {
-    const res = await fetchWithTimeout(url);
-    if (!res.ok) return [];
-    const xml = await res.text();
-    if (!xml || !xml.includes('<item')) return [];
-    return parseRssXml(xml, scopeBadge, nowMs);
-  } catch {
-    return [];
+function buildBalancedIndiaWorld(
+  indiaItems: TieredNewsItem[],
+  worldItems: TieredNewsItem[],
+  totalLimit = 10,
+): TieredNewsItem[] {
+  const ind = dedupeAndSortNewestFirst(indiaItems, totalLimit);
+  const wrd = dedupeAndSortNewestFirst(worldItems, totalLimit);
+  const pickedInd = ind.slice(0, 5);
+  const pickedWrd = wrd.slice(0, 5);
+  const combined = [...pickedInd, ...pickedWrd];
+
+  if (combined.length < totalLimit) {
+    const extras = [...ind.slice(5), ...wrd.slice(5)];
+    combined.push(...extras);
   }
+  return dedupeAndSortNewestFirst(combined, totalLimit);
+}
+
+const PHARMA_KEYWORD_RE =
+  /\b(pharma|pharmaceutical|cdsco|dcgi|nppa|drug|medicine|vaccine|hospital|health|healthcare|medical|clinic|doctor|aiims|who|icmr|antibiotic|dengue|malaria|flu|fever)\b/i;
+
+function safeCount(settled: PromiseSettledResult<TieredNewsItem[]>): TieredNewsItem[] {
+  return settled.status === 'fulfilled' ? settled.value : [];
 }
 
 export async function onRequestGet(context: PagesFunctionContext): Promise<Response> {
@@ -463,73 +662,220 @@ export async function onRequestGet(context: PagesFunctionContext): Promise<Respo
   const cleanDistrict = district.replace(/\([^)]*\)/g, '').trim();
   const hasDistrict = Boolean(cleanDistrict && !/^unknown$/i.test(cleanDistrict));
   const hasState = Boolean(state && !/^unknown$/i.test(state));
+  const canonicalState = hasState ? getCanonicalStateKey(state) : '';
+  const hinduStateSlug = canonicalState ? THE_HINDU_STATE_SLUGS[canonicalState] : undefined;
 
-  const districtRssUrl = hasDistrict
-    ? `https://news.google.com/rss/search?q=${encodeURIComponent(
-        `"${cleanDistrict}"${hasState ? ` ${state}` : ''} when:7d`,
-      )}&hl=en-IN&gl=IN&ceid=IN:en`
-    : null;
+  // Build GDELT queries safely
+  const gdeltLocalExpr =
+    hasDistrict && hasState
+      ? `("${cleanDistrict}" OR "${state}")`
+      : hasDistrict
+        ? `"${cleanDistrict}"`
+        : hasState
+          ? `"${state}"`
+          : '';
 
-  const stateRssUrl = hasState
-    ? `https://news.google.com/rss/search?q=${encodeURIComponent(
-        `"${state}" India news when:7d`,
-      )}&hl=en-IN&gl=IN&ceid=IN:en`
-    : null;
-
-  const pharmaRssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(
-    '(pharma OR pharmaceutical OR CDSCO OR DCGI OR NPPA OR healthcare OR "drug price" OR hospital) India when:7d',
-  )}&hl=en-IN&gl=IN&ceid=IN:en`;
-
-  const indiaRssUrl =
-    'https://news.google.com/rss/headlines/section/topic/NATION?hl=en-IN&gl=IN&ceid=IN:en';
-  const worldRssUrl =
-    'https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-IN&gl=IN&ceid=IN:en';
-
-  const [weatherSettled, districtSettled, stateSettled, pharmaSettled, indiaSettled, worldSettled] =
-    await Promise.allSettled([
-      fetchLiveWeather(cleanDistrict, state),
-      districtRssUrl ? fetchGoogleRss(districtRssUrl, 'District', nowMs) : Promise.resolve([]),
-      stateRssUrl ? fetchGoogleRss(stateRssUrl, 'State', nowMs) : Promise.resolve([]),
-      fetchGoogleRss(pharmaRssUrl, 'Pharma & Health', nowMs),
-      fetchGoogleRss(indiaRssUrl, 'India', nowMs),
-      fetchGoogleRss(worldRssUrl, 'World', nowMs),
-    ]);
+  // Fetch Weather + ALL 3 Direct News Buckets in Parallel (Promise.allSettled)
+  const [
+    weatherSettled,
+    // Bucket 3: India & World
+    toiIndiaS,
+    hinduNatS,
+    ndtvTopS,
+    bbcWorldS,
+    hinduIntlS,
+    guardianWorldS,
+    // Bucket 2: Pharma & Health
+    pharmabizS,
+    expressPharmaS,
+    toiHealthS,
+    bbcHealthS,
+    gdeltPharmaS,
+    // Bucket 1: Local & State
+    bingDistrictS,
+    bingStateS,
+    gdeltLocalS,
+    hinduStateS,
+  ] = await Promise.allSettled([
+    fetchLiveWeather(cleanDistrict, state),
+    // Bucket 3
+    fetchDirectFeed(
+      'https://timesofindia.indiatimes.com/rssfeeds/-2128936835.cms',
+      'Times of India',
+      'India',
+      nowMs,
+    ),
+    fetchDirectFeed(
+      'https://www.thehindu.com/news/national/feeder/default.rss',
+      'The Hindu',
+      'India',
+      nowMs,
+    ),
+    fetchDirectFeed(
+      'https://feeds.feedburner.com/ndtvnews-top-stories',
+      'NDTV',
+      'India',
+      nowMs,
+    ),
+    fetchDirectFeed('https://feeds.bbci.co.uk/news/world/rss.xml', 'BBC News', 'World', nowMs),
+    fetchDirectFeed(
+      'https://www.thehindu.com/news/international/feeder/default.rss',
+      'The Hindu',
+      'World',
+      nowMs,
+    ),
+    fetchDirectFeed('https://www.theguardian.com/world/rss', 'The Guardian', 'World', nowMs),
+    // Bucket 2
+    fetchDirectFeed(
+      'https://www.pharmabiz.com/Includes/xmlInclude/TopNewsrss.xml',
+      'PharmaBiz India',
+      'Pharma',
+      nowMs,
+    ),
+    fetchDirectFeed(
+      'https://www.expresspharma.in/feed/',
+      'Express Pharma',
+      'Pharma',
+      nowMs,
+    ),
+    fetchDirectFeed(
+      'https://timesofindia.indiatimes.com/rssfeeds/2886714.cms',
+      'Times of India',
+      'Pharma',
+      nowMs,
+    ),
+    fetchDirectFeed('https://feeds.bbci.co.uk/news/health/rss.xml', 'BBC Health', 'Pharma', nowMs),
+    fetchGdeltArticles(
+      'https://api.gdeltproject.org/api/v2/doc/doc?query=(pharma%20OR%20CDSCO%20OR%20DCGI%20OR%20NPPA%20OR%20healthcare%20OR%20medicine)%20sourcecountry:IN&mode=artlist&maxrecords=10&timespan=14d&sort=datedesc&format=json',
+      'Pharma',
+      nowMs,
+    ),
+    // Bucket 1
+    hasDistrict
+      ? fetchDirectFeed(
+          `https://www.bing.com/news/search?q=${encodeURIComponent(
+            `${cleanDistrict}${hasState ? ` ${state}` : ''} India`,
+          )}&format=rss&mkt=en-IN`,
+          'Bing News India',
+          'District',
+          nowMs,
+          true,
+        )
+      : Promise.resolve([]),
+    hasState
+      ? fetchDirectFeed(
+          `https://www.bing.com/news/search?q=${encodeURIComponent(
+            `${state} India news`,
+          )}&format=rss&mkt=en-IN`,
+          'Bing News India',
+          'State',
+          nowMs,
+          true,
+        )
+      : Promise.resolve([]),
+    gdeltLocalExpr
+      ? fetchGdeltArticles(
+          `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(
+            gdeltLocalExpr,
+          )}%20sourcecountry:IN&mode=artlist&maxrecords=12&timespan=14d&sort=datedesc&format=json`,
+          hasDistrict ? 'District' : 'State',
+          nowMs,
+        )
+      : Promise.resolve([]),
+    hinduStateSlug
+      ? fetchDirectFeed(
+          `https://www.thehindu.com/news/national/${hinduStateSlug}/feeder/default.rss`,
+          'The Hindu',
+          'State',
+          nowMs,
+        )
+      : Promise.resolve([]),
+  ]);
 
   const weather = weatherSettled.status === 'fulfilled' ? weatherSettled.value : null;
-  const districtItems =
-    districtSettled.status === 'fulfilled'
-      ? dedupeAndSortNewestFirst(districtSettled.value, 6)
-      : [];
-  const stateItems =
-    stateSettled.status === 'fulfilled'
-      ? dedupeAndSortNewestFirst(stateSettled.value, 6)
-      : [];
-  const pharmaItems =
-    pharmaSettled.status === 'fulfilled'
-      ? dedupeAndSortNewestFirst(pharmaSettled.value, 8)
-      : [];
-  const indiaItems =
-    indiaSettled.status === 'fulfilled'
-      ? dedupeAndSortNewestFirst(indiaSettled.value, 6)
-      : [];
-  const worldItems =
-    worldSettled.status === 'fulfilled'
-      ? dedupeAndSortNewestFirst(worldSettled.value, 6)
-      : [];
 
-  // Bucket 1: Local Area & State (supplement with State if fewer than 3 fresh district items)
-  const localState =
-    districtItems.length >= 3
-      ? districtItems.slice(0, 8)
-      : dedupeAndSortNewestFirst([...districtItems, ...stateItems], 8);
+  // Bucket 3: Pan-India & World
+  const toiIndia = safeCount(toiIndiaS);
+  const hinduNat = safeCount(hinduNatS);
+  const ndtvTop = safeCount(ndtvTopS);
+  const bbcWorld = safeCount(bbcWorldS);
+  const hinduIntl = safeCount(hinduIntlS);
+  const guardianWorld = safeCount(guardianWorldS);
 
-  // Bucket 3: Interleave Pan-India & World newest-first
-  const indiaWorld = dedupeAndSortNewestFirst([...indiaItems, ...worldItems], 10);
+  const indiaPool = [...toiIndia, ...hinduNat, ...ndtvTop];
+  const worldPool = [...bbcWorld, ...hinduIntl, ...guardianWorld];
+  const indiaWorld = buildBalancedIndiaWorld(indiaPool, worldPool, 10);
 
-  const localFallbackNotice =
-    localState.length === 0
-      ? 'No major local headlines in the last 7 days — showing Top India & World News'
-      : null;
+  // Bucket 2: Pharma & Health
+  const pharmabiz = safeCount(pharmabizS);
+  const expressPharma = safeCount(expressPharmaS);
+  const toiHealth = safeCount(toiHealthS);
+  const bbcHealth = safeCount(bbcHealthS);
+  const gdeltPharma = safeCount(gdeltPharmaS);
+
+  let pharmaPool = [...pharmabiz, ...expressPharma, ...gdeltPharma, ...toiHealth, ...bbcHealth];
+  let pharmaHealth = dedupeAndSortNewestFirst(pharmaPool, 10);
+  if (pharmaHealth.length < 3) {
+    const keywordMatches = [...indiaPool, ...worldPool]
+      .filter((it) => PHARMA_KEYWORD_RE.test(it.title))
+      .map((it) => ({ ...it, scopeBadge: 'Pharma' as NewsBadge, scope: 'Pharma' as NewsBadge }));
+    pharmaHealth = dedupeAndSortNewestFirst([...pharmaHealth, ...keywordMatches], 10);
+  }
+
+  // Bucket 1: Local District & State
+  const bingDistrict = safeCount(bingDistrictS);
+  const bingState = safeCount(bingStateS);
+  const gdeltLocalRaw = safeCount(gdeltLocalS);
+  const hinduState = safeCount(hinduStateS);
+
+  const distLower = cleanDistrict.toLowerCase();
+  const stateLower = state.toLowerCase();
+
+  // Re-tag GDELT local items accurately (District if title mentions district, else State)
+  const gdeltDistrict: TieredNewsItem[] = [];
+  const gdeltState: TieredNewsItem[] = [];
+  for (const item of gdeltLocalRaw) {
+    if (hasDistrict && item.title.toLowerCase().includes(distLower)) {
+      gdeltDistrict.push({ ...item, scopeBadge: 'District', scope: 'District' });
+    } else {
+      gdeltState.push({ ...item, scopeBadge: 'State', scope: 'State' });
+    }
+  }
+
+  // Also scan indiaWorld pool for district/state keyword hits
+  const poolDistrictMatches: TieredNewsItem[] = [];
+  const poolStateMatches: TieredNewsItem[] = [];
+  for (const item of indiaPool) {
+    const tl = item.title.toLowerCase();
+    if (hasDistrict && distLower.length >= 4 && tl.includes(distLower)) {
+      poolDistrictMatches.push({ ...item, scopeBadge: 'District', scope: 'District' });
+    } else if (hasState && stateLower.length >= 3 && tl.includes(stateLower)) {
+      poolStateMatches.push({ ...item, scopeBadge: 'State', scope: 'State' });
+    }
+  }
+
+  // Rank District matches first, then State matches (each sorted newest-first)
+  const rankedDistrict = dedupeAndSortNewestFirst(
+    [...bingDistrict, ...gdeltDistrict, ...poolDistrictMatches],
+    8,
+  );
+  const rankedState = dedupeAndSortNewestFirst(
+    [...hinduState, ...bingState, ...gdeltState, ...poolStateMatches],
+    8,
+  );
+  const localMatched = dedupeAndSortNewestFirst([...rankedDistrict, ...rankedState], 10);
+
+  const localFallbackUsed = localMatched.length === 0;
+  const localAreaLabel = [cleanDistrict, state].filter(Boolean).join(', ') || 'this territory';
+  const localFallbackNotice = localFallbackUsed
+    ? `No major headlines for ${localAreaLabel} in the last 14 days — showing latest Pan-India & World headlines.`
+    : null;
+
+  // Seamless Priority-2 fallback so Local & State tab is never an empty box
+  const localState = localFallbackUsed ? indiaWorld.slice(0, 8) : localMatched;
+
+  const totalNewsCount =
+    localMatched.length + pharmaHealth.length + indiaWorld.length;
 
   const payload = {
     district: cleanDistrict,
@@ -538,17 +884,43 @@ export async function onRequestGet(context: PagesFunctionContext): Promise<Respo
     weather,
     newsBuckets: {
       localState,
-      pharmaHealth: pharmaItems,
+      pharmaHealth,
       indiaWorld,
     },
+    localFallbackUsed,
+    localMatchedCount: localMatched.length,
     localFallbackNotice,
+    meta: {
+      totalNewsCount,
+      sources: {
+        toiIndia: toiIndia.length,
+        hinduNational: hinduNat.length,
+        ndtvTop: ndtvTop.length,
+        bbcWorld: bbcWorld.length,
+        hinduInternational: hinduIntl.length,
+        guardianWorld: guardianWorld.length,
+        pharmabiz: pharmabiz.length,
+        expressPharma: expressPharma.length,
+        toiHealth: toiHealth.length,
+        bbcHealth: bbcHealth.length,
+        gdeltPharma: gdeltPharma.length,
+        bingDistrict: bingDistrict.length,
+        bingState: bingState.length,
+        gdeltLocal: gdeltLocalRaw.length,
+        hinduState: hinduState.length,
+      },
+    },
   };
+
+  // Anti-empty-cache protection: NEVER cache when all news buckets are empty or nocache=1
+  const cacheControl =
+    nocache || totalNewsCount === 0 ? 'no-store' : 'public, max-age=900';
 
   return new Response(JSON.stringify(payload), {
     status: 200,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': nocache ? 'no-store' : 'public, max-age=900',
+      'Cache-Control': cacheControl,
     },
   });
 }

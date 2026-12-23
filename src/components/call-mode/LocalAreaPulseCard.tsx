@@ -53,6 +53,7 @@ function WeatherGlyph({ condition, className = 'h-4 w-4' }: { condition: string;
 const BADGE_CLASSES: Record<NewsBadge, string> = {
     District: 'bg-emerald-500/15 text-emerald-700 border-emerald-500/30 dark:text-emerald-300',
     State: 'bg-sky-500/15 text-sky-700 border-sky-500/30 dark:text-sky-300',
+    Pharma: 'bg-violet-500/15 text-violet-700 border-violet-500/30 dark:text-violet-300',
     'Pharma & Health': 'bg-violet-500/15 text-violet-700 border-violet-500/30 dark:text-violet-300',
     India: 'bg-amber-500/15 text-amber-800 border-amber-500/30 dark:text-amber-300',
     World: 'bg-slate-500/15 text-slate-700 border-slate-500/30 dark:text-slate-300',
@@ -106,14 +107,18 @@ export const LocalAreaPulseCard: React.FC<LocalAreaPulseCardProps> = ({
 
     const showingAutoFallback =
         activeNewsTab === 'local_state' &&
-        localStateItems.length === 0 &&
-        indiaWorldItems.length > 0;
+        Boolean(pulse?.localFallbackUsed) &&
+        displayedNewsCount(localStateItems, indiaWorldItems) > 0;
+
+    function displayedNewsCount(local: NewsItem[], iw: NewsItem[]): number {
+        return local.length > 0 ? local.length : iw.length;
+    }
 
     const displayedNews: NewsItem[] =
         activeNewsTab === 'local_state'
             ? localStateItems.length > 0
                 ? localStateItems
-                : indiaWorldItems.slice(0, 6)
+                : indiaWorldItems.slice(0, 8)
             : activeNewsTab === 'pharma_health'
               ? pharmaHealthItems
               : indiaWorldItems;
@@ -124,7 +129,12 @@ export const LocalAreaPulseCard: React.FC<LocalAreaPulseCardProps> = ({
         count: number;
         icon: React.ComponentType<{ className?: string }>;
     }[] = [
-        { id: 'local_state', label: 'Local & State', count: localStateItems.length, icon: MapPin },
+        {
+            id: 'local_state',
+            label: 'Local & State',
+            count: pulse?.localFallbackUsed ? 0 : localStateItems.length,
+            icon: MapPin,
+        },
         { id: 'pharma_health', label: 'Pharma & Health', count: pharmaHealthItems.length, icon: Stethoscope },
         { id: 'india_world', label: 'India & World', count: indiaWorldItems.length, icon: Globe },
     ];
@@ -293,16 +303,9 @@ export const LocalAreaPulseCard: React.FC<LocalAreaPulseCardProps> = ({
                                         }`}
                                     >
                                         <Icon className="h-3 w-3" />
-                                        <span>{tab.label}</span>
-                                        {tab.count > 0 && (
-                                            <span
-                                                className={`rounded-full px-1 text-[9px] font-bold tabular-nums ${
-                                                    active ? 'bg-white/20 text-white' : 'bg-muted text-foreground'
-                                                }`}
-                                            >
-                                                {tab.count}
-                                            </span>
-                                        )}
+                                        <span>
+                                            {tab.label} ({tab.count})
+                                        </span>
                                     </button>
                                 );
                             })}
@@ -314,7 +317,7 @@ export const LocalAreaPulseCard: React.FC<LocalAreaPulseCardProps> = ({
                             <Info className="h-3.5 w-3.5 shrink-0" />
                             <span>
                                 {pulse?.localFallbackNotice ||
-                                    'No major local headlines in the last 7 days — showing Top India & World News'}
+                                    `No major headlines for ${[district, state].filter(Boolean).join(', ') || 'this territory'} in the last 14 days — showing latest Pan-India & World headlines.`}
                             </span>
                         </div>
                     )}

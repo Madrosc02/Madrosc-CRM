@@ -38,7 +38,7 @@ export interface WeatherData {
     resolvedPlace?: string;
 }
 
-export type NewsBadge = 'District' | 'State' | 'Pharma & Health' | 'India' | 'World';
+export type NewsBadge = 'District' | 'State' | 'Pharma' | 'Pharma & Health' | 'India' | 'World';
 
 export interface NewsItem {
     id: string;
@@ -66,6 +66,8 @@ export interface AreaPulseData {
     seasonalTip: string;
     news: NewsItem[];
     newsBuckets: TieredNewsBuckets;
+    localFallbackUsed: boolean;
+    localMatchedCount: number;
     localFallbackNotice: string | null;
     newsScope: NewsScope;
     newsScopeLabel: string;
@@ -457,13 +459,15 @@ export const locationService = {
             }
             if (opts?.forceRefresh) {
                 params.set('nocache', '1');
+                params.set('t', String(Date.now()));
             }
 
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 8000);
+            const timer = setTimeout(() => controller.abort(), 9000);
             const res = await fetch(`/api/territory-intel?${params.toString()}`, {
                 signal: controller.signal,
                 headers: { Accept: 'application/json' },
+                cache: opts?.forceRefresh ? 'no-store' : 'default',
             });
             clearTimeout(timer);
 
@@ -511,11 +515,20 @@ export const locationService = {
                 const localState = normalizeServerNewsList(json?.newsBuckets?.localState);
                 const pharmaHealth = normalizeServerNewsList(json?.newsBuckets?.pharmaHealth);
                 const indiaWorld = normalizeServerNewsList(json?.newsBuckets?.indiaWorld);
+                const localFallbackUsed = Boolean(
+                    json?.localFallbackUsed ?? (localState.length === 0),
+                );
+                const localMatchedCount =
+                    typeof json?.localMatchedCount === 'number'
+                        ? json.localMatchedCount
+                        : localFallbackUsed
+                          ? 0
+                          : localState.length;
                 const anyNews =
                     localState.length > 0 || pharmaHealth.length > 0 || indiaWorld.length > 0;
 
                 const newsScope: NewsScope =
-                    localState.length > 0
+                    !localFallbackUsed && localState.length > 0
                         ? localState[0].scopeBadge === 'District'
                             ? 'local'
                             : 'state'
@@ -534,10 +547,14 @@ export const locationService = {
                             ? localState.slice(0, 6)
                             : [...pharmaHealth.slice(0, 3), ...indiaWorld.slice(0, 3)],
                     newsBuckets: { localState, pharmaHealth, indiaWorld },
+                    localFallbackUsed,
+                    localMatchedCount,
                     localFallbackNotice:
                         json?.localFallbackNotice ||
-                        (localState.length === 0
-                            ? 'No major local headlines in the last 7 days — showing Top India & World News'
+                        (localFallbackUsed
+                            ? `No major headlines for ${
+                                  [cleanDistrict, cleanState].filter(Boolean).join(', ') || 'this territory'
+                              } in the last 14 days — showing latest Pan-India & World headlines.`
                             : null),
                     newsScope,
                     newsScopeLabel:
@@ -554,10 +571,15 @@ export const locationService = {
                     isLiveNews: anyNews,
                     cacheHit: false,
                 };
-                clientPulseCache.set(cacheKey, {
-                    expiresAtMs: Date.now() + FIFTEEN_MIN_MS,
-                    data,
-                });
+                // Anti-empty-cache protection: only cache client-side when live news exists
+                if (anyNews) {
+                    clientPulseCache.set(cacheKey, {
+                        expiresAtMs: Date.now() + FIFTEEN_MIN_MS,
+                        data,
+                    });
+                } else {
+                    clientPulseCache.delete(cacheKey);
+                }
                 return data;
             }
         } catch {
@@ -606,6 +628,8 @@ export const locationService = {
             seasonalTip: buildPharmaSeasonalTip(weather?.resolvedPlace || areaLabel, weather),
             news: [],
             newsBuckets: EMPTY_BUCKETS,
+            localFallbackUsed: false,
+            localMatchedCount: 0,
             localFallbackNotice: null,
             newsScope: 'none',
             newsScopeLabel: 'Live RSS on Cloudflare',
