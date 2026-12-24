@@ -67,7 +67,16 @@ import { formatINR, formatLakhs } from '../../lib/currencyFormat';
 import { openProformaPrintWindow } from '../../lib/proformaPrint';
 import { getEnterpriseSettings } from '../../lib/workspace';
 import { LocalAreaPulseCard } from '../../components/call-mode/LocalAreaPulseCard';
-import { resolveResumeQueueIndex, useCallModeSession } from '../../hooks/useCallModeSession';
+import {
+  getQueueCheckpointSnapshot,
+  resolveResumeQueueIndex,
+  useCallModeSession,
+} from '../../hooks/useCallModeSession';
+import {
+  buildTouchedLeadIds,
+  isStrictNewUncalledLead,
+  isStrictScheduledLead,
+} from '../../lib/leadQueueRules';
 import type {
   Lead,
   LeadActivityType,
@@ -94,6 +103,7 @@ import Spinner from '../../components/ui/Spinner';
 
 type QueueFilterId =
   | 'new_uncalled'
+  | 'scheduled'
   | 'priority_sla'
   | 'due_today'
   | 'monopoly_expiring'
@@ -138,12 +148,23 @@ function matchesTimelineFilter(type: LeadActivityType, filter: TimelineFilterId)
 
 const VALID_QUEUE_FILTERS: QueueFilterId[] = [
   'new_uncalled',
+  'scheduled',
   'priority_sla',
   'due_today',
   'monopoly_expiring',
   'sample_delivered',
   'all_my_leads',
 ];
+
+const QUEUE_SHORT_LABELS: Record<QueueFilterId, string> = {
+  new_uncalled: 'New Leads Only',
+  scheduled: 'Scheduled Only',
+  priority_sla: 'Priority SLA',
+  due_today: 'Due Today',
+  monopoly_expiring: 'Hold Expiring',
+  sample_delivered: 'Samples',
+  all_my_leads: 'All Leads',
+};
 
 export const AcquisitionCallModePage: React.FC = () => {
   const navigate = useNavigate();
@@ -207,6 +228,19 @@ export const AcquisitionCallModePage: React.FC = () => {
   const filtersRestoredRef = useRef(false);
   const [resumeBanner, setResumeBanner] = useState<{ text: string; dismissed: boolean } | null>(null);
   const [activeTab, setActiveTab] = useState<CallModeTabId>('activity');
+  const [pitchToolsOpen, setPitchToolsOpen] = useState(false);
+  const pitchToolsRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!pitchToolsOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (pitchToolsRef.current && !pitchToolsRef.current.contains(e.target as Node)) {
+        setPitchToolsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [pitchToolsOpen]);
 
   // Persistent Cross-Tab Call Stopwatch
   const [callDurationSecs, setCallDurationSecs] = useState(0);
@@ -220,8 +254,8 @@ export const AcquisitionCallModePage: React.FC = () => {
     const onScroll = () => {
       const y = window.scrollY || document.documentElement.scrollTop || 0;
       setIsBannerScrolled((prev) => {
-        if (!prev && y > 90) return true;
-        if (prev && y < 25) {
+        if (!prev && y > 80) return true;
+        if (prev && y < 20) {
           setBannerForceExpanded(false);
           return false;
         }
@@ -277,21 +311,28 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [awbNumber, setAwbNumber] = useState('');
   const [isDispatchingKit, setIsDispatchingKit] = useState(false);
 
-  // Sync URL ?leadId=... or ?queue=... only for external deep links (never hijack queueFilter on Next/Previous)
+  // Sync URL ?queue=... and ?leadId=... strictly preserving queue isolation
   useEffect(() => {
+    const paramQueue = searchParams.get('queue') as QueueFilterId | null;
     const paramId = searchParams.get('leadId');
+
+    if (paramQueue && VALID_QUEUE_FILTERS.includes(paramQueue)) {
+      setQueueFilter(paramQueue);
+      if (paramId) {
+        lastSelfNavLeadIdRef.current = paramId;
+        setPinnedLeadId(paramId);
+      } else {
+        lastSelfNavLeadIdRef.current = null;
+        setPinnedLeadId(null);
+        setCursor(0);
+      }
+      return;
+    }
+
     if (paramId && lastSelfNavLeadIdRef.current !== paramId) {
       lastSelfNavLeadIdRef.current = paramId;
       setPinnedLeadId(paramId);
       setQueueFilter('all_my_leads');
-      return;
-    }
-    const paramQueue = searchParams.get('queue') as QueueFilterId | null;
-    if (paramQueue && VALID_QUEUE_FILTERS.includes(paramQueue)) {
-      lastSelfNavLeadIdRef.current = null;
-      setPinnedLeadId(null);
-      setQueueFilter(paramQueue);
-      setCursor(0);
     }
   }, [searchParams]);
 
@@ -302,10 +343,11 @@ export const AcquisitionCallModePage: React.FC = () => {
     const paramQueue = searchParams.get('queue') as QueueFilterId | null;
     if (paramQueue && VALID_QUEUE_FILTERS.includes(paramQueue)) {
       filtersRestoredRef.current = true;
-      sessionHydratedRef.current = true;
       setQueueFilter(paramQueue);
-      setPinnedLeadId(null);
-      setCursor(0);
+      if (!paramId) {
+        setPinnedLeadId(null);
+        setCursor(0);
+      }
       return;
     }
     if (paramId || requestedStartFresh) {
@@ -356,21 +398,29 @@ export const AcquisitionCallModePage: React.FC = () => {
     return exactMine.length > 0 ? exactMine : activeLeads;
   }, [activeLeads, isSuperAdmin, enterpriseRole, execName]);
 
-  const calledLeadIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const act of leadActivities) {
-      if (act.activityType === 'Call') ids.add(act.leadId);
-    }
-    for (const l of activeLeads) {
-      if ((l.callAttempts || 0) > 0) ids.add(l.id);
-    }
-    return ids;
-  }, [leadActivities, activeLeads]);
+  // Strict zero-action / zero-remark touched IDs (shared with Acquisition Command Dashboard)
+  const touchedLeadIds = useMemo(
+    () =>
+      buildTouchedLeadIds({
+        leads: activeLeads,
+        leadActivities,
+        leadProformas,
+      }),
+    [activeLeads, leadActivities, leadProformas],
+  );
 
   const queues = useMemo(() => {
     const new_uncalled = myLeadsPool
-      .filter((l) => !calledLeadIds.has(l.id))
+      .filter((l) => isStrictNewUncalledLead(l, touchedLeadIds))
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    const scheduled = myLeadsPool
+      .filter((l) => isStrictScheduledLead(l, touchedLeadIds))
+      .sort((a, b) => {
+        const ta = new Date(a.nextFollowupAt as string).getTime();
+        const tb = new Date(b.nextFollowupAt as string).getTime();
+        return ta - tb;
+      });
 
     const priority_sla = activeLeads
       .filter((l) => {
@@ -390,13 +440,14 @@ export const AcquisitionCallModePage: React.FC = () => {
 
     return {
       new_uncalled,
+      scheduled,
       priority_sla,
       due_today,
       monopoly_expiring,
       sample_delivered,
       all_my_leads: myLeadsPool,
     };
-  }, [activeLeads, calledLeadIds, deliveredLeadIds, myLeadsPool]);
+  }, [activeLeads, touchedLeadIds, deliveredLeadIds, myLeadsPool]);
 
   const activeQueue = queues[queueFilter];
   const safeIndex = useMemo(() => {
@@ -426,7 +477,7 @@ export const AcquisitionCallModePage: React.FC = () => {
     setNextFollowup(toLocalDatetimeInputValue(tomorrow));
   }, [currentLead?.id]);
 
-  // Smart Resume: jump to SAME lead (left midway) or NEXT uncalled lead (completed)
+  // Strict Per-Queue Smart Resume — NEVER leaks a checkpoint from a different queue!
   useEffect(() => {
     if (sessionHydratedRef.current) return;
     if (searchParams.get('leadId') || requestedStartFresh) {
@@ -437,28 +488,30 @@ export const AcquisitionCallModePage: React.FC = () => {
     if (!sessionRemoteReady && !callSession) return;
 
     sessionHydratedRef.current = true;
-    if (!callSession?.lastEntityId) return;
+    const queueSnap = getQueueCheckpointSnapshot(callSession, queueFilter);
+    if (!queueSnap?.lastEntityId) {
+      // Fresh entry into this isolated queue — start cleanly at #1
+      setPinnedLeadId(null);
+      setCursor(0);
+      setResumeBanner(null);
+      return;
+    }
 
-    const target = resolveResumeQueueIndex(activeQueue, callSession, skipCalledToday);
+    const target = resolveResumeQueueIndex(activeQueue, queueSnap, skipCalledToday);
     if (!target.entity) return;
 
     lastSelfNavLeadIdRef.current = target.entity.id;
     setPinnedLeadId(target.entity.id);
     setCursor(target.index);
 
-    const calledCount = callSession.calledTodayIds.length;
-    const lastLabel = callSession.lastEntityName || 'previous lead';
-    const prefix = isFromPreviousDay ? 'Yesterday checkpoint' : 'Resumed';
-    const detail =
-      target.reason === 'next'
-        ? `${prefix} at #${target.index + 1} of ${activeQueue.length} (after ${lastLabel})`
-        : `${prefix} at #${target.index + 1} of ${activeQueue.length} (${target.entity.firmName})`;
+    const prefix = isFromPreviousDay ? 'Prev' : 'Resumed';
     setResumeBanner({
-      text: `${detail}${calledCount > 0 ? ` · ${calledCount} called today` : ''}`,
+      text: `${prefix} #${target.index + 1}`,
       dismissed: false,
     });
   }, [
     activeQueue,
+    queueFilter,
     searchParams,
     requestedStartFresh,
     sessionRemoteReady,
@@ -467,13 +520,14 @@ export const AcquisitionCallModePage: React.FC = () => {
     isFromPreviousDay,
   ]);
 
-  // Persist current lead checkpoint whenever active lead or queue filter changes
+  // Persist current lead checkpoint strictly under the active queueKey
   useEffect(() => {
     if (!currentLead || !sessionHydratedRef.current) return;
     recordPosition({
       entityId: currentLead.id,
       entityName: currentLead.firmName,
       index: safeIndex,
+      queueKey: queueFilter,
       activeFilters: { queueFilter },
     });
   }, [currentLead?.id, safeIndex, queueFilter, recordPosition]);
@@ -633,10 +687,24 @@ export const AcquisitionCallModePage: React.FC = () => {
 
   const handleQueueTabClick = (filterId: QueueFilterId) => {
     lastSelfNavLeadIdRef.current = null;
-    setPinnedLeadId(null);
     setQueueFilter(filterId);
-    setCursor(0);
-    setSearchParams({}, { replace: true });
+    setSearchParams({ queue: filterId }, { replace: true });
+    const nextSnap = getQueueCheckpointSnapshot(callSession, filterId);
+    if (nextSnap?.lastEntityId) {
+      const nextList = queues[filterId];
+      const target = resolveResumeQueueIndex(nextList, nextSnap, skipCalledToday);
+      setPinnedLeadId(target.entity?.id || null);
+      setCursor(target.index);
+      setResumeBanner(
+        target.reason !== 'start'
+          ? { text: `Resumed #${target.index + 1}`, dismissed: false }
+          : null,
+      );
+    } else {
+      setPinnedLeadId(null);
+      setCursor(0);
+      setResumeBanner(null);
+    }
   };
 
   const handleCopyPhone = () => {
@@ -772,13 +840,18 @@ export const AcquisitionCallModePage: React.FC = () => {
         entityId: currentLead.id,
         entityName: currentLead.firmName,
         index: safeIndex,
+        queueKey: queueFilter,
         activeFilters: { queueFilter },
       });
       addToast(
         `Logged "${selectedOutcome.outcome}" for ${currentLead.firmName}`,
         'success',
       );
-      if ((advanceAfterSave || autoAdvance) && safeIndex < activeQueue.length - 1) {
+      if (queueFilter === 'new_uncalled') {
+        // Lead immediately graduates out of New Uncalled — land cleanly on the next untouched lead
+        setPinnedLeadId(null);
+        setCursor(Math.min(safeIndex, Math.max(0, activeQueue.length - 2)));
+      } else if ((advanceAfterSave || autoAdvance) && safeIndex < activeQueue.length - 1) {
         stepLead(1);
       }
     } catch (err) {
@@ -813,10 +886,11 @@ export const AcquisitionCallModePage: React.FC = () => {
 
   const queueTabs: { id: QueueFilterId; label: string; count: number }[] = [
     { id: 'new_uncalled', label: 'New Uncalled', count: queues.new_uncalled.length },
+    { id: 'scheduled', label: 'Scheduled', count: queues.scheduled.length },
     { id: 'priority_sla', label: 'Priority SLA', count: queues.priority_sla.length },
     { id: 'due_today', label: 'Due Today', count: queues.due_today.length },
-    { id: 'sample_delivered', label: 'Sample Delivered', count: queues.sample_delivered.length },
-    { id: 'all_my_leads', label: 'All My Leads', count: queues.all_my_leads.length },
+    { id: 'sample_delivered', label: 'Samples', count: queues.sample_delivered.length },
+    { id: 'all_my_leads', label: 'All', count: queues.all_my_leads.length },
   ];
 
   const mainTabs: { id: CallModeTabId; label: string; badge?: number }[] = [
@@ -831,51 +905,82 @@ export const AcquisitionCallModePage: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-4 pb-20">
-      {/* 1. TOP QUEUE CONTROL BAR (SINGLE COMPACT ROW) */}
-      <div className="card-base p-2.5 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {queueTabs.map((tab) => {
-            const active = queueFilter === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => handleQueueTabClick(tab.id)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-primary text-primary-foreground shadow-sm'
-                    : 'bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted'
-                }`}
-              >
-                <span>{tab.label}</span>
-                <span
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
-                    active ? 'bg-white/20 text-white' : 'bg-background text-foreground'
+    <div className="space-y-2.5 pb-16">
+      {/* 1. ONE SLEEK 44px UNIFIED COMMAND RIBBON (Replaces 3 Stacked Bars) */}
+      <div className="flex min-h-[44px] flex-wrap xl:flex-nowrap items-center justify-between gap-2 rounded-xl border border-slate-200/90 dark:border-border bg-white dark:bg-card px-2.5 py-1.5 shadow-xs">
+        {/* Left: Compact Queue Pills (xl+) or Sleek Dropdown (<xl) */}
+        <div className="flex items-center gap-1 min-w-0">
+          <div className="hidden xl:flex items-center gap-1">
+            {queueTabs.map((tab) => {
+              const active = queueFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleQueueTabClick(tab.id)}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? tab.id === 'new_uncalled'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : tab.id === 'scheduled'
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : 'bg-[#0F172A] text-white dark:bg-primary shadow-xs'
+                      : 'text-slate-600 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-muted hover:text-slate-900'
                   }`}
                 >
-                  {tab.count}
-                </span>
-              </button>
-            );
-          })}
+                  <span>{tab.label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0 text-[9.5px] font-bold tabular-nums ${
+                      active ? 'bg-white/25 text-white' : 'bg-slate-100 dark:bg-muted text-slate-600 dark:text-foreground'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <select
+            aria-label="Select Call Mode queue"
+            value={queueFilter}
+            onChange={(e) => handleQueueTabClick(e.target.value as QueueFilterId)}
+            className="xl:hidden h-7 rounded-lg border border-slate-300 dark:border-input bg-slate-50 dark:bg-background px-2 text-[11px] font-bold text-foreground cursor-pointer focus:border-primary focus:outline-none"
+          >
+            {queueTabs.map((tab) => (
+              <option key={tab.id} value={tab.id}>
+                {tab.label} ({tab.count})
+              </option>
+            ))}
+          </select>
+
+          {(queueFilter === 'new_uncalled' || queueFilter === 'scheduled') && (
+            <span
+              className={`hidden md:inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-bold whitespace-nowrap ${
+                queueFilter === 'new_uncalled'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                  : 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300'
+              }`}
+            >
+              {QUEUE_SHORT_LABELS[queueFilter]}
+            </span>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Persistent Cross-Tab Live Call Timer Pill */}
+        {/* Center: Talk Timer + Pitch Tools Popover */}
+        <div className="flex items-center gap-1.5 shrink-0">
           <div
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold tabular-nums ${
+            className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2 text-[11px] font-bold tabular-nums ${
               isTimerRunning
-                ? 'border-emerald-500/40 bg-emerald-50/90 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
-                : 'border-border bg-muted/60 text-foreground'
+                ? 'border-emerald-400/60 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                : 'border-slate-200 dark:border-border bg-slate-50 dark:bg-muted/60 text-foreground'
             }`}
           >
             <span
-              className={`size-2 rounded-full ${
+              className={`size-1.5 rounded-full ${
                 isTimerRunning ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
               }`}
             />
-            <span>{isTimerRunning ? 'Live' : 'Ready'}</span>
             <span className="font-mono">{formatDurationMmSs(callDurationSecs)}</span>
             {isTimerRunning ? (
               <>
@@ -893,84 +998,150 @@ export const AcquisitionCallModePage: React.FC = () => {
                     setIsTimerRunning(false);
                     setActiveTab('activity');
                   }}
-                  className="ml-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                  className="rounded bg-emerald-600 px-1.5 py-0.5 text-[9.5px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
                 >
-                  End &amp; Log
+                  Log
                 </button>
               </>
             ) : (
               <button
                 type="button"
                 onClick={() => setIsTimerRunning(true)}
-                className="inline-flex items-center gap-0.5 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-bold text-primary hover:bg-primary/25 cursor-pointer"
+                className="inline-flex items-center gap-0.5 rounded bg-emerald-600/15 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600/25 cursor-pointer"
               >
                 <Play className="size-2.5" /> Start
               </button>
             )}
           </div>
 
-          <button
-            type="button"
-            disabled={!currentLead}
-            onClick={() => setMarginModalOpen(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer disabled:opacity-40"
-          >
-            <Calculator className="size-3.5 text-primary" />
-            Margin &amp; ROI
-          </button>
-
-          <button
-            type="button"
-            disabled={!currentLead}
-            onClick={() => setCollateralDrawerOpen(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer disabled:opacity-40"
-          >
-            <FolderKanban className="size-3.5 text-primary" />
-            Collaterals
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setBattlecardsDrawerOpen((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer ${
-              battlecardsDrawerOpen
-                ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                : 'border-border bg-background text-foreground hover:bg-muted'
-            }`}
-          >
-            <Swords className="size-3.5 text-amber-600 dark:text-amber-400" />
-            Objection Tips
-          </button>
-
-          {currentLead && (
+          <div ref={pitchToolsRef} className="relative">
             <button
               type="button"
-              onClick={() => setDossierLeadId(currentLead.id)}
-              className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
+              onClick={() => setPitchToolsOpen((v) => !v)}
+              className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                pitchToolsOpen || battlecardsDrawerOpen
+                  ? 'border-primary/40 bg-primary/10 text-primary'
+                  : 'border-slate-200 dark:border-border bg-white dark:bg-background text-slate-700 dark:text-foreground hover:bg-slate-50'
+              }`}
             >
-              Open 360° Dossier
+              <Settings2 className="size-3.5" />
+              <span>Pitch Tools</span>
+              <ChevronDown className={`size-3 transition-transform ${pitchToolsOpen ? 'rotate-180' : ''}`} />
             </button>
+
+            {pitchToolsOpen && (
+              <div className="absolute right-0 top-full z-[70] mt-1.5 w-48 overflow-hidden rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card p-1 shadow-xl text-xs">
+                <button
+                  type="button"
+                  disabled={!currentLead}
+                  onClick={() => {
+                    setMarginModalOpen(true);
+                    setPitchToolsOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-foreground hover:bg-muted disabled:opacity-40 cursor-pointer"
+                >
+                  <Calculator className="size-3.5 text-primary" />
+                  Margin &amp; ROI
+                </button>
+                <button
+                  type="button"
+                  disabled={!currentLead}
+                  onClick={() => {
+                    setCollateralDrawerOpen(true);
+                    setPitchToolsOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-foreground hover:bg-muted disabled:opacity-40 cursor-pointer"
+                >
+                  <FolderKanban className="size-3.5 text-primary" />
+                  Collaterals Vault
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBattlecardsDrawerOpen((v) => !v);
+                    setPitchToolsOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-foreground hover:bg-muted cursor-pointer"
+                >
+                  <Swords className="size-3.5 text-amber-600" />
+                  {battlecardsDrawerOpen ? 'Hide Objection Tips' : 'Objection Tips'}
+                </button>
+                {currentLead && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDossierLeadId(currentLead.id);
+                      setPitchToolsOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-foreground hover:bg-muted cursor-pointer"
+                  >
+                    <Info className="size-3.5 text-emerald-600" />
+                    360° Lead Dossier
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right: Stepper + Skip Called + Reset + Inline Resume Chip */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {resumeBanner && !resumeBanner.dismissed && (
+            <span
+              title={`${resumeBanner.text} in ${QUEUE_SHORT_LABELS[queueFilter]}`}
+              className="hidden sm:inline-flex items-center gap-1 rounded-full border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap"
+            >
+              <span className="size-1.5 rounded-full bg-emerald-500" />
+              {resumeBanner.text}
+            </span>
           )}
 
+          <label
+            title="Skip leads already called today"
+            className="hidden sm:inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 dark:border-border bg-slate-50 dark:bg-muted/40 px-2 text-[10.5px] font-semibold text-slate-600 dark:text-muted-foreground cursor-pointer select-none whitespace-nowrap"
+          >
+            <input
+              type="checkbox"
+              checked={skipCalledToday}
+              onChange={(e) => setSkipCalledToday(e.target.checked)}
+              className="size-3 rounded border-slate-300 text-emerald-600"
+            />
+            Skip ({calledTodayCount})
+          </label>
+
+          <button
+            type="button"
+            title="Restart this queue from #1"
+            onClick={() => {
+              restartSession({ queueFilter }, queueFilter);
+              setResumeBanner(null);
+              setPinnedLeadId(null);
+              setCursor(0);
+            }}
+            className="inline-flex size-7 items-center justify-center rounded-lg border border-slate-200 dark:border-border bg-white dark:bg-background text-slate-500 hover:bg-slate-50 hover:text-slate-900 cursor-pointer"
+          >
+            <RotateCcw className="size-3" />
+          </button>
+
           {activeQueue.length > 0 && (
-            <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-muted/40 px-1.5 py-1 text-xs">
+            <div className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-slate-200 dark:border-border bg-slate-50 dark:bg-muted/50 px-1 text-[11px]">
               <button
                 type="button"
                 disabled={safeIndex <= 0}
                 onClick={() => stepLead(-1)}
-                className="rounded p-1 hover:bg-background disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                className="rounded p-0.5 hover:bg-white dark:hover:bg-background disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                 title="Previous Lead"
               >
                 <ChevronLeft className="size-3.5" />
               </button>
-              <span className="px-1.5 font-semibold tabular-nums">
+              <span className="px-1.5 font-bold tabular-nums text-foreground whitespace-nowrap">
                 {safeIndex + 1} / {activeQueue.length}
               </span>
               <button
                 type="button"
                 disabled={safeIndex >= activeQueue.length - 1}
                 onClick={() => stepLead(1)}
-                className="rounded p-1 hover:bg-background disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                className="rounded p-0.5 hover:bg-white dark:hover:bg-background disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                 title="Next Lead"
               >
                 <ChevronRight className="size-3.5" />
@@ -979,44 +1150,6 @@ export const AcquisitionCallModePage: React.FC = () => {
           )}
         </div>
       </div>
-
-      {/* Smart Resume Top Pill */}
-      {resumeBanner && !resumeBanner.dismissed && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-900 dark:text-emerald-200">
-          <span className="font-semibold">{resumeBanner.text}</span>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 text-[11px] font-medium cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={skipCalledToday}
-                onChange={(e) => setSkipCalledToday(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-emerald-500/40 text-emerald-600"
-              />
-              Skip Called Today ({calledTodayCount})
-            </label>
-            <button
-              type="button"
-              onClick={() => {
-                restartSession({ queueFilter });
-                setResumeBanner(null);
-                jumpToQueueIndex(0);
-              }}
-              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-card px-2 py-0.5 text-[11px] font-semibold text-foreground hover:bg-muted cursor-pointer"
-            >
-              <RotateCcw className="size-3" />
-              Restart from #1
-            </button>
-            <button
-              type="button"
-              aria-label="Dismiss resume banner"
-              onClick={() => setResumeBanner((prev) => (prev ? { ...prev, dismissed: true } : null))}
-              className="rounded p-0.5 hover:bg-emerald-500/20 cursor-pointer"
-            >
-              <X className="size-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Collapsible Objection Battlecards Drawer (strictly outside Overview & Pitch) */}
       {battlecardsDrawerOpen && (
@@ -1051,14 +1184,13 @@ export const AcquisitionCallModePage: React.FC = () => {
           <div className="sticky top-14 z-30 -mx-4 px-4 md:-mx-6 md:px-6 pt-1 pb-0 bg-background/95 backdrop-blur-sm space-y-2">
           <section
             className={`rounded-2xl border border-[#1E5C5E] bg-gradient-to-r from-[#0B2829] via-[#0F3A3C] to-[#134B4E] text-white shadow-md dark:border-[#1E5C5E] dark:from-[#0B2829] dark:via-[#0F3A3C] dark:to-[#134B4E] transition-all duration-200 ease-out ${
-              isBannerCompact ? 'px-4 py-2.5 space-y-2' : 'p-5 space-y-3.5'
+              isBannerCompact ? 'px-4 py-2 space-y-1.5' : 'px-4 py-3 md:px-5 space-y-2.5'
             }`}
           >
             {isBannerCompact ? (
-              /* Balanced 2-Row Compact Sticky Header (~105-120px) — Keeps All Call-Critical Context Visible */
+              /* Balanced 2-Row Executive Sticky Header (~100-112px) */
               <>
-                {/* Row 1: Identity + Key Pills + Full Action Buttons */}
-                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <h1 className="text-lg font-bold tracking-tight text-white truncate max-w-[260px]">
                       {currentLead.firmName}
@@ -1076,18 +1208,11 @@ export const AcquisitionCallModePage: React.FC = () => {
                         <Copy className="size-3 text-slate-400" />
                       )}
                     </button>
-                    <span className="rounded-md border border-white/20 bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-teal-50">
-                      {currentLead.leadCode}
-                    </span>
-                    <span className="inline-flex items-center rounded-full border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-teal-50">
+                    <span className="inline-flex items-center rounded-md border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-teal-50">
                       {formatLeadStageLabel(currentLead.stage)}
                     </span>
-                    <span className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-teal-50 tabular-nums">
-                      <PhoneCall className="size-2.5 text-teal-200" />
-                      Calls: {leadInteractionStats.callsMade}
-                    </span>
                     {sla?.isSlaBreached && (
-                      <span className="rounded-full bg-[#DC2626] px-2 py-0.5 text-[10px] font-semibold text-white shadow-xs">
+                      <span className="rounded-md bg-[#DC2626] px-2 py-0.5 text-[10px] font-bold text-white shadow-xs">
                         SLA Breached
                       </span>
                     )}
@@ -1097,20 +1222,20 @@ export const AcquisitionCallModePage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setEditLeadOpen(true)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-white hover:bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-900 shadow-xs cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-white hover:bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-900 shadow-xs cursor-pointer"
                     >
                       <Edit3 className="size-3 text-amber-600" />
-                      <span>Edit Lead</span>
+                      <span>Edit</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => navigate(`/leads/proforma?leadId=${currentLead.id}`)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-sm cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm cursor-pointer"
                     >
-                      <FileSpreadsheet className="size-3.5" />
-                      <span>Generate Proforma</span>
+                      <FileSpreadsheet className="size-3" />
+                      <span>Proforma</span>
                       {currentCart.length > 0 && (
-                        <span className="rounded-full bg-white text-[#1D4ED8] px-1.5 text-[9.5px] font-extrabold tabular-nums">
+                        <span className="rounded-full bg-white text-[#1D4ED8] px-1 text-[9px] font-extrabold tabular-nums">
                           {currentCart.length}
                         </span>
                       )}
@@ -1118,139 +1243,93 @@ export const AcquisitionCallModePage: React.FC = () => {
                     <button
                       type="button"
                       onClick={handleCallNow}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#10B981] hover:bg-[#059669] px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-sm cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#10B981] hover:bg-[#059669] px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm cursor-pointer"
                     >
-                      <PhoneCall className="size-3.5" />
+                      <PhoneCall className="size-3" />
                       Call Now
                     </button>
                     <button
                       type="button"
                       onClick={() => setConvertLead(currentLead)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/25 bg-white/12 hover:bg-white/20 px-2.5 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/25 bg-white/12 hover:bg-white/20 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
                     >
-                      <UserCheck className="size-3.5 text-emerald-300" />
+                      <UserCheck className="size-3 text-emerald-300" />
                       <span>Convert</span>
                     </button>
                     <button
                       type="button"
-                      title="Expand full 3-card banner"
+                      title="Expand full banner"
                       onClick={() => setBannerForceExpanded(true)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/25 bg-white/10 px-2 py-1.5 text-[10.5px] font-semibold text-teal-50 hover:bg-white/20 cursor-pointer"
+                      className="inline-flex items-center gap-0.5 rounded-lg border border-white/25 bg-white/10 px-2 py-1 text-[10.5px] font-semibold text-teal-50 hover:bg-white/20 cursor-pointer"
                     >
                       <span>Expand</span>
-                      <ChevronDown className="size-3.5" />
+                      <ChevronDown className="size-3" />
                     </button>
                   </div>
                 </div>
 
-                {/* Row 2: Call-Critical Context Strip + Compact Last Contact */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-2 text-[11px]">
-                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                    <span className="inline-flex items-center rounded-md border border-white/20 bg-white/10 px-2 py-0.5 text-teal-100/90 font-medium">
-                      {formatBusinessProfileLabel(currentLead.businessProfile)} ·{' '}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-1.5 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-teal-100/90 min-w-0">
+                    <span>
                       {currentLead.district && currentLead.state
                         ? `${currentLead.district}, ${currentLead.state}`
                         : 'Location Pending'}
                     </span>
-                    <span className="inline-flex items-center rounded-md border border-white/20 bg-white/10 px-2 py-0.5 font-semibold text-white tabular-nums">
-                      Readiness: {currentLead.readinessScore}/100
+                    <span className="text-white/30">·</span>
+                    <span className="tabular-nums">Calls: {leadInteractionStats.callsMade}</span>
+                    <span className="text-white/30">·</span>
+                    <span className="font-semibold text-white tabular-nums">
+                      Readiness {currentLead.readinessScore}/100
                     </span>
-                    <span className="inline-flex items-center rounded-md border border-white/20 bg-white/10 px-2 py-0.5 font-semibold text-white tabular-nums">
-                      Est: {formatINR(currentLead.expectedFirstOrderValue)}
+                    <span className="text-white/30">·</span>
+                    <span className="font-semibold text-white tabular-nums">
+                      Est {formatINR(currentLead.expectedFirstOrderValue)}
                     </span>
+                    <span className="text-white/30">·</span>
                     <span
-                      className={`inline-flex items-center rounded-md border px-2 py-0.5 font-semibold ${
+                      className={`font-semibold ${
                         availability?.availabilityStatus === 'Locked'
-                          ? 'border-red-400/70 bg-[#DC2626] text-white'
+                          ? 'text-rose-300'
                           : availability?.availabilityStatus === 'Non-Monopoly Open'
-                            ? 'border-sky-300/40 bg-sky-500/25 text-sky-100'
-                            : 'border-emerald-300/40 bg-emerald-500/25 text-emerald-100'
+                            ? 'text-sky-200'
+                            : 'text-emerald-300'
                       }`}
                     >
                       {availability?.availabilityStatus === 'Locked'
-                        ? 'Locked by Partner'
+                        ? 'Locked'
                         : availability?.availabilityStatus === 'Non-Monopoly Open'
-                          ? 'Non-Monopoly Open'
-                          : 'Vacant · Monopoly Available'}
+                          ? 'Non-Monopoly'
+                          : 'Vacant Monopoly'}
                     </span>
                   </div>
 
                   {lastCallSummary && (
                     <div
                       title={lastCallSummary}
-                      className="inline-flex max-w-full lg:max-w-[440px] items-center gap-1.5 rounded-md border border-[#F59E0B]/50 bg-[#FEF3C7] px-2.5 py-0.5 text-[11px] text-[#78350F] shadow-xs min-w-0"
+                      className="inline-flex max-w-full lg:max-w-[400px] items-center gap-1.5 rounded-md border border-[#F59E0B]/50 bg-[#FEF3C7] px-2 py-0.5 text-[10.5px] text-[#78350F] shadow-xs min-w-0"
                     >
                       <Clock className="size-3 shrink-0 text-[#B45309]" />
                       <span className="truncate">
-                        <strong>Last Contact:</strong> {lastCallSummary}
+                        <strong>Last:</strong> {lastCallSummary}
                       </span>
                     </div>
                   )}
                 </div>
               </>
             ) : (
-              /* Full Rich Executive Pine-Emerald Banner */
+              /* Executive Pine-Emerald Hero Banner (Zero Pill Clutter Above Name + Dark-Glass KPI Ribbon) */
               <>
-                <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
-                  <div className="space-y-2 min-w-0 flex-1">
-                    {/* Top Micro-Row */}
-                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                      <span className="rounded-md border border-white/20 bg-white/10 px-2 py-0.5 font-mono font-bold text-teal-50">
-                        {currentLead.leadCode}
-                      </span>
-                      <span className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-white/10 px-2.5 py-0.5 font-bold text-teal-50">
-                        Stage: {formatLeadStageLabel(currentLead.stage)}
-                      </span>
-                      {ageInfo && (
-                        <>
-                          <span className="rounded-full border border-white/20 bg-white/10 px-2.5 py-0.5 font-semibold text-teal-50">
-                            Created: {ageInfo.formattedDate}
-                          </span>
-                          <span
-                            className={`rounded-full border px-2.5 py-0.5 font-bold tabular-nums ${
-                              ageInfo.tone === 'rose'
-                                ? 'border-red-400/70 bg-[#DC2626] text-white shadow-xs'
-                                : ageInfo.tone === 'amber'
-                                ? 'border-amber-300/40 bg-amber-400/20 text-amber-100'
-                                : 'border-white/20 bg-white/10 text-teal-50'
-                            }`}
-                          >
-                            {ageInfo.daysOld} {ageInfo.daysOld === 1 ? 'Day' : 'Days'} Old
-                          </span>
-                        </>
-                      )}
-                      <span
-                        title={`${leadInteractionStats.totalInteractions} total interactions${
-                          leadInteractionStats.lastDateLabel
-                            ? ` · Last: ${leadInteractionStats.lastDateLabel}`
-                            : ''
-                        }`}
-                        className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-white/10 px-2.5 py-0.5 font-bold text-teal-50 tabular-nums"
-                      >
-                        <PhoneCall className="size-3 text-teal-200" />
-                        Calls Made: {leadInteractionStats.callsMade}
-                        <span className="font-normal text-teal-100/80">
-                          ({leadInteractionStats.totalInteractions} total
-                          {leadInteractionStats.lastDateLabel ? ` · Last: ${leadInteractionStats.lastDateLabel}` : ''})
-                        </span>
-                      </span>
-                      {availability && <TerritoryStatusPill availability={availability} showInquiryCount />}
-                      {sla?.isSlaBreached && (
-                        <span className="rounded-full bg-[#DC2626] px-2.5 py-0.5 font-semibold text-white shadow-xs">
-                          SLA Breached · {sla.label}
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Main Title Row */}
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                      <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+                {/* Row 1: Identity Left + Action Cluster Right */}
+                <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      <h1 className="text-xl font-bold tracking-tight text-white truncate max-w-full">
                         {currentLead.firmName}
                       </h1>
                       <button
                         type="button"
                         onClick={handleCopyPhone}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-mono font-semibold text-slate-900 shadow-xs hover:bg-slate-50 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-0.5 text-xs font-mono font-semibold text-slate-900 shadow-xs hover:bg-slate-50 cursor-pointer"
                       >
                         <Phone className="size-3 text-emerald-600" />
                         {currentLead.phoneNormalized}
@@ -1260,55 +1339,63 @@ export const AcquisitionCallModePage: React.FC = () => {
                           <Copy className="size-3 text-slate-400" />
                         )}
                       </button>
+                      {sla?.isSlaBreached && (
+                        <span className="rounded-md bg-[#DC2626] px-2 py-0.5 text-[10.5px] font-bold text-white shadow-xs">
+                          SLA Breached
+                        </span>
+                      )}
                     </div>
 
-                    <p className="text-xs text-teal-100/90 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                      <span className="font-semibold text-white">{currentLead.contactPerson}</span>
-                      <span>·</span>
+                    {/* Clean Single-Line Inline Metadata */}
+                    <p className="text-xs text-teal-100/90 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <span className="font-mono font-semibold text-teal-50">{currentLead.leadCode}</span>
+                      <span className="text-white/30">·</span>
+                      <span className="font-medium text-white">{currentLead.contactPerson}</span>
+                      <span className="text-white/30">·</span>
                       <span>{formatBusinessProfileLabel(currentLead.businessProfile)}</span>
-                      <span>·</span>
+                      <span className="text-white/30">·</span>
                       <span>
                         {currentLead.district && currentLead.state
                           ? `${currentLead.district}, ${currentLead.state}`
                           : currentLead.rawLocationHint
-                          ? `Location Pending (Clue: "${currentLead.rawLocationHint}")`
+                          ? `Location Pending (${currentLead.rawLocationHint})`
                           : 'Location Pending'}
                       </span>
+                      <span className="text-white/30">·</span>
+                      <span className="text-teal-50 font-medium">{formatLeadStageLabel(currentLead.stage)}</span>
+                      <span className="text-white/30">·</span>
+                      <span className="tabular-nums">Calls: {leadInteractionStats.callsMade}</span>
+                      {ageInfo && (
+                        <>
+                          <span className="text-white/30">·</span>
+                          <span className="tabular-nums">{ageInfo.daysOld}d old</span>
+                        </>
+                      )}
                     </p>
-
-                    <QuickConfirmLeadBar lead={currentLead} />
-
-                    {/* Single-Line Last Contact Amber-Cream Strip */}
-                    {lastCallSummary && (
-                      <div className="inline-flex max-w-full items-center gap-2 rounded-lg border border-[#F59E0B]/50 bg-[#FEF3C7] px-3 py-1 text-xs text-[#78350F] shadow-xs">
-                        <Clock className="size-3.5 shrink-0 text-[#B45309]" />
-                        <span className="truncate">
-                          <strong>Last Contact:</strong> {lastCallSummary}
-                        </span>
-                      </div>
-                    )}
                   </div>
 
-                  {/* Right Action Buttons */}
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {/* Right Action Buttons (Compact Labels Below xl) */}
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => setEditLeadOpen(true)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-900 shadow-xs cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-white hover:bg-slate-50 px-2.5 xl:px-3 py-1.5 text-xs font-bold text-slate-900 shadow-xs cursor-pointer"
                     >
                       <Edit3 className="size-3.5 text-amber-600" />
-                      <span>Edit Lead</span>
+                      <span className="hidden xl:inline">Edit Lead</span>
+                      <span className="xl:hidden">Edit</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => navigate(`/leads/proforma?leadId=${currentLead.id}`)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] px-3.5 py-2 text-xs font-bold text-white shadow-sm cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] px-2.5 xl:px-3 py-1.5 text-xs font-bold text-white shadow-sm cursor-pointer"
                     >
-                      <FileSpreadsheet className="size-4" />
-                      <span>Generate Proforma</span>
+                      <FileSpreadsheet className="size-3.5" />
+                      <span className="hidden xl:inline">Generate Proforma</span>
+                      <span className="xl:hidden">Proforma</span>
                       {currentCart.length > 0 && (
-                        <span className="ml-0.5 rounded-full bg-white text-[#1D4ED8] px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums">
+                        <span className="rounded-full bg-white text-[#1D4ED8] px-1.5 py-0 text-[9.5px] font-extrabold tabular-nums">
                           {currentCart.length}
                         </span>
                       )}
@@ -1317,19 +1404,20 @@ export const AcquisitionCallModePage: React.FC = () => {
                     <button
                       type="button"
                       onClick={handleCallNow}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#10B981] hover:bg-[#059669] px-3.5 py-2 text-xs font-semibold text-white shadow-sm cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] px-3 py-1.5 text-xs font-semibold text-white shadow-sm cursor-pointer"
                     >
-                      <PhoneCall className="size-4" />
+                      <PhoneCall className="size-3.5" />
                       Call Now
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setConvertLead(currentLead)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/12 hover:bg-white/20 px-3.5 py-2 text-xs font-bold text-white shadow-sm cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/12 hover:bg-white/20 px-2.5 xl:px-3 py-1.5 text-xs font-bold text-white shadow-sm cursor-pointer"
                     >
-                      <UserCheck className="size-4 text-emerald-300" />
-                      Convert &amp; Onboard
+                      <UserCheck className="size-3.5 text-emerald-300" />
+                      <span className="hidden xl:inline">Convert &amp; Onboard</span>
+                      <span className="xl:hidden">Convert</span>
                     </button>
 
                     {isBannerScrolled && (
@@ -1337,98 +1425,100 @@ export const AcquisitionCallModePage: React.FC = () => {
                         type="button"
                         title="Collapse to compact 2-row banner"
                         onClick={() => setBannerForceExpanded(false)}
-                        className="inline-flex size-8 items-center justify-center rounded-xl border border-white/25 bg-white/10 text-white hover:bg-white/20 cursor-pointer"
+                        className="inline-flex size-7 items-center justify-center rounded-lg border border-white/25 bg-white/10 text-white hover:bg-white/20 cursor-pointer"
                       >
-                        <ChevronDown className="size-4 rotate-180" />
+                        <ChevronDown className="size-3.5 rotate-180" />
                       </button>
                     )}
                   </div>
                 </div>
 
-                {/* 3 Solid Pure-White Floating Metric Cards */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
-                  <div className="rounded-xl border border-white/60 bg-white px-3.5 py-2.5 text-slate-900 shadow-sm dark:border-slate-700 dark:bg-slate-800/85 dark:text-white">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      Buyer Readiness &amp; License Gate
-                    </p>
-                    <div className="mt-1 flex items-center justify-between gap-2">
-                      <span className="text-sm font-extrabold text-slate-900 dark:text-white tabular-nums">
+                {/* Slim 1-Line Quick Confirm Details Bar (Only when Location/Firm Pending) */}
+                <QuickConfirmLeadBar lead={currentLead} />
+
+                {/* Row 2: Compact Translucent Dark-Glass KPI Ribbon (Replaces 3 Giant White Boxes) */}
+                <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-lg border border-white/15 bg-white/10 px-3.5 py-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                    {/* Readiness */}
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-teal-200/90">
+                        Readiness
+                      </span>
+                      <span className="font-extrabold text-white tabular-nums">
                         {currentLead.readinessScore}/100
                       </span>
-                      <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 truncate">
+                      <div className="hidden sm:block h-1.5 w-14 rounded-full bg-white/20 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[#34D399]"
+                          style={{ width: `${Math.min(100, currentLead.readinessScore)}%` }}
+                        />
+                      </div>
+                      <span className="text-[11px] text-teal-100/90 truncate max-w-[140px]">
                         {currentLead.licenseReadiness}
                       </span>
                     </div>
-                    <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-[#10B981] dark:bg-emerald-400"
-                        style={{ width: `${Math.min(100, currentLead.readinessScore)}%` }}
-                      />
+
+                    <span className="hidden md:block h-3.5 w-px bg-white/20" />
+
+                    {/* Est. 1st Order */}
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-teal-200/90">
+                        Est. Order
+                      </span>
+                      <span className="font-extrabold text-white font-mono tabular-nums">
+                        {formatINR(currentLead.expectedFirstOrderValue)}
+                      </span>
+                      <span className="text-[11px] text-teal-100/80 truncate max-w-[120px]">
+                        ({currentLead.interestedSegments.join(', ') || 'General'})
+                      </span>
                     </div>
-                  </div>
 
-                  <div className="rounded-xl border border-white/60 bg-white px-3.5 py-2.5 text-slate-900 shadow-sm dark:border-slate-700 dark:bg-slate-800/85 dark:text-white">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      Est. 1st Order &amp; Segments
-                    </p>
-                    <p className="mt-1 text-sm font-extrabold text-slate-900 dark:text-white font-mono">
-                      {formatINR(currentLead.expectedFirstOrderValue)}
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300 truncate">
-                      {currentLead.interestedSegments.join(', ') || 'General Range'}
-                    </p>
-                  </div>
+                    <span className="hidden md:block h-3.5 w-px bg-white/20" />
 
-                  <div className="rounded-xl border border-white/60 bg-white px-3.5 py-2.5 text-slate-900 shadow-sm flex items-center justify-between gap-2 dark:border-slate-700 dark:bg-slate-800/85 dark:text-white">
-                    <div className="min-w-0">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Partner Territory Status &amp; Consent
-                      </p>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
-                        <span
-                          className={
-                            availability?.availabilityStatus === 'Locked'
-                              ? 'font-bold text-rose-700 dark:text-rose-300'
-                              : availability?.availabilityStatus === 'Non-Monopoly Open'
-                              ? 'font-semibold text-sky-700 dark:text-sky-300'
-                              : 'font-semibold text-emerald-700 dark:text-emerald-300'
-                          }
-                        >
-                          {availability?.availabilityStatus === 'Locked'
-                            ? 'Locked by Active Partner'
+                    {/* Territory + Consent */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`font-bold ${
+                          availability?.availabilityStatus === 'Locked'
+                            ? 'text-rose-300'
                             : availability?.availabilityStatus === 'Non-Monopoly Open'
-                            ? 'Non-Monopoly Open'
-                            : 'Vacant · Monopoly Available'}
-                        </span>
-                        <span className="text-slate-400 dark:text-slate-500">·</span>
-                        <span
-                          className={
-                            isDndBlocked
-                              ? 'text-rose-700 dark:text-rose-300 font-bold'
-                              : 'text-emerald-700 dark:text-emerald-300 font-semibold'
-                          }
-                        >
-                          {isDndBlocked ? 'Opted Out' : 'DPDP Opt-In'}
-                        </span>
-                      </div>
-                      {(availability?.activeLeadCount ?? 0) > 0 && (
-                        <p className="mt-0.5 text-[10px] text-indigo-700 dark:text-indigo-200/90">
-                          {availability?.activeLeadCount} Active{' '}
-                          {availability?.activeLeadCount === 1 ? 'Inquiry' : 'Inquiries'} in District (Non-blocking)
-                        </p>
-                      )}
-                    </div>
-                    <div className="flex flex-col gap-1 shrink-0">
+                              ? 'text-sky-200'
+                              : 'text-emerald-300'
+                        }`}
+                      >
+                        {availability?.availabilityStatus === 'Locked'
+                          ? 'Locked'
+                          : availability?.availabilityStatus === 'Non-Monopoly Open'
+                            ? 'Non-Monopoly'
+                            : 'Vacant · Monopoly'}
+                      </span>
+                      <span className="text-white/30">·</span>
                       <button
                         type="button"
                         disabled={isTogglingDnd}
                         onClick={() => void handleToggleDndOptOut()}
-                        className="rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-white/10 dark:text-slate-200 dark:hover:bg-white/20 cursor-pointer"
+                        title="Toggle DPDP Opt-In / Opt-Out"
+                        className={`text-[11px] font-semibold underline-offset-2 hover:underline cursor-pointer ${
+                          isDndBlocked ? 'text-rose-300' : 'text-teal-100'
+                        }`}
                       >
-                        {isDndBlocked ? 'Restore Opt-In' : 'Mark Opt-Out'}
+                        {isDndBlocked ? 'DPDP Opted Out' : 'DPDP Opt-In'}
                       </button>
                     </div>
                   </div>
+
+                  {/* Last Contact inline warm-amber chip */}
+                  {lastCallSummary && (
+                    <div
+                      title={lastCallSummary}
+                      className="inline-flex max-w-full lg:max-w-[340px] items-center gap-1.5 rounded-md border border-[#F59E0B]/50 bg-[#FEF3C7] px-2.5 py-0.5 text-[11px] text-[#78350F] shadow-xs min-w-0"
+                    >
+                      <Clock className="size-3 shrink-0 text-[#B45309]" />
+                      <span className="truncate">
+                        <strong>Last:</strong> {lastCallSummary}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </>
             )}

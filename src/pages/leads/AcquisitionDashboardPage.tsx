@@ -59,6 +59,10 @@ import { RateApprovalsQueuePanel } from '../../components/leads/RateApprovalsQue
 import { ConvertLeadWizardModal } from '../../components/leads/ConvertLeadWizardModal';
 import { TerritoryStatusPill } from '../../components/leads/TerritoryStatusPill';
 import { NewAddedLeadsPanel } from '../../components/leads/NewAddedLeadsPanel';
+import {
+  buildTouchedLeadIds,
+  isStrictScheduledLead,
+} from '../../lib/leadQueueRules';
 import FadeIn from '../../components/ui/FadeIn';
 
 type DateRangePreset = 'today' | '7d' | '30d' | 'month' | 'quarter';
@@ -459,17 +463,16 @@ export const AcquisitionDashboardPage: React.FC = () => {
       }
     }
 
+    const touchedIds = buildTouchedLeadIds({
+      leads: execLeads,
+      leadActivities,
+      leadProformas,
+    });
+
     const scheduledQueue = execLeads
-      .filter((l) => {
-        if (l.stage === 'Converted' || l.stage === 'Lost') return false;
-        if (!l.nextFollowupAt) return l.stage === 'New';
-        const ts = new Date(l.nextFollowupAt).getTime();
-        return Number.isNaN(ts) || ts <= endOfTodayMs;
-      })
+      .filter((l) => isStrictScheduledLead(l, touchedIds))
       .map((l) => {
-        const targetTs = l.nextFollowupAt
-          ? new Date(l.nextFollowupAt).getTime()
-          : new Date(l.createdAt).getTime() + 15 * 60_000;
+        const targetTs = new Date(l.nextFollowupAt as string).getTime();
         const isOverdue = targetTs < Date.now();
         const isToday = !isOverdue && targetTs >= startOfTodayMs && targetTs <= endOfTodayMs;
         const diffMins = Math.max(1, Math.round(Math.abs(Date.now() - targetTs) / 60_000));
@@ -477,12 +480,15 @@ export const AcquisitionDashboardPage: React.FC = () => {
           ? diffMins >= 60
             ? `Overdue ${Math.round(diffMins / 60)}h`
             : `Overdue ${diffMins}m`
-          : l.nextFollowupAt
-          ? `Due ${new Date(l.nextFollowupAt).toLocaleTimeString('en-IN', {
+          : targetTs > endOfTodayMs
+          ? new Date(l.nextFollowupAt as string).toLocaleDateString('en-IN', {
+              day: '2-digit',
+              month: 'short',
+            })
+          : `Due ${new Date(l.nextFollowupAt as string).toLocaleTimeString('en-IN', {
               hour: '2-digit',
               minute: '2-digit',
-            })}`
-          : '15m First-Touch SLA';
+            })}`;
         return {
           lead: l,
           isOverdue,
@@ -597,16 +603,15 @@ export const AcquisitionDashboardPage: React.FC = () => {
     return metrics.scheduledQueue;
   }, [metrics.scheduledQueue, callQueueFilter]);
 
-  const calledLeadIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const act of leadActivities) {
-      if (act.activityType === 'Call') ids.add(act.leadId);
-    }
-    for (const l of execLeads) {
-      if ((l.callAttempts || 0) > 0) ids.add(l.id);
-    }
-    return ids;
-  }, [leadActivities, execLeads]);
+  const calledLeadIds = useMemo(
+    () =>
+      buildTouchedLeadIds({
+        leads: execLeads,
+        leadActivities,
+        leadProformas,
+      }),
+    [execLeads, leadActivities, leadProformas],
+  );
 
   // Task Hub Filtering by Scope / Actor
   const activeActorForTasks =
@@ -1176,7 +1181,7 @@ export const AcquisitionDashboardPage: React.FC = () => {
           calledLeadIds={calledLeadIds}
           isManager={isManager}
           onDialNewLeads={() => navigate('/leads/call-mode?queue=new_uncalled')}
-          onOpenLeadInCallMode={(leadId) => navigate(`/leads/call-mode?leadId=${leadId}`)}
+          onOpenLeadInCallMode={(leadId) => navigate(`/leads/call-mode?queue=new_uncalled&leadId=${leadId}`)}
           onOpenDossier={(leadId) => setDossierLeadId(leadId)}
           onViewAllInPipeline={() => navigate('/leads/hub')}
         />
@@ -1205,11 +1210,11 @@ export const AcquisitionDashboardPage: React.FC = () => {
               <button
                 type="button"
                 disabled={metrics.scheduledQueue.length === 0}
-                onClick={() => navigate('/leads/call-mode')}
+                onClick={() => navigate('/leads/call-mode?queue=scheduled')}
                 className="inline-flex items-center gap-1 rounded-lg bg-primary hover:bg-primary-hover disabled:opacity-40 disabled:cursor-not-allowed px-2.5 py-1 text-[11px] font-bold text-primary-foreground shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <PhoneCall className="size-3" />
-                Dial Due
+                Dial Scheduled
               </button>
             </div>
 
@@ -1313,7 +1318,7 @@ export const AcquisitionDashboardPage: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => navigate(`/leads/call-mode?leadId=${lead.id}`)}
+                          onClick={() => navigate(`/leads/call-mode?queue=scheduled&leadId=${lead.id}`)}
                           className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-[10.5px] font-bold text-primary-foreground hover:bg-primary-hover cursor-pointer"
                         >
                           <PhoneCall className="size-3" />
@@ -1392,10 +1397,10 @@ export const AcquisitionDashboardPage: React.FC = () => {
             </span>
             <button
               type="button"
-              onClick={() => navigate('/leads/call-mode')}
+              onClick={() => navigate('/leads/call-mode?queue=scheduled')}
               className="font-semibold text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap cursor-pointer"
             >
-              Open Call Queue →
+              Open Scheduled Queue →
             </button>
           </div>
         </section>

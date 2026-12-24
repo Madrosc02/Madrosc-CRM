@@ -4,6 +4,14 @@ import { useAuth } from '../contexts/AuthContext';
 
 export type CallModeWorkspace = 'partner_crm' | 'leads_acquisition';
 
+export interface QueueCheckpoint {
+    lastEntityId: string | null;
+    lastEntityName: string | null;
+    lastEntityIndex: number;
+    lastEntityCompleted: boolean;
+    updatedAt: string;
+}
+
 export interface CallModeSessionSnapshot {
     workspace: CallModeWorkspace;
     lastEntityId: string | null;
@@ -28,6 +36,39 @@ export function getIstDateIso(now = new Date()): string {
 
 function getStorageKey(workspace: CallModeWorkspace, userId?: string | null): string {
     return `madrosc_call_mode_session_${workspace}_${userId || 'anon'}`;
+}
+
+export function parseQueueCheckpoints(
+    activeFilters?: Record<string, string> | null,
+): Record<string, QueueCheckpoint> {
+    if (!activeFilters?.queueCheckpoints) return {};
+    try {
+        const parsed = JSON.parse(activeFilters.queueCheckpoints);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            return parsed as Record<string, QueueCheckpoint>;
+        }
+    } catch {
+        // Ignore malformed JSON
+    }
+    return {};
+}
+
+export function getQueueCheckpointSnapshot(
+    snapshot: CallModeSessionSnapshot | null,
+    queueKey: string,
+): CallModeSessionSnapshot | null {
+    if (!snapshot) return null;
+    const map = parseQueueCheckpoints(snapshot.activeFilters);
+    const cp = map[queueKey];
+    if (!cp || !cp.lastEntityId) return null;
+    return {
+        ...snapshot,
+        lastEntityId: cp.lastEntityId,
+        lastEntityName: cp.lastEntityName,
+        lastEntityIndex: Math.max(0, Number(cp.lastEntityIndex) || 0),
+        lastEntityCompleted: Boolean(cp.lastEntityCompleted),
+        updatedAt: cp.updatedAt || snapshot.updatedAt,
+    };
 }
 
 function readLocalSession(
@@ -79,7 +120,9 @@ function writeLocalSession(
 function normalizeForToday(
     raw: CallModeSessionSnapshot | null,
 ): { snapshot: CallModeSessionSnapshot | null; isFromPreviousDay: boolean } {
-    if (!raw || !raw.lastEntityId) return { snapshot: null, isFromPreviousDay: false };
+    if (!raw || (!raw.lastEntityId && !raw.activeFilters?.queueCheckpoints)) {
+        return { snapshot: null, isFromPreviousDay: false };
+    }
     const todayIst = getIstDateIso();
     if (raw.sessionDate !== todayIst) {
         return {
@@ -116,7 +159,7 @@ function mapRemoteRow(
  * Resolves the exact resume target index in an active queue:
  * - If lastEntityCompleted === true -> jump to NEXT uncalled entity after lastEntityId
  * - If lastEntityCompleted === false -> jump to EXACT SAME lastEntityId
- * - If lastEntityId missing from queue -> land cleanly at nearest uncalled index (clamped)
+ * - If lastEntityId missing from queue -> land cleanly at #1 (startIdx clamped)
  */
 export function resolveResumeQueueIndex<T extends { id: string }>(
     queue: T[],
@@ -146,10 +189,9 @@ export function resolveResumeQueueIndex<T extends { id: string }>(
         return { index: nextIdx, entity: queue[nextIdx], reason: 'next' };
     }
 
-    // Fallback when entity was removed/converted/filtered out
-    const clamped = Math.min(Math.max(0, snapshot.lastEntityIndex), queue.length - 1);
-    const nearest = findNextUncalled(clamped);
-    return { index: nearest, entity: queue[nearest], reason: 'nearest' };
+    // Fallback when entity was removed/graduated/filtered out — land safely at #1 uncalled
+    const nearest = findNextUncalled(0);
+    return { index: nearest, entity: queue[nearest], reason: 'start' };
 }
 
 export function useCallModeSession(workspace: CallModeWorkspace) {
@@ -287,16 +329,36 @@ export function useCallModeSession(workspace: CallModeWorkspace) {
             entityId: string;
             entityName: string;
             index: number;
+            queueKey?: string;
             activeFilters?: Record<string, string>;
         }) => {
             const todayIst = getIstDateIso();
+            const nowIso = new Date().toISOString();
             const prev = sessionRef.current;
             const sameDayCalled =
                 prev && prev.sessionDate === todayIst ? prev.calledTodayIds : [];
+            const prevMap = parseQueueCheckpoints(prev?.activeFilters);
+            const mergedFilters: Record<string, string> = {
+                ...(prev?.activeFilters || {}),
+                ...(params.activeFilters || {}),
+            };
+            const prevQueueCp = params.queueKey ? prevMap[params.queueKey] : undefined;
             const alreadyCompleted =
-                prev?.lastEntityId === params.entityId &&
-                prev.lastEntityCompleted &&
-                prev.sessionDate === todayIst;
+                (prevQueueCp
+                    ? prevQueueCp.lastEntityId === params.entityId && prevQueueCp.lastEntityCompleted
+                    : prev?.lastEntityId === params.entityId && prev.lastEntityCompleted) &&
+                prev?.sessionDate === todayIst;
+
+            if (params.queueKey) {
+                prevMap[params.queueKey] = {
+                    lastEntityId: params.entityId,
+                    lastEntityName: params.entityName,
+                    lastEntityIndex: Math.max(0, params.index),
+                    lastEntityCompleted: Boolean(alreadyCompleted),
+                    updatedAt: nowIso,
+                };
+                mergedFilters.queueCheckpoints = JSON.stringify(prevMap);
+            }
 
             const next: CallModeSessionSnapshot = {
                 workspace,
@@ -306,8 +368,8 @@ export function useCallModeSession(workspace: CallModeWorkspace) {
                 lastEntityCompleted: Boolean(alreadyCompleted),
                 calledTodayIds: sameDayCalled,
                 sessionDate: todayIst,
-                activeFilters: params.activeFilters ?? prev?.activeFilters ?? {},
-                updatedAt: new Date().toISOString(),
+                activeFilters: mergedFilters,
+                updatedAt: nowIso,
             };
             persistSnapshot(next);
         },
@@ -319,14 +381,32 @@ export function useCallModeSession(workspace: CallModeWorkspace) {
             entityId: string;
             entityName: string;
             index: number;
+            queueKey?: string;
             activeFilters?: Record<string, string>;
         }) => {
             const todayIst = getIstDateIso();
+            const nowIso = new Date().toISOString();
             const prev = sessionRef.current;
             const baseIds =
                 prev && prev.sessionDate === todayIst ? prev.calledTodayIds : [];
             const calledSet = new Set(baseIds);
             calledSet.add(params.entityId);
+
+            const prevMap = parseQueueCheckpoints(prev?.activeFilters);
+            const mergedFilters: Record<string, string> = {
+                ...(prev?.activeFilters || {}),
+                ...(params.activeFilters || {}),
+            };
+            if (params.queueKey) {
+                prevMap[params.queueKey] = {
+                    lastEntityId: params.entityId,
+                    lastEntityName: params.entityName,
+                    lastEntityIndex: Math.max(0, params.index),
+                    lastEntityCompleted: true,
+                    updatedAt: nowIso,
+                };
+                mergedFilters.queueCheckpoints = JSON.stringify(prevMap);
+            }
 
             const next: CallModeSessionSnapshot = {
                 workspace,
@@ -336,8 +416,8 @@ export function useCallModeSession(workspace: CallModeWorkspace) {
                 lastEntityCompleted: true,
                 calledTodayIds: Array.from(calledSet),
                 sessionDate: todayIst,
-                activeFilters: params.activeFilters ?? prev?.activeFilters ?? {},
-                updatedAt: new Date().toISOString(),
+                activeFilters: mergedFilters,
+                updatedAt: nowIso,
             };
             persistSnapshot(next);
         },
@@ -345,17 +425,30 @@ export function useCallModeSession(workspace: CallModeWorkspace) {
     );
 
     const restartSession = useCallback(
-        (activeFilters?: Record<string, string>) => {
+        (activeFilters?: Record<string, string>, queueKey?: string) => {
             const todayIst = getIstDateIso();
+            const prev = sessionRef.current;
+            const prevMap = parseQueueCheckpoints(prev?.activeFilters);
+            const mergedFilters: Record<string, string> = {
+                ...(activeFilters ?? prev?.activeFilters ?? {}),
+            };
+
+            if (queueKey) {
+                delete prevMap[queueKey];
+                mergedFilters.queueCheckpoints = JSON.stringify(prevMap);
+            } else {
+                delete mergedFilters.queueCheckpoints;
+            }
+
             const next: CallModeSessionSnapshot = {
                 workspace,
                 lastEntityId: null,
                 lastEntityName: null,
                 lastEntityIndex: 0,
                 lastEntityCompleted: false,
-                calledTodayIds: [],
+                calledTodayIds: queueKey && prev?.sessionDate === todayIst ? prev.calledTodayIds : [],
                 sessionDate: todayIst,
-                activeFilters: activeFilters ?? sessionRef.current?.activeFilters ?? {},
+                activeFilters: mergedFilters,
                 updatedAt: new Date().toISOString(),
             };
             setIsFromPreviousDay(false);

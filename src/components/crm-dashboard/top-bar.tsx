@@ -75,20 +75,20 @@ export function TopBar({
           <span className="sr-only">Open navigation</span>
         </button>
 
-        <nav aria-label="Breadcrumb" className="hidden min-w-0 sm:block">
-          <ol className="flex items-center gap-2 text-sm whitespace-nowrap">
+        <nav aria-label="Breadcrumb" className="hidden min-w-0 shrink sm:block overflow-hidden">
+          <ol className="flex items-center gap-1.5 text-sm whitespace-nowrap min-w-0">
             {breadcrumbs.map((crumb, index) => {
               const isLast = index === breadcrumbs.length - 1
               return (
-                <li key={crumb} className="flex items-center gap-2">
+                <li key={crumb} className={`flex items-center gap-1.5 ${isLast ? 'min-w-0' : 'shrink-0'}`}>
                   <span
                     aria-current={isLast ? 'page' : undefined}
-                    className={isLast ? 'font-medium text-foreground' : 'text-muted-foreground'}
+                    className={isLast ? 'font-semibold text-foreground truncate min-w-0' : 'text-muted-foreground'}
                   >
                     {crumb}
                   </span>
                   {!isLast && (
-                    <span aria-hidden="true" className="text-muted-foreground">
+                    <span aria-hidden="true" className="text-muted-foreground shrink-0">
                       /
                     </span>
                   )}
@@ -129,7 +129,7 @@ export function TopBar({
               </button>
             </div>
           )}
-          <div role="search" className="relative min-w-0 flex-1 max-w-60">
+          <div role="search" className="relative min-w-0 flex-1 max-w-48 lg:max-w-60 xl:max-w-72">
             <label htmlFor="global-search" className="sr-only">
               Search accounts or products
             </label>

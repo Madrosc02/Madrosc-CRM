@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, MapPin } from 'lucide-react';
+import { AlertTriangle, Check } from 'lucide-react';
 import { indianStates, indianStatesAndDistricts } from '../../data/indianStatesAndDistricts';
 import { useLeads } from '../../contexts/LeadsContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -71,26 +71,24 @@ export const QuickConfirmLeadBar: React.FC<QuickConfirmLeadBarProps> = ({ lead }
   };
 
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-white/60 bg-white px-3 py-2 text-xs text-slate-900 shadow-sm dark:border-amber-400/40 dark:bg-slate-800/90 dark:text-slate-100">
-      <div className="flex items-center gap-1.5 font-bold text-amber-800 dark:text-amber-300 whitespace-nowrap">
-        <AlertTriangle className="size-3.5 text-amber-600 dark:text-amber-300 shrink-0" />
-        <span>Quick Confirm Details:</span>
+    <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-amber-300/80 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-950 shadow-xs">
+      <div className="inline-flex items-center gap-1 font-bold text-amber-900 whitespace-nowrap">
+        <AlertTriangle className="size-3 text-amber-700 shrink-0" />
+        <span>{needsLocation ? 'Location Pending' : 'Firm Pending'}</span>
+        {lead.rawLocationHint && needsLocation && (
+          <span className="font-normal text-amber-800 max-w-[160px] truncate" title={lead.rawLocationHint}>
+            (Clue: {lead.rawLocationHint})
+          </span>
+        )}
       </div>
-
-      {lead.rawLocationHint && needsLocation && (
-        <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200">
-          <MapPin className="size-3" />
-          Sheet clue: &ldquo;{lead.rawLocationHint}&rdquo;
-        </span>
-      )}
 
       {needsFirm && (
         <input
           type="text"
           value={firmName}
           onChange={(e) => setFirmName(e.target.value)}
-          placeholder="Confirmed Firm Name..."
-          className="min-w-[160px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 placeholder:text-slate-400 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+          placeholder="Firm Name..."
+          className="h-6 w-36 rounded border border-amber-300 bg-white px-2 text-[11px] text-slate-900 placeholder:text-slate-400 focus:border-[#0F766E] focus:outline-none"
         />
       )}
 
@@ -102,7 +100,7 @@ export const QuickConfirmLeadBar: React.FC<QuickConfirmLeadBarProps> = ({ lead }
               setState(e.target.value);
               setDistrict('');
             }}
-            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+            className="h-6 max-w-[135px] rounded border border-amber-300 bg-white px-1.5 text-[11px] font-medium text-slate-900 focus:border-[#0F766E] focus:outline-none"
           >
             <option value="">State...</option>
             {indianStates.map((st) => (
@@ -116,7 +114,7 @@ export const QuickConfirmLeadBar: React.FC<QuickConfirmLeadBarProps> = ({ lead }
             value={district}
             onChange={(e) => setDistrict(e.target.value)}
             disabled={!state}
-            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+            className="h-6 max-w-[135px] rounded border border-amber-300 bg-white px-1.5 text-[11px] font-medium text-slate-900 disabled:opacity-50 focus:border-[#0F766E] focus:outline-none"
           >
             <option value="">District...</option>
             {districts.map((d) => (
@@ -132,10 +130,10 @@ export const QuickConfirmLeadBar: React.FC<QuickConfirmLeadBarProps> = ({ lead }
         type="button"
         disabled={saving}
         onClick={() => void handleSave()}
-        className="inline-flex items-center gap-1 rounded-lg bg-[#0F766E] px-3 py-1 text-xs font-bold text-white hover:bg-[#0D9488] disabled:opacity-50 cursor-pointer"
+        className="inline-flex h-6 items-center gap-1 rounded bg-[#0F766E] px-2.5 text-[11px] font-bold text-white hover:bg-[#0D9488] disabled:opacity-50 cursor-pointer ml-auto sm:ml-0"
       >
-        <Check className="size-3.5" />
-        {saving ? 'Saving...' : 'Save Details'}
+        <Check className="size-3" />
+        {saving ? 'Saving...' : 'Save'}
       </button>
     </div>
   );

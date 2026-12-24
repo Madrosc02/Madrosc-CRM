@@ -10,6 +10,8 @@ import {
   type LucideIcon,
   Moon,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
   Phone,
   RefreshCw,
   Settings,
@@ -40,6 +42,8 @@ interface AppSidebarProps {
   workspace: WorkspaceInfo
   sections: NavSection[]
   isMobileOpen: boolean
+  isCollapsed?: boolean
+  onToggleCollapse?: () => void
   theme: 'light' | 'dark'
   onToggleTheme: () => void
   onSignOut: () => void
@@ -50,6 +54,8 @@ export function AppSidebar({
   workspace,
   sections,
   isMobileOpen,
+  isCollapsed = false,
+  onToggleCollapse,
   theme,
   onToggleTheme,
   onSignOut,
@@ -76,21 +82,27 @@ export function AppSidebar({
         id="app-sidebar"
         aria-label="Main navigation"
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex w-64 flex-col bg-sidebar text-sidebar-foreground transition-transform duration-200',
-          'lg:sticky lg:top-0 lg:z-auto lg:h-dvh lg:w-60 lg:translate-x-0 shrink-0',
+          'fixed inset-y-0 left-0 z-50 flex w-64 flex-col bg-sidebar text-sidebar-foreground transition-all duration-200',
+          'lg:sticky lg:top-0 lg:z-auto lg:h-dvh lg:translate-x-0 shrink-0',
+          isCollapsed ? 'lg:w-16' : 'lg:w-60',
           isMobileOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
-        <div className="flex items-center justify-between gap-3 px-4 py-5">
-          <div className="flex items-center gap-3">
-            <span className="flex size-9 items-center justify-center rounded-lg bg-sidebar-primary text-base font-bold text-sidebar-primary-foreground">
+        <div
+          className={cn(
+            'flex items-center gap-3 py-4',
+            isCollapsed ? 'lg:justify-center lg:px-2 px-4' : 'justify-between px-4',
+          )}
+        >
+          <div className={cn('flex items-center gap-3 min-w-0', isCollapsed && 'lg:justify-center')}>
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-sidebar-primary text-base font-bold text-sidebar-primary-foreground">
               {workspace.appName.charAt(0)}
             </span>
-            <div className="flex flex-col">
-              <span className="text-sm font-semibold leading-tight text-sidebar-accent-foreground">
+            <div className={cn('flex flex-col min-w-0', isCollapsed && 'lg:hidden')}>
+              <span className="text-sm font-semibold leading-tight text-sidebar-accent-foreground truncate">
                 {workspace.appName}
               </span>
-              <span className="text-xs leading-tight text-sidebar-muted">{workspace.companyName}</span>
+              <span className="text-xs leading-tight text-sidebar-muted truncate">{workspace.companyName}</span>
             </div>
           </div>
           <button
@@ -101,12 +113,35 @@ export function AppSidebar({
             <X className="size-5" aria-hidden="true" />
             <span className="sr-only">Close navigation</span>
           </button>
+          {onToggleCollapse && !isCollapsed && (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              title="Collapse sidebar to focus rail"
+              className="hidden lg:inline-flex rounded-md p-1.5 text-sidebar-muted hover:bg-sidebar-accent hover:text-sidebar-accent-foreground cursor-pointer shrink-0"
+            >
+              <PanelLeftClose className="size-4" />
+            </button>
+          )}
         </div>
 
-        <nav className="flex flex-1 flex-col gap-6 overflow-y-auto px-3 py-2">
+        {onToggleCollapse && isCollapsed && (
+          <div className="hidden lg:flex justify-center pb-2">
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              title="Expand sidebar"
+              className="inline-flex size-8 items-center justify-center rounded-md text-sidebar-muted hover:bg-sidebar-accent hover:text-sidebar-accent-foreground cursor-pointer"
+            >
+              <PanelLeftOpen className="size-4" />
+            </button>
+          </div>
+        )}
+
+        <nav className={cn('flex flex-1 flex-col gap-5 overflow-y-auto py-2', isCollapsed ? 'lg:px-2 px-3' : 'px-3')}>
           {sections.map((section) => (
             <div key={section.id} className="flex flex-col gap-1">
-              <h2 className="font-sans px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-sidebar-muted">
+              <h2 className={cn('font-sans px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-sidebar-muted', isCollapsed && 'lg:hidden')}>
                 {section.label}
               </h2>
               <ul className="flex flex-col gap-0.5">
@@ -117,16 +152,26 @@ export function AppSidebar({
                       (c) => location.pathname === c.href || location.pathname.startsWith(`${c.href}/`),
                     )
                     const isOpen =
-                      expandedGroups[item.id] !== undefined
+                      !isCollapsed &&
+                      (expandedGroups[item.id] !== undefined
                         ? expandedGroups[item.id]
-                        : isChildRouteActive
+                        : isChildRouteActive)
                     return (
                       <li key={item.id} className="flex flex-col gap-0.5">
                         <button
                           type="button"
-                          onClick={() => toggleGroup(item.id, isOpen)}
+                          title={isCollapsed ? item.label : undefined}
+                          onClick={() => {
+                            if (isCollapsed && onToggleCollapse) {
+                              onToggleCollapse()
+                              setExpandedGroups((prev) => ({ ...prev, [item.id]: true }))
+                              return
+                            }
+                            toggleGroup(item.id, isOpen)
+                          }}
                           className={cn(
-                            'flex w-full items-center justify-between rounded-md px-3 py-2 text-sm transition-colors cursor-pointer',
+                            'flex w-full items-center rounded-md py-2 text-sm transition-colors cursor-pointer',
+                            isCollapsed ? 'lg:justify-center lg:px-0 px-3 justify-between' : 'justify-between px-3',
                             'focus-visible:outline-2 focus-visible:outline-sidebar-ring',
                             isChildRouteActive
                               ? 'bg-sidebar-accent/70 font-medium text-sidebar-accent-foreground'
@@ -135,12 +180,13 @@ export function AppSidebar({
                         >
                           <span className="flex items-center gap-3">
                             <Icon className="size-4 shrink-0" aria-hidden="true" />
-                            {item.label}
+                            <span className={cn(isCollapsed && 'lg:hidden')}>{item.label}</span>
                           </span>
                           <ChevronDown
                             className={cn(
                               'size-3.5 text-sidebar-muted transition-transform duration-150',
                               isOpen ? 'rotate-180' : '',
+                              isCollapsed && 'lg:hidden',
                             )}
                           />
                         </button>
@@ -175,10 +221,12 @@ export function AppSidebar({
                     <li key={item.id}>
                       <NavLink
                         to={item.href}
+                        title={isCollapsed ? item.label : undefined}
                         onClick={onMobileClose}
                         className={({ isActive }) =>
                           cn(
-                            'flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors',
+                            'flex items-center gap-3 rounded-md py-2 text-sm transition-colors',
+                            isCollapsed ? 'lg:justify-center lg:px-0 px-3' : 'px-3',
                             'focus-visible:outline-2 focus-visible:outline-sidebar-ring',
                             isActive
                               ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'
@@ -187,7 +235,7 @@ export function AppSidebar({
                         }
                       >
                         <Icon className="size-4 shrink-0" aria-hidden="true" />
-                        {item.label}
+                        <span className={cn(isCollapsed && 'lg:hidden')}>{item.label}</span>
                       </NavLink>
                     </li>
                   )
@@ -197,27 +245,35 @@ export function AppSidebar({
           ))}
         </nav>
 
-        <div className="border-t border-sidebar-border px-3 py-3 flex flex-col gap-1">
+        <div className={cn('border-t border-sidebar-border py-3 flex flex-col gap-1', isCollapsed ? 'lg:px-2 px-3' : 'px-3')}>
           <button
             type="button"
+            title={isCollapsed ? (theme === 'light' ? 'Dark Mode' : 'Light Mode') : undefined}
             onClick={onToggleTheme}
-            className="flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground transition-colors cursor-pointer"
+            className={cn(
+              'flex items-center rounded-md px-3 py-2 text-xs font-medium text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground transition-colors cursor-pointer',
+              isCollapsed ? 'lg:justify-center lg:px-0' : 'justify-between',
+            )}
           >
             <span className="flex items-center gap-2.5">
-              {theme === 'light' ? <Moon className="size-4 text-sidebar-muted" /> : <Sun className="size-4 text-amber-400" />}
-              {theme === 'light' ? 'Dark Mode' : 'Light Mode'}
+              {theme === 'light' ? <Moon className="size-4 text-sidebar-muted shrink-0" /> : <Sun className="size-4 text-amber-400 shrink-0" />}
+              <span className={cn(isCollapsed && 'lg:hidden')}>{theme === 'light' ? 'Dark Mode' : 'Light Mode'}</span>
             </span>
-            <span className="text-[10px] uppercase tracking-wider text-sidebar-muted">{theme}</span>
+            <span className={cn('text-[10px] uppercase tracking-wider text-sidebar-muted', isCollapsed && 'lg:hidden')}>{theme}</span>
           </button>
           <button
             type="button"
+            title={isCollapsed ? 'Sign Out' : undefined}
             onClick={onSignOut}
-            className="flex items-center gap-2.5 rounded-md px-3 py-2 text-xs font-medium text-sidebar-foreground hover:bg-red-500/15 hover:text-red-300 transition-colors cursor-pointer"
+            className={cn(
+              'flex items-center gap-2.5 rounded-md px-3 py-2 text-xs font-medium text-sidebar-foreground hover:bg-red-500/15 hover:text-red-300 transition-colors cursor-pointer',
+              isCollapsed && 'lg:justify-center lg:px-0',
+            )}
           >
-            <LogOut className="size-4 text-sidebar-muted" />
-            Sign Out
+            <LogOut className="size-4 text-sidebar-muted shrink-0" />
+            <span className={cn(isCollapsed && 'lg:hidden')}>Sign Out</span>
           </button>
-          <p className="px-3 pt-2 text-[11px] text-sidebar-muted">{workspace.footerLabel}</p>
+          <p className={cn('px-3 pt-2 text-[11px] text-sidebar-muted truncate', isCollapsed && 'lg:hidden')}>{workspace.footerLabel}</p>
         </div>
       </aside>
     </>

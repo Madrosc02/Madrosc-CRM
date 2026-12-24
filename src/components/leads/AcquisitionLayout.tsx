@@ -15,6 +15,8 @@ import {
   Menu,
   Moon,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
   PhoneCall,
   RotateCcw,
   Search,
@@ -51,11 +53,40 @@ const ROUTE_TITLES: Record<string, string> = {
   '/leads/vault': 'Brand & Collateral Vault',
 };
 
+const ROUTE_TITLES_SHORT: Record<string, string> = {
+  '/leads/dashboard': 'Command',
+  '/leads/call-mode': 'Call Mode',
+  '/leads/proforma': 'Proforma',
+  '/leads/pipeline': 'Pipeline',
+  '/leads/sequences': 'Sequences',
+  '/leads/analytics': 'Analytics',
+  '/leads/territory': 'Territory',
+  '/leads/samples': 'Samples',
+  '/leads/catalog': 'Catalog',
+  '/leads/vault': 'Vault',
+};
+
 export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
+  const isCallModeRoute = location.pathname === '/leads/call-mode';
+
+  // Auto-collapse sidebar to 64px Focus Rail on Call Mode for < 1440px laptops
+  const [isRailCollapsed, setIsRailCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.location.pathname === '/leads/call-mode' && window.innerWidth < 1440;
+  });
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (isCallModeRoute && window.innerWidth < 1440) {
+      setIsRailCollapsed(true);
+    } else if (!isCallModeRoute) {
+      setIsRailCollapsed(false);
+    }
+  }, [isCallModeRoute]);
 
   const { user, userDisplayName, enterpriseRole, workspaceAccess, selectWorkspace, signOut } = useAuth();
   const { canViewModule, isSuperAdmin } = useUserPermissions();
@@ -114,6 +145,7 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
   ];
 
   const pageTitle = ROUTE_TITLES[location.pathname] || 'Growth & Acquisition';
+  const shortPageTitle = ROUTE_TITLES_SHORT[location.pathname] || pageTitle;
   const username = userDisplayName || user?.email?.split('@')[0] || 'Executive';
   const roleLabel =
     enterpriseRole === 'super_admin'
@@ -160,25 +192,31 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
         )}
       />
 
-      {/* Dedicated Growth & Acquisition Sidebar */}
+      {/* Dedicated Growth & Acquisition Sidebar (Auto-Collapsible 64px Focus Rail on Call Mode <1440px) */}
       <aside
         aria-label="Growth & Acquisition navigation"
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex w-64 flex-col bg-sidebar text-sidebar-foreground transition-transform duration-200',
-          'lg:sticky lg:top-0 lg:z-auto lg:h-dvh lg:w-60 lg:translate-x-0 shrink-0',
+          'fixed inset-y-0 left-0 z-50 flex w-64 flex-col bg-sidebar text-sidebar-foreground transition-all duration-200',
+          'lg:sticky lg:top-0 lg:z-auto lg:h-dvh lg:translate-x-0 shrink-0',
+          isRailCollapsed ? 'lg:w-16' : 'lg:w-56 xl:w-60',
           isMobileOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
-        <div className="flex items-center justify-between gap-3 px-4 py-5">
-          <div className="flex items-center gap-3">
-            <span className="flex size-9 items-center justify-center rounded-lg bg-emerald-600 text-base font-bold text-white">
+        <div
+          className={cn(
+            'flex items-center gap-3 py-4',
+            isRailCollapsed ? 'lg:justify-center lg:px-2 px-4' : 'justify-between px-4',
+          )}
+        >
+          <div className={cn('flex items-center gap-3 min-w-0', isRailCollapsed && 'lg:justify-center')}>
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-base font-bold text-white">
               M
             </span>
-            <div className="flex flex-col">
-              <span className="text-sm font-semibold leading-tight text-sidebar-accent-foreground">
+            <div className={cn('flex flex-col min-w-0', isRailCollapsed && 'lg:hidden')}>
+              <span className="text-sm font-semibold leading-tight text-sidebar-accent-foreground truncate">
                 Madrosc Growth
               </span>
-              <span className="text-xs leading-tight text-sidebar-muted">Acquisition Engine</span>
+              <span className="text-xs leading-tight text-sidebar-muted truncate">Acquisition Engine</span>
             </div>
           </div>
           <button
@@ -188,11 +226,39 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
           >
             <X className="size-5" aria-hidden="true" />
           </button>
+          {!isRailCollapsed && (
+            <button
+              type="button"
+              onClick={() => setIsRailCollapsed(true)}
+              title="Collapse sidebar to focus rail"
+              className="hidden lg:inline-flex rounded-md p-1.5 text-sidebar-muted hover:bg-sidebar-accent hover:text-sidebar-accent-foreground cursor-pointer shrink-0"
+            >
+              <PanelLeftClose className="size-4" />
+            </button>
+          )}
         </div>
 
-        <nav className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-2">
+        {isRailCollapsed && (
+          <div className="hidden lg:flex justify-center pb-2">
+            <button
+              type="button"
+              onClick={() => setIsRailCollapsed(false)}
+              title="Expand sidebar"
+              className="inline-flex size-8 items-center justify-center rounded-md text-sidebar-muted hover:bg-sidebar-accent hover:text-sidebar-accent-foreground cursor-pointer"
+            >
+              <PanelLeftOpen className="size-4" />
+            </button>
+          </div>
+        )}
+
+        <nav className={cn('flex flex-1 flex-col gap-5 overflow-y-auto py-2', isRailCollapsed ? 'lg:px-2 px-3' : 'px-3')}>
           <div className="flex flex-col gap-1">
-            <h2 className="font-sans px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-sidebar-muted">
+            <h2
+              className={cn(
+                'font-sans px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-sidebar-muted',
+                isRailCollapsed && 'lg:hidden',
+              )}
+            >
               Acquisition Suite
             </h2>
             <ul className="flex flex-col gap-0.5">
@@ -202,22 +268,31 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
                   <li key={item.path}>
                     <NavLink
                       to={item.path}
+                      title={isRailCollapsed ? item.label : undefined}
                       onClick={() => setIsMobileOpen(false)}
                       className={({ isActive }) =>
                         cn(
-                          'flex items-center justify-between gap-2 rounded-md px-3 py-2 text-sm transition-colors',
+                          'relative flex items-center rounded-md py-2 text-sm transition-colors',
+                          isRailCollapsed ? 'lg:justify-center lg:px-0 px-3 justify-between gap-2' : 'justify-between gap-2 px-3',
                           isActive
                             ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'
                             : 'hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground',
                         )
                       }
                     >
-                      <span className="flex items-center gap-3 min-w-0">
+                      <span className={cn('flex items-center gap-3 min-w-0', isRailCollapsed && 'lg:gap-0')}>
                         <Icon className="size-4 shrink-0" aria-hidden="true" />
-                        <span className="truncate">{item.label}</span>
+                        <span className={cn('truncate', isRailCollapsed && 'lg:hidden')}>{item.label}</span>
                       </span>
                       {item.badge !== undefined && (
-                        <span className="ml-auto rounded-full bg-amber-500/20 border border-amber-400/40 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 tabular-nums">
+                        <span
+                          className={cn(
+                            'rounded-full bg-amber-500/20 border border-amber-400/40 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 tabular-nums',
+                            isRailCollapsed
+                              ? 'lg:absolute lg:top-0.5 lg:right-0.5 lg:px-1 lg:py-0 lg:text-[8.5px] lg:leading-tight'
+                              : 'ml-auto',
+                          )}
+                        >
                           {item.badge}
                         </span>
                       )}
@@ -229,44 +304,60 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
           </div>
         </nav>
 
-        <div className="border-t border-sidebar-border px-3 py-3 flex flex-col gap-1">
+        <div className={cn('border-t border-sidebar-border py-3 flex flex-col gap-1', isRailCollapsed ? 'lg:px-2 px-3' : 'px-3')}>
           {enterpriseRole === 'super_admin' && (
             <button
               type="button"
+              title={isRailCollapsed ? 'Admin: USPs & Offers' : undefined}
               onClick={() => {
                 selectWorkspace('partner_crm');
                 navigate('/admin?tab=usps');
               }}
-              className="flex items-center gap-2.5 rounded-md px-3 py-2 text-xs font-medium text-emerald-300 hover:bg-sidebar-accent/60 transition-colors cursor-pointer"
+              className={cn(
+                'flex items-center gap-2.5 rounded-md px-3 py-2 text-xs font-medium text-emerald-300 hover:bg-sidebar-accent/60 transition-colors cursor-pointer',
+                isRailCollapsed && 'lg:justify-center lg:px-0',
+              )}
             >
-              <Settings2 className="size-4 text-emerald-400" />
-              Admin: USPs &amp; Offers
+              <Settings2 className="size-4 text-emerald-400 shrink-0" />
+              <span className={cn(isRailCollapsed && 'lg:hidden')}>Admin: USPs &amp; Offers</span>
             </button>
           )}
           <button
             type="button"
+            title={isRailCollapsed ? (theme === 'light' ? 'Dark Mode' : 'Light Mode') : undefined}
             onClick={toggleTheme}
-            className="flex items-center justify-between rounded-md px-3 py-2 text-xs font-medium text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground transition-colors cursor-pointer"
+            className={cn(
+              'flex items-center rounded-md px-3 py-2 text-xs font-medium text-sidebar-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground transition-colors cursor-pointer',
+              isRailCollapsed ? 'lg:justify-center lg:px-0' : 'justify-between',
+            )}
           >
             <span className="flex items-center gap-2.5">
               {theme === 'light' ? (
-                <Moon className="size-4 text-sidebar-muted" />
+                <Moon className="size-4 text-sidebar-muted shrink-0" />
               ) : (
-                <Sun className="size-4 text-amber-400" />
+                <Sun className="size-4 text-amber-400 shrink-0" />
               )}
-              {theme === 'light' ? 'Dark Mode' : 'Light Mode'}
+              <span className={cn(isRailCollapsed && 'lg:hidden')}>
+                {theme === 'light' ? 'Dark Mode' : 'Light Mode'}
+              </span>
             </span>
-            <span className="text-[10px] uppercase tracking-wider text-sidebar-muted">{theme}</span>
+            <span className={cn('text-[10px] uppercase tracking-wider text-sidebar-muted', isRailCollapsed && 'lg:hidden')}>
+              {theme}
+            </span>
           </button>
           <button
             type="button"
+            title={isRailCollapsed ? 'Sign Out' : undefined}
             onClick={signOut}
-            className="flex items-center gap-2.5 rounded-md px-3 py-2 text-xs font-medium text-sidebar-foreground hover:bg-red-500/15 hover:text-red-300 transition-colors cursor-pointer"
+            className={cn(
+              'flex items-center gap-2.5 rounded-md px-3 py-2 text-xs font-medium text-sidebar-foreground hover:bg-red-500/15 hover:text-red-300 transition-colors cursor-pointer',
+              isRailCollapsed && 'lg:justify-center lg:px-0',
+            )}
           >
-            <LogOut className="size-4 text-sidebar-muted" />
-            Sign Out
+            <LogOut className="size-4 text-sidebar-muted shrink-0" />
+            <span className={cn(isRailCollapsed && 'lg:hidden')}>Sign Out</span>
           </button>
-          <p className="px-3 pt-2 text-[11px] text-sidebar-muted">
+          <p className={cn('px-3 pt-2 text-[11px] text-sidebar-muted truncate', isRailCollapsed && 'lg:hidden')}>
             {isDemoMode ? 'Demo Sandbox Active' : 'Live Acquisition Workspace'}
           </p>
         </div>
@@ -275,35 +366,46 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
       {/* Main Content */}
       <div className="flex min-w-0 w-full max-w-full flex-1 flex-col app-canvas overflow-x-clip">
         <header className="sticky top-0 z-40 w-full max-w-full overflow-x-hidden border-b border-border bg-card/95 backdrop-blur">
-          <div className="flex h-14 w-full max-w-full min-w-0 items-center gap-3 px-4 md:px-6">
-            <button
-              type="button"
-              onClick={() => setIsMobileOpen(true)}
-              className="-ml-1 rounded-md p-2 text-muted-foreground hover:bg-muted hover:text-foreground lg:hidden cursor-pointer"
-            >
-              <Menu className="size-5" aria-hidden="true" />
-              <span className="sr-only">Open navigation</span>
-            </button>
+          <div className="flex h-14 w-full max-w-full min-w-0 items-center justify-between gap-3 px-4 md:px-5">
+            <div className="flex items-center gap-2 min-w-0 shrink">
+              <button
+                type="button"
+                onClick={() => setIsMobileOpen(true)}
+                className="-ml-1 rounded-md p-2 text-muted-foreground hover:bg-muted hover:text-foreground lg:hidden cursor-pointer shrink-0"
+              >
+                <Menu className="size-5" aria-hidden="true" />
+                <span className="sr-only">Open navigation</span>
+              </button>
 
-            <nav aria-label="Breadcrumb" className="hidden min-w-0 sm:block">
-              <ol className="flex items-center gap-2 text-sm whitespace-nowrap">
-                <li className="text-muted-foreground">Growth &amp; Acquisition</li>
-                <li aria-hidden="true" className="text-muted-foreground">/</li>
-                <li aria-current="page" className="font-medium text-foreground">
-                  {pageTitle}
-                </li>
-              </ol>
-            </nav>
+              <nav aria-label="Breadcrumb" className="hidden min-w-0 shrink sm:block overflow-hidden">
+                <ol className="flex items-center gap-1.5 text-sm whitespace-nowrap min-w-0">
+                  <li className="text-muted-foreground shrink-0">
+                    <span className="hidden xl:inline">Growth &amp; Acquisition</span>
+                    <span className="xl:hidden">Growth</span>
+                  </li>
+                  <li aria-hidden="true" className="text-muted-foreground shrink-0">/</li>
+                  <li aria-current="page" className="font-semibold text-foreground truncate min-w-0">
+                    <span className="hidden xl:inline">{pageTitle}</span>
+                    <span className="xl:hidden">{shortPageTitle}</span>
+                  </li>
+                </ol>
+              </nav>
+            </div>
 
-            <div className="ml-auto flex items-center gap-2.5">
+            <div className="flex items-center gap-2 min-w-0 shrink-0">
               <button
                 type="button"
                 onClick={() => setCmdOpen(true)}
-                className="hidden lg:inline-flex items-center gap-2 rounded-full border border-border bg-background/80 px-3 py-1.5 text-xs text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors cursor-pointer"
+                className="hidden lg:inline-flex w-44 xl:w-72 min-w-0 items-center justify-between gap-2 rounded-full border border-border bg-background/80 px-3 py-1.5 text-xs text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors cursor-pointer"
               >
-                <Search className="size-3.5 text-primary" />
-                <span>Search lead, phone, molecule, district...</span>
-                <kbd className="rounded border border-border bg-muted px-1.5 py-0.2 font-mono text-[10px] font-semibold text-foreground">
+                <span className="inline-flex items-center gap-2 min-w-0 truncate">
+                  <Search className="size-3.5 text-primary shrink-0" />
+                  <span className="truncate">
+                    <span className="hidden xl:inline">Search lead, phone, molecule, district...</span>
+                    <span className="xl:hidden">Search leads...</span>
+                  </span>
+                </span>
+                <kbd className="hidden xl:inline-block shrink-0 rounded border border-border bg-muted px-1.5 py-0.2 font-mono text-[10px] font-semibold text-foreground">
                   Ctrl+K
                 </kbd>
               </button>
@@ -388,7 +490,14 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
           </div>
         </header>
 
-        <main className="mx-auto flex w-full max-w-7xl min-w-0 flex-1 flex-col gap-5 px-4 py-5 md:px-6 md:py-6 overflow-x-clip">
+        <main
+          className={cn(
+            'mx-auto flex w-full min-w-0 flex-1 flex-col gap-4 overflow-x-clip',
+            isCallModeRoute
+              ? 'max-w-[1680px] px-3 py-2.5 md:px-5 md:py-3'
+              : 'max-w-7xl px-4 py-5 md:px-6 md:py-6 gap-5',
+          )}
+        >
           {children}
         </main>
       </div>

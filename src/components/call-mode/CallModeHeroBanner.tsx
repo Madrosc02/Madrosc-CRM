@@ -165,7 +165,7 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
         <section
             aria-label="Active franchise partner identity header"
             className={`mx-auto w-full max-w-[1680px] shrink-0 rounded-2xl border border-[#264785] bg-gradient-to-r from-[#0F1E3D] via-[#162C56] to-[#1B3A6B] text-white shadow-md dark:border-[#264785] dark:from-[#0F1E3D] dark:via-[#162C56] dark:to-[#1B3A6B] transition-all duration-200 ease-out ${
-                isCompact ? 'px-4 py-2.5' : 'px-4 py-3.5 md:px-5'
+                isCompact ? 'px-4 py-2' : 'px-4 py-2.5 md:px-5'
             }`}
         >
             {/* Top Micro-Line + Badges (Smoothly collapses on scroll) */}
@@ -220,7 +220,7 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
             <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
                 <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
-                        <h2 className="text-[24px] sm:text-[26px] font-bold tracking-tight text-white leading-tight truncate max-w-full">
+                        <h2 className={`font-bold tracking-tight text-white leading-tight truncate max-w-full ${isCompact ? 'text-lg sm:text-xl' : 'text-xl sm:text-2xl'}`}>
                             {customer.firmName || customer.name}
                         </h2>
 
@@ -331,7 +331,8 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                             }`}
                         >
                             <FileSpreadsheet className="h-3.5 w-3.5" />
-                            Generate Proforma
+                            <span className="hidden xl:inline">Generate Proforma</span>
+                            <span className="xl:hidden">Proforma</span>
                         </button>
                     )}
                     <button
@@ -362,7 +363,7 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                 className={`grid transition-[grid-template-rows,opacity,margin] duration-200 ease-out ${
                     isCompact
                         ? 'mt-0 grid-rows-[0fr] opacity-0 pointer-events-none'
-                        : 'mt-3 grid-rows-[1fr] opacity-100'
+                        : 'mt-2 grid-rows-[1fr] opacity-100'
                 }`}
             >
                 <div className="overflow-hidden">

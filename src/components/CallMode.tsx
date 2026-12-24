@@ -753,7 +753,7 @@ const CallMode: React.FC = () => {
 
     if ((loading && customers.length === 0) || (!currentCustomer && filteredCustomers.length > 0)) {
         return (
-            <div className="fixed inset-0 lg:left-60 z-40 flex items-center justify-center bg-background text-muted-foreground">
+            <div className="fixed inset-0 lg:left-[var(--crm-sidebar-w,15rem)] z-40 flex items-center justify-center bg-background text-muted-foreground">
                 Loading Call Mode cockpit…
             </div>
         );
@@ -761,7 +761,7 @@ const CallMode: React.FC = () => {
 
     if (filteredCustomers.length === 0) {
         return (
-            <div className="fixed inset-0 lg:left-60 z-40 flex items-center justify-center bg-background text-foreground p-6">
+            <div className="fixed inset-0 lg:left-[var(--crm-sidebar-w,15rem)] z-40 flex items-center justify-center bg-background text-foreground p-6">
                 <div className="rounded-xl border border-border bg-card p-8 text-center max-w-md shadow-xl">
                     <h2 className="text-xl font-bold text-foreground mb-2">No Partners in Queue</h2>
                     <p className="text-sm text-muted-foreground mb-5">
@@ -780,7 +780,7 @@ const CallMode: React.FC = () => {
     }
 
     return (
-        <div className="fixed inset-0 lg:left-60 z-40 flex flex-col overflow-hidden bg-background text-foreground font-sans">
+        <div className="fixed inset-0 lg:left-[var(--crm-sidebar-w,15rem)] z-40 flex flex-col overflow-hidden bg-background text-foreground font-sans transition-[left] duration-200">
             <CallModeHeader
                 currentIndex={resolvedIndex}
                 totalCustomers={filteredCustomers.length}
@@ -812,40 +812,44 @@ const CallMode: React.FC = () => {
                 }
             />
 
-            {/* Full-Width Top Client Identity Header + 2-Column Independent Scroll Cockpit */}
+            {/* Single Smooth Scroll Canvas (Eliminates Cramped Inner Mini-Scrollbars on 1366×768) */}
             <main
                 ref={mainScrollRef}
                 onScroll={(e) => handlePaneScroll('main', e.currentTarget.scrollTop)}
-                className="flex-1 flex flex-col gap-3 overflow-y-auto lg:overflow-hidden px-4 py-3 md:px-5"
+                className="flex-1 flex flex-col gap-2.5 overflow-y-auto px-3.5 py-2.5 md:px-5"
             >
                 {resumeBanner && !resumeBanner.dismissed && (
-                    <div className="mx-auto flex w-full max-w-[1680px] shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-1.5 text-xs text-emerald-900 dark:text-emerald-200">
-                        <span className="font-semibold">{resumeBanner.text}</span>
-                        <div className="flex flex-wrap items-center gap-2">
-                            <label className="inline-flex items-center gap-1.5 text-[11px] font-medium cursor-pointer select-none">
+                    <div className="mx-auto flex w-full max-w-[1680px] shrink-0 items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-border bg-white/95 dark:bg-card px-3 py-1 text-[11px] text-slate-700 dark:text-slate-200 shadow-xs">
+                        <span className="truncate font-medium">
+                            <span className="mr-1.5 inline-block size-1.5 rounded-full bg-emerald-500 align-middle" />
+                            {resumeBanner.text}
+                        </span>
+                        <div className="flex shrink-0 items-center gap-2">
+                            <label className="inline-flex items-center gap-1 font-medium cursor-pointer select-none whitespace-nowrap">
                                 <input
                                     type="checkbox"
                                     checked={skipCalledToday}
                                     onChange={(e) => setSkipCalledToday(e.target.checked)}
-                                    className="h-3.5 w-3.5 rounded border-emerald-500/40 text-emerald-600"
+                                    className="size-3 rounded border-slate-300 text-emerald-600"
                                 />
-                                Skip Called Today ({calledTodayCount})
+                                Skip ({calledTodayCount})
                             </label>
                             <button
                                 type="button"
                                 onClick={handleBackToFirst}
-                                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-card px-2 py-0.5 text-[11px] font-semibold text-foreground hover:bg-muted cursor-pointer"
+                                title="Restart from #1"
+                                className="inline-flex items-center gap-1 rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[10.5px] font-semibold text-foreground hover:bg-muted cursor-pointer"
                             >
-                                <RotateCcw className="h-3 w-3" />
-                                Restart from #1
+                                <RotateCcw className="h-2.5 w-2.5" />
+                                #1
                             </button>
                             <button
                                 type="button"
-                                aria-label="Dismiss resume banner"
+                                aria-label="Dismiss resume chip"
                                 onClick={() => setResumeBanner((prev) => (prev ? { ...prev, dismissed: true } : null))}
-                                className="rounded p-0.5 hover:bg-emerald-500/20 cursor-pointer"
+                                className="rounded p-0.5 text-muted-foreground hover:bg-muted cursor-pointer"
                             >
-                                <X className="h-3.5 w-3.5" />
+                                <X className="h-3 w-3" />
                             </button>
                         </div>
                     </div>
@@ -853,7 +857,7 @@ const CallMode: React.FC = () => {
 
                 {currentCustomer && partnerMeta && partnerLedger && partnerTrajectory && (
                     <div
-                        className={`transition-all duration-200 shrink-0 ${
+                        className={`sticky top-0 z-20 -mx-1 px-1 transition-all duration-200 shrink-0 ${
                             isAnimating ? 'opacity-0 translate-x-3' : 'opacity-100 translate-x-0'
                         }`}
                     >
@@ -965,16 +969,12 @@ const CallMode: React.FC = () => {
 
                 {activeTab === 'overview' && (
                     <div
-                        className={`mx-auto grid w-full max-w-[1680px] lg:flex-1 lg:min-h-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(320px,32%)_minmax(0,1fr)] items-start transition-all duration-200 ${
+                        className={`mx-auto grid w-full max-w-[1680px] grid-cols-1 gap-4 xl:grid-cols-[minmax(310px,31%)_minmax(0,1fr)] items-start transition-all duration-200 pb-6 ${
                             isAnimating ? 'opacity-0 translate-x-3' : 'opacity-100 translate-x-0'
                         }`}
                     >
-                        {/* Left Column (32%): Independent Desktop Scroll Dossier */}
-                        <div
-                            ref={leftScrollRef}
-                            onScroll={(e) => handlePaneScroll('left', e.currentTarget.scrollTop)}
-                            className="min-w-0 lg:h-full lg:overflow-y-auto lg:overflow-x-hidden lg:pr-1.5 pb-4"
-                        >
+                        {/* Left Column (31%): Natural Flowing Dossier (No Trapped Inner Scrollbars) */}
+                        <div ref={leftScrollRef} className="min-w-0">
                             <CallModeLeftColumn
                                 customer={currentCustomer}
                                 customerSales={customerSales}
@@ -991,13 +991,9 @@ const CallMode: React.FC = () => {
                             />
                         </div>
 
-                        {/* Right-Center Wide Stage (68%): Independent Desktop Scroll */}
-                        <div
-                            ref={rightScrollRef}
-                            onScroll={(e) => handlePaneScroll('right', e.currentTarget.scrollTop)}
-                            className="flex min-w-0 flex-col gap-3.5 lg:h-full lg:overflow-y-auto lg:pr-1.5 pb-4"
-                        >
-                            <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
+                        {/* Right-Center Wide Stage (69%): Responsive Grid Without Cramping */}
+                        <div ref={rightScrollRef} className="flex min-w-0 flex-col gap-3.5">
+                            <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
                                 <AverageSaleMiniChartCard
                                     customerSales={customerSales}
                                     customerInvoices={customerInvoices}
@@ -1048,7 +1044,7 @@ const CallMode: React.FC = () => {
                 )}
 
                 {activeTab === 'billing-history' && (
-                    <div className="flex-1 min-h-0 lg:overflow-y-auto pb-4">
+                    <div className="pb-6">
                         <ProductBillingHistoryTab
                             customer={currentCustomer}
                             customerInvoices={customerInvoices}
@@ -1057,10 +1053,7 @@ const CallMode: React.FC = () => {
                 )}
 
                 {activeTab === 'activity' && (
-                    <div
-                        ref={executionRowRef}
-                        className="flex-1 min-h-0 lg:overflow-y-auto pb-4"
-                    >
+                    <div ref={executionRowRef} className="pb-6">
                         <CallModeRightColumn
                             customer={currentCustomer}
                             customerRemarks={customerRemarks}
@@ -1077,7 +1070,7 @@ const CallMode: React.FC = () => {
                 )}
 
                 {activeTab === 'territory' && (
-                    <div className="mx-auto w-full max-w-[1680px] flex-1 min-h-0 lg:overflow-y-auto pb-4">
+                    <div className="mx-auto w-full max-w-[1680px] pb-6">
                         <LocalAreaPulseCard
                             customerId={currentCustomer.id}
                             city={partnerMeta?.city}

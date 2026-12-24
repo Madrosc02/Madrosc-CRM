@@ -36,6 +36,30 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [branding, setBranding] = useState<WorkspaceBranding>(() => getWorkspaceBranding());
   const location = useLocation();
   const navigate = useNavigate();
+  const isCallModeRoute = location.pathname === '/call-mode';
+
+  // Auto-collapse sidebar to 64px Focus Rail on Call Mode for < 1440px laptops
+  const [isRailCollapsed, setIsRailCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.location.pathname === '/call-mode' && window.innerWidth < 1440;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (isCallModeRoute && window.innerWidth < 1440) {
+      setIsRailCollapsed(true);
+    } else if (!isCallModeRoute) {
+      setIsRailCollapsed(false);
+    }
+  }, [isCallModeRoute]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.style.setProperty(
+      '--crm-sidebar-w',
+      isRailCollapsed ? '4rem' : '15rem',
+    );
+  }, [isRailCollapsed]);
 
   useEffect(() => {
     const syncBranding = () => setBranding(getWorkspaceBranding());
@@ -153,6 +177,8 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         }}
         sections={navSections}
         isMobileOpen={isMobileSidebarOpen}
+        isCollapsed={isRailCollapsed}
+        onToggleCollapse={() => setIsRailCollapsed((v) => !v)}
         theme={theme}
         onToggleTheme={toggleTheme}
         onSignOut={signOut}

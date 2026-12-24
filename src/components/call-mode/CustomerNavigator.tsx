@@ -25,7 +25,7 @@ export const CustomerNavigator: React.FC<CustomerNavigatorProps> = ({
     const isAtEnd = totalCustomers > 0 && currentIndex >= totalCustomers - 1;
 
     return (
-        <footer className="sticky bottom-0 z-30 border-t border-border bg-card/95 px-4 py-2.5 text-foreground backdrop-blur md:px-6">
+        <footer className="sticky bottom-0 z-30 border-t border-border bg-card/95 px-4 py-1.5 text-foreground backdrop-blur md:px-5">
             {isAtEnd && (
                 <div
                     role="status"

@@ -250,7 +250,7 @@ export const NewAddedLeadsPanel: React.FC<NewAddedLeadsPanelProps> = ({
               onChange={(e) => setUncalledOnly(e.target.checked)}
               className="size-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer disabled:opacity-60"
             />
-            <span>Uncalled Only</span>
+            <span>Zero-Action Only</span>
           </label>
 
           {isManager && unassignedInWindow > 0 && (
