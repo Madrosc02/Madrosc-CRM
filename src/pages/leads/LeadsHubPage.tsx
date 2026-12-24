@@ -259,7 +259,7 @@ export const LeadsHubPage: React.FC = () => {
             className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
           >
             <FileSpreadsheet className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-            Bulk CSV Import
+            Bulk Import (CSV / Excel)
           </button>
           <button
             type="button"

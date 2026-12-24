@@ -7,10 +7,10 @@ import {
   LEAD_LICENSE_READINESS,
   LEAD_SEGMENTS,
   LEAD_SOURCES,
-  normalizeIndianPhone,
 } from '../../lib/leadsEngine';
 import { useLeads } from '../../contexts/LeadsContext';
 import { useToast } from '../../contexts/ToastContext';
+import { cleanIndianLeadPhone } from '../../utils/phoneSanitizer';
 import type { Lead, LeadBusinessProfile, LeadLicenseReadiness, LeadSource } from '../../types';
 
 interface EditLeadModalProps {
@@ -75,24 +75,74 @@ export const EditLeadModal: React.FC<EditLeadModalProps> = ({
     );
   };
 
+  const handlePhonePaste = (
+    e: React.ClipboardEvent<HTMLInputElement>,
+    field: 'primary' | 'alternate',
+  ) => {
+    const pasted = e.clipboardData.getData('text');
+    if (!pasted) return;
+    const cleaned = cleanIndianLeadPhone(pasted);
+    if (cleaned.isValid && cleaned.primaryPhone) {
+      e.preventDefault();
+      if (field === 'primary') {
+        setPhone(cleaned.primaryPhone);
+        if (cleaned.alternatePhone && !alternatePhone.trim()) {
+          setAlternatePhone(cleaned.alternatePhone);
+        }
+      } else {
+        setAlternatePhone(cleaned.primaryPhone);
+      }
+    }
+  };
+
+  const handlePhoneBlur = (field: 'primary' | 'alternate') => {
+    const raw = field === 'primary' ? phone : alternatePhone;
+    if (!raw.trim()) return;
+    const cleaned = cleanIndianLeadPhone(raw);
+    if (cleaned.isValid && cleaned.primaryPhone && cleaned.wasAutoCleaned) {
+      if (field === 'primary') {
+        setPhone(cleaned.primaryPhone);
+        if (cleaned.alternatePhone && !alternatePhone.trim()) {
+          setAlternatePhone(cleaned.alternatePhone);
+        }
+      } else {
+        setAlternatePhone(cleaned.primaryPhone);
+      }
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firmName.trim() || !contactPerson.trim()) {
       addToast('Firm Name and Contact Person are required.', 'error');
       return;
     }
-    const cleanPhone = normalizeIndianPhone(phone);
-    if (cleanPhone.length < 10) {
-      addToast('Enter a valid 10-digit primary phone number.', 'error');
+    const cleanedPrimary = cleanIndianLeadPhone(phone);
+    if (!cleanedPrimary.isValid || !cleanedPrimary.primaryPhone) {
+      addToast(
+        cleanedPrimary.errorReason || 'Enter a valid 10-digit primary phone number.',
+        'error',
+      );
       return;
     }
+    const cleanedAlt = alternatePhone.trim()
+      ? cleanIndianLeadPhone(alternatePhone)
+      : null;
+    if (cleanedAlt && !cleanedAlt.isValid) {
+      addToast(
+        cleanedAlt.errorReason || 'Alternate phone must be a valid 10-digit Indian mobile number.',
+        'error',
+      );
+      return;
+    }
+    const resolvedAlt = cleanedAlt?.primaryPhone || cleanedPrimary.alternatePhone || null;
     setIsSaving(true);
     try {
       const updated = await updateLeadDetails(lead.id, {
         firmName: firmName.trim(),
         contactPerson: contactPerson.trim(),
-        phoneNormalized: cleanPhone,
-        alternatePhone: alternatePhone.trim() ? normalizeIndianPhone(alternatePhone) : null,
+        phoneNormalized: cleanedPrimary.primaryPhone,
+        alternatePhone: resolvedAlt,
         cityTown: cityTown.trim() || null,
         state: state.trim(),
         district: district.trim(),
@@ -187,6 +237,8 @@ export const EditLeadModal: React.FC<EditLeadModalProps> = ({
                 required
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
+                onPaste={(e) => handlePhonePaste(e, 'primary')}
+                onBlur={() => handlePhoneBlur('primary')}
                 className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-foreground"
               />
             </div>
@@ -197,6 +249,8 @@ export const EditLeadModal: React.FC<EditLeadModalProps> = ({
                 type="tel"
                 value={alternatePhone}
                 onChange={(e) => setAlternatePhone(e.target.value)}
+                onPaste={(e) => handlePhonePaste(e, 'alternate')}
+                onBlur={() => handlePhoneBlur('alternate')}
                 placeholder="Optional"
                 className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-foreground"
               />

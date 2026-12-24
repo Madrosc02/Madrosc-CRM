@@ -13,6 +13,7 @@ import {
   normalizeIndianPhone,
 } from '../../lib/leadsEngine';
 import { isValidGstin } from '../../lib/partnerMetadata';
+import { cleanIndianLeadPhone } from '../../utils/phoneSanitizer';
 import type {
   LeadBusinessProfile,
   LeadDuplicateMatch,
@@ -129,17 +130,68 @@ export const AddLeadDrawer: React.FC<AddLeadDrawerProps> = ({
     setDupMatch({ matchType: 'NONE' });
   };
 
+  const handlePhonePaste = (
+    e: React.ClipboardEvent<HTMLInputElement>,
+    field: 'primary' | 'alternate',
+  ) => {
+    const pasted = e.clipboardData.getData('text');
+    if (!pasted) return;
+    const cleaned = cleanIndianLeadPhone(pasted);
+    if (cleaned.isValid && cleaned.primaryPhone) {
+      e.preventDefault();
+      if (field === 'primary') {
+        setPhone(cleaned.primaryPhone);
+        if (cleaned.alternatePhone && !alternatePhone.trim()) {
+          setAlternatePhone(cleaned.alternatePhone);
+        }
+      } else {
+        setAlternatePhone(cleaned.primaryPhone);
+      }
+    }
+  };
+
+  const handlePhoneBlur = (field: 'primary' | 'alternate') => {
+    const raw = field === 'primary' ? phone : alternatePhone;
+    if (!raw.trim()) return;
+    const cleaned = cleanIndianLeadPhone(raw);
+    if (cleaned.isValid && cleaned.primaryPhone && cleaned.wasAutoCleaned) {
+      if (field === 'primary') {
+        setPhone(cleaned.primaryPhone);
+        if (cleaned.alternatePhone && !alternatePhone.trim()) {
+          setAlternatePhone(cleaned.alternatePhone);
+        }
+      } else {
+        setAlternatePhone(cleaned.primaryPhone);
+      }
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const normPhone = normalizeIndianPhone(phone);
+    const cleanedPrimary = cleanIndianLeadPhone(phone);
     if (!firmName.trim() || !contactPerson.trim()) {
       addToast('Firm Name and Contact Person are required.', 'error');
       return;
     }
-    if (!/^\d{10}$/.test(normPhone)) {
-      addToast('Please enter a valid 10-digit Indian mobile number.', 'error');
+    if (!cleanedPrimary.isValid || !cleanedPrimary.primaryPhone) {
+      addToast(
+        cleanedPrimary.errorReason || 'Please enter a valid 10-digit Indian mobile number.',
+        'error',
+      );
       return;
     }
+    const normPhone = cleanedPrimary.primaryPhone;
+    const cleanedAlt = alternatePhone.trim()
+      ? cleanIndianLeadPhone(alternatePhone)
+      : null;
+    if (cleanedAlt && !cleanedAlt.isValid) {
+      addToast(
+        cleanedAlt.errorReason || 'Alternate phone must be a valid 10-digit Indian mobile number.',
+        'error',
+      );
+      return;
+    }
+    const normAlt = cleanedAlt?.primaryPhone || cleanedPrimary.alternatePhone || undefined;
     if (!state || !district) {
       addToast('Please select State and District.', 'error');
       return;
@@ -168,7 +220,7 @@ export const AddLeadDrawer: React.FC<AddLeadDrawerProps> = ({
         firmName,
         contactPerson,
         phoneNormalized: normPhone,
-        alternatePhone: alternatePhone ? normalizeIndianPhone(alternatePhone) : undefined,
+        alternatePhone: normAlt,
         email: email || undefined,
         state,
         district,
@@ -310,10 +362,11 @@ export const AddLeadDrawer: React.FC<AddLeadDrawerProps> = ({
                 <input
                   type="tel"
                   required
-                  maxLength={13}
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="98XXXXXXXX"
+                  onPaste={(e) => handlePhonePaste(e, 'primary')}
+                  onBlur={() => handlePhoneBlur('primary')}
+                  placeholder="98XXXXXXXX or paste wa.me / +91"
                   className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                 />
               </div>
@@ -323,9 +376,10 @@ export const AddLeadDrawer: React.FC<AddLeadDrawerProps> = ({
                 </label>
                 <input
                   type="tel"
-                  maxLength={13}
                   value={alternatePhone}
                   onChange={(e) => setAlternatePhone(e.target.value)}
+                  onPaste={(e) => handlePhonePaste(e, 'alternate')}
+                  onBlur={() => handlePhoneBlur('alternate')}
                   placeholder="Optional"
                   className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                 />

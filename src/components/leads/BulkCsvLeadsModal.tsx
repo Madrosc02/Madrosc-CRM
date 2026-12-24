@@ -1,5 +1,14 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Download, GitMerge, Upload, X } from 'lucide-react';
+import * as XLSX from 'xlsx';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  GitMerge,
+  Sparkles,
+  Upload,
+  X,
+} from 'lucide-react';
 import { indianStates, indianStatesAndDistricts } from '../../data/indianStatesAndDistricts';
 import { useLeads } from '../../contexts/LeadsContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -8,9 +17,9 @@ import {
   LEAD_EXECUTIVES,
   matchMasterStateAndDistrict,
   normalizeGstinCode,
-  normalizeIndianPhone,
 } from '../../lib/leadsEngine';
-import type { Lead, LeadDuplicateMatch, LeadFormData } from '../../types';
+import { cleanIndianLeadPhone } from '../../utils/phoneSanitizer';
+import type { Lead, LeadDuplicateMatch, LeadFormData, LeadSource } from '../../types';
 import { DuplicateMergeModal } from './DuplicateMergeModal';
 import Spinner from '../ui/Spinner';
 
@@ -25,13 +34,18 @@ interface ParsedLeadCsvRow {
   firmNameConfirmed: boolean;
   contactPerson: string;
   phone: string;
+  alternatePhone: string | null;
+  rawPhone: string;
+  wasAutoCleaned: boolean;
+  phoneCleanNote: string | null;
   email: string;
   state: string;
   district: string;
   rawLocationHint: string;
   stateMatched: boolean;
   districtMatched: boolean;
-  source: LeadFormData['source'];
+  source: LeadSource;
+  platformDisplay: string | null;
   campaignName: string;
   gstin: string;
   expectedFirstOrderValue: number;
@@ -78,16 +92,221 @@ const CITY_TYPO_MAP: Record<string, { state: string; district: string }> = {
   hyd: { state: 'Telangana', district: 'Hyderabad' },
   blr: { state: 'Karnataka', district: 'Bengaluru Urban' },
   bangalore: { state: 'Karnataka', district: 'Bengaluru Urban' },
+  bengaluru: { state: 'Karnataka', district: 'Bengaluru Urban' },
   bombay: { state: 'Maharashtra', district: 'Mumbai' },
   calcutta: { state: 'West Bengal', district: 'Kolkata' },
   madras: { state: 'Tamil Nadu', district: 'Chennai' },
   gurgaon: { state: 'Haryana', district: 'Gurugram' },
   cochin: { state: 'Kerala', district: 'Ernakulam' },
+  allahabad: { state: 'Uttar Pradesh', district: 'Prayagraj' },
+  banaras: { state: 'Uttar Pradesh', district: 'Varanasi' },
+  benaras: { state: 'Uttar Pradesh', district: 'Varanasi' },
+  baroda: { state: 'Gujarat', district: 'Vadodara' },
+  poona: { state: 'Maharashtra', district: 'Pune' },
+  mysore: { state: 'Karnataka', district: 'Mysuru' },
+  trivandrum: { state: 'Kerala', district: 'Thiruvananthapuram' },
+  calicut: { state: 'Kerala', district: 'Kozhikode' },
 };
+
+// Build unique reverse lookup (district name -> state) only for unambiguous districts
+const UNIQUE_DISTRICT_TO_STATE = (() => {
+  const candidates = new Map<string, Set<string>>();
+  for (const state of indianStates) {
+    for (const dist of indianStatesAndDistricts[state] || []) {
+      const key = dist.trim().toLowerCase();
+      if (!candidates.has(key)) candidates.set(key, new Set());
+      candidates.get(key)!.add(state);
+    }
+  }
+  const unique = new Map<string, { state: string; district: string }>();
+  for (const state of indianStates) {
+    for (const dist of indianStatesAndDistricts[state] || []) {
+      const key = dist.trim().toLowerCase();
+      if (candidates.get(key)?.size === 1) {
+        unique.set(key, { state, district: dist });
+      }
+    }
+  }
+  return unique;
+})();
+
+function normalizeHeaderKey(raw: string): string {
+  return String(raw || '')
+    .replace(/[\u200B-\u200F\u202A-\u202E\uFEFF]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\-?()/:.]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '');
+}
+
+function buildRowFieldMap(headers: string[], values: string[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  headers.forEach((rawHeader, idx) => {
+    const val = (values[idx] || '').trim();
+    const norm = normalizeHeaderKey(rawHeader);
+    if (!norm) return;
+    if (!(norm in map) || (!map[norm] && val)) {
+      map[norm] = val;
+    }
+    const compact = norm.replace(/_/g, '');
+    if (compact && (!(compact in map) || (!map[compact] && val))) {
+      map[compact] = val;
+    }
+  });
+  return map;
+}
+
+function pickField(map: Record<string, string>, keys: string[]): string {
+  for (const k of keys) {
+    const v = map[k];
+    if (v && v.trim()) return v.trim();
+  }
+  for (const k of keys) {
+    const compact = k.replace(/_/g, '');
+    const v = map[compact];
+    if (v && v.trim()) return v.trim();
+  }
+  return '';
+}
+
+function hasAnyHeader(headers: string[], keys: string[]): boolean {
+  const set = new Set<string>();
+  headers.forEach((h) => {
+    const norm = normalizeHeaderKey(h);
+    if (!norm) return;
+    set.add(norm);
+    set.add(norm.replace(/_/g, ''));
+  });
+  return keys.some((k) => set.has(k) || set.has(k.replace(/_/g, '')));
+}
+
+function parseDelimitedText(text: string, delimiter: '\t' | ','): string[][] {
+  if (delimiter === ',') return parseCsvRows(text);
+  const rows: string[][] = [];
+  let currentRow: string[] = [];
+  let currentField = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1];
+
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        currentField += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        currentField += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === '\t') {
+      currentRow.push(currentField.trim());
+      currentField = '';
+    } else if (ch === '\r' && next === '\n') {
+      currentRow.push(currentField.trim());
+      rows.push(currentRow);
+      currentRow = [];
+      currentField = '';
+      i++;
+    } else if (ch === '\n' || ch === '\r') {
+      currentRow.push(currentField.trim());
+      rows.push(currentRow);
+      currentRow = [];
+      currentField = '';
+    } else {
+      currentField += ch;
+    }
+  }
+  if (currentField.length > 0 || currentRow.length > 0) {
+    currentRow.push(currentField.trim());
+    rows.push(currentRow);
+  }
+  return rows.filter((row) => row.some((cell) => cell.length > 0));
+}
+
+async function readSpreadsheetOrCsvMatrix(file: File): Promise<string[][]> {
+  const lowerName = file.name.toLowerCase();
+  const isExcel = lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls');
+  const buffer = await file.arrayBuffer();
+
+  if (isExcel) {
+    const wb = XLSX.read(buffer, { type: 'array', raw: false, cellText: true });
+    const sheetName = wb.SheetNames.find((name) => {
+      const ws = wb.Sheets[name];
+      return ws && ws['!ref'];
+    });
+    if (!sheetName) return [];
+
+    const sheet = wb.Sheets[sheetName];
+    const ref = sheet['!ref'];
+    if (!ref) return [];
+
+    const range = XLSX.utils.decode_range(ref);
+    const matrix: string[][] = [];
+
+    for (let r = range.s.r; r <= range.e.r; r++) {
+      const rowVals: string[] = [];
+      let hasContent = false;
+      for (let c = range.s.c; c <= range.e.c; c++) {
+        const addr = XLSX.utils.encode_cell({ r, c });
+        const cell = sheet[addr];
+        let val = '';
+        if (cell) {
+          if (cell.t === 's') {
+            // Preserve exact text (including damaged scientific notation strings like '9.19877E+11')
+            val = String(cell.v ?? cell.w ?? '').trim();
+          } else if (cell.t === 'n' && typeof cell.v === 'number' && Number.isFinite(cell.v)) {
+            const formatted = typeof cell.w === 'string' ? cell.w.trim() : '';
+            if (formatted && !/[eE][+-]?\d+/.test(formatted)) {
+              // Keep formatted text (e.g. "+91 98765 43210" custom format)
+              val = formatted;
+            } else if (Number.isInteger(cell.v) && Math.abs(cell.v) < 1e15) {
+              // Rescue intact 12-digit Excel integers (e.g. 919876543210) that General displays as 9.19877E+11
+              val = String(cell.v);
+            } else {
+              val = formatted || String(cell.v);
+            }
+          } else {
+            val = String(cell.w ?? cell.v ?? '').trim();
+          }
+        }
+        if (val) hasContent = true;
+        rowVals.push(val);
+      }
+      if (hasContent) matrix.push(rowVals);
+    }
+
+    return matrix;
+  }
+
+  // CSV / TSV handling (supports UTF-16LE / UTF-16BE Meta exports & UTF-8 BOM)
+  const bytes = new Uint8Array(buffer);
+  let text: string;
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    text = new TextDecoder('utf-16le').decode(bytes);
+  } else if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    text = new TextDecoder('utf-16be').decode(bytes);
+  } else {
+    text = new TextDecoder('utf-8').decode(bytes);
+  }
+  text = text.replace(/^\uFEFF/, '');
+
+  const firstLine = text.split(/\r?\n/, 1)[0] || '';
+  const tabCount = (firstLine.match(/\t/g) || []).length;
+  const commaCount = (firstLine.match(/,/g) || []).length;
+  const delimiter: '\t' | ',' = tabCount > 0 && tabCount >= commaCount ? '\t' : ',';
+
+  return parseDelimitedText(text, delimiter);
+}
 
 function smartNormalizeRawLocation(
   rawState: string,
   rawDistrict: string,
+  rawCityState = '',
 ): {
   state: string;
   district: string;
@@ -95,9 +314,33 @@ function smartNormalizeRawLocation(
   districtMatched: boolean;
   rawHint: string;
 } {
-  const combinedHint = [rawDistrict, rawState].map((s) => s.trim()).filter(Boolean).join(', ');
+  let candidateState = rawState.trim();
+  let candidateDistrict = rawDistrict.trim();
+
+  // If city_state or location has "City, State" and state is empty, split cleanly
+  const compositeSource = rawCityState.trim() || (!candidateState ? candidateDistrict : '');
+  if (!candidateState && compositeSource && /[,/-]/.test(compositeSource)) {
+    const parts = compositeSource
+      .split(/[,/-]+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (parts.length >= 2) {
+      if (!candidateDistrict || candidateDistrict === compositeSource) {
+        candidateDistrict = parts[0];
+      }
+      candidateState = parts[parts.length - 1];
+    }
+  } else if (!candidateDistrict && rawCityState.trim()) {
+    candidateDistrict = rawCityState.trim();
+  }
+
+  const combinedHint = [rawDistrict, rawCityState, rawState]
+    .map((s) => s.trim())
+    .filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx)
+    .join(', ');
+
   // 1) Direct master match first
-  const direct = matchMasterStateAndDistrict(rawState, rawDistrict);
+  const direct = matchMasterStateAndDistrict(candidateState, candidateDistrict);
   if (direct.stateMatched && direct.districtMatched) {
     return {
       state: direct.state,
@@ -127,8 +370,6 @@ function smartNormalizeRawLocation(
   }
 
   // 3) Try state abbreviation expansion (e.g. "ap" -> "Andhra Pradesh")
-  let candidateState = rawState.trim();
-  let candidateDistrict = rawDistrict.trim();
   const tokens = lowerCombined.split(/[\s,/-]+/).filter(Boolean);
   for (const tok of tokens) {
     if (STATE_ABBR_MAP[tok]) {
@@ -137,11 +378,35 @@ function smartNormalizeRawLocation(
     }
   }
   const cleanedDist = candidateDistrict
-    .replace(/\b(ap|mp|up|hp|uk|tn|ka|mh|gj|rj|pb|hr|jk|wb|br|dl|kl|ts|cg|jh|od|as)\b/gi, '')
+    .replace(/\b(ap|mp|up|hp|uk|ua|tn|ka|mh|gj|rj|pb|hr|jk|wb|br|dl|kl|ts|tg|cg|jh|od|or|as|ch)\b/gi, '')
     .trim();
   if (cleanedDist) candidateDistrict = cleanedDist;
 
   const secondPass = matchMasterStateAndDistrict(candidateState, candidateDistrict);
+  if (secondPass.stateMatched && secondPass.districtMatched) {
+    return {
+      state: secondPass.state,
+      district: secondPass.district,
+      stateMatched: true,
+      districtMatched: true,
+      rawHint: combinedHint,
+    };
+  }
+
+  // 4) Reverse lookup when Meta only supplies a city/district (only if unambiguous!)
+  if (!secondPass.stateMatched && candidateDistrict) {
+    const unique = UNIQUE_DISTRICT_TO_STATE.get(candidateDistrict.toLowerCase());
+    if (unique) {
+      return {
+        state: unique.state,
+        district: unique.district,
+        stateMatched: true,
+        districtMatched: true,
+        rawHint: combinedHint,
+      };
+    }
+  }
+
   if (secondPass.stateMatched || secondPass.districtMatched) {
     return {
       state: secondPass.stateMatched ? secondPass.state : '',
@@ -161,11 +426,86 @@ function smartNormalizeRawLocation(
   };
 }
 
+function resolveLeadSourceAndPlatform(params: {
+  rawSource: string;
+  rawPlatform: string;
+  isMetaSheet: boolean;
+}): { source: LeadSource; platformDisplay: string | null } {
+  const platformLower = params.rawPlatform.trim().toLowerCase();
+  let platformDisplay: string | null = null;
+  if (platformLower === 'fb' || platformLower.includes('facebook')) {
+    platformDisplay = 'Facebook Ads';
+  } else if (platformLower === 'ig' || platformLower.includes('instagram')) {
+    platformDisplay = 'Instagram Ads';
+  } else if (platformLower.includes('meta')) {
+    platformDisplay = 'Meta Ads';
+  }
+
+  const srcLower = params.rawSource.trim().toLowerCase();
+  if (srcLower) {
+    if (
+      srcLower.includes('meta') ||
+      srcLower.includes('facebook') ||
+      srcLower === 'fb' ||
+      srcLower.includes('instagram') ||
+      srcLower === 'ig'
+    ) {
+      return {
+        source: 'Meta Ads',
+        platformDisplay:
+          platformDisplay ||
+          (srcLower.includes('instagram') || srcLower === 'ig'
+            ? 'Instagram Ads'
+            : srcLower.includes('facebook') || srcLower === 'fb'
+            ? 'Facebook Ads'
+            : null),
+      };
+    }
+    if (srcLower.includes('indiamart')) return { source: 'IndiaMART', platformDisplay };
+    if (srcLower.includes('pharmahoper')) return { source: 'PharmaHopers', platformDisplay };
+    if (srcLower.includes('tradeindia')) return { source: 'TradeIndia', platformDisplay };
+    if (srcLower.includes('web')) return { source: 'Website', platformDisplay };
+    if (srcLower.includes('refer')) return { source: 'Referral', platformDisplay };
+    if (srcLower.includes('walk') || srcLower.includes('direct')) {
+      return { source: 'Walk-In / Direct', platformDisplay };
+    }
+    if (srcLower.includes('csv') || srcLower.includes('excel') || srcLower.includes('bulk')) {
+      return { source: 'Bulk CSV', platformDisplay };
+    }
+  }
+
+  if (platformDisplay || params.isMetaSheet) {
+    return { source: 'Meta Ads', platformDisplay };
+  }
+
+  return { source: 'Bulk CSV', platformDisplay: null };
+}
+
+function summarizeCleanReasons(autoCleanedRows: ParsedLeadCsvRow[]): string {
+  if (autoCleanedRows.length === 0) return 'All phone numbers were already clean';
+  const tags = new Set<string>();
+  for (const r of autoCleanedRows) {
+    const note = (r.phoneCleanNote || '').toLowerCase();
+    if (note.includes('+91') || note.includes('0091') || note.includes('91')) tags.add('+91');
+    if (note.includes('link')) tags.add('links');
+    if (note.includes('p:')) tags.add('p:');
+    if (note.includes('spaces')) tags.add('spaces');
+    if (note.includes('split')) tags.add('split numbers');
+    if (note.includes('leading 0')) tags.add('leading 0');
+    if (note.includes('tel/prefix')) tags.add('prefixes');
+  }
+  const list = Array.from(tags);
+  if (list.length === 0) return 'normalized to 10-digit Indian mobile';
+  if (list.length === 1) return `from ${list[0]}`;
+  if (list.length === 2) return `from ${list[0]} & ${list[1]}`;
+  return `from ${list.slice(0, 2).join(', ')} & ${list[2]}`;
+}
+
 const SAMPLE_CSV = [
-  'firm_name,contact_person,phone,email,state,district,source,campaign_name,gstin,expected_order,assigned_to',
-  'Narmada Health Agencies,Ritesh Patel,9826012345,ritesh@narmadahealth.in,Madhya Pradesh,Indore,Meta Ads,MP Expansion Q4,23AAACN4412M1Z5,140000,Sneha M.',
-  'Kaveri Meditech,Suresh Nair,9847011223,suresh@kaverimed.in,Kerala,Ernakulam,IndiaMART,South Gastro,32AAACK8821B1Z2,115000,Arjun V.',
-  ',Alok Mishra,9839011229,alok@gangapharma.in,,vijawada ap,PharmaHopers,AP Expansion,,95000,Rajesh K.',
+  'firm_name,contact_person,phone_number,email,state,district,platform,campaign_name,gstin,expected_order',
+  'Narmada Health Agencies,Ritesh Patel,p:+91 98260 12345,ritesh@narmadahealth.in,Madhya Pradesh,Indore,fb,MP Expansion Q4,23AAACN4412M1Z5,140000',
+  'Kaveri Meditech,Suresh Nair,https://wa.me/919847011223,suresh@kaverimed.in,Kerala,Ernakulam,ig,South Gastro,32AAACK8821B1Z2,115000',
+  ',Alok Mishra,9839011229 / 091234-56789,alok@gangapharma.in,,vijawada ap,fb,AP Expansion,,95000',
 ].join('\n');
 
 export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, onClose }) => {
@@ -177,6 +517,7 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
   const [fileName, setFileName] = useState('');
   const [isParsing, setIsParsing] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
   const [completeOnly, setCompleteOnly] = useState(false);
   const [mergeTarget, setMergeTarget] = useState<{
     rowNum: number;
@@ -213,11 +554,19 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
   const skippedRowsCount = useMemo(
     () =>
       rows.filter(
-        (r) =>
-          !r.merged &&
-          (r.duplicate.matchType !== 'NONE' || Boolean(r.invalidReason)),
+        (r) => !r.merged && (r.duplicate.matchType !== 'NONE' || Boolean(r.invalidReason)),
       ).length,
     [rows],
+  );
+
+  const autoCleanedRows = useMemo(
+    () => rows.filter((r) => r.wasAutoCleaned && !r.invalidReason),
+    [rows],
+  );
+
+  const autoCleanedSummary = useMemo(
+    () => summarizeCleanReasons(autoCleanedRows),
+    [autoCleanedRows],
   );
 
   const importableRows = completeOnly ? completeRows : [...completeRows, ...pendingConfirmRows];
@@ -229,22 +578,32 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'madrosc_leads_import_template.csv';
+    a.download = 'madrosc_meta_leads_import_template.csv';
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  const processCsvText = async (text: string) => {
+  const processFile = async (file: File) => {
     setIsParsing(true);
     try {
-      const matrix = parseCsvRows(text);
+      const matrix = await readSpreadsheetOrCsvMatrix(file);
       if (matrix.length <= 1) {
-        addToast('CSV file is empty or contains only headers.', 'info');
+        addToast('File is empty or contains only headers.', 'info');
         setRows([]);
         return;
       }
 
-      const headers = matrix[0].map((h) => h.trim().toLowerCase().replace(/[\s_-]+/g, ''));
+      const rawHeaders = matrix[0];
+      const isMetaSheet = hasAnyHeader(rawHeaders, [
+        'platform',
+        'campaign_name',
+        'ad_name',
+        'adset_name',
+        'form_name',
+        'phone_number',
+        'your_phone_number',
+      ]);
+
       const seenPhones = new Set<string>();
       const seenGstins = new Set<string>();
       const parsed: ParsedLeadCsvRow[] = [];
@@ -253,16 +612,70 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
         const vals = matrix[i];
         if (vals.every((v) => !v.trim())) continue;
 
-        const map: Record<string, string> = {};
-        headers.forEach((h, idx) => {
-          map[h] = (vals[idx] || '').trim();
-        });
+        const map = buildRowFieldMap(rawHeaders, vals);
 
-        const phone = normalizeIndianPhone(map.phone || map.mobile || map.contact || map.phonenumber);
-        const gstin = normalizeGstinCode(map.gstin);
+        // 1. Extract & auto-clean phone BEFORE duplicate detection
+        const rawPhone = pickField(map, [
+          'phone_number',
+          'phone',
+          'your_phone_number',
+          'whatsapp_number',
+          'whatsapp',
+          'mobile_number',
+          'mobile',
+          'contact_number',
+          'contact',
+          'mob',
+          'tel',
+          'telephone',
+        ]);
+        const cleanedPhone = cleanIndianLeadPhone(rawPhone);
+        const phone = cleanedPhone.primaryPhone || '';
 
-        const rawFirm = map.firmname || map.companyname || map.businessname || map.name || '';
-        const rawContact = map.contactperson || map.proprietor || map.fullname || '';
+        // Optional separate alternate_phone column fallback
+        const rawAltCol = pickField(map, [
+          'alternate_phone',
+          'alt_phone',
+          'secondary_phone',
+          'phone_2',
+          'alternate_number',
+          'alternate_contact',
+        ]);
+        const cleanedAltCol = rawAltCol ? cleanIndianLeadPhone(rawAltCol) : null;
+        const alternatePhone =
+          cleanedPhone.alternatePhone ||
+          (cleanedAltCol?.primaryPhone && cleanedAltCol.primaryPhone !== phone
+            ? cleanedAltCol.primaryPhone
+            : null);
+
+        const gstin = normalizeGstinCode(pickField(map, ['gstin', 'gst_number', 'gst']));
+
+        // 2. Auto-recognize Firm Name & Contact Person (including first_name + last_name)
+        const rawFirm = pickField(map, [
+          'firm_name',
+          'company_name',
+          'company',
+          'business_name',
+          'shop_name',
+          'organization',
+          'organisation',
+          'agency_name',
+          'medical_name',
+          'store_name',
+        ]);
+        const firstLast = [pickField(map, ['first_name']), pickField(map, ['last_name'])]
+          .filter(Boolean)
+          .join(' ')
+          .trim();
+        const rawContact =
+          pickField(map, [
+            'contact_person',
+            'full_name',
+            'lead_name',
+            'name',
+            'proprietor',
+            'owner_name',
+          ]) || firstLast;
 
         let firmName = rawFirm;
         let firmNameConfirmed = Boolean(rawFirm);
@@ -278,28 +691,66 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
         }
         const contactPerson = rawContact || rawFirm || 'Proprietor';
 
-        const rawState = map.state || '';
-        const rawDistrict = map.district || map.city || map.location || '';
-        const loc = smartNormalizeRawLocation(rawState, rawDistrict);
+        // 3. Smart Location Resolution / raw_location_hint
+        const rawState = pickField(map, ['state', 'your_state', 'region']);
+        const rawDistrict = pickField(map, [
+          'district',
+          'city',
+          'your_city',
+          'city_town',
+          'location',
+          'your_location',
+          'area',
+          'town',
+        ]);
+        const rawCityState = pickField(map, ['city_state', 'city_and_state']);
+        const loc = smartNormalizeRawLocation(rawState, rawDistrict, rawCityState);
 
-        // STRICTLY skip only missing/invalid phones or duplicates!
+        // 4. Campaign / Source / Platform auto-mapping (safe for DB source CHECK constraint)
+        const rawSource = pickField(map, ['source', 'lead_source']);
+        const rawPlatform = pickField(map, ['platform']);
+        const { source, platformDisplay } = resolveLeadSourceAndPlatform({
+          rawSource,
+          rawPlatform,
+          isMetaSheet,
+        });
+
+        const baseCampaign =
+          pickField(map, ['campaign_name', 'campaign', 'form_name', 'ad_name', 'adset_name']) || '';
+        const campaignParts: string[] = [];
+        if (platformDisplay && !baseCampaign.toLowerCase().includes(platformDisplay.split(' ')[0].toLowerCase())) {
+          campaignParts.push(platformDisplay);
+        }
+        if (baseCampaign) campaignParts.push(baseCampaign);
+        const campaignName =
+          campaignParts.join(' · ') ||
+          (source === 'Meta Ads' ? 'Meta Lead Ads Import' : 'Bulk Lead Import');
+
+        // 5. Strict validation: skip only invalid/missing phones or duplicates
         let invalidReason: string | undefined;
-        if (!/^\d{10}$/.test(phone)) invalidReason = 'Invalid / missing 10-digit phone';
-        else if (seenPhones.has(phone)) invalidReason = 'Duplicate mobile in CSV';
-        else if (gstin && seenGstins.has(gstin)) invalidReason = 'Duplicate GSTIN in CSV';
+        if (!cleanedPhone.isValid || !phone) {
+          invalidReason = cleanedPhone.errorReason || 'Invalid / missing 10-digit phone';
+        } else if (seenPhones.has(phone)) {
+          invalidReason = 'Duplicate mobile in file';
+        } else if (gstin && seenGstins.has(gstin)) {
+          invalidReason = 'Duplicate GSTIN in file';
+        }
 
-        if (/^\d{10}$/.test(phone)) seenPhones.add(phone);
+        if (cleanedPhone.isValid && phone) seenPhones.add(phone);
         if (gstin) seenGstins.add(gstin);
 
-        const duplicate =
-          !invalidReason
-            ? await checkDuplicate(phone, gstin)
-            : ({ matchType: 'NONE' } as LeadDuplicateMatch);
+        const duplicate = !invalidReason
+          ? await checkDuplicate(phone, gstin)
+          : ({ matchType: 'NONE' } as LeadDuplicateMatch);
 
-        const execCandidate = map.assignedto || map.executive || '';
+        const execCandidate = pickField(map, ['assigned_to', 'executive', 'owner']);
         const assignedTo =
           LEAD_EXECUTIVES.find((e) => e.toLowerCase() === execCandidate.toLowerCase()) ||
-          LEAD_EXECUTIVES[(i - 1) % LEAD_EXECUTIVES.length];
+          LEAD_EXECUTIVES[(i - 1) % LEAD_EXECUTIVES.length] ||
+          'Unassigned';
+
+        const email = pickField(map, ['email', 'email_address', 'work_email']);
+        const rawOrder = pickField(map, ['expected_order', 'expected_first_order_value', 'budget']);
 
         parsed.push({
           rowNum: i + 1,
@@ -307,16 +758,21 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
           firmNameConfirmed,
           contactPerson,
           phone,
-          email: map.email || '',
+          alternatePhone,
+          rawPhone,
+          wasAutoCleaned: cleanedPhone.wasAutoCleaned,
+          phoneCleanNote: cleanedPhone.cleanNote,
+          email,
           state: loc.state,
           district: loc.district,
           rawLocationHint: loc.rawHint,
           stateMatched: loc.stateMatched,
           districtMatched: loc.districtMatched,
-          source: 'Bulk CSV',
-          campaignName: map.campaignname || map.campaign || 'Bulk CSV Import',
+          source,
+          platformDisplay,
+          campaignName,
           gstin,
-          expectedFirstOrderValue: Number(map.expectedorder || map.expectedfirstordervalue || 90000) || 90000,
+          expectedFirstOrderValue: Number(rawOrder.replace(/[^\d.]/g, '')) || 90000,
           assignedTo,
           duplicate,
           invalidReason,
@@ -324,6 +780,9 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
       }
 
       setRows(parsed);
+    } catch (err: any) {
+      addToast(err?.message || 'Could not parse uploaded file. Check format and retry.', 'error');
+      setRows([]);
     } finally {
       setIsParsing(false);
     }
@@ -332,11 +791,7 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
   const handleFileChange = (file?: File | null) => {
     if (!file) return;
     setFileName(file.name);
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      void processCsvText(String(ev.target?.result || ''));
-    };
-    reader.readAsText(file);
+    void processFile(file);
   };
 
   const handleFixLocation = (rowNum: number, nextState: string, nextDistrict: string) => {
@@ -367,13 +822,14 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
           firmNameConfirmed: r.firmNameConfirmed,
           contactPerson: r.contactPerson,
           phoneNormalized: r.phone,
+          alternatePhone: r.alternatePhone || undefined,
           email: r.email || undefined,
           state: locConfirmed ? r.state : null,
           district: locConfirmed ? r.district : null,
           cityTown: locConfirmed ? r.district : undefined,
           locationConfirmed: locConfirmed,
           rawLocationHint: !locConfirmed && r.rawLocationHint ? r.rawLocationHint : null,
-          source: 'Bulk CSV',
+          source: r.source,
           campaignName: r.campaignName,
           businessProfile: 'Existing Pharma Distributor',
           licenseReadiness: r.gstin ? 'Verified 20B/21B + GST' : 'Applied / Under Process',
@@ -389,23 +845,28 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
       setFileName('');
       onClose();
     } catch (err: any) {
-      addToast(err?.message || 'Bulk CSV import failed', 'error');
+      addToast(err?.message || 'Bulk lead import failed', 'error');
     } finally {
       setIsImporting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+      onClick={onClose}
+    >
       <div
         className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-border px-6 py-4">
           <div>
-            <h2 className="text-lg font-bold text-foreground">Bulk CSV Lead Import (Frictionless Progressive Profiling)</h2>
+            <h2 className="text-lg font-bold text-foreground">
+              Bulk Lead Import — Raw Meta / CSV / Excel
+            </h2>
             <p className="text-xs text-muted-foreground">
-              Only invalid/missing phones and duplicates are skipped — unconfirmed location or firm name leads import immediately to confirm on call.
+              Drop untouched Facebook/Instagram CSV or Excel exports — phones auto-clean (`p:+91`, WhatsApp links, spaces &amp; splits) before duplicate checks.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -430,19 +891,35 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
         <div className="flex-1 overflow-y-auto p-6 space-y-4">
           <div
             onClick={() => fileRef.current?.click()}
-            className="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border bg-muted/30 p-6 text-center hover:border-primary/60 transition-colors cursor-pointer"
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragging(false);
+              handleFileChange(e.dataTransfer.files?.[0]);
+            }}
+            className={`flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-6 text-center transition-colors cursor-pointer ${
+              isDragging
+                ? 'border-primary bg-primary/5'
+                : 'border-border bg-muted/30 hover:border-primary/60'
+            }`}
           >
             <Upload className="size-6 text-primary" />
             <p className="text-sm font-semibold text-foreground">
-              {fileName ? `Loaded: ${fileName}` : 'Click to upload .csv file of PCD franchise inquiries'}
+              {fileName
+                ? `Loaded: ${fileName}`
+                : 'Click or drag & drop .csv, .xlsx, or .xls Meta / Lead sheet'}
             </p>
             <p className="text-xs text-muted-foreground">
-              Expected columns: firm_name, contact_person, phone, state, district, source, campaign_name, gstin
+              Auto-matches Meta headers (`phone_number`, `full_name`, `company_name`, `city`, `campaign_name`, `platform`) &amp; Madrosc columns
             </p>
             <input
               ref={fileRef}
               type="file"
-              accept=".csv,text/csv"
+              accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
               className="hidden"
               onChange={(e) => handleFileChange(e.target.files?.[0])}
             />
@@ -450,27 +927,52 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
 
           {isParsing && (
             <div className="flex items-center justify-center py-8 gap-2 text-sm text-muted-foreground">
-              <Spinner className="size-5" /> Validating phones, GSTINs, and normalizing location hints...
+              <Spinner className="size-5" /> Auto-cleaning phones, resolving Meta headers, checking duplicates &amp; locations...
             </div>
           )}
 
           {!isParsing && rows.length > 0 && (
             <>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                 <div className="rounded-lg border border-emerald-300/70 bg-emerald-50/70 p-3 dark:border-emerald-800/60 dark:bg-emerald-950/30">
                   <p className="font-semibold text-emerald-800 dark:text-emerald-300">Ready — Complete</p>
-                  <p className="text-xl font-bold text-emerald-900 dark:text-emerald-200 tabular-nums">{completeRows.length}</p>
-                  <p className="text-[10px] text-emerald-700/80 dark:text-emerald-300/80">Phone, firm &amp; district confirmed</p>
+                  <p className="text-xl font-bold text-emerald-900 dark:text-emerald-200 tabular-nums">
+                    {completeRows.length}
+                  </p>
+                  <p className="text-[10px] text-emerald-700/80 dark:text-emerald-300/80">
+                    Phone, firm &amp; district confirmed
+                  </p>
                 </div>
                 <div className="rounded-lg border border-amber-300/70 bg-amber-50/70 p-3 dark:border-amber-800/60 dark:bg-amber-950/30">
                   <p className="font-semibold text-amber-800 dark:text-amber-300">Ready — Confirm on Call</p>
-                  <p className="text-xl font-bold text-amber-900 dark:text-amber-200 tabular-nums">{pendingConfirmRows.length}</p>
-                  <p className="text-[10px] text-amber-800/80 dark:text-amber-300/80">Will import as Details Pending</p>
+                  <p className="text-xl font-bold text-amber-900 dark:text-amber-200 tabular-nums">
+                    {pendingConfirmRows.length}
+                  </p>
+                  <p className="text-[10px] text-amber-800/80 dark:text-amber-300/80">
+                    Will import as Details Pending
+                  </p>
+                </div>
+                <div className="rounded-lg border border-teal-300/70 bg-teal-50/70 p-3 dark:border-teal-800/60 dark:bg-teal-950/30">
+                  <p className="flex items-center gap-1 font-semibold text-teal-800 dark:text-teal-300">
+                    <Sparkles className="size-3.5" /> Auto-Cleaned Phones: {autoCleanedRows.length}
+                  </p>
+                  <p className="text-xl font-bold text-teal-900 dark:text-teal-200 tabular-nums">
+                    {autoCleanedRows.length}
+                  </p>
+                  <p className="text-[10px] text-teal-800/80 dark:text-teal-300/80">
+                    {autoCleanedSummary}
+                  </p>
                 </div>
                 <div className="rounded-lg border border-rose-300/70 bg-rose-50/70 p-3 dark:border-rose-800/60 dark:bg-rose-950/30">
-                  <p className="font-semibold text-rose-800 dark:text-rose-300">Duplicates / Invalid Phone Skipped</p>
-                  <p className="text-xl font-bold text-rose-900 dark:text-rose-200 tabular-nums">{skippedRowsCount}</p>
-                  <p className="text-[10px] text-rose-700/80 dark:text-rose-300/80">Strictly bad phone or duplicate only</p>
+                  <p className="font-semibold text-rose-800 dark:text-rose-300">
+                    Duplicates / Invalid Skipped
+                  </p>
+                  <p className="text-xl font-bold text-rose-900 dark:text-rose-200 tabular-nums">
+                    {skippedRowsCount}
+                  </p>
+                  <p className="text-[10px] text-rose-700/80 dark:text-rose-300/80">
+                    Bad/scientific phone or duplicate only
+                  </p>
                 </div>
               </div>
 
@@ -490,22 +992,77 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
                       const stateDists = indianStatesAndDistricts[r.state] || [];
                       const hasDup = r.duplicate.matchType !== 'NONE';
                       const hasError = Boolean(r.invalidReason);
-                      const needsLocFix = !hasDup && !hasError && (!r.stateMatched || !r.districtMatched);
+                      const needsLocFix =
+                        !hasDup && !hasError && (!r.stateMatched || !r.districtMatched);
                       const needsFirmFix = !hasDup && !hasError && !r.firmNameConfirmed;
 
                       return (
                         <tr key={r.rowNum} className="hover:bg-muted/30">
-                          <td className="px-3 py-2.5 font-mono text-muted-foreground">#{r.rowNum}</td>
+                          <td className="px-3 py-2.5 font-mono text-muted-foreground">
+                            #{r.rowNum}
+                          </td>
                           <td className="px-3 py-2.5">
                             <p className="font-semibold text-foreground">{r.firmName || '—'}</p>
                             <p className="text-[11px] text-muted-foreground">{r.contactPerson}</p>
-                            {needsFirmFix && (
-                              <span className="mt-0.5 inline-flex items-center rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
-                                Confirm Firm on Call
-                              </span>
+                            <div className="mt-0.5 flex flex-wrap gap-1">
+                              {r.platformDisplay && (
+                                <span className="inline-flex items-center rounded-full bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300">
+                                  {r.platformDisplay}
+                                </span>
+                              )}
+                              {needsFirmFix && (
+                                <span className="inline-flex items-center rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                                  Confirm Firm on Call
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            {r.phone ? (
+                              <div className="space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono font-bold tabular-nums text-foreground">
+                                    {r.phone}
+                                  </span>
+                                  {r.wasAutoCleaned && (
+                                    <span
+                                      title={r.phoneCleanNote || 'Auto-cleaned phone'}
+                                      className="inline-flex items-center rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+                                    >
+                                      Auto-Cleaned
+                                    </span>
+                                  )}
+                                </div>
+                                {r.wasAutoCleaned && (
+                                  <p
+                                    title={r.rawPhone}
+                                    className="max-w-[210px] truncate text-[10px] text-muted-foreground"
+                                  >
+                                    from: {r.rawPhone}
+                                  </p>
+                                )}
+                                {r.alternatePhone && (
+                                  <p className="text-[10px] font-medium tabular-nums text-sky-700 dark:text-sky-300">
+                                    Alt saved: {r.alternatePhone}
+                                  </p>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="space-y-0.5">
+                                <span className="font-mono text-rose-600 dark:text-rose-400">
+                                  —
+                                </span>
+                                {r.rawPhone && (
+                                  <p
+                                    title={r.rawPhone}
+                                    className="max-w-[210px] truncate text-[10px] text-muted-foreground"
+                                  >
+                                    raw: {r.rawPhone}
+                                  </p>
+                                )}
+                              </div>
                             )}
                           </td>
-                          <td className="px-3 py-2.5 font-mono">{r.phone || '—'}</td>
                           <td className="px-3 py-2.5">
                             {needsLocFix ? (
                               <div className="space-y-1">
@@ -524,7 +1081,9 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
                                   </select>
                                   <select
                                     value={r.districtMatched ? r.district : ''}
-                                    onChange={(e) => handleFixLocation(r.rowNum, r.state, e.target.value)}
+                                    onChange={(e) =>
+                                      handleFixLocation(r.rowNum, r.state, e.target.value)
+                                    }
                                     className="rounded border border-amber-400 bg-background px-2 py-1 text-[11px]"
                                   >
                                     <option value="">District (optional)</option>
@@ -549,8 +1108,9 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
                           </td>
                           <td className="px-3 py-2.5">
                             {hasError ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 font-semibold text-rose-700 dark:text-rose-300">
-                                <AlertTriangle className="size-3" /> {r.invalidReason}
+                              <span className="inline-flex items-start gap-1 rounded-lg bg-rose-500/15 px-2 py-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                                <AlertTriangle className="size-3 shrink-0 mt-0.5" />
+                                <span>{r.invalidReason}</span>
                               </span>
                             ) : r.merged ? (
                               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
@@ -564,22 +1124,24 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
                                     ? `Client Blocked (${r.duplicate.name})`
                                     : `Lead Match (${r.duplicate.leadCode})`}
                                 </span>
-                                {r.duplicate.matchType === 'LEAD' && r.duplicate.id && (() => {
-                                  const existing = leads.find((l) => l.id === r.duplicate.id);
-                                  if (!existing) return null;
-                                  return (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setMergeTarget({ rowNum: r.rowNum, existingLead: existing, row: r })
-                                      }
-                                      className="inline-flex items-center gap-1 rounded bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-amber-700 cursor-pointer"
-                                    >
-                                      <GitMerge className="size-2.5" />
-                                      Merge
-                                    </button>
-                                  );
-                                })()}
+                                {r.duplicate.matchType === 'LEAD' &&
+                                  r.duplicate.id &&
+                                  (() => {
+                                    const existing = leads.find((l) => l.id === r.duplicate.id);
+                                    if (!existing) return null;
+                                    return (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setMergeTarget({ rowNum: r.rowNum, existingLead: existing, row: r })
+                                        }
+                                        className="inline-flex items-center gap-1 rounded bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-amber-700 cursor-pointer"
+                                      >
+                                        <GitMerge className="size-2.5" />
+                                        Merge
+                                      </button>
+                                    );
+                                  })()}
                               </div>
                             ) : needsLocFix || needsFirmFix ? (
                               <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-800 dark:text-amber-300">
@@ -648,7 +1210,7 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
             source: mergeTarget.row.source,
             district: mergeTarget.row.district || undefined,
             state: mergeTarget.row.state || undefined,
-            notes: `CSV Re-Inquiry (${mergeTarget.row.campaignName || 'Bulk CSV'})`,
+            notes: `Import Re-Inquiry (${mergeTarget.row.campaignName || 'Bulk Lead Import'})`,
           }}
           onMerged={() => {
             setRows((prev) =>

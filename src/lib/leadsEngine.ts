@@ -21,6 +21,7 @@ import {
   WhitespaceOpportunityTier,
 } from '../types';
 import { getCustomerAllocations, normalizeDistrictKey, resolveMasterDistrictName } from './territoryIntelligence';
+import { cleanIndianLeadPhone, normalizePhoneForComparison } from '../utils/phoneSanitizer';
 
 export const LEAD_EXECUTIVES: string[] = [];
 
@@ -139,12 +140,11 @@ export const LEAD_LOST_REASONS = [
 ] as const;
 
 export function normalizeIndianPhone(raw?: string | null): string {
-  const digits = String(raw || '').replace(/\D/g, '');
-  return digits.length >= 10 ? digits.slice(-10) : digits;
+  return normalizePhoneForComparison(raw);
 }
 
 export function isValidIndianPhone(raw?: string | null): boolean {
-  return /^[6-9]\d{9}$/.test(normalizeIndianPhone(raw));
+  return cleanIndianLeadPhone(raw).isValid;
 }
 
 export function normalizeGstinCode(raw?: string | null): string {
