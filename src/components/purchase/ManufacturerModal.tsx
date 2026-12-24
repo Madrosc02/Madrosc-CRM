@@ -1,15 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Building2, Save, X } from 'lucide-react';
+import { Building2, Plus, Save, Trash2, Users, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import type { Manufacturer } from '../../types/purchase';
+import type { Manufacturer, VendorDepartmentContact } from '../../types/purchase';
+import { cleanIndianLeadPhone } from '../../utils/phoneSanitizer';
 import {
   CERTIFICATIONS_LIST,
   getGstStateCode,
   INDIAN_STATE_GST_CODES,
   MANUFACTURING_SEGMENTS,
   SCHEDULE_M_STATUSES,
+  VENDOR_DEPARTMENTS,
 } from '../../utils/purchaseNormalization';
 
 interface ManufacturerModalProps {
@@ -57,6 +59,7 @@ export const ManufacturerModal: React.FC<ManufacturerModalProps> = ({
   const [fssaiLicenseNo, setFssaiLicenseNo] = useState('');
   const [isActive, setIsActive] = useState(true);
   const [notes, setNotes] = useState('');
+  const [deptContacts, setDeptContacts] = useState<VendorDepartmentContact[]>([]);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -88,6 +91,9 @@ export const ManufacturerModal: React.FC<ManufacturerModalProps> = ({
       setFssaiLicenseNo(editing.fssai_license_no || '');
       setIsActive(editing.is_active ?? true);
       setNotes(editing.notes || '');
+      setDeptContacts(
+        Array.isArray(editing.department_contacts) ? editing.department_contacts : [],
+      );
     } else {
       setManufacturerName('');
       setPlantAddress('');
@@ -115,6 +121,7 @@ export const ManufacturerModal: React.FC<ManufacturerModalProps> = ({
       setFssaiLicenseNo('');
       setIsActive(true);
       setNotes('');
+      setDeptContacts([]);
     }
   }, [isOpen, editing]);
 
@@ -149,7 +156,23 @@ export const ManufacturerModal: React.FC<ManufacturerModalProps> = ({
 
     setSaving(true);
     try {
-      const payload = {
+      const cleanedDeptContacts = deptContacts
+        .filter((c) => c.name.trim() && c.phone.trim())
+        .map((c) => {
+          const ph = cleanIndianLeadPhone(c.phone);
+          const wa = c.whatsapp ? cleanIndianLeadPhone(c.whatsapp) : null;
+          const finalPhone = ph.primaryPhone || c.phone.trim();
+          return {
+            ...c,
+            name: c.name.trim(),
+            phone: finalPhone,
+            whatsapp: wa?.primaryPhone || c.whatsapp?.trim() || finalPhone,
+            email: c.email?.trim() || undefined,
+            notes: c.notes?.trim() || undefined,
+          };
+        });
+
+      const basePayload = {
         manufacturer_name: trimmedName,
         plant_address: plantAddress.trim() || null,
         office_address: officeAddress.trim() || null,
@@ -178,23 +201,46 @@ export const ManufacturerModal: React.FC<ManufacturerModalProps> = ({
         notes: notes.trim() || null,
         updated_at: new Date().toISOString(),
       };
+      const extPayload = {
+        ...basePayload,
+        department_contacts: cleanedDeptContacts,
+      };
 
       if (editing) {
-        const { data, error } = await supabase
+        let { data, error } = await supabase
           .from('manufacturers')
-          .update(payload)
+          .update(extPayload)
           .eq('id', editing.id)
           .select('*')
           .single();
+        if (error && /department_contacts|column .* does not exist|PGRST204/i.test(error.message || '')) {
+          const retry = await supabase
+            .from('manufacturers')
+            .update(basePayload)
+            .eq('id', editing.id)
+            .select('*')
+            .single();
+          data = retry.data;
+          error = retry.error;
+        }
         if (error) throw error;
         addToast(`Updated ${trimmedName}`, 'success');
         onSaved(data as Manufacturer);
       } else {
-        const { data, error } = await supabase
+        let { data, error } = await supabase
           .from('manufacturers')
-          .insert({ ...payload, created_by: user?.id ?? null })
+          .insert({ ...extPayload, created_by: user?.id ?? null })
           .select('*')
           .single();
+        if (error && /department_contacts|column .* does not exist|PGRST204/i.test(error.message || '')) {
+          const retry = await supabase
+            .from('manufacturers')
+            .insert({ ...basePayload, created_by: user?.id ?? null })
+            .select('*')
+            .single();
+          data = retry.data;
+          error = retry.error;
+        }
         if (error) throw error;
         addToast(`Added manufacturer: ${trimmedName}`, 'success');
         onSaved(data as Manufacturer);
@@ -370,6 +416,120 @@ export const ManufacturerModal: React.FC<ManufacturerModalProps> = ({
                   className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground"
                 />
               </div>
+            </div>
+
+            {/* Department Contacts (Rates, Follow-Up & More) */}
+            <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5 dark:border-slate-700 dark:bg-slate-800/40">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200">
+                  <Users className="size-3.5 text-blue-600" />
+                  <span>Department Contacts ({deptContacts.length})</span>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {(['Rates & Quotation', 'Order Follow-Up'] as const).map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() =>
+                        setDeptContacts((prev) => [
+                          ...prev,
+                          {
+                            id: `dc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                            department: preset,
+                            name: '',
+                            phone: '',
+                          },
+                        ])
+                      }
+                      className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-white px-2 py-0.5 text-[10px] font-bold text-blue-700 hover:bg-blue-50 cursor-pointer dark:border-blue-700 dark:bg-slate-900 dark:text-blue-300"
+                    >
+                      <Plus className="size-2.5" /> {preset === 'Rates & Quotation' ? 'Rates' : 'Follow-Up'}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDeptContacts((prev) => [
+                        ...prev,
+                        {
+                          id: `dc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                          department: 'Dispatch & Logistics',
+                          name: '',
+                          phone: '',
+                        },
+                      ])
+                    }
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    <Plus className="size-2.5" /> Other Dept
+                  </button>
+                </div>
+              </div>
+
+              {deptContacts.length === 0 ? (
+                <p className="text-[11px] text-muted-foreground">
+                  Optional: add separate <strong>Rates &amp; Quotation</strong> and <strong>Order Follow-Up</strong> phone numbers for 1-click access.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {deptContacts.map((dc, idx) => (
+                    <div
+                      key={dc.id}
+                      className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 rounded-lg border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-900"
+                    >
+                      <select
+                        value={dc.department}
+                        onChange={(e) =>
+                          setDeptContacts((prev) =>
+                            prev.map((x, i) => (i === idx ? { ...x, department: e.target.value } : x)),
+                          )
+                        }
+                        className="sm:col-span-4 rounded border border-input bg-background px-2 py-1 text-[11px]"
+                      >
+                        {VENDOR_DEPARTMENTS.map((d) => (
+                          <option key={d} value={d}>
+                            {d}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={dc.name}
+                        onChange={(e) =>
+                          setDeptContacts((prev) =>
+                            prev.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)),
+                          )
+                        }
+                        placeholder="Person Name"
+                        className="sm:col-span-4 rounded border border-input bg-background px-2 py-1 text-[11px]"
+                      />
+                      <div className="sm:col-span-4 flex items-center gap-1">
+                        <input
+                          type="tel"
+                          value={dc.phone}
+                          onChange={(e) =>
+                            setDeptContacts((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, phone: e.target.value } : x)),
+                            )
+                          }
+                          placeholder="Mobile"
+                          className="w-full rounded border border-input bg-background px-2 py-1 font-mono text-[11px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeptContacts((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="rounded p-1 text-rose-500 hover:bg-rose-50 cursor-pointer shrink-0"
+                          title="Remove contact"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 

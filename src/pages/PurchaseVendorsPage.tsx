@@ -24,6 +24,7 @@ import { ExcelApprovalUploaderTab } from '../components/purchase/ExcelApprovalUp
 import { ManufacturerModal } from '../components/purchase/ManufacturerModal';
 import { SingleApprovalModal } from '../components/purchase/SingleApprovalModal';
 import { VendorCompareDrawer } from '../components/purchase/VendorCompareDrawer';
+import { VendorDepartmentContactsModal } from '../components/purchase/VendorDepartmentContactsModal';
 
 export const PurchaseVendorsPage: React.FC = () => {
   const {
@@ -55,6 +56,7 @@ export const PurchaseVendorsPage: React.FC = () => {
     null,
   );
   const [compareNormComp, setCompareNormComp] = useState<string | null>(null);
+  const [deptContactsMfg, setDeptContactsMfg] = useState<Manufacturer | null>(null);
 
   // Shared Proforma PO Builder Modal
   const [poModalOpen, setPoModalOpen] = useState(false);
@@ -265,6 +267,10 @@ export const PurchaseVendorsPage: React.FC = () => {
             setEditingApproval(item);
             setApprovalModalOpen(true);
           }}
+          onOpenDeptContacts={(mfgId) => {
+            const found = manufacturers.find((m) => m.id === mfgId) || null;
+            if (found) setDeptContactsMfg(found);
+          }}
           loading={loading}
         />
       )}
@@ -289,6 +295,7 @@ export const PurchaseVendorsPage: React.FC = () => {
             setFinderMfgFilter(mfgId);
             setActiveTab('finder');
           }}
+          onOpenDeptContacts={(m) => setDeptContactsMfg(m)}
           onCreatePoForManufacturer={(mfgId) => openPoBuilderForMfg(mfgId)}
           loading={loading}
         />
@@ -378,6 +385,16 @@ export const PurchaseVendorsPage: React.FC = () => {
         stagedIds={stagedIds}
         onStage={stageItem}
         onClose={() => setCompareNormComp(null)}
+      />
+
+      <VendorDepartmentContactsModal
+        isOpen={Boolean(deptContactsMfg)}
+        manufacturer={deptContactsMfg}
+        onClose={() => setDeptContactsMfg(null)}
+        onSaved={(updated) => {
+          setDeptContactsMfg(updated);
+          void fetchData();
+        }}
       />
     </div>
   );

@@ -29,6 +29,7 @@ import {
   Trash2,
   TrendingUp,
   Truck,
+  Users,
   X,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -39,7 +40,7 @@ import { openPurchaseOrderPrintWindow } from '../lib/purchaseOrderPrint';
 import { exportFilteredPosToXlsx } from '../lib/poRegisterExport';
 import { usePurchaseVaultData } from '../hooks/usePurchaseVaultData';
 import { useCanonicalProducts } from '../hooks/useCanonicalProducts';
-import type { PurchaseOrder } from '../types/purchase';
+import type { Manufacturer, PurchaseOrder } from '../types/purchase';
 import {
   ACTIVE_PIPELINE_STAGES,
   addDaysToIsoDate,
@@ -47,6 +48,7 @@ import {
   formatTelUrl,
   formatWhatsAppUrl,
   getCurrentIndianFyBounds,
+  getPreferredVendorPhone,
   isArrivingWithinDays,
   isDateInCurrentMonth,
   isPoClosed,
@@ -61,6 +63,7 @@ import { GrnProductSyncModal } from '../components/purchase/GrnProductSyncModal'
 import { ManualPoModal } from '../components/purchase/ManualPoModal';
 import { PurchaseRegisterImporterModal } from '../components/purchase/PurchaseRegisterImporterModal';
 import { ManufacturerModal } from '../components/purchase/ManufacturerModal';
+import { VendorDepartmentContactsModal } from '../components/purchase/VendorDepartmentContactsModal';
 
 type OrdersSubView = 'active' | 'overdue' | 'delivered' | 'reorder' | 'deleted';
 
@@ -291,6 +294,7 @@ export const PurchasePage: React.FC = () => {
   const [importerOpen, setImporterOpen] = useState(false);
   const [quickMfgModalOpen, setQuickMfgModalOpen] = useState(false);
   const [newlyCreatedMfgId, setNewlyCreatedMfgId] = useState<string | null>(null);
+  const [deptContactsMfg, setDeptContactsMfg] = useState<Manufacturer | null>(null);
 
   const selectedPo = useMemo(
     () => purchaseOrders.find((p) => p.id === selectedPoId) || null,
@@ -1239,10 +1243,30 @@ export const PurchasePage: React.FC = () => {
                   const mfgName = mfgLive?.manufacturer_name || mfgSnap?.manufacturer_name || '—';
                   const mfgScheduleM =
                     mfgLive?.schedule_m_status || mfgSnap?.schedule_m_status || 'Audit Pending';
+                  const preferredFollowUpCall = getPreferredVendorPhone(
+                    mfgLive || {
+                      phone: mfgSnap?.phone,
+                      whatsapp: mfgSnap?.phone,
+                      contact_person: mfgSnap?.contact_person,
+                    },
+                    'Order Follow-Up',
+                    'call',
+                  );
+                  const preferredFollowUpWa = getPreferredVendorPhone(
+                    mfgLive || {
+                      phone: mfgSnap?.phone,
+                      whatsapp: mfgSnap?.phone,
+                      contact_person: mfgSnap?.contact_person,
+                    },
+                    'Order Follow-Up',
+                    'whatsapp',
+                  );
                   const mfgContactPerson =
-                    mfgLive?.contact_person || mfgSnap?.contact_person || '';
-                  const mfgPhone = mfgLive?.phone || mfgLive?.whatsapp || mfgSnap?.phone || '';
-                  const mfgWaPhone = mfgLive?.whatsapp || mfgLive?.phone || mfgSnap?.phone || '';
+                    preferredFollowUpCall.name || mfgLive?.contact_person || mfgSnap?.contact_person || '';
+                  const mfgPhone =
+                    preferredFollowUpCall.phone || mfgLive?.phone || mfgLive?.whatsapp || mfgSnap?.phone || '';
+                  const mfgWaPhone =
+                    preferredFollowUpWa.phone || mfgLive?.whatsapp || mfgLive?.phone || mfgSnap?.phone || '';
                   const telUrl = formatTelUrl(mfgPhone);
 
                   const items = po.items || [];
@@ -1876,11 +1900,19 @@ export const PurchasePage: React.FC = () => {
               {(() => {
                 const po = actionMenuState.po;
                 const mfgLive = manufacturerById.get(po.manufacturer_id);
-                const waPhone =
-                  mfgLive?.whatsapp || mfgLive?.phone || po.manufacturer_snapshot?.phone || '';
+                const preferredFollowUpWa = getPreferredVendorPhone(
+                  mfgLive || {
+                    phone: po.manufacturer_snapshot?.phone,
+                    whatsapp: po.manufacturer_snapshot?.phone,
+                    contact_person: po.manufacturer_snapshot?.contact_person,
+                  },
+                  'Order Follow-Up',
+                  'whatsapp',
+                );
+                const waPhone = preferredFollowUpWa.phone;
                 const waUrl = formatWhatsAppUrl(
                   waPhone,
-                  `Namaste from Madrosc Pharma! Follow-up on PO ${po.po_number} (${po.production_stage}). Please share update & COA status.`,
+                  `Namaste ${preferredFollowUpWa.name ? `${preferredFollowUpWa.name} ji, ` : ''}from Madrosc Pharma! Follow-up on PO ${po.po_number} (${po.production_stage}). Please share update & COA status.`,
                 );
                 const isOpen =
                   !isPoDelivered(po.production_stage) && po.production_stage !== 'Cancelled';
@@ -1901,6 +1933,20 @@ export const PurchasePage: React.FC = () => {
                       <ExternalLink className="size-3.5 text-slate-500" />
                       Open Order Control Drawer
                     </button>
+                    {mfgLive && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setDeptContactsMfg(mfgLive);
+                          setActionMenuState(null);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium text-blue-700 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Users className="size-3.5" />
+                        Dept Contacts
+                      </button>
+                    )}
                     {waUrl && (
                       <a
                         href={waUrl}
@@ -1911,7 +1957,7 @@ export const PurchasePage: React.FC = () => {
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-emerald-50 hover:text-emerald-800 dark:text-slate-200 dark:hover:bg-slate-800"
                       >
                         <MessageCircle className="size-3.5 text-emerald-600" />
-                        WhatsApp Vendor Follow-Up
+                        {preferredFollowUpWa.department ? 'WhatsApp Follow-Up' : 'WhatsApp Vendor Follow-Up'}
                       </a>
                     )}
                     <button
@@ -2017,11 +2063,23 @@ export const PurchasePage: React.FC = () => {
       {/* Right-Side Order Control Drawer */}
       <OrderControlDrawer
         po={selectedPo}
+        liveManufacturer={selectedPo ? manufacturerById.get(selectedPo.manufacturer_id) || null : null}
         isSuperAdmin={isSuperAdmin}
         onClose={() => setSelectedPoId(null)}
         onUpdated={() => void fetchData()}
         onOpenGrnModal={(po) => setGrnPo(po)}
         onEditPo={(po) => openPoBuilder({ editPo: po })}
+        onOpenDeptContacts={(mfg) => setDeptContactsMfg(mfg)}
+      />
+
+      <VendorDepartmentContactsModal
+        isOpen={Boolean(deptContactsMfg)}
+        manufacturer={deptContactsMfg}
+        onClose={() => setDeptContactsMfg(null)}
+        onSaved={(updated) => {
+          setDeptContactsMfg(updated);
+          void fetchData();
+        }}
       />
 
       {/* GRN Receipt & Purchase Invoice PDF -> Products Sync Modal */}

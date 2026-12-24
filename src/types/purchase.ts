@@ -38,6 +38,16 @@ export type PurchaseProductionStage =
 
 export type PurchaseGstMode = 'CGST_SGST' | 'IGST';
 
+export interface VendorDepartmentContact {
+  id: string;
+  department: string;
+  name: string;
+  phone: string;
+  whatsapp?: string;
+  email?: string;
+  notes?: string;
+}
+
 export interface Manufacturer {
   id: string;
   manufacturer_name: string;
@@ -64,6 +74,7 @@ export interface Manufacturer {
   last_audit_date?: string | null;
   otif_score?: number | null;
   fssai_license_no?: string | null;
+  department_contacts?: VendorDepartmentContact[] | null;
   is_active: boolean;
   notes: string | null;
   created_by: string | null;
@@ -115,6 +126,7 @@ export interface ManufacturerApprovalWithVendor extends ManufacturerApproval {
     | 'lead_time_repeat_days'
     | 'schedule_m_status'
     | 'otif_score'
+    | 'department_contacts'
     | 'is_active'
   > | null;
 }

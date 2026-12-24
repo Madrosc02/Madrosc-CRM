@@ -13,6 +13,7 @@ import {
   Printer,
   Save,
   Truck,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
@@ -22,11 +23,17 @@ import { useToast } from '../../contexts/ToastContext';
 import { formatINR } from '../../lib/currencyFormat';
 import { resolveFinancialDocumentUrl } from '../../lib/purchaseInvoiceSync';
 import { openPurchaseOrderPrintWindow } from '../../lib/purchaseOrderPrint';
-import type { PurchaseOrder, PurchaseOrderStageLog, PurchasePaymentStatus } from '../../types/purchase';
+import type {
+  Manufacturer,
+  PurchaseOrder,
+  PurchaseOrderStageLog,
+  PurchasePaymentStatus,
+} from '../../types/purchase';
 import {
   computePaymentStatus,
   daysSinceDate,
   formatWhatsAppUrl,
+  getPreferredVendorPhone,
   isPoDelivered,
   isPoOverdue,
   PO_PRODUCTION_STAGES,
@@ -34,20 +41,24 @@ import {
 
 interface OrderControlDrawerProps {
   po: PurchaseOrder | null;
+  liveManufacturer?: Manufacturer | null;
   isSuperAdmin: boolean;
   onClose: () => void;
   onUpdated: () => void;
   onOpenGrnModal: (po: PurchaseOrder) => void;
   onEditPo: (po: PurchaseOrder) => void;
+  onOpenDeptContacts?: (mfg: Manufacturer) => void;
 }
 
 export const OrderControlDrawer: React.FC<OrderControlDrawerProps> = ({
   po,
+  liveManufacturer = null,
   isSuperAdmin,
   onClose,
   onUpdated,
   onOpenGrnModal,
   onEditPo,
+  onOpenDeptContacts,
 }) => {
   const { user } = useAuth();
   const { addToast } = useToast();
@@ -134,12 +145,21 @@ export const OrderControlDrawer: React.FC<OrderControlDrawerProps> = ({
     daysSinceDate(po.artwork_approved_at) ?? daysSinceDate(po.po_date) ?? 0;
 
   const mfg = po.manufacturer_snapshot;
+  const preferredFollowUpWa = getPreferredVendorPhone(
+    liveManufacturer || {
+      phone: mfg?.phone,
+      whatsapp: mfg?.phone,
+      contact_person: mfg?.contact_person,
+    },
+    'Order Follow-Up',
+    'whatsapp',
+  );
   const brandList = (po.items || [])
     .slice(0, 6)
     .map((i) => i.brand_name)
     .join(', ');
-  const waText = `Namaste from Madrosc Pharma! Quick follow-up on PO *${po.po_number}* (${brandList || 'Order items'}). Current stage: *${po.production_stage}* (${daysElapsed}d elapsed). Please share latest production/dispatch & COA update. Thank you!`;
-  const waUrl = formatWhatsAppUrl(mfg?.phone, waText);
+  const waText = `Namaste ${preferredFollowUpWa.name ? `${preferredFollowUpWa.name} ji, ` : ''}from Madrosc Pharma! Quick follow-up on PO *${po.po_number}* (${brandList || 'Order items'}). Current stage: *${po.production_stage}* (${daysElapsed}d elapsed). Please share latest production/dispatch & COA update. Thank you!`;
+  const waUrl = formatWhatsAppUrl(preferredFollowUpWa.phone || mfg?.phone, waText);
 
   const handleStageSelect = async (nextStage: string) => {
     if (nextStage === po.production_stage) return;
@@ -377,6 +397,15 @@ export const OrderControlDrawer: React.FC<OrderControlDrawerProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
+            {liveManufacturer && onOpenDeptContacts && (
+              <button
+                type="button"
+                onClick={() => onOpenDeptContacts(liveManufacturer)}
+                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-bold text-blue-800 hover:bg-blue-100 cursor-pointer dark:border-blue-700 dark:bg-blue-950/40 dark:text-blue-200"
+              >
+                <Users className="size-3.5" /> Dept Contacts
+              </button>
+            )}
             {waUrl && (
               <a
                 href={waUrl}

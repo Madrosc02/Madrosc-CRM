@@ -75,6 +75,51 @@ export const SCHEDULE_M_STATUSES = [
   'High Risk - PO Blocked',
 ] as const;
 
+export const VENDOR_DEPARTMENTS = [
+  'Rates & Quotation',
+  'Order Follow-Up',
+  'Artwork & Packaging',
+  'Accounts & Billing',
+  'Dispatch & Logistics',
+  'QA / Regulatory',
+  'Management / Owner',
+] as const;
+
+/**
+ * Returns the preferred phone/WhatsApp number for a given manufacturer department
+ * (e.g. 'Order Follow-Up' or 'Rates & Quotation'), falling back to primary plant phone/whatsapp.
+ */
+export function getPreferredVendorPhone(
+  mfg: {
+    department_contacts?: Array<{ department?: string; phone?: string; whatsapp?: string; name?: string }> | null;
+    whatsapp?: string | null;
+    phone?: string | null;
+    contact_person?: string | null;
+  } | null | undefined,
+  preferredDepartment: 'Order Follow-Up' | 'Rates & Quotation',
+  mode: 'whatsapp' | 'call' = 'whatsapp',
+): { phone: string; name: string; department: string | null } {
+  if (!mfg) return { phone: '', name: '', department: null };
+  const contacts = Array.isArray(mfg.department_contacts) ? mfg.department_contacts : [];
+  const match = contacts.find(
+    (c) =>
+      String(c.department || '').trim().toLowerCase() === preferredDepartment.toLowerCase() &&
+      Boolean((mode === 'whatsapp' ? c.whatsapp || c.phone : c.phone || c.whatsapp)?.trim()),
+  );
+  if (match) {
+    return {
+      phone: String((mode === 'whatsapp' ? match.whatsapp || match.phone : match.phone || match.whatsapp) || '').trim(),
+      name: String(match.name || '').trim(),
+      department: match.department || preferredDepartment,
+    };
+  }
+  return {
+    phone: String((mode === 'whatsapp' ? mfg.whatsapp || mfg.phone : mfg.phone || mfg.whatsapp) || '').trim(),
+    name: String(mfg.contact_person || '').trim(),
+    department: null,
+  };
+}
+
 export const PO_PRODUCTION_STAGES = [
   'PO Issued',
   'Confirmed on Mail',

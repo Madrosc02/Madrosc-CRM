@@ -6,6 +6,7 @@ import {
   Phone,
   Plus,
   Scale,
+  Users,
   X,
 } from 'lucide-react';
 import { PharmaSearchCombobox, type PharmaSearchOption } from '../common/PharmaSearchCombobox';
@@ -15,6 +16,7 @@ import {
   CERTIFICATIONS_LIST,
   formatTelUrl,
   formatWhatsAppUrl,
+  getPreferredVendorPhone,
   isQuoteStale,
   MANUFACTURING_SEGMENTS,
   matchesInitialsQuery,
@@ -31,6 +33,7 @@ interface ApprovalFinderTabProps {
   onCompare: (normalizedComposition: string) => void;
   onAddSingle: () => void;
   onEditSingle: (item: ManufacturerApprovalWithVendor) => void;
+  onOpenDeptContacts: (manufacturerId: string) => void;
   loading: boolean;
 }
 
@@ -45,6 +48,7 @@ export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
   onCompare,
   onAddSingle,
   onEditSingle,
+  onOpenDeptContacts,
   loading,
 }) => {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -266,21 +270,21 @@ export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
         </div>
       </div>
 
-      {/* Results Table */}
-      <div className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-border bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+      {/* Results Table (Boxed Scrollable With Soft Highlighted Sticky Header) */}
+      <div className="rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card shadow-sm overflow-hidden">
+        <div className="po-sheet-scrollbar max-h-[65vh] min-h-[380px] overflow-auto">
+          <table className="w-full min-w-[980px] border-separate border-spacing-0 text-left text-xs">
+            <thead className="sticky top-0 z-20 bg-[#EBF2FC] text-[#1E3A5F] text-[11px] font-semibold uppercase tracking-wider dark:bg-slate-800/95 dark:text-slate-200">
               <tr>
-                <th className="px-4 py-3">Approved Composition</th>
-                <th className="px-4 py-3">Segment &amp; Packing</th>
-                <th className="px-4 py-3">Manufacturer Details</th>
-                <th className="px-4 py-3">Approval</th>
-                <th className="px-4 py-3 text-right">MOQ &amp; Quoted Rate</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+                <th className="border-b border-[#C7D9F2] px-4 py-3 dark:border-slate-700">Approved Composition</th>
+                <th className="border-b border-[#C7D9F2] px-4 py-3 dark:border-slate-700">Segment &amp; Packing</th>
+                <th className="border-b border-[#C7D9F2] px-4 py-3 dark:border-slate-700">Manufacturer Details</th>
+                <th className="border-b border-[#C7D9F2] px-4 py-3 dark:border-slate-700">Approval</th>
+                <th className="border-b border-[#C7D9F2] px-4 py-3 text-right dark:border-slate-700">MOQ &amp; Quoted Rate</th>
+                <th className="border-b border-[#C7D9F2] px-4 py-3 text-right dark:border-slate-700">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border">
+            <tbody className="divide-y divide-slate-100 dark:divide-border">
               {loading ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-10 text-center text-muted-foreground">
@@ -304,15 +308,20 @@ export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
                   const vendorCount = vendorCountByNormComp.get(item.normalized_composition) || 1;
                   const stale = isQuoteStale(item.rate_updated_at);
                   const isStaged = stagedIds.has(item.id);
-                  const telUrl = formatTelUrl(vendor?.phone);
+                  const deptCount = Array.isArray(vendor?.department_contacts)
+                    ? vendor!.department_contacts!.length
+                    : 0;
+                  const preferredCall = getPreferredVendorPhone(vendor, 'Rates & Quotation', 'call');
+                  const preferredWa = getPreferredVendorPhone(vendor, 'Rates & Quotation', 'whatsapp');
+                  const telUrl = formatTelUrl(preferredCall.phone);
                   const waUrl = formatWhatsAppUrl(
-                    vendor?.whatsapp || vendor?.phone,
-                    `Hi ${vendor?.contact_person || 'Team'}, inquiring about ${item.raw_composition} (${item.packing || item.dosage_form || ''}) — could you confirm latest rate & MOQ?`,
+                    preferredWa.phone,
+                    `Hi ${preferredWa.name || vendor?.contact_person || 'Team'}, inquiring about ${item.raw_composition} (${item.packing || item.dosage_form || ''}) — could you confirm latest rate & MOQ?`,
                   );
 
                   return (
-                    <tr key={item.id} className="hover:bg-muted/25 transition-colors">
-                      <td className="px-4 py-3 align-top max-w-[320px]">
+                    <tr key={item.id} className="even:bg-slate-50/50 hover:bg-blue-50/35 dark:even:bg-slate-900/30 dark:hover:bg-muted/25 transition-colors">
+                      <td className="border-b border-slate-100 px-4 py-3 align-top max-w-[320px] dark:border-border">
                         <div className="font-semibold text-foreground leading-snug">
                           {item.raw_composition}
                         </div>
@@ -328,12 +337,12 @@ export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
                         </div>
                       </td>
 
-                      <td className="px-4 py-3 align-top">
+                      <td className="border-b border-slate-100 px-4 py-3 align-top dark:border-border">
                         <div className="font-medium text-foreground">{item.segment || '—'}</div>
                         <div className="text-[11px] text-muted-foreground mt-0.5">{item.packing || 'Packing N/A'}</div>
                       </td>
 
-                      <td className="px-4 py-3 align-top">
+                      <td className="border-b border-slate-100 px-4 py-3 align-top dark:border-border">
                         <div className="font-bold text-foreground">
                           {vendor?.manufacturer_name || 'Unknown Plant'}
                         </div>
@@ -350,15 +359,25 @@ export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
                             </span>
                           ))}
                         </div>
-                        <div className="mt-1.5 flex items-center gap-2 text-[11px] text-muted-foreground">
-                          {vendor?.contact_person && (
-                            <span className="truncate max-w-[130px]">{vendor.contact_person}</span>
-                          )}
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                          <button
+                            type="button"
+                            onClick={() => onOpenDeptContacts(item.manufacturer_id)}
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
+                              deptCount > 0
+                                ? 'border-blue-300 bg-blue-50 text-blue-800 hover:bg-blue-100 dark:border-blue-700 dark:bg-blue-950/40 dark:text-blue-200'
+                                : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
+                            title="View or add department contacts (Rates, Follow-Up, Dispatch, Accounts)"
+                          >
+                            <Users className="size-2.5" />
+                            {deptCount > 0 ? `Contacts (${deptCount})` : '+ Add Contacts'}
+                          </button>
                           {telUrl && (
                             <a
                               href={telUrl}
-                              className="inline-flex items-center gap-0.5 rounded border border-border px-1.5 py-0.5 text-[10px] font-semibold text-foreground hover:bg-muted"
-                              title="Call manufacturer"
+                              className="inline-flex items-center gap-0.5 rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-semibold text-foreground hover:bg-muted"
+                              title={preferredCall.department ? `Call ${preferredCall.department} (${preferredCall.name})` : 'Call manufacturer'}
                             >
                               <Phone className="size-2.5" /> Call
                             </a>
@@ -369,7 +388,7 @@ export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-0.5 rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
-                              title="WhatsApp manufacturer"
+                              title={preferredWa.department ? `WhatsApp ${preferredWa.department} (${preferredWa.name})` : 'WhatsApp manufacturer'}
                             >
                               <MessageCircle className="size-2.5" /> WA
                             </a>
@@ -377,19 +396,19 @@ export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
                         </div>
                       </td>
 
-                      <td className="px-4 py-3 align-top">
+                      <td className="border-b border-slate-100 px-4 py-3 align-top dark:border-border">
                         <span className="inline-flex rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[10px] font-bold text-foreground">
                           {item.approval_type || 'State FDA'}
                         </span>
                       </td>
 
-                      <td className="px-4 py-3 align-top text-right whitespace-nowrap">
-                        <div className="font-bold text-sm text-foreground">
+                      <td className="border-b border-slate-100 px-4 py-3 align-top text-right whitespace-nowrap dark:border-border">
+                        <div className="font-bold text-sm text-foreground tabular-nums">
                           {item.quoted_rate !== null && item.quoted_rate !== undefined
                             ? `₹${Number(item.quoted_rate).toFixed(2)}`
                             : <span className="text-xs font-medium text-muted-foreground">Pending</span>}
                         </div>
-                        <div className="text-[11px] text-muted-foreground">
+                        <div className="text-[11px] text-muted-foreground tabular-nums">
                           MOQ: {item.moq !== null ? Number(item.moq).toLocaleString('en-IN') : '—'}
                         </div>
                         <div className="text-[10px] text-muted-foreground">
@@ -402,7 +421,7 @@ export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
                         )}
                       </td>
 
-                      <td className="px-4 py-3 align-top text-right">
+                      <td className="border-b border-slate-100 px-4 py-3 align-top text-right dark:border-border">
                         <div className="flex flex-col items-end gap-1.5">
                           {vendorCount >= 2 && (
                             <button

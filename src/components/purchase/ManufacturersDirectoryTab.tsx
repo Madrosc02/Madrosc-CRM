@@ -2,15 +2,18 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ClipboardList,
   Download,
   FileSpreadsheet,
+  LayoutGrid,
+  List,
   MapPin,
   MessageCircle,
   Pencil,
   Phone,
   Plus,
   Search,
-  ClipboardList,
+  Users,
 } from 'lucide-react';
 import type { Manufacturer } from '../../types/purchase';
 import {
@@ -29,6 +32,7 @@ interface ManufacturersDirectoryTabProps {
   onEditManufacturer: (m: Manufacturer) => void;
   onUploadForManufacturer: (manufacturerId: string) => void;
   onViewApprovals: (manufacturerId: string) => void;
+  onOpenDeptContacts: (manufacturer: Manufacturer) => void;
   onCreatePoForManufacturer?: (manufacturerId: string) => void;
   loading: boolean;
 }
@@ -40,6 +44,7 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
   onEditManufacturer,
   onUploadForManufacturer,
   onViewApprovals,
+  onOpenDeptContacts,
   onCreatePoForManufacturer,
   loading,
 }) => {
@@ -47,6 +52,7 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
   const [selectedSegments, setSelectedSegments] = useState<string[]>([]);
   const [complianceFilter, setComplianceFilter] = useState<'all' | 'expiring'>('all');
   const [showInactive, setShowInactive] = useState(false);
+  const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
 
   const toggleSegment = (seg: string) => {
     setSelectedSegments((prev) =>
@@ -141,6 +147,35 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
             Show Inactive
           </label>
 
+          <div
+            className="inline-flex items-center rounded-lg border border-border bg-muted/50 p-0.5 text-[11px] font-semibold"
+            role="group"
+            aria-label="Directory view"
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-colors cursor-pointer ${
+                viewMode === 'table'
+                  ? 'bg-card text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <List className="size-3.5" /> Table
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('cards')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-colors cursor-pointer ${
+                viewMode === 'cards'
+                  ? 'bg-card text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <LayoutGrid className="size-3.5" /> Cards
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={onAddManufacturer}
@@ -182,7 +217,7 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
         </div>
       </div>
 
-      {/* Cards Grid */}
+      {/* Table View (Default — Boxed Scrollable With Soft Sticky Header) or Cards View */}
       {loading ? (
         <div className="rounded-xl border border-border bg-card p-10 text-center text-xs text-muted-foreground">
           Loading manufacturers directory...
@@ -194,10 +229,208 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
             Click &ldquo;Add Manufacturer&rdquo; to register your first third-party manufacturing plant.
           </p>
         </div>
+      ) : viewMode === 'table' ? (
+        <div className="rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card shadow-sm overflow-hidden">
+          <div className="po-sheet-scrollbar max-h-[65vh] min-h-[380px] overflow-auto">
+            <table className="w-full min-w-[1040px] border-separate border-spacing-0 text-left text-xs">
+              <thead className="sticky top-0 z-20 bg-[#EBF2FC] text-[#1E3A5F] text-[11px] font-semibold uppercase tracking-wider dark:bg-slate-800/95 dark:text-slate-200">
+                <tr>
+                  <th className="border-b border-[#C7D9F2] px-4 py-3 dark:border-slate-700">Manufacturer &amp; Location</th>
+                  <th className="border-b border-[#C7D9F2] px-3 py-3 dark:border-slate-700">Compliance / OTIF</th>
+                  <th className="border-b border-[#C7D9F2] px-3 py-3 dark:border-slate-700">Segments</th>
+                  <th className="border-b border-[#C7D9F2] px-3 py-3 dark:border-slate-700">Lead Time / GSTIN</th>
+                  <th className="border-b border-[#C7D9F2] px-3 py-3 dark:border-slate-700">Contacts</th>
+                  <th className="border-b border-[#C7D9F2] px-3 py-3 text-center dark:border-slate-700">Approvals</th>
+                  <th className="border-b border-[#C7D9F2] px-4 py-3 text-right dark:border-slate-700">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((m) => {
+                  const count = approvalCounts.get(m.id) || 0;
+                  const deptCount = Array.isArray(m.department_contacts)
+                    ? m.department_contacts.length
+                    : 0;
+                  const telUrl = formatTelUrl(m.phone);
+                  const waUrl = formatWhatsAppUrl(
+                    m.whatsapp || m.phone,
+                    `Hi ${m.contact_person || 'Team'}, reaching out from Madrosc Pharma procurement.`,
+                  );
+
+                  return (
+                    <tr
+                      key={m.id}
+                      className={`even:bg-slate-50/50 hover:bg-blue-50/35 dark:even:bg-slate-900/30 dark:hover:bg-muted/25 transition-colors ${
+                        !m.is_active ? 'opacity-70' : ''
+                      }`}
+                    >
+                      <td className="border-b border-slate-100 px-4 py-3 align-top dark:border-border">
+                        <div className="flex items-center gap-1.5 font-bold text-foreground">
+                          <span>{m.manufacturer_name}</span>
+                          {!m.is_active && (
+                            <span className="rounded bg-muted px-1.5 py-0.5 text-[9px] font-semibold text-muted-foreground">
+                              Inactive
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground">
+                          <MapPin className="size-3 shrink-0" />
+                          <span>
+                            {[m.city, m.state].filter(Boolean).join(', ') || 'Location N/A'}
+                            {m.state_code ? ` (${m.state_code})` : ''}
+                          </span>
+                        </div>
+                      </td>
+
+                      <td className="border-b border-slate-100 px-3 py-3 align-top dark:border-border">
+                        <div className="flex flex-wrap gap-1">
+                          {m.schedule_m_status && (
+                            <span
+                              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                m.schedule_m_status === 'Verified Compliant'
+                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                  : m.schedule_m_status === 'High Risk - PO Blocked'
+                                    ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'
+                                    : m.schedule_m_status === 'Upgrade In Progress'
+                                      ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                                      : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                              }`}
+                            >
+                              {m.schedule_m_status}
+                            </span>
+                          )}
+                          {m.otif_score !== null && m.otif_score !== undefined && (
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700 tabular-nums dark:bg-slate-800 dark:text-slate-300">
+                              OTIF {Number(m.otif_score).toFixed(1)}%
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {renderExpiryBadge('Lic', m.mfg_license_expiry)}
+                          {renderExpiryBadge('Cert', m.certification_expiry)}
+                        </div>
+                      </td>
+
+                      <td className="border-b border-slate-100 px-3 py-3 align-top max-w-[180px] dark:border-border">
+                        <div className="flex flex-wrap gap-1">
+                          {(m.segments || []).slice(0, 3).map((s) => (
+                            <span
+                              key={s}
+                              className="rounded-full bg-primary/10 px-2 py-0.5 text-[9.5px] font-semibold text-primary"
+                            >
+                              {s}
+                            </span>
+                          ))}
+                          {(m.segments || []).length > 3 && (
+                            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[9.5px] font-semibold text-muted-foreground">
+                              +{(m.segments || []).length - 3}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="border-b border-slate-100 px-3 py-3 align-top whitespace-nowrap dark:border-border">
+                        <div className="font-semibold text-foreground tabular-nums">
+                          New {m.lead_time_new_days ?? 45}d · Rep {m.lead_time_repeat_days ?? 25}d
+                        </div>
+                        <div className="mt-0.5 font-mono text-[10.5px] text-muted-foreground">
+                          {m.gstin || '—'}
+                        </div>
+                      </td>
+
+                      <td className="border-b border-slate-100 px-3 py-3 align-top dark:border-border">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onOpenDeptContacts(m)}
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10.5px] font-bold transition-colors cursor-pointer ${
+                              deptCount > 0
+                                ? 'border-blue-300 bg-blue-50 text-blue-800 hover:bg-blue-100 dark:border-blue-700 dark:bg-blue-950/40 dark:text-blue-200'
+                                : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
+                          >
+                            <Users className="size-3" />
+                            {deptCount > 0 ? `Dept Contacts (${deptCount})` : 'Dept Contacts'}
+                          </button>
+                          {telUrl && (
+                            <a
+                              href={telUrl}
+                              title={`Call ${m.phone}`}
+                              className="inline-flex size-6 items-center justify-center rounded border border-border bg-background text-foreground hover:bg-muted"
+                            >
+                              <Phone className="size-3" />
+                            </a>
+                          )}
+                          {waUrl && (
+                            <a
+                              href={waUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={`WhatsApp ${m.manufacturer_name}`}
+                              className="inline-flex size-6 items-center justify-center rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                            >
+                              <MessageCircle className="size-3" />
+                            </a>
+                          )}
+                        </div>
+                        {m.contact_person && (
+                          <div className="mt-1 text-[10px] text-muted-foreground truncate max-w-[160px]">
+                            {m.contact_person}
+                          </div>
+                        )}
+                      </td>
+
+                      <td className="border-b border-slate-100 px-3 py-3 align-top text-center dark:border-border">
+                        <button
+                          type="button"
+                          onClick={() => onViewApprovals(m.id)}
+                          className="text-xs font-bold text-primary hover:underline tabular-nums cursor-pointer"
+                        >
+                          {count.toLocaleString('en-IN')} →
+                        </button>
+                      </td>
+
+                      <td className="border-b border-slate-100 px-4 py-3 align-top text-right whitespace-nowrap dark:border-border">
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onEditManufacturer(m)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2 py-1 text-[10.5px] font-semibold hover:bg-muted cursor-pointer"
+                          >
+                            <Pencil className="size-3" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onUploadForManufacturer(m.id)}
+                            title="Upload Approval List"
+                            className="inline-flex items-center gap-1 rounded-lg bg-primary/10 px-2 py-1 text-[10.5px] font-bold text-primary hover:bg-primary/20 cursor-pointer"
+                          >
+                            <FileSpreadsheet className="size-3" />
+                          </button>
+                          {onCreatePoForManufacturer && (
+                            <button
+                              type="button"
+                              onClick={() => onCreatePoForManufacturer(m.id)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#0F172A] px-2.5 py-1 text-[10.5px] font-bold text-white hover:bg-slate-800 dark:bg-primary cursor-pointer"
+                            >
+                              <ClipboardList className="size-3" /> Create PO
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filtered.map((m) => {
             const count = approvalCounts.get(m.id) || 0;
+            const deptCount = Array.isArray(m.department_contacts)
+              ? m.department_contacts.length
+              : 0;
             const telUrl = formatTelUrl(m.phone);
             const waUrl = formatWhatsAppUrl(
               m.whatsapp || m.phone,
@@ -338,7 +571,18 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
                   >
                     {count.toLocaleString('en-IN')} Approval{count === 1 ? '' : 's'} →
                   </button>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onOpenDeptContacts(m)}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-bold cursor-pointer ${
+                        deptCount > 0
+                          ? 'border-blue-300 bg-blue-50 text-blue-800 hover:bg-blue-100 dark:border-blue-700 dark:bg-blue-950/40 dark:text-blue-200'
+                          : 'border-slate-300 bg-background text-slate-700 hover:bg-muted dark:border-slate-700'
+                      }`}
+                    >
+                      <Users className="size-3" /> {deptCount > 0 ? `Contacts (${deptCount})` : 'Dept Contacts'}
+                    </button>
                     <button
                       type="button"
                       onClick={() => downloadApprovalTemplateXlsx(m)}

@@ -111,8 +111,25 @@ export function usePurchaseVaultData() {
       }
 
       setSchemaMissing(false);
-      setManufacturers((mfgRes.data || []) as Manufacturer[]);
-      setApprovals((appRes.data || []) as ManufacturerApprovalWithVendor[]);
+      const mfgList = (mfgRes.data || []) as Manufacturer[];
+      const mfgById = new Map<string, Manufacturer>();
+      mfgList.forEach((m) => mfgById.set(m.id, m));
+      setManufacturers(mfgList);
+      // Merge department_contacts in memory from SELECT * manufacturers so we never break
+      // before migration_phase8c_vendor_dept_contacts.sql is executed.
+      setApprovals(
+        ((appRes.data || []) as ManufacturerApprovalWithVendor[]).map((a) => {
+          const liveMfg = mfgById.get(a.manufacturer_id);
+          if (!liveMfg || !a.manufacturer) return a;
+          return {
+            ...a,
+            manufacturer: {
+              ...a.manufacturer,
+              department_contacts: liveMfg.department_contacts ?? [],
+            },
+          };
+        }),
+      );
     } catch (err) {
       addToast(
         err instanceof Error ? err.message : 'Unable to load Purchase & Manufacturing Vault data.',
