@@ -58,6 +58,7 @@ import { LeadDossierDrawer } from '../../components/leads/LeadDossierDrawer';
 import { RateApprovalsQueuePanel } from '../../components/leads/RateApprovalsQueuePanel';
 import { ConvertLeadWizardModal } from '../../components/leads/ConvertLeadWizardModal';
 import { TerritoryStatusPill } from '../../components/leads/TerritoryStatusPill';
+import { NewAddedLeadsPanel } from '../../components/leads/NewAddedLeadsPanel';
 import FadeIn from '../../components/ui/FadeIn';
 
 type DateRangePreset = 'today' | '7d' | '30d' | 'month' | 'quarter';
@@ -595,6 +596,17 @@ export const AcquisitionDashboardPage: React.FC = () => {
     if (callQueueFilter === 'today') return metrics.scheduledQueue.filter((q) => q.isToday);
     return metrics.scheduledQueue;
   }, [metrics.scheduledQueue, callQueueFilter]);
+
+  const calledLeadIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const act of leadActivities) {
+      if (act.activityType === 'Call') ids.add(act.leadId);
+    }
+    for (const l of execLeads) {
+      if ((l.callAttempts || 0) > 0) ids.add(l.id);
+    }
+    return ids;
+  }, [leadActivities, execLeads]);
 
   // Task Hub Filtering by Scope / Actor
   const activeActorForTasks =
@@ -1156,44 +1168,90 @@ export const AcquisitionDashboardPage: React.FC = () => {
         </section>
       </div>
 
-      {/* ROW 4 — TODAY'S SCHEDULED CALLS, OVERDUE CALLS & MONOPOLY HOLDS */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* Left: Scheduled & Overdue Calls Queue (strict single-line Dial Now / Snooze action cell) */}
-        <section className="card-base lg:col-span-2 overflow-hidden flex flex-col">
-          <div className="border-b border-border px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="size-4 text-amber-500" />
-              <h2 className="text-sm font-bold text-foreground">
-                Scheduled &amp; Overdue Calls Queue
-              </h2>
+      {/* ROW 4 — BALANCED 3-COLUMN EXECUTIVE ACTION DECK */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4 items-stretch">
+        {/* Col 1: New Added Leads (Emerald/Teal Accent) */}
+        <NewAddedLeadsPanel
+          leads={execLeads}
+          calledLeadIds={calledLeadIds}
+          isManager={isManager}
+          onDialNewLeads={() => navigate('/leads/call-mode?queue=new_uncalled')}
+          onOpenLeadInCallMode={(leadId) => navigate(`/leads/call-mode?leadId=${leadId}`)}
+          onOpenDossier={(leadId) => setDossierLeadId(leadId)}
+          onViewAllInPipeline={() => navigate('/leads/hub')}
+        />
+
+        {/* Col 2: Scheduled Leads (Blue/Indigo Accent) */}
+        <section
+          aria-label="Scheduled Leads"
+          className="relative h-[440px] flex flex-col overflow-hidden rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card shadow-sm"
+        >
+          <div className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-blue-500 via-indigo-500 to-sky-500 z-10" />
+
+          {/* Fixed Header */}
+          <div className="shrink-0 border-b border-slate-200/80 dark:border-border px-4 pt-3.5 pb-2.5 space-y-2 bg-white dark:bg-card">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="inline-flex size-6 items-center justify-center rounded-md bg-blue-50 dark:bg-blue-950/45 text-blue-600 dark:text-blue-400 shrink-0">
+                  <AlertTriangle className="size-3.5" />
+                </span>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-foreground truncate">
+                  Scheduled Leads
+                </h2>
+                <span className="inline-flex items-center rounded-full border border-blue-200 dark:border-blue-800/70 bg-blue-50 dark:bg-blue-950/45 px-2 py-0.5 text-[11px] font-bold text-blue-700 dark:text-blue-300 tabular-nums shrink-0">
+                  {filteredCallsQueue.length}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={metrics.scheduledQueue.length === 0}
+                onClick={() => navigate('/leads/call-mode')}
+                className="inline-flex items-center gap-1 rounded-lg bg-primary hover:bg-primary-hover disabled:opacity-40 disabled:cursor-not-allowed px-2.5 py-1 text-[11px] font-bold text-primary-foreground shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <PhoneCall className="size-3" />
+                Dial Due
+              </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1 text-[10.5px]">
               {[
-                { id: 'all', label: `All Due (${metrics.scheduledQueue.length})` },
-                { id: 'overdue', label: `Overdue (${metrics.overdueCallsCount})` },
-                { id: 'today', label: `Today (${metrics.todayCallsDueCount})` },
-              ].map((pill) => (
-                <button
-                  key={pill.id}
-                  type="button"
-                  onClick={() => setCallQueueFilter(pill.id as CallQueueFilter)}
-                  className={`rounded-full border px-2.5 py-0.5 font-bold transition-colors cursor-pointer ${
-                    callQueueFilter === pill.id
-                      ? 'border-primary bg-primary text-primary-foreground'
-                      : 'border-border bg-background text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  {pill.label}
-                </button>
-              ))}
+                { id: 'all', label: `All Due`, count: metrics.scheduledQueue.length },
+                { id: 'overdue', label: `Overdue`, count: metrics.overdueCallsCount },
+                { id: 'today', label: `Today`, count: metrics.todayCallsDueCount },
+              ].map((pill) => {
+                const active = callQueueFilter === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setCallQueueFilter(pill.id as CallQueueFilter)}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-slate-200 dark:border-border bg-slate-50 dark:bg-muted/50 text-slate-600 dark:text-muted-foreground hover:text-slate-900 dark:hover:text-foreground'
+                    }`}
+                  >
+                    <span>{pill.label}</span>
+                    <span className={`tabular-nums ${active ? 'text-blue-100' : 'text-slate-400 dark:text-muted-foreground'}`}>
+                      {pill.count}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          <div className="max-h-[360px] overflow-y-auto divide-y divide-border custom-scrollbar">
+          {/* Scrollable Body */}
+          <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-border custom-scrollbar">
             {filteredCallsQueue.length === 0 ? (
-              <div className="p-8 text-center text-xs text-muted-foreground">
-                Zero overdue or scheduled callbacks remaining in this scope. Launch Call Mode to prospect pipeline leads!
+              <div className="h-full flex flex-col items-center justify-center px-6 py-8 text-center space-y-1.5">
+                <CheckCircle2 className="size-7 text-blue-500/70" />
+                <p className="text-xs font-semibold text-slate-700 dark:text-foreground">
+                  No due callbacks remaining
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-muted-foreground max-w-[230px]">
+                  Zero overdue or scheduled callbacks in this scope. Launch Call Mode to prospect new leads!
+                </p>
               </div>
             ) : (
               filteredCallsQueue.map(({ lead, isOverdue, timeTag, collateralOpens }) => {
@@ -1202,129 +1260,511 @@ export const AcquisitionDashboardPage: React.FC = () => {
                 return (
                   <div
                     key={lead.id}
-                    className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-muted/25"
+                    className="px-4 py-2.5 space-y-1.5 hover:bg-blue-50/40 dark:hover:bg-muted/30 transition-colors"
                   >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setDossierLeadId(lead.id)}
-                          className="text-sm font-bold text-foreground hover:text-primary cursor-pointer text-left truncate"
-                        >
-                          {lead.firmName}
-                        </button>
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDossierLeadId(lead.id)}
+                        className="text-[13px] font-bold text-slate-900 dark:text-foreground hover:text-primary cursor-pointer text-left truncate"
+                        title={lead.firmName}
+                      >
+                        {lead.firmName}
+                      </button>
+                      <span
+                        className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9.5px] font-bold whitespace-nowrap ${
+                          isOverdue
+                            ? 'border-rose-500/35 bg-rose-50/85 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300'
+                            : 'border-amber-500/35 bg-amber-50/85 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300'
+                        }`}
+                      >
+                        {timeTag}
+                      </span>
+                    </div>
+
+                    <p className="text-[11px] text-slate-600 dark:text-muted-foreground truncate">
+                      <span className="font-mono font-semibold text-slate-800 dark:text-foreground tabular-nums">
+                        {lead.phoneNormalized}
+                      </span>{' '}
+                      · {lead.district && lead.state ? `${lead.district}, ${lead.state}` : 'Location Pending'} ·{' '}
+                      <span className="font-mono font-semibold text-slate-800 dark:text-foreground">
+                        {formatINR(lead.expectedFirstOrderValue)}
+                      </span>
+                    </p>
+
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <div className="flex flex-wrap items-center gap-1 min-w-0">
                         <TerritoryStatusPill availability={avail} compact />
-                        <span
-                          className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                            isOverdue
-                              ? 'border-rose-500/35 bg-rose-50/75 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300'
-                              : 'border-amber-500/35 bg-amber-50/75 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300'
-                          }`}
-                        >
-                          {timeTag}
-                        </span>
                         {collateralOpens > 0 && (
-                          <span className="rounded-full border border-sky-500/35 bg-sky-50/75 dark:bg-sky-950/35 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
-                            Collateral Viewed ({collateralOpens}x)
+                          <span className="rounded-full border border-sky-500/35 bg-sky-50/80 dark:bg-sky-950/35 px-1.5 py-0.5 text-[9.5px] font-bold text-sky-700 dark:text-sky-300 whitespace-nowrap">
+                            Viewed {collateralOpens}x
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-muted-foreground truncate">
-                        {lead.contactPerson} · <span className="font-mono">{lead.phoneNormalized}</span> ·{' '}
-                        {lead.district}, {lead.state} · Owner: {lead.assignedTo} ·{' '}
-                        <span className="font-mono font-semibold text-foreground">
-                          {formatINR(lead.expectedFirstOrderValue)}
-                        </span>
-                      </p>
 
-                      {isSnoozing && (
-                        <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/40 p-2 text-[11px]">
+                      <div className="shrink-0 flex items-center gap-1 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setSnoozeLeadId(isSnoozing ? null : lead.id)}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-border bg-white dark:bg-background px-2 py-1 text-[10.5px] font-semibold text-slate-700 dark:text-foreground hover:bg-slate-50 dark:hover:bg-muted cursor-pointer"
+                        >
+                          <Clock className="size-3" />
+                          Snooze
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/leads/call-mode?leadId=${lead.id}`)}
+                          className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-[10.5px] font-bold text-primary-foreground hover:bg-primary-hover cursor-pointer"
+                        >
+                          <PhoneCall className="size-3" />
+                          Dial
+                        </button>
+                      </div>
+                    </div>
+
+                    {isSnoozing && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/40 p-2 text-[10.5px]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleQuickSnooze(
+                              lead.id,
+                              new Date(Date.now() + 2 * 3_600_000).toISOString(),
+                              '+2 Hours',
+                            )
+                          }
+                          className="rounded border border-border bg-background px-2 py-0.5 font-semibold hover:bg-muted cursor-pointer"
+                        >
+                          +2h
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const tmr = new Date();
+                            tmr.setDate(tmr.getDate() + 1);
+                            tmr.setHours(11, 0, 0, 0);
+                            void handleQuickSnooze(lead.id, tmr.toISOString(), 'Tomorrow 11 AM');
+                          }}
+                          className="rounded border border-border bg-background px-2 py-0.5 font-semibold hover:bg-muted cursor-pointer"
+                        >
+                          Tmr 11 AM
+                        </button>
+                        <input
+                          type="datetime-local"
+                          value={snoozeCustomIso}
+                          onChange={(e) => setSnoozeCustomIso(e.target.value)}
+                          className="rounded border border-input bg-background px-1.5 py-0.5 text-[10.5px] max-w-[155px]"
+                        />
+                        {snoozeCustomIso && (
                           <button
                             type="button"
                             onClick={() =>
                               void handleQuickSnooze(
                                 lead.id,
-                                new Date(Date.now() + 2 * 3_600_000).toISOString(),
-                                '+2 Hours',
+                                new Date(snoozeCustomIso).toISOString(),
+                                'Custom Schedule',
                               )
                             }
-                            className="rounded border border-border bg-background px-2 py-0.5 font-semibold hover:bg-muted cursor-pointer"
+                            className="rounded bg-primary px-2 py-0.5 font-semibold text-primary-foreground cursor-pointer"
                           >
-                            +2 Hours
+                            Save
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const tmr = new Date();
-                              tmr.setDate(tmr.getDate() + 1);
-                              tmr.setHours(11, 0, 0, 0);
-                              void handleQuickSnooze(lead.id, tmr.toISOString(), 'Tomorrow 11 AM');
-                            }}
-                            className="rounded border border-border bg-background px-2 py-0.5 font-semibold hover:bg-muted cursor-pointer"
-                          >
-                            Tomorrow 11 AM
-                          </button>
-                          <input
-                            type="datetime-local"
-                            value={snoozeCustomIso}
-                            onChange={(e) => setSnoozeCustomIso(e.target.value)}
-                            className="rounded border border-input bg-background px-2 py-0.5 text-[11px]"
-                          />
-                          {snoozeCustomIso && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleQuickSnooze(
-                                  lead.id,
-                                  new Date(snoozeCustomIso).toISOString(),
-                                  'Custom Schedule',
-                                )
-                              }
-                              className="rounded bg-primary px-2 py-0.5 font-semibold text-primary-foreground cursor-pointer"
-                            >
-                              Save
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => setSnoozeLeadId(null)}
-                            className="ml-auto text-muted-foreground hover:text-foreground cursor-pointer"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Fixed right-aligned single-line action cell */}
-                    <div className="shrink-0 flex items-center gap-1.5 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => setSnoozeLeadId(isSnoozing ? null : lead.id)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer whitespace-nowrap"
-                      >
-                        <Clock className="size-3.5" />
-                        Snooze
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/leads/call-mode?leadId=${lead.id}`)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer whitespace-nowrap"
-                      >
-                        <PhoneCall className="size-3.5" />
-                        Dial Now
-                      </button>
-                    </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setSnoozeLeadId(null)}
+                          className="ml-auto text-muted-foreground hover:text-foreground cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })
             )}
           </div>
+
+          {/* Compact Footer */}
+          <div className="shrink-0 border-t border-slate-200/80 dark:border-border bg-slate-50/70 dark:bg-muted/30 px-4 py-2 flex items-center justify-between gap-2 text-[11px]">
+            <span className="text-slate-500 dark:text-muted-foreground tabular-nums truncate">
+              {metrics.overdueCallsCount} overdue · {metrics.todayCallsDueCount} due today
+            </span>
+            <button
+              type="button"
+              onClick={() => navigate('/leads/call-mode')}
+              className="font-semibold text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap cursor-pointer"
+            >
+              Open Call Queue →
+            </button>
+          </div>
         </section>
 
-        {/* Right: Executive Leaderboard (Merged) or Personal Pace + Active 72h Monopoly Holds */}
-        <section className="card-base overflow-hidden flex flex-col">
-          <div className="border-b border-border px-5 py-3.5 flex items-center justify-between gap-2">
+        {/* Col 3: Today's Tasks (Amber/Violet Accent) */}
+        <section
+          aria-label="Today's Tasks"
+          className="relative h-[440px] flex flex-col overflow-hidden rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card shadow-sm lg:col-span-2 xl:col-span-1"
+        >
+          <div className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-amber-500 via-orange-500 to-violet-500 z-10" />
+
+          {/* Fixed Header */}
+          <div className="shrink-0 border-b border-slate-200/80 dark:border-border px-4 pt-3.5 pb-2.5 space-y-2 bg-white dark:bg-card">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="inline-flex size-6 items-center justify-center rounded-md bg-amber-50 dark:bg-amber-950/45 text-amber-600 dark:text-amber-400 shrink-0">
+                  <Clock className="size-3.5" />
+                </span>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-foreground truncate">
+                  Today&apos;s Tasks
+                </h2>
+                <span className="inline-flex items-center rounded-full border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/45 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300 tabular-nums shrink-0">
+                  {myTodayOverdueTasks.length}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsTaskModalOpen(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-300/80 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 px-2.5 py-1 text-[11px] font-bold text-amber-800 dark:text-amber-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Plus className="size-3" />
+                Tag Task
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1 text-[10.5px]">
+              {[
+                { id: 'my_tasks', label: 'My Tasks', count: myTodayOverdueTasks.length, icon: Clock },
+                { id: 'delegated', label: 'Delegated', count: delegatedTasks.length, icon: Send },
+                {
+                  id: 'inbox',
+                  label: 'Inbox',
+                  count: escalationInboxTasks.filter((t) => t.status !== 'Completed').length,
+                  icon: Inbox,
+                },
+              ].map((t) => {
+                const Icon = t.icon;
+                const active = taskHubTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTaskHubTab(t.id as TaskHubTab)}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'border-violet-600 bg-violet-600 text-white'
+                        : 'border-slate-200 dark:border-border bg-slate-50 dark:bg-muted/50 text-slate-600 dark:text-muted-foreground hover:text-slate-900 dark:hover:text-foreground'
+                    }`}
+                  >
+                    <Icon className="size-2.5" />
+                    <span>{t.label}</span>
+                    <span className={`tabular-nums ${active ? 'text-violet-100' : 'text-slate-400 dark:text-muted-foreground'}`}>
+                      {t.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Scrollable Body */}
+          <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-border custom-scrollbar">
+            {taskHubTab === 'my_tasks' && (
+              myTodayOverdueTasks.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center px-6 py-8 text-center space-y-1.5">
+                  <CheckCircle2 className="size-7 text-amber-500/70" />
+                  <p className="text-xs font-semibold text-slate-700 dark:text-foreground">
+                    All caught up!
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-muted-foreground max-w-[230px]">
+                    Zero overdue or pending tasks assigned to this scope.
+                  </p>
+                </div>
+              ) : (
+                myTodayOverdueTasks.map((task) => {
+                  const isOverdue = new Date(task.dueAt).getTime() < Date.now();
+                  const isReplying = replyingTaskId === task.id;
+                  return (
+                    <div
+                      key={task.id}
+                      className={`px-4 py-2.5 space-y-1.5 ${
+                        isOverdue
+                          ? 'bg-rose-50/45 dark:bg-rose-950/20'
+                          : 'hover:bg-amber-50/35 dark:hover:bg-muted/30'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-[13px] font-bold text-slate-900 dark:text-foreground line-clamp-1">
+                          {task.title}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded-full border px-1.5 py-0 text-[9.5px] font-bold ${PRIORITY_BADGE[task.priority]}`}
+                        >
+                          {task.priority}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                        <span
+                          className={`rounded-full border px-1.5 py-0 font-bold ${
+                            isOverdue
+                              ? 'border-rose-500/35 bg-rose-50/80 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300'
+                              : 'border-amber-500/35 bg-amber-50/80 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300'
+                          }`}
+                        >
+                          {isOverdue ? 'Overdue' : 'Due'}{' '}
+                          {new Date(task.dueAt).toLocaleString('en-IN', {
+                            day: '2-digit',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                        {task.entityName && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (task.entityType === 'LEAD' && task.entityId) {
+                                setDossierLeadId(task.entityId);
+                              } else {
+                                addToast(`Partner ${task.entityName} (${task.entityPhone || 'Active'})`, 'info');
+                              }
+                            }}
+                            className="rounded border border-slate-200 dark:border-border bg-white dark:bg-background px-1.5 py-0 font-semibold text-primary hover:underline truncate max-w-[140px] cursor-pointer"
+                          >
+                            {task.entityName}
+                          </button>
+                        )}
+                      </div>
+
+                      <p className="text-[11px] text-slate-600 dark:text-muted-foreground line-clamp-1">
+                        {task.description} · <strong>{task.assignedTo}</strong>
+                      </p>
+
+                      <div className="flex items-center justify-end gap-1 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReplyingTaskId(isReplying ? null : task.id);
+                            setReplyDraft(task.assigneeResponse || '');
+                            setReplyStatus(task.status);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-border bg-white dark:bg-background px-2 py-1 text-[10.5px] font-semibold text-slate-700 dark:text-foreground hover:bg-slate-50 dark:hover:bg-muted cursor-pointer"
+                        >
+                          <MessageSquareReply className="size-3" />
+                          Reply
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleMarkTaskDone(task)}
+                          className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[10.5px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                        >
+                          <CheckCircle2 className="size-3" />
+                          Done
+                        </button>
+                      </div>
+
+                      {isReplying && (
+                        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-card p-2 text-[11px]">
+                          <input
+                            type="text"
+                            value={replyDraft}
+                            onChange={(e) => setReplyDraft(e.target.value)}
+                            placeholder="Progress note or reply..."
+                            className="flex-1 min-w-[140px] rounded border border-input bg-background px-2 py-1 text-[11px] text-foreground"
+                          />
+                          <select
+                            value={replyStatus}
+                            onChange={(e) => setReplyStatus(e.target.value as AcquisitionTaskStatus)}
+                            className="rounded border border-input bg-background px-1.5 py-1 text-[10.5px] font-semibold"
+                          >
+                            <option value="In Progress">In Progress</option>
+                            <option value="Replied / Approved">Approved</option>
+                            <option value="Completed">Completed</option>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => void handleSubmitTaskReply(task)}
+                            className="rounded bg-primary px-2 py-1 text-[10.5px] font-semibold text-primary-foreground cursor-pointer"
+                          >
+                            Save
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )
+            )}
+
+            {taskHubTab === 'delegated' && (
+              delegatedTasks.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center px-6 py-8 text-center space-y-1.5">
+                  <Send className="size-7 text-violet-500/70" />
+                  <p className="text-xs font-semibold text-slate-700 dark:text-foreground">
+                    No delegated tasks yet
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-muted-foreground max-w-[230px]">
+                    Use Tag Task to escalate scheme approvals or handoffs.
+                  </p>
+                </div>
+              ) : (
+                delegatedTasks.map((task) => {
+                  const isSending = remindingTaskId === task.id;
+                  return (
+                    <div key={task.id} className="px-4 py-2.5 space-y-1.5 hover:bg-muted/20">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-[13px] font-bold text-slate-900 dark:text-foreground line-clamp-1">
+                          {task.title}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded-full border px-1.5 py-0 text-[9.5px] font-bold ${TASK_STATUS_BADGE[task.status]}`}
+                        >
+                          {task.status}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-muted-foreground truncate">
+                        To <strong>{task.assignedTo}</strong>
+                        {task.entityName ? ` · ${task.entityName}` : ''} ·{' '}
+                        {new Date(task.dueAt).toLocaleDateString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                        })}
+                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[10.5px] text-muted-foreground truncate italic">
+                          {task.assigneeResponse || 'Awaiting response'}
+                        </p>
+                        {task.status !== 'Completed' && (
+                          <button
+                            type="button"
+                            disabled={isSending}
+                            onClick={() => void handleSendReminder(task)}
+                            className="shrink-0 inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-50/75 dark:bg-amber-950/35 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200 hover:opacity-90 cursor-pointer"
+                          >
+                            <BellRing className="size-2.5" />
+                            Remind{task.reminderCount > 0 ? ` (${task.reminderCount})` : ''}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )
+            )}
+
+            {taskHubTab === 'inbox' && (
+              escalationInboxTasks.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center px-6 py-8 text-center space-y-1.5">
+                  <Inbox className="size-7 text-violet-500/70" />
+                  <p className="text-xs font-semibold text-slate-700 dark:text-foreground">
+                    Escalation inbox is clear
+                  </p>
+                </div>
+              ) : (
+                escalationInboxTasks.map((task) => {
+                  const isReplying = replyingTaskId === task.id;
+                  return (
+                    <div key={task.id} className="px-4 py-2.5 space-y-1.5 hover:bg-muted/20">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-[13px] font-bold text-slate-900 dark:text-foreground line-clamp-1">
+                          {task.title}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded-full border px-1.5 py-0 text-[9.5px] font-bold ${TASK_STATUS_BADGE[task.status]}`}
+                        >
+                          {task.status}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-muted-foreground truncate">
+                        {task.createdBy} → <strong>{task.assignedTo}</strong>
+                        {task.entityName ? ` · ${task.entityName}` : ''}
+                      </p>
+                      {task.assigneeResponse && (
+                        <p className="text-[10.5px] font-medium text-emerald-700 dark:text-emerald-300 truncate">
+                          Reply: {task.assigneeResponse}
+                        </p>
+                      )}
+                      <div className="flex items-center justify-end gap-1.5">
+                        {task.reminderCount > 0 && (
+                          <span className="rounded-full border border-rose-500/35 bg-rose-50/75 dark:bg-rose-950/35 px-1.5 py-0 text-[9.5px] font-bold text-rose-700 dark:text-rose-300">
+                            Reminded {task.reminderCount}x
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReplyingTaskId(isReplying ? null : task.id);
+                            setReplyDraft(task.assigneeResponse || '');
+                            setReplyStatus('Replied / Approved');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-[10.5px] font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer"
+                        >
+                          <MessageSquareReply className="size-3" />
+                          Reply
+                        </button>
+                      </div>
+                      {isReplying && (
+                        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/35 p-2 text-[11px]">
+                          <input
+                            type="text"
+                            value={replyDraft}
+                            onChange={(e) => setReplyDraft(e.target.value)}
+                            placeholder="Approval decision or update..."
+                            className="flex-1 min-w-[140px] rounded border border-input bg-background px-2 py-1 text-[11px] text-foreground"
+                          />
+                          <select
+                            value={replyStatus}
+                            onChange={(e) => setReplyStatus(e.target.value as AcquisitionTaskStatus)}
+                            className="rounded border border-input bg-background px-1.5 py-1 text-[10.5px] font-semibold"
+                          >
+                            <option value="In Progress">In Progress</option>
+                            <option value="Replied / Approved">Approved</option>
+                            <option value="Completed">Completed</option>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => void handleSubmitTaskReply(task)}
+                            className="rounded bg-emerald-600 px-2 py-1 text-[10.5px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                          >
+                            Sync
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )
+            )}
+          </div>
+
+          {/* Compact Footer */}
+          <div className="shrink-0 border-t border-slate-200/80 dark:border-border bg-slate-50/70 dark:bg-muted/30 px-4 py-2 flex items-center justify-between gap-2 text-[11px]">
+            <span className="text-slate-500 dark:text-muted-foreground tabular-nums truncate">
+              {myTodayOverdueTasks.length} open · {delegatedTasks.length} delegated
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsTaskModalOpen(true)}
+              className="font-semibold text-violet-700 dark:text-violet-400 hover:underline whitespace-nowrap cursor-pointer"
+            >
+              + Create &amp; Tag Task
+            </button>
+          </div>
+        </section>
+      </div>
+
+      {/* ROW 5 — EXECUTIVE LEADERBOARD, MONOPOLY HOLDS & COLLATERAL ALERTS */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {/* Executive Leaderboard / Personal Pace */}
+        <section
+          className={`card-base overflow-hidden flex flex-col ${
+            metrics.monopolyHolds.length > 0 || metrics.collateralAlerts.length > 0
+              ? 'lg:col-span-2'
+              : 'lg:col-span-3'
+          }`}
+        >
+          <div className="border-b border-border px-5 py-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Users className="size-4 text-emerald-600 dark:text-emerald-400" />
               <h2 className="text-sm font-bold text-foreground">
@@ -1356,7 +1796,7 @@ export const AcquisitionDashboardPage: React.FC = () => {
               ))}
             </div>
           ) : (
-            <div className="p-5 space-y-3 text-xs">
+            <div className="p-4 text-xs">
               <div className="rounded-xl border border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 p-3.5 space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-foreground">Personal Quota Attainment</span>
@@ -1371,424 +1811,59 @@ export const AcquisitionDashboardPage: React.FC = () => {
               </div>
             </div>
           )}
-
-          {metrics.monopolyHolds.length > 0 && (
-            <div className="border-t border-border bg-amber-50/55 dark:bg-amber-950/25 p-4 space-y-2 mt-auto">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-                Active 72h Monopoly Holds ({metrics.monopolyHolds.length})
-              </p>
-              {metrics.monopolyHolds.map((l) => {
-                const hold = getMonopolyHoldStatus(l);
-                return (
-                  <div key={l.id} className="flex items-center justify-between text-xs gap-2">
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/leads/call-mode?leadId=${l.id}`)}
-                      className="font-medium text-foreground hover:text-primary truncate text-left cursor-pointer"
-                    >
-                      {l.district}, {l.state} ({l.firmName})
-                    </button>
-                    <span className="shrink-0 font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap">
-                      {hold.label}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {metrics.collateralAlerts.length > 0 && (
-            <div className="border-t border-border bg-sky-50/55 dark:bg-sky-950/25 p-4 space-y-2">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300 flex items-center gap-1">
-                <Sparkles className="size-3" /> Live Collateral Viewed Alerts
-              </p>
-              {metrics.collateralAlerts.map(({ event, lead, collateral }) => (
-                <div key={event.id} className="flex items-center justify-between gap-2 text-xs">
-                  <span className="truncate text-foreground">
-                    <strong>{lead.firmName}</strong> opened {collateral?.title || 'Collateral'} ({event.openCount}x)
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/leads/call-mode?leadId=${lead.id}`)}
-                    className="shrink-0 font-bold text-primary hover:underline cursor-pointer whitespace-nowrap"
-                  >
-                    Dial Now →
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
         </section>
-      </div>
 
-      {/* ROW 5 — TWO-WAY TASK, DELEGATION & MANAGEMENT ESCALATION HUB */}
-      <section className="card-base overflow-hidden">
-        <div className="border-b border-border px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            {[
-              {
-                id: 'my_tasks',
-                label: 'My Today & Overdue Tasks',
-                count: myTodayOverdueTasks.length,
-                icon: Clock,
-              },
-              {
-                id: 'delegated',
-                label: 'Tasks I Delegated / Escalated',
-                count: delegatedTasks.length,
-                icon: Send,
-              },
-              {
-                id: 'inbox',
-                label: 'Management & Team Escalation Inbox',
-                count: escalationInboxTasks.filter((t) => t.status !== 'Completed').length,
-                icon: Inbox,
-              },
-            ].map((t) => {
-              const Icon = t.icon;
-              const active = taskHubTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTaskHubTab(t.id as TaskHubTab)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-primary text-primary-foreground'
-                      : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
-                  }`}
-                >
-                  <Icon className="size-3.5" />
-                  <span>{t.label}</span>
-                  <span
-                    className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
-                      active ? 'bg-white/20 text-white' : 'bg-background text-foreground'
-                    }`}
-                  >
-                    {t.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setIsTaskModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-info-soft px-3 py-1.5 text-xs font-semibold text-primary hover:opacity-90 cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="size-3.5" />
-            Create &amp; Tag Task
-          </button>
-        </div>
-
-        {/* Tab 1: My Today & Overdue Tasks */}
-        {taskHubTab === 'my_tasks' && (
-          <div className="divide-y divide-border">
-            {myTodayOverdueTasks.length === 0 ? (
-              <div className="p-8 text-center text-xs text-muted-foreground">
-                Zero overdue or pending tasks assigned to this scope.
-              </div>
-            ) : (
-              myTodayOverdueTasks.map((task) => {
-                const isOverdue = new Date(task.dueAt).getTime() < Date.now();
-                const isReplying = replyingTaskId === task.id;
-                return (
-                  <div
-                    key={task.id}
-                    className={`px-5 py-3.5 space-y-2 ${
-                      isOverdue
-                        ? 'bg-rose-50/55 dark:bg-rose-950/20'
-                        : 'bg-amber-50/40 dark:bg-amber-950/10'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-bold text-foreground">{task.title}</span>
-                          <span
-                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${PRIORITY_BADGE[task.priority]}`}
-                          >
-                            {task.priority}
-                          </span>
-                          <span
-                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                              isOverdue
-                                ? 'border-rose-500/35 bg-rose-50/75 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300'
-                                : 'border-amber-500/35 bg-amber-50/75 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300'
-                            }`}
-                          >
-                            {isOverdue ? 'Overdue' : 'Due Today'} ·{' '}
-                            {new Date(task.dueAt).toLocaleString('en-IN', {
-                              day: '2-digit',
-                              month: 'short',
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </span>
-                          {task.entityName && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (task.entityType === 'LEAD' && task.entityId) {
-                                  setDossierLeadId(task.entityId);
-                                } else {
-                                  addToast(`Partner ${task.entityName} (${task.entityPhone || 'Active'})`, 'info');
-                                }
-                              }}
-                              className="rounded-md border border-border bg-background px-2 py-0.5 text-[10px] font-semibold text-primary hover:underline cursor-pointer"
-                            >
-                              {task.entityType}: {task.entityName}
-                            </button>
-                          )}
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          {task.description} · Assigned to <strong>{task.assignedTo}</strong> (By {task.createdBy})
-                        </p>
-                      </div>
-
-                      <div className="shrink-0 flex items-center gap-1.5 whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setReplyingTaskId(isReplying ? null : task.id);
-                            setReplyDraft(task.assigneeResponse || '');
-                            setReplyStatus(task.status);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
-                        >
-                          <MessageSquareReply className="size-3.5" />
-                          Add Reply
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleMarkTaskDone(task)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
-                        >
-                          <CheckCircle2 className="size-3.5" />
-                          Mark Done
-                        </button>
-                      </div>
-                    </div>
-
-                    {isReplying && (
-                      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-2.5 text-xs">
-                        <input
-                          type="text"
-                          value={replyDraft}
-                          onChange={(e) => setReplyDraft(e.target.value)}
-                          placeholder="Add progress note or reply..."
-                          className="flex-1 min-w-[200px] rounded border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
-                        />
-                        <select
-                          value={replyStatus}
-                          onChange={(e) => setReplyStatus(e.target.value as AcquisitionTaskStatus)}
-                          className="rounded border border-input bg-background px-2 py-1.5 text-xs font-semibold"
-                        >
-                          <option value="In Progress">In Progress</option>
-                          <option value="Replied / Approved">Replied / Approved</option>
-                          <option value="Completed">Completed</option>
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => void handleSubmitTaskReply(task)}
-                          className="rounded bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground cursor-pointer"
-                        >
-                          Save Reply
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
-        )}
-
-        {/* Tab 2: Tasks I Delegated / Escalated */}
-        {taskHubTab === 'delegated' && (
-          <div className="overflow-x-auto">
-            {delegatedTasks.length === 0 ? (
-              <div className="p-8 text-center text-xs text-muted-foreground">
-                No tasks delegated yet. Use Create &amp; Tag Task to escalate scheme approvals or handoffs.
-              </div>
-            ) : (
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-border bg-muted/40 text-[10px] uppercase tracking-wider text-muted-foreground">
-                  <tr>
-                    <th className="px-4 py-2.5">Task Title</th>
-                    <th className="px-4 py-2.5">Attached Lead / Party</th>
-                    <th className="px-4 py-2.5">Tagged To</th>
-                    <th className="px-4 py-2.5">Due Date</th>
-                    <th className="px-4 py-2.5">Status &amp; Response</th>
-                    <th className="px-4 py-2.5 text-right">Follow-Up</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {delegatedTasks.map((task) => {
-                    const isSending = remindingTaskId === task.id;
-                    return (
-                      <tr key={task.id} className="hover:bg-muted/20">
-                        <td className="px-4 py-3 max-w-[260px]">
-                          <p className="font-bold text-foreground">{task.title}</p>
-                          <p className="text-[11px] text-muted-foreground line-clamp-1">{task.description}</p>
-                        </td>
-                        <td className="px-4 py-3">
-                          {task.entityName ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (task.entityType === 'LEAD' && task.entityId) {
-                                  setDossierLeadId(task.entityId);
-                                } else {
-                                  addToast(`Partner ${task.entityName} (${task.entityPhone || 'Active'})`, 'info');
-                                }
-                              }}
-                              className="font-semibold text-primary hover:underline text-left cursor-pointer"
-                            >
-                              {task.entityName}
-                            </button>
-                          ) : (
-                            <span className="text-muted-foreground">—</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 font-semibold text-foreground whitespace-nowrap">
-                          {task.assignedTo}
-                        </td>
-                        <td className="px-4 py-3 text-muted-foreground whitespace-nowrap tabular-nums">
-                          {new Date(task.dueAt).toLocaleString('en-IN', {
-                            day: '2-digit',
-                            month: 'short',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </td>
-                        <td className="px-4 py-3 max-w-[280px]">
-                          <span
-                            className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-bold ${TASK_STATUS_BADGE[task.status]}`}
-                          >
-                            {task.status}
-                          </span>
-                          <p className="mt-1 text-[11px] text-muted-foreground">
-                            {task.assigneeResponse ? (
-                              <span className="text-foreground font-medium">{task.assigneeResponse}</span>
-                            ) : (
-                              <span className="italic">Awaiting Response</span>
-                            )}
-                          </p>
-                        </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap">
-                          {task.status !== 'Completed' && (
-                            <button
-                              type="button"
-                              disabled={isSending}
-                              onClick={() => void handleSendReminder(task)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-50/75 dark:bg-amber-950/35 px-2.5 py-1.5 text-[11px] font-bold text-amber-800 dark:text-amber-200 hover:opacity-90 cursor-pointer"
-                            >
-                              <BellRing className="size-3" />
-                              Send Reminder
-                              {task.reminderCount > 0 ? ` (${task.reminderCount})` : ''}
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </div>
-        )}
-
-        {/* Tab 3: Management & Team Escalation Inbox */}
-        {taskHubTab === 'inbox' && (
-          <div className="divide-y divide-border">
-            {escalationInboxTasks.length === 0 ? (
-              <div className="p-8 text-center text-xs text-muted-foreground">
-                Escalation inbox is clear!
-              </div>
-            ) : (
-              escalationInboxTasks.map((task) => {
-                const isReplying = replyingTaskId === task.id;
-                return (
-                  <div key={task.id} className="px-5 py-3.5 space-y-2 hover:bg-muted/20">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-bold text-foreground">{task.title}</span>
-                          <span
-                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${TASK_STATUS_BADGE[task.status]}`}
-                          >
-                            {task.status}
-                          </span>
-                          <span className="rounded bg-muted px-2 py-0.5 text-[10px] font-semibold text-foreground">
-                            From {task.createdBy} → {task.assignedTo}
-                          </span>
-                          {task.reminderCount > 0 && (
-                            <span className="rounded-full border border-rose-500/35 bg-rose-50/75 dark:bg-rose-950/35 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
-                              Reminded {task.reminderCount}x
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          {task.description}
-                          {task.entityName ? ` · Party: ${task.entityName}` : ''}
-                        </p>
-                        {task.assigneeResponse && (
-                          <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                            Response: {task.assigneeResponse}
-                          </p>
-                        )}
-                      </div>
-
+        {(metrics.monopolyHolds.length > 0 || metrics.collateralAlerts.length > 0) && (
+          <section className="card-base overflow-hidden flex flex-col divide-y divide-border">
+            {metrics.monopolyHolds.length > 0 && (
+              <div className="bg-amber-50/55 dark:bg-amber-950/25 p-4 space-y-2 flex-1">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                  Active 72h Monopoly Holds ({metrics.monopolyHolds.length})
+                </p>
+                {metrics.monopolyHolds.map((l) => {
+                  const hold = getMonopolyHoldStatus(l);
+                  return (
+                    <div key={l.id} className="flex items-center justify-between text-xs gap-2">
                       <button
                         type="button"
-                        onClick={() => {
-                          setReplyingTaskId(isReplying ? null : task.id);
-                          setReplyDraft(task.assigneeResponse || '');
-                          setReplyStatus('Replied / Approved');
-                        }}
-                        className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer whitespace-nowrap"
+                        onClick={() => navigate(`/leads/call-mode?leadId=${l.id}`)}
+                        className="font-medium text-foreground hover:text-primary truncate text-left cursor-pointer"
                       >
-                        <MessageSquareReply className="size-3.5" />
-                        Reply &amp; Approve / Update Status
+                        {l.district}, {l.state} ({l.firmName})
                       </button>
+                      <span className="shrink-0 font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap">
+                        {hold.label}
+                      </span>
                     </div>
-
-                    {isReplying && (
-                      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/35 p-3 text-xs">
-                        <input
-                          type="text"
-                          value={replyDraft}
-                          onChange={(e) => setReplyDraft(e.target.value)}
-                          placeholder="Write approval decision, discount allowance, or dispatch LR..."
-                          className="flex-1 min-w-[220px] rounded border border-input bg-background px-3 py-1.5 text-xs text-foreground"
-                        />
-                        <select
-                          value={replyStatus}
-                          onChange={(e) => setReplyStatus(e.target.value as AcquisitionTaskStatus)}
-                          className="rounded border border-input bg-background px-2.5 py-1.5 text-xs font-semibold"
-                        >
-                          <option value="In Progress">In Progress</option>
-                          <option value="Replied / Approved">Replied / Approved</option>
-                          <option value="Completed">Completed</option>
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => void handleSubmitTaskReply(task)}
-                          className="rounded bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                        >
-                          Submit &amp; Sync
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })
+                  );
+                })}
+              </div>
             )}
-          </div>
+
+            {metrics.collateralAlerts.length > 0 && (
+              <div className="bg-sky-50/55 dark:bg-sky-950/25 p-4 space-y-2 flex-1">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300 flex items-center gap-1">
+                  <Sparkles className="size-3" /> Live Collateral Viewed Alerts
+                </p>
+                {metrics.collateralAlerts.map(({ event, lead, collateral }) => (
+                  <div key={event.id} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate text-foreground">
+                      <strong>{lead.firmName}</strong> opened {collateral?.title || 'Collateral'} ({event.openCount}x)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/leads/call-mode?leadId=${lead.id}`)}
+                      className="shrink-0 font-bold text-primary hover:underline cursor-pointer whitespace-nowrap"
+                    >
+                      Dial Now →
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         )}
-      </section>
+      </div>
 
       {/* Team Lead / Sales Manager Dual-Access Special Rate & Scheme Approvals Queue */}
       {isManager && <RateApprovalsQueuePanel compact />}

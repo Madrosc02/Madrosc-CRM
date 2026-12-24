@@ -93,6 +93,7 @@ import {
 import Spinner from '../../components/ui/Spinner';
 
 type QueueFilterId =
+  | 'new_uncalled'
   | 'priority_sla'
   | 'due_today'
   | 'monopoly_expiring'
@@ -136,6 +137,7 @@ function matchesTimelineFilter(type: LeadActivityType, filter: TimelineFilterId)
 }
 
 const VALID_QUEUE_FILTERS: QueueFilterId[] = [
+  'new_uncalled',
   'priority_sla',
   'due_today',
   'monopoly_expiring',
@@ -275,20 +277,37 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [awbNumber, setAwbNumber] = useState('');
   const [isDispatchingKit, setIsDispatchingKit] = useState(false);
 
-  // Sync URL ?leadId=... only for external deep links (never hijack queueFilter on Next/Previous)
+  // Sync URL ?leadId=... or ?queue=... only for external deep links (never hijack queueFilter on Next/Previous)
   useEffect(() => {
     const paramId = searchParams.get('leadId');
-    if (!paramId) return;
-    if (lastSelfNavLeadIdRef.current === paramId) return;
-    lastSelfNavLeadIdRef.current = paramId;
-    setPinnedLeadId(paramId);
-    setQueueFilter('all_my_leads');
+    if (paramId && lastSelfNavLeadIdRef.current !== paramId) {
+      lastSelfNavLeadIdRef.current = paramId;
+      setPinnedLeadId(paramId);
+      setQueueFilter('all_my_leads');
+      return;
+    }
+    const paramQueue = searchParams.get('queue') as QueueFilterId | null;
+    if (paramQueue && VALID_QUEUE_FILTERS.includes(paramQueue)) {
+      lastSelfNavLeadIdRef.current = null;
+      setPinnedLeadId(null);
+      setQueueFilter(paramQueue);
+      setCursor(0);
+    }
   }, [searchParams]);
 
-  // Restore saved queueFilter once when entering without an explicit leadId or start=1
+  // Restore saved queueFilter once when entering without an explicit leadId, queue, or start=1
   useEffect(() => {
     if (filtersRestoredRef.current) return;
     const paramId = searchParams.get('leadId');
+    const paramQueue = searchParams.get('queue') as QueueFilterId | null;
+    if (paramQueue && VALID_QUEUE_FILTERS.includes(paramQueue)) {
+      filtersRestoredRef.current = true;
+      sessionHydratedRef.current = true;
+      setQueueFilter(paramQueue);
+      setPinnedLeadId(null);
+      setCursor(0);
+      return;
+    }
     if (paramId || requestedStartFresh) {
       filtersRestoredRef.current = true;
       if (requestedStartFresh) {
@@ -337,7 +356,22 @@ export const AcquisitionCallModePage: React.FC = () => {
     return exactMine.length > 0 ? exactMine : activeLeads;
   }, [activeLeads, isSuperAdmin, enterpriseRole, execName]);
 
+  const calledLeadIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const act of leadActivities) {
+      if (act.activityType === 'Call') ids.add(act.leadId);
+    }
+    for (const l of activeLeads) {
+      if ((l.callAttempts || 0) > 0) ids.add(l.id);
+    }
+    return ids;
+  }, [leadActivities, activeLeads]);
+
   const queues = useMemo(() => {
+    const new_uncalled = myLeadsPool
+      .filter((l) => !calledLeadIds.has(l.id))
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
     const priority_sla = activeLeads
       .filter((l) => {
         const sla = getSlaStatus(l);
@@ -355,13 +389,14 @@ export const AcquisitionCallModePage: React.FC = () => {
     const sample_delivered = activeLeads.filter((l) => deliveredLeadIds.has(l.id));
 
     return {
+      new_uncalled,
       priority_sla,
       due_today,
       monopoly_expiring,
       sample_delivered,
       all_my_leads: myLeadsPool,
     };
-  }, [activeLeads, deliveredLeadIds, myLeadsPool]);
+  }, [activeLeads, calledLeadIds, deliveredLeadIds, myLeadsPool]);
 
   const activeQueue = queues[queueFilter];
   const safeIndex = useMemo(() => {
@@ -777,6 +812,7 @@ export const AcquisitionCallModePage: React.FC = () => {
   const isDndBlocked = currentLead ? currentLead.doNotDisturb || !currentLead.whatsappOptIn : false;
 
   const queueTabs: { id: QueueFilterId; label: string; count: number }[] = [
+    { id: 'new_uncalled', label: 'New Uncalled', count: queues.new_uncalled.length },
     { id: 'priority_sla', label: 'Priority SLA', count: queues.priority_sla.length },
     { id: 'due_today', label: 'Due Today', count: queues.due_today.length },
     { id: 'sample_delivered', label: 'Sample Delivered', count: queues.sample_delivered.length },
