@@ -173,6 +173,7 @@ export const PurchasePage: React.FC = () => {
   const {
     manufacturers,
     approvals,
+    exactApprovalsCount,
     purchaseOrders,
     loading,
     schemaMissing,
@@ -597,7 +598,7 @@ export const PurchasePage: React.FC = () => {
         mode="orders"
         activeOrdersCount={activeOrdersCount}
         vendorsCount={activeVendorsCount}
-        approvalsCount={approvals.length}
+        approvalsCount={exactApprovalsCount}
         loading={loading}
         onRefresh={() => void fetchData()}
         onGeneratePo={() => openPoBuilder({ subView: 'builder' })}

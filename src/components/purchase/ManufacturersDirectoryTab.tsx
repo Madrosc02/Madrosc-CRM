@@ -25,9 +25,12 @@ import {
 } from '../../utils/purchaseNormalization';
 import { downloadApprovalTemplateXlsx } from '../../utils/purchaseExcelTemplate';
 
+export type DirectoryComplianceFilter = 'all' | 'expired' | 'expiring' | 'schedule_m_pending';
+
 interface ManufacturersDirectoryTabProps {
   manufacturers: Manufacturer[];
   approvalCounts: Map<string, number>;
+  initialComplianceFilter?: DirectoryComplianceFilter;
   onAddManufacturer: () => void;
   onEditManufacturer: (m: Manufacturer) => void;
   onUploadForManufacturer: (manufacturerId: string) => void;
@@ -40,6 +43,7 @@ interface ManufacturersDirectoryTabProps {
 export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps> = ({
   manufacturers,
   approvalCounts,
+  initialComplianceFilter = 'all',
   onAddManufacturer,
   onEditManufacturer,
   onUploadForManufacturer,
@@ -50,9 +54,14 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
 }) => {
   const [search, setSearch] = useState('');
   const [selectedSegments, setSelectedSegments] = useState<string[]>([]);
-  const [complianceFilter, setComplianceFilter] = useState<'all' | 'expiring'>('all');
+  const [complianceFilter, setComplianceFilter] =
+    useState<DirectoryComplianceFilter>(initialComplianceFilter);
   const [showInactive, setShowInactive] = useState(false);
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
+
+  React.useEffect(() => {
+    setComplianceFilter(initialComplianceFilter);
+  }, [initialComplianceFilter]);
 
   const toggleSegment = (seg: string) => {
     setSelectedSegments((prev) =>
@@ -72,7 +81,11 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
         const segs = m.segments || [];
         if (!selectedSegments.some((s) => segs.includes(s))) return false;
       }
-      if (complianceFilter === 'expiring') {
+      if (complianceFilter === 'expired') {
+        const licStatus = getExpiryStatus(m.mfg_license_expiry, 60);
+        const certStatus = getExpiryStatus(m.certification_expiry, 60);
+        if (licStatus !== 'expired' && certStatus !== 'expired') return false;
+      } else if (complianceFilter === 'expiring') {
         const licStatus = getExpiryStatus(m.mfg_license_expiry, 60);
         const certStatus = getExpiryStatus(m.certification_expiry, 60);
         if (
@@ -83,6 +96,8 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
         ) {
           return false;
         }
+      } else if (complianceFilter === 'schedule_m_pending') {
+        if (m.schedule_m_status === 'Verified Compliant') return false;
       }
       return true;
     });
@@ -115,7 +130,7 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-border bg-card p-4 shadow-sm space-y-3">
+      <div className="rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card p-3.5 shadow-sm space-y-2.5">
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative flex-1 min-w-[240px]">
             <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
@@ -130,11 +145,13 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
 
           <select
             value={complianceFilter}
-            onChange={(e) => setComplianceFilter(e.target.value as 'all' | 'expiring')}
-            className="rounded-lg border border-input bg-background px-3 py-2 text-xs font-semibold text-foreground"
+            onChange={(e) => setComplianceFilter(e.target.value as DirectoryComplianceFilter)}
+            className="rounded-lg border border-slate-300 dark:border-input bg-white dark:bg-background px-3 py-2 text-xs font-semibold text-foreground"
           >
             <option value="all">All Compliance Status</option>
+            <option value="expired">Expired Licenses</option>
             <option value="expiring">Expiring &lt;60 Days / Expired</option>
+            <option value="schedule_m_pending">Schedule M Pending</option>
           </select>
 
           <label className="inline-flex items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs font-semibold text-foreground cursor-pointer">
@@ -231,17 +248,17 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
         </div>
       ) : viewMode === 'table' ? (
         <div className="rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card shadow-sm overflow-hidden">
-          <div className="po-sheet-scrollbar max-h-[65vh] min-h-[380px] overflow-auto">
+          <div className="po-sheet-scrollbar max-h-[60vh] min-h-[380px] overflow-auto">
             <table className="w-full min-w-[1040px] border-separate border-spacing-0 text-left text-xs">
               <thead className="sticky top-0 z-20 bg-[#EBF2FC] text-[#1E3A5F] text-[11px] font-semibold uppercase tracking-wider dark:bg-slate-800/95 dark:text-slate-200">
                 <tr>
-                  <th className="border-b border-[#C7D9F2] px-4 py-3 dark:border-slate-700">Manufacturer &amp; Location</th>
-                  <th className="border-b border-[#C7D9F2] px-3 py-3 dark:border-slate-700">Compliance / OTIF</th>
-                  <th className="border-b border-[#C7D9F2] px-3 py-3 dark:border-slate-700">Segments</th>
-                  <th className="border-b border-[#C7D9F2] px-3 py-3 dark:border-slate-700">Lead Time / GSTIN</th>
-                  <th className="border-b border-[#C7D9F2] px-3 py-3 dark:border-slate-700">Contacts</th>
-                  <th className="border-b border-[#C7D9F2] px-3 py-3 text-center dark:border-slate-700">Approvals</th>
-                  <th className="border-b border-[#C7D9F2] px-4 py-3 text-right dark:border-slate-700">Actions</th>
+                  <th className="border-b border-[#C7D9F2] px-3.5 py-2.5 dark:border-slate-700">Manufacturer &amp; Location</th>
+                  <th className="border-b border-[#C7D9F2] px-3 py-2.5 dark:border-slate-700">Compliance / OTIF</th>
+                  <th className="border-b border-[#C7D9F2] px-3 py-2.5 dark:border-slate-700">Segments</th>
+                  <th className="border-b border-[#C7D9F2] px-3 py-2.5 dark:border-slate-700">Lead Time / GSTIN</th>
+                  <th className="border-b border-[#C7D9F2] px-3 py-2.5 dark:border-slate-700">Contacts</th>
+                  <th className="border-b border-[#C7D9F2] px-3 py-2.5 text-center dark:border-slate-700">Approvals</th>
+                  <th className="border-b border-[#C7D9F2] px-3.5 py-2.5 text-right dark:border-slate-700">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -263,8 +280,8 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
                         !m.is_active ? 'opacity-70' : ''
                       }`}
                     >
-                      <td className="border-b border-slate-100 px-4 py-3 align-top dark:border-border">
-                        <div className="flex items-center gap-1.5 font-bold text-foreground">
+                      <td className="border-b border-slate-100 px-3.5 py-2.5 align-top dark:border-border">
+                        <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-foreground">
                           <span>{m.manufacturer_name}</span>
                           {!m.is_active && (
                             <span className="rounded bg-muted px-1.5 py-0.5 text-[9px] font-semibold text-muted-foreground">
@@ -272,13 +289,17 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground">
-                          <MapPin className="size-3 shrink-0" />
-                          <span>
-                            {[m.city, m.state].filter(Boolean).join(', ') || 'Location N/A'}
-                            {m.state_code ? ` (${m.state_code})` : ''}
-                          </span>
-                        </div>
+                        {(m.city || m.state) ? (
+                          <div className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-500 dark:text-muted-foreground">
+                            <MapPin className="size-3 shrink-0" />
+                            <span>
+                              {[m.city, m.state].filter(Boolean).join(', ')}
+                              {m.state_code ? ` (${m.state_code})` : ''}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="mt-0.5 text-[11px] text-slate-400">—</div>
+                        )}
                       </td>
 
                       <td className="border-b border-slate-100 px-3 py-3 align-top dark:border-border">
@@ -452,7 +473,7 @@ export const ManufacturersDirectoryTab: React.FC<ManufacturersDirectoryTabProps>
                     <p className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground">
                       <MapPin className="size-3 shrink-0" />
                       <span className="truncate">
-                        {[m.city, m.state].filter(Boolean).join(', ') || 'Location N/A'}
+                        {[m.city, m.state].filter(Boolean).join(', ') || '—'}
                         {m.state_code ? ` (${m.state_code})` : ''}
                       </span>
                     </p>

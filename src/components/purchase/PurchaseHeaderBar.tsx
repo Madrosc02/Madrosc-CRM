@@ -105,7 +105,7 @@ export const PurchaseHeaderBar: React.FC<PurchaseHeaderBarProps> = ({
                   : 'bg-slate-200/80 text-slate-700 dark:bg-background dark:text-muted-foreground'
               }`}
             >
-              {vendorsCount}/{approvalsCount}
+              {vendorsCount}/{approvalsCount.toLocaleString('en-IN')}
             </span>
           </Link>
         </div>
@@ -148,19 +148,19 @@ export const PurchaseHeaderBar: React.FC<PurchaseHeaderBarProps> = ({
               <button
                 type="button"
                 onClick={() => downloadApprovalTemplateXlsx()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-300 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground dark:hover:bg-muted cursor-pointer transition-colors"
               >
-                <Download className="size-3.5" />
+                <Download className="size-3.5 text-emerald-600" />
                 Excel Template
               </button>
               {onAddManufacturer && (
                 <button
                   type="button"
                   onClick={onAddManufacturer}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground dark:hover:bg-muted cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground dark:hover:bg-muted cursor-pointer transition-colors"
                 >
-                  <Building2 className="size-3.5" />
-                  + Add Manufacturer
+                  <Plus className="size-3.5" />
+                  Add Manufacturer
                 </button>
               )}
             </>
@@ -169,11 +169,14 @@ export const PurchaseHeaderBar: React.FC<PurchaseHeaderBarProps> = ({
           <button
             type="button"
             onClick={onRefresh}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground dark:hover:bg-muted cursor-pointer"
+            aria-label="Refresh data"
+            className={`inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground dark:hover:bg-muted cursor-pointer transition-colors ${
+              mode === 'vendors' ? 'size-8' : 'gap-1.5 px-3 py-2 text-xs font-semibold'
+            }`}
             title="Refresh data"
           >
             <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
+            {mode !== 'vendors' && 'Refresh'}
           </button>
         </div>
       </div>

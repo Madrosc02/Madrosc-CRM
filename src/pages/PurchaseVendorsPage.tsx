@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
+  CheckCircle2,
   FileSpreadsheet,
   FlaskConical,
   Layers,
@@ -9,6 +10,7 @@ import {
   ShoppingCart,
   Trash2,
 } from 'lucide-react';
+import { supabase } from '../lib/supabase';
 import { usePurchaseVaultData } from '../hooks/usePurchaseVaultData';
 import type {
   Manufacturer,
@@ -19,7 +21,10 @@ import { getExpiryStatus } from '../utils/purchaseNormalization';
 import { PurchaseHeaderBar } from '../components/purchase/PurchaseHeaderBar';
 import { SharedPoBuilderModal } from '../components/purchase/SharedPoBuilderModal';
 import { ApprovalFinderTab } from '../components/purchase/ApprovalFinderTab';
-import { ManufacturersDirectoryTab } from '../components/purchase/ManufacturersDirectoryTab';
+import {
+  ManufacturersDirectoryTab,
+  type DirectoryComplianceFilter,
+} from '../components/purchase/ManufacturersDirectoryTab';
 import { ExcelApprovalUploaderTab } from '../components/purchase/ExcelApprovalUploaderTab';
 import { ManufacturerModal } from '../components/purchase/ManufacturerModal';
 import { SingleApprovalModal } from '../components/purchase/SingleApprovalModal';
@@ -30,6 +35,10 @@ export const PurchaseVendorsPage: React.FC = () => {
   const {
     manufacturers,
     approvals,
+    exactApprovalsCount,
+    approvalCountsByMfgId,
+    vendorCountByNormComp,
+    activeApprovalSegments,
     purchaseOrders,
     loading,
     schemaMissing,
@@ -47,6 +56,9 @@ export const PurchaseVendorsPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<VendorTabId>('finder');
   const [finderMfgFilter, setFinderMfgFilter] = useState<string>('');
   const [uploaderMfgId, setUploaderMfgId] = useState<string>('');
+  const [directoryComplianceFilter, setDirectoryComplianceFilter] =
+    useState<DirectoryComplianceFilter>('all');
+  const [refreshToken, setRefreshToken] = useState(0);
 
   // Modals & Drawers
   const [mfgModalOpen, setMfgModalOpen] = useState(false);
@@ -56,6 +68,7 @@ export const PurchaseVendorsPage: React.FC = () => {
     null,
   );
   const [compareNormComp, setCompareNormComp] = useState<string | null>(null);
+  const [compareRemoteItems, setCompareRemoteItems] = useState<ManufacturerApprovalWithVendor[] | null>(null);
   const [deptContactsMfg, setDeptContactsMfg] = useState<Manufacturer | null>(null);
 
   // Shared Proforma PO Builder Modal
@@ -65,83 +78,129 @@ export const PurchaseVendorsPage: React.FC = () => {
   const summary = useMemo(() => {
     const activeMfgs = manufacturers.filter((m) => m.is_active);
     const segmentSet = new Set<string>();
-    let expiringAlerts = 0;
+    let expiredLicenses = 0;
+    let scheduleMPending = 0;
     for (const m of activeMfgs) {
       (m.segments || []).forEach((s) => segmentSet.add(s));
       const lic = getExpiryStatus(m.mfg_license_expiry, 60);
       const cert = getExpiryStatus(m.certification_expiry, 60);
-      if (
-        lic === 'expired' ||
-        lic === 'expiring_soon' ||
-        cert === 'expired' ||
-        cert === 'expiring_soon' ||
-        m.schedule_m_status !== 'Verified Compliant'
-      ) {
-        expiringAlerts += 1;
+      if (lic === 'expired' || cert === 'expired') {
+        expiredLicenses += 1;
+      }
+      if (m.schedule_m_status !== 'Verified Compliant') {
+        scheduleMPending += 1;
       }
     }
-    for (const a of approvals) {
-      if (a.segment) segmentSet.add(a.segment);
-    }
+    activeApprovalSegments.forEach((s) => segmentSet.add(s));
     return {
       activePlants: activeMfgs.length,
-      approvedFormulations: approvals.length,
+      approvedFormulations: exactApprovalsCount,
       segmentsCovered: segmentSet.size,
-      expiringAlerts,
+      expiredLicenses,
+      scheduleMPending,
     };
-  }, [manufacturers, approvals]);
+  }, [manufacturers, activeApprovalSegments, exactApprovalsCount]);
 
-  const approvalCounts = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const a of approvals) {
-      map.set(a.manufacturer_id, (map.get(a.manufacturer_id) || 0) + 1);
+  // Fetch full vendor compare set directly from Supabase so comparison is never truncated
+  useEffect(() => {
+    if (!compareNormComp) {
+      setCompareRemoteItems(null);
+      return;
     }
-    return map;
-  }, [approvals]);
-
-  const vendorCountByNormComp = useMemo(() => {
-    const vendorSets = new Map<string, Set<string>>();
-    for (const a of approvals) {
-      const key = a.normalized_composition;
-      if (!key) continue;
-      if (!vendorSets.has(key)) vendorSets.set(key, new Set());
-      vendorSets.get(key)!.add(a.manufacturer_id);
-    }
-    const counts = new Map<string, number>();
-    vendorSets.forEach((set, key) => counts.set(key, set.size));
-    return counts;
-  }, [approvals]);
+    let cancelled = false;
+    const loadCompare = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('manufacturer_approvals')
+          .select(`
+            *,
+            manufacturer:manufacturers (
+              id, manufacturer_name, city, state, state_code,
+              contact_person, phone, whatsapp, email,
+              certifications, segments, payment_terms,
+              lead_time_new_days, lead_time_repeat_days,
+              schedule_m_status, otif_score, is_active
+            )
+          `)
+          .eq('is_active', true)
+          .eq('normalized_composition', compareNormComp)
+          .limit(200);
+        if (cancelled || error || !data) return;
+        const mfgById = new Map(manufacturers.map((m) => [m.id, m]));
+        setCompareRemoteItems(
+          (data as ManufacturerApprovalWithVendor[]).map((a) => {
+            const liveMfg = mfgById.get(a.manufacturer_id);
+            if (!liveMfg || !a.manufacturer) return a;
+            return {
+              ...a,
+              manufacturer: {
+                ...a.manufacturer,
+                department_contacts: liveMfg.department_contacts ?? [],
+              },
+            };
+          }),
+        );
+      } catch {
+        // Fallback to local approvals below
+      }
+    };
+    void loadCompare();
+    return () => {
+      cancelled = true;
+    };
+  }, [compareNormComp, manufacturers]);
 
   const compareItems = useMemo(() => {
     if (!compareNormComp) return [];
+    if (compareRemoteItems && compareRemoteItems.length > 0) return compareRemoteItems;
     return approvals.filter((a) => a.normalized_composition === compareNormComp);
-  }, [approvals, compareNormComp]);
+  }, [approvals, compareNormComp, compareRemoteItems]);
+
+  const handleRefreshAll = () => {
+    void fetchData();
+    setRefreshToken((t) => t + 1);
+  };
 
   const openPoBuilderForMfg = (mfgId?: string) => {
     setPoModalMfgId(mfgId || null);
     setPoModalOpen(true);
   };
 
+  const jumpToDirectoryCompliance = (filter: DirectoryComplianceFilter) => {
+    setDirectoryComplianceFilter(filter);
+    setActiveTab('manufacturers');
+  };
+
   const TABS: {
     id: VendorTabId;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
-    badge?: number;
+    badge?: string;
   }[] = [
-    { id: 'finder', label: 'Approval Finder & Rate Compare', icon: Search, badge: approvals.length },
-    { id: 'manufacturers', label: 'Manufacturers Directory', icon: Building2, badge: activeVendorsCount },
+    {
+      id: 'finder',
+      label: 'Approval Finder & Rate Compare',
+      icon: Search,
+      badge: exactApprovalsCount.toLocaleString('en-IN'),
+    },
+    {
+      id: 'manufacturers',
+      label: 'Manufacturers Directory',
+      icon: Building2,
+      badge: activeVendorsCount.toLocaleString('en-IN'),
+    },
     { id: 'uploader', label: 'Excel Approval Uploader', icon: FileSpreadsheet },
   ];
 
   return (
-    <div className="space-y-5 pb-20">
+    <div className="space-y-3.5 pb-20">
       <PurchaseHeaderBar
         mode="vendors"
         activeOrdersCount={activeOrdersCount}
         vendorsCount={activeVendorsCount}
-        approvalsCount={approvals.length}
+        approvalsCount={exactApprovalsCount}
         loading={loading}
-        onRefresh={() => void fetchData()}
+        onRefresh={handleRefreshAll}
         onGeneratePo={() => openPoBuilderForMfg()}
         onAddManufacturer={() => {
           setEditingMfg(null);
@@ -150,7 +209,7 @@ export const PurchaseVendorsPage: React.FC = () => {
       />
 
       {schemaMissing && (
-        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900 flex items-start gap-2.5">
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 flex items-start gap-2.5">
           <AlertTriangle className="size-4 shrink-0 mt-0.5" />
           <div>
             <p className="font-bold">Database migration required (Phase 7A)</p>
@@ -161,58 +220,70 @@ export const PurchaseVendorsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Compact 4-Card Sourcing Summary Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card p-3.5 shadow-sm">
-          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
-            <span>Active Plants</span>
-            <Building2 className="size-4 text-slate-700" />
+      {/* Sleek Unified Executive Metric Strip (Reclaims Viewport & Splits Alert Fatigue) */}
+      <div className="rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card shadow-sm px-4 py-2.5 flex flex-wrap items-center justify-between gap-y-2 gap-x-4 text-xs">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <div className="flex items-center gap-2">
+            <Building2 className="size-3.5 text-slate-500 shrink-0" />
+            <span className="text-slate-500 dark:text-muted-foreground font-medium">Active Plants:</span>
+            <span className="font-extrabold text-sm text-slate-900 dark:text-foreground tabular-nums">
+              {summary.activePlants.toLocaleString('en-IN')}
+            </span>
           </div>
-          <div className="mt-1.5 text-2xl font-extrabold text-slate-900 dark:text-foreground tabular-nums">
-            {summary.activePlants.toLocaleString('en-IN')}
+
+          <span className="hidden sm:block h-4 w-px bg-slate-200 dark:bg-border" />
+
+          <div className="flex items-center gap-2">
+            <FlaskConical className="size-3.5 text-emerald-600 shrink-0" />
+            <span className="text-slate-500 dark:text-muted-foreground font-medium">Approved Formulations:</span>
+            <span className="font-extrabold text-sm text-slate-900 dark:text-foreground tabular-nums">
+              {summary.approvedFormulations.toLocaleString('en-IN')}
+            </span>
+          </div>
+
+          <span className="hidden sm:block h-4 w-px bg-slate-200 dark:bg-border" />
+
+          <div className="flex items-center gap-2">
+            <Layers className="size-3.5 text-blue-600 shrink-0" />
+            <span className="text-slate-500 dark:text-muted-foreground font-medium">Segments Covered:</span>
+            <span className="font-extrabold text-sm text-slate-900 dark:text-foreground tabular-nums">
+              {summary.segmentsCovered}
+            </span>
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card p-3.5 shadow-sm">
-          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
-            <span>Approved Formulations</span>
-            <FlaskConical className="size-4 text-emerald-600" />
-          </div>
-          <div className="mt-1.5 text-2xl font-extrabold text-slate-900 dark:text-foreground tabular-nums">
-            {summary.approvedFormulations.toLocaleString('en-IN')}
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card p-3.5 shadow-sm">
-          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
-            <span>Segments Covered</span>
-            <Layers className="size-4 text-blue-600" />
-          </div>
-          <div className="mt-1.5 text-2xl font-extrabold text-slate-900 dark:text-foreground tabular-nums">
-            {summary.segmentsCovered}
-          </div>
-        </div>
-
-        <div
-          className={`rounded-xl border p-3.5 shadow-sm ${
-            summary.expiringAlerts > 0
-              ? 'border-amber-300 bg-amber-50/60 dark:border-amber-500/40 dark:bg-amber-950/20'
-              : 'border-emerald-300 bg-emerald-50/40 dark:border-emerald-500/40'
-          }`}
-        >
-          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
-            <span>License / Schedule M Alerts</span>
-            <AlertTriangle
-              className={`size-4 ${summary.expiringAlerts > 0 ? 'text-amber-600' : 'text-emerald-600'}`}
-            />
-          </div>
-          <div
-            className={`mt-1.5 text-2xl font-extrabold tabular-nums ${
-              summary.expiringAlerts > 0 ? 'text-amber-700' : 'text-emerald-700'
+        {/* Smart Compliance Split: Red only when real expired licenses > 0 */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => jumpToDirectoryCompliance('expired')}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold tabular-nums transition-colors cursor-pointer ${
+              summary.expiredLicenses > 0
+                ? 'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
+                : 'border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800/60 dark:bg-emerald-950/35 dark:text-emerald-300'
             }`}
+            title="View license expiry status in Manufacturers Directory"
           >
-            {summary.expiringAlerts}
-          </div>
+            {summary.expiredLicenses > 0 ? (
+              <AlertTriangle className="size-3" />
+            ) : (
+              <CheckCircle2 className="size-3" />
+            )}
+            {summary.expiredLicenses > 0
+              ? `${summary.expiredLicenses} Expired License${summary.expiredLicenses === 1 ? '' : 's'}`
+              : '0 Expired Licenses'}
+          </button>
+
+          {summary.scheduleMPending > 0 && (
+            <button
+              type="button"
+              onClick={() => jumpToDirectoryCompliance('schedule_m_pending')}
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 dark:border-border bg-slate-50 dark:bg-muted/40 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 dark:text-muted-foreground hover:bg-slate-100 hover:text-slate-900 tabular-nums transition-colors cursor-pointer"
+              title="Click to filter Schedule M pending plants in Directory"
+            >
+              {summary.scheduleMPending} Schedule M Pending
+            </button>
+          )}
         </div>
       </div>
 
@@ -225,8 +296,13 @@ export const PurchaseVendorsPage: React.FC = () => {
             <button
               key={t.id}
               type="button"
-              onClick={() => setActiveTab(t.id)}
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer ${
+              onClick={() => {
+                setActiveTab(t.id);
+                if (t.id === 'manufacturers') {
+                  setDirectoryComplianceFilter('all');
+                }
+              }}
+              className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
                 active
                   ? 'bg-[#0F172A] text-white shadow-sm dark:bg-primary'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-muted-foreground dark:hover:bg-muted'
@@ -251,11 +327,12 @@ export const PurchaseVendorsPage: React.FC = () => {
       {/* Tab Content */}
       {activeTab === 'finder' && (
         <ApprovalFinderTab
-          approvals={approvals}
           manufacturers={manufacturers}
+          approvalCountsByMfgId={approvalCountsByMfgId}
           vendorCountByNormComp={vendorCountByNormComp}
-          initialManufacturerFilter={finderMfgFilter}
-          onClearManufacturerFilter={() => setFinderMfgFilter('')}
+          activeApprovalSegments={activeApprovalSegments}
+          selectedManufacturerId={finderMfgFilter}
+          onSelectManufacturer={setFinderMfgFilter}
           stagedIds={stagedIds}
           onStage={stageItem}
           onCompare={(normComp) => setCompareNormComp(normComp)}
@@ -271,14 +348,21 @@ export const PurchaseVendorsPage: React.FC = () => {
             const found = manufacturers.find((m) => m.id === mfgId) || null;
             if (found) setDeptContactsMfg(found);
           }}
-          loading={loading}
+          onUploadForManufacturer={(mfgId) => {
+            setUploaderMfgId(mfgId);
+            setActiveTab('uploader');
+          }}
+          onCreatePoForManufacturer={(mfgId) => openPoBuilderForMfg(mfgId)}
+          refreshToken={refreshToken}
+          loadingParent={loading}
         />
       )}
 
       {activeTab === 'manufacturers' && (
         <ManufacturersDirectoryTab
           manufacturers={manufacturers}
-          approvalCounts={approvalCounts}
+          approvalCounts={approvalCountsByMfgId}
+          initialComplianceFilter={directoryComplianceFilter}
           onAddManufacturer={() => {
             setEditingMfg(null);
             setMfgModalOpen(true);
@@ -310,7 +394,7 @@ export const PurchaseVendorsPage: React.FC = () => {
             setEditingMfg(null);
             setMfgModalOpen(true);
           }}
-          onUploadComplete={() => void fetchData()}
+          onUploadComplete={() => handleRefreshAll()}
           onJumpToSearch={(mfgId) => {
             setFinderMfgFilter(mfgId);
             setActiveTab('finder');
@@ -355,7 +439,7 @@ export const PurchaseVendorsPage: React.FC = () => {
         poSchemaMissing={poSchemaMissing}
         stagedItems={stagedItems}
         onClearStagedForManufacturer={clearStagedForManufacturer}
-        onRefreshOrders={() => void fetchData()}
+        onRefreshOrders={() => handleRefreshAll()}
       />
 
       {/* Modals & Drawers */}
@@ -365,7 +449,7 @@ export const PurchaseVendorsPage: React.FC = () => {
         onClose={() => setMfgModalOpen(false)}
         onSaved={(saved) => {
           setUploaderMfgId((prev) => prev || saved.id);
-          void fetchData();
+          handleRefreshAll();
         }}
       />
 
@@ -375,7 +459,7 @@ export const PurchaseVendorsPage: React.FC = () => {
         editing={editingApproval}
         defaultManufacturerId={finderMfgFilter}
         onClose={() => setApprovalModalOpen(false)}
-        onSaved={() => void fetchData()}
+        onSaved={() => handleRefreshAll()}
       />
 
       <VendorCompareDrawer
@@ -393,7 +477,7 @@ export const PurchaseVendorsPage: React.FC = () => {
         onClose={() => setDeptContactsMfg(null)}
         onSaved={(updated) => {
           setDeptContactsMfg(updated);
-          void fetchData();
+          handleRefreshAll();
         }}
       />
     </div>

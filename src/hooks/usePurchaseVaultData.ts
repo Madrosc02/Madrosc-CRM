@@ -10,6 +10,8 @@ import type {
 import { isPoClosed } from '../utils/purchaseNormalization';
 
 export const PO_STAGING_STORAGE_KEY = 'madrosc_purchase_po_staging_v1';
+const CHUNK_SIZE = 1000;
+const MAX_CHUNKS = 50; // Safety ceiling: 50,000 rows
 
 function loadStagedItems(): StagedPoItem[] {
   try {
@@ -22,11 +24,70 @@ function loadStagedItems(): StagedPoItem[] {
   }
 }
 
+interface ApprovalIndexRow {
+  id: string;
+  manufacturer_id: string;
+  normalized_composition: string | null;
+  segment: string | null;
+}
+
+async function fetchAllActiveApprovalsPaginated(): Promise<ManufacturerApprovalWithVendor[]> {
+  const allRows: ManufacturerApprovalWithVendor[] = [];
+  for (let chunk = 0; chunk < MAX_CHUNKS; chunk += 1) {
+    const from = chunk * CHUNK_SIZE;
+    const to = from + CHUNK_SIZE - 1;
+    const { data, error } = await supabase
+      .from('manufacturer_approvals')
+      .select(`
+        *,
+        manufacturer:manufacturers (
+          id, manufacturer_name, city, state, state_code,
+          contact_person, phone, whatsapp, email,
+          certifications, segments, payment_terms,
+          lead_time_new_days, lead_time_repeat_days,
+          schedule_m_status, otif_score, is_active
+        )
+      `)
+      .eq('is_active', true)
+      .order('updated_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(from, to);
+
+    if (error) throw error;
+    const batch = (data || []) as ManufacturerApprovalWithVendor[];
+    allRows.push(...batch);
+    if (batch.length < CHUNK_SIZE) break;
+  }
+  return allRows;
+}
+
+async function fetchAllApprovalIndexRows(): Promise<ApprovalIndexRow[]> {
+  const allRows: ApprovalIndexRow[] = [];
+  for (let chunk = 0; chunk < MAX_CHUNKS; chunk += 1) {
+    const from = chunk * CHUNK_SIZE;
+    const to = from + CHUNK_SIZE - 1;
+    const { data, error } = await supabase
+      .from('manufacturer_approvals')
+      .select('id, manufacturer_id, normalized_composition, segment')
+      .eq('is_active', true)
+      .order('id', { ascending: true })
+      .range(from, to);
+
+    if (error) throw error;
+    const batch = (data || []) as ApprovalIndexRow[];
+    allRows.push(...batch);
+    if (batch.length < CHUNK_SIZE) break;
+  }
+  return allRows;
+}
+
 export function usePurchaseVaultData() {
   const { addToast } = useToast();
 
   const [manufacturers, setManufacturers] = useState<Manufacturer[]>([]);
   const [approvals, setApprovals] = useState<ManufacturerApprovalWithVendor[]>([]);
+  const [exactApprovalsCount, setExactApprovalsCount] = useState<number>(0);
+  const [approvalIndex, setApprovalIndex] = useState<ApprovalIndexRow[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [schemaMissing, setSchemaMissing] = useState(false);
@@ -44,26 +105,15 @@ export function usePurchaseVaultData() {
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      const [mfgRes, appRes, poRes] = await Promise.all([
+      const [mfgRes, countRes, poRes] = await Promise.all([
         supabase
           .from('manufacturers')
           .select('*')
           .order('manufacturer_name', { ascending: true }),
         supabase
           .from('manufacturer_approvals')
-          .select(`
-            *,
-            manufacturer:manufacturers (
-              id, manufacturer_name, city, state, state_code,
-              contact_person, phone, whatsapp, email,
-              certifications, segments, payment_terms,
-              lead_time_new_days, lead_time_repeat_days,
-              schedule_m_status, otif_score, is_active
-            )
-          `)
-          .eq('is_active', true)
-          .order('updated_at', { ascending: false })
-          .limit(3000),
+          .select('id', { count: 'exact', head: true })
+          .eq('is_active', true),
         supabase
           .from('purchase_orders')
           .select('*, items:purchase_order_items(*)')
@@ -78,18 +128,20 @@ export function usePurchaseVaultData() {
           setSchemaMissing(true);
           setManufacturers([]);
           setApprovals([]);
+          setApprovalIndex([]);
+          setExactApprovalsCount(0);
           return;
         }
         throw mfgRes.error;
       }
 
-      if (appRes.error) {
-        const msg = String(appRes.error.message || appRes.error.code || '');
+      if (countRes.error) {
+        const msg = String(countRes.error.message || countRes.error.code || '');
         if (/relation .* does not exist|PGRST205|42P01/i.test(msg)) {
           setSchemaMissing(true);
           return;
         }
-        throw appRes.error;
+        throw countRes.error;
       }
 
       if (poRes.error) {
@@ -110,15 +162,29 @@ export function usePurchaseVaultData() {
         setPurchaseOrders((poRes.data || []) as PurchaseOrder[]);
       }
 
+      // Fetch paginated full rows + lightweight index in parallel so NO 1,000-row cap hides data
+      const [allApprovals, indexRows] = await Promise.all([
+        fetchAllActiveApprovalsPaginated(),
+        fetchAllApprovalIndexRows(),
+      ]);
+
       setSchemaMissing(false);
       const mfgList = (mfgRes.data || []) as Manufacturer[];
       const mfgById = new Map<string, Manufacturer>();
       mfgList.forEach((m) => mfgById.set(m.id, m));
       setManufacturers(mfgList);
+
+      const trueTotal =
+        typeof countRes.count === 'number'
+          ? countRes.count
+          : Math.max(allApprovals.length, indexRows.length);
+      setExactApprovalsCount(trueTotal);
+      setApprovalIndex(indexRows);
+
       // Merge department_contacts in memory from SELECT * manufacturers so we never break
       // before migration_phase8c_vendor_dept_contacts.sql is executed.
       setApprovals(
-        ((appRes.data || []) as ManufacturerApprovalWithVendor[]).map((a) => {
+        allApprovals.map((a) => {
           const liveMfg = mfgById.get(a.manufacturer_id);
           if (!liveMfg || !a.manufacturer) return a;
           return {
@@ -143,6 +209,38 @@ export function usePurchaseVaultData() {
   useEffect(() => {
     void fetchData();
   }, [fetchData]);
+
+  const approvalCountsByMfgId = useMemo(() => {
+    const map = new Map<string, number>();
+    const source = approvalIndex.length > 0 ? approvalIndex : approvals;
+    for (const a of source) {
+      map.set(a.manufacturer_id, (map.get(a.manufacturer_id) || 0) + 1);
+    }
+    return map;
+  }, [approvalIndex, approvals]);
+
+  const vendorCountByNormComp = useMemo(() => {
+    const vendorSets = new Map<string, Set<string>>();
+    const source = approvalIndex.length > 0 ? approvalIndex : approvals;
+    for (const a of source) {
+      const key = a.normalized_composition;
+      if (!key) continue;
+      if (!vendorSets.has(key)) vendorSets.set(key, new Set());
+      vendorSets.get(key)!.add(a.manufacturer_id);
+    }
+    const counts = new Map<string, number>();
+    vendorSets.forEach((set, key) => counts.set(key, set.size));
+    return counts;
+  }, [approvalIndex, approvals]);
+
+  const activeApprovalSegments = useMemo(() => {
+    const set = new Set<string>();
+    const source = approvalIndex.length > 0 ? approvalIndex : approvals;
+    for (const a of source) {
+      if (a.segment) set.add(a.segment);
+    }
+    return set;
+  }, [approvalIndex, approvals]);
 
   const stagedIds = useMemo(() => new Set(stagedItems.map((i) => i.approvalId)), [stagedItems]);
 
@@ -195,6 +293,10 @@ export function usePurchaseVaultData() {
   return {
     manufacturers,
     approvals,
+    exactApprovalsCount,
+    approvalCountsByMfgId,
+    vendorCountByNormComp,
+    activeApprovalSegments,
     purchaseOrders,
     loading,
     schemaMissing,

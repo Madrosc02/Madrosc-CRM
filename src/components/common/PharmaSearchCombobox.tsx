@@ -22,6 +22,8 @@ interface PharmaSearchComboboxProps {
   minChars?: number;
   maxResults?: number;
   disabled?: boolean;
+  loading?: boolean;
+  disableLocalFilter?: boolean;
   inputClassName?: string;
   autoFocus?: boolean;
   inputRef?: React.RefObject<HTMLInputElement | null>;
@@ -71,6 +73,8 @@ export const PharmaSearchCombobox: React.FC<PharmaSearchComboboxProps> = ({
   minChars = 2,
   maxResults = 15,
   disabled = false,
+  loading = false,
+  disableLocalFilter = false,
   inputClassName,
   autoFocus = false,
   inputRef,
@@ -90,6 +94,7 @@ export const PharmaSearchCombobox: React.FC<PharmaSearchComboboxProps> = ({
 
   const filtered = useMemo(() => {
     if (value.trim().length < minChars) return [];
+    if (disableLocalFilter) return options.slice(0, maxResults);
     const hits: PharmaSearchOption[] = [];
     for (const opt of options) {
       if (matchesTokens(opt.searchText, tokens)) {
@@ -98,7 +103,7 @@ export const PharmaSearchCombobox: React.FC<PharmaSearchComboboxProps> = ({
       }
     }
     return hits;
-  }, [options, tokens, value, minChars, maxResults]);
+  }, [options, tokens, value, minChars, maxResults, disableLocalFilter]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, { option: PharmaSearchOption; flatIndex: number }[]>();
@@ -182,7 +187,7 @@ export const PharmaSearchCombobox: React.FC<PharmaSearchComboboxProps> = ({
         placeholder={placeholder}
         className={
           inputClassName ||
-          'w-full rounded-xl border border-input bg-background pl-9 pr-9 py-2.5 text-sm font-medium text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-50'
+          'w-full rounded-lg border border-slate-300 dark:border-input bg-white dark:bg-background pl-9 pr-9 py-2 text-[13px] font-medium text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus-visible:outline-none focus:ring-2 focus:ring-primary/15 disabled:opacity-50'
         }
       />
       {value && !disabled && (
@@ -202,7 +207,11 @@ export const PharmaSearchCombobox: React.FC<PharmaSearchComboboxProps> = ({
 
       {showDropdown && (
         <div className="absolute left-0 right-0 top-full z-[60] mt-1.5 overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
-          {filtered.length === 0 ? (
+          {loading && filtered.length === 0 ? (
+            <div className="px-4 py-3 text-xs text-muted-foreground">
+              Searching database...
+            </div>
+          ) : filtered.length === 0 ? (
             <div className="px-4 py-3 text-xs text-muted-foreground">
               No matches found for &ldquo;{value.trim()}&rdquo;
             </div>
