@@ -64,14 +64,34 @@ function normName(s: unknown): string {
     .replace(/[^a-z0-9]/g, '');
 }
 
+function formatLocalYmd(dt: Date): string {
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 function excelSerialOrDateToIso(val: unknown): string | null {
   if (val === null || val === undefined || val === '') return null;
   if (val instanceof Date && !Number.isNaN(val.getTime())) {
-    return val.toISOString().slice(0, 10);
+    // SheetJS `cellDates: true` can produce local midnight (or 23:59:xx from Excel epoch rounding).
+    // Guard against 23:58-23:59 rounding artifact and ALWAYS format using local calendar Y-M-D
+    // so IST dates like 2026-12-21 never shift to 2026-12-20 via UTC `.toISOString()`.
+    const rounded = new Date(val.getTime());
+    if (rounded.getHours() === 23 && rounded.getMinutes() >= 58) {
+      rounded.setMinutes(rounded.getMinutes() + 5);
+    }
+    return formatLocalYmd(rounded);
   }
   if (typeof val === 'number' && val > 20000 && val < 80000) {
+    // Convert Excel serial number using UTC calendar fields so timezone never shifts the day
     const dt = new Date(Math.round((val - 25569) * 86400 * 1000));
-    if (!Number.isNaN(dt.getTime())) return dt.toISOString().slice(0, 10);
+    if (!Number.isNaN(dt.getTime())) {
+      const y = dt.getUTCFullYear();
+      const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+      const d = String(dt.getUTCDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
   }
   const s = String(val).trim();
   if (!s) return null;
@@ -84,7 +104,7 @@ function excelSerialOrDateToIso(val: unknown): string | null {
     return `${yyyy}-${mm}-${dd}`;
   }
   const parsed = new Date(s);
-  if (!Number.isNaN(parsed.getTime())) return parsed.toISOString().slice(0, 10);
+  if (!Number.isNaN(parsed.getTime())) return formatLocalYmd(parsed);
   return null;
 }
 
@@ -100,35 +120,43 @@ function parseNumericSafe(val: unknown): { num: number | null; rawText: string }
 }
 
 function mapExcelStage(raw: unknown): { stage: string; wasBlank: boolean } {
-  const s = String(raw ?? '').trim().toLowerCase();
+  const s = String(raw ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
   if (!s) return { stage: 'PO Issued', wasBlank: true };
   if (s.includes('cancel')) return { stage: 'Cancelled', wasBlank: false };
-  if (s.includes('5') || s.includes('receiv') || s.includes('deliver') || s.includes('grn')) {
+  if (
+    s.includes('received') ||
+    s.includes('delivered') ||
+    s.includes('grn') ||
+    /^5\b/.test(s)
+  ) {
     return { stage: 'GRN Received in Marg', wasBlank: false };
   }
-  if (s.includes('4') || s.includes('dispatch') || s.includes('bilty')) {
+  if (s.includes('dispatch') || s.includes('bilty') || /^4\b/.test(s)) {
     return { stage: 'Dispatched / Bilty', wasBlank: false };
   }
   if (s.includes('qc') || s.includes('coa')) return { stage: 'QC / COA Ready', wasBlank: false };
-  if (s.includes('3') || s.includes('under production') || s.includes('production')) {
+  if (s.includes('production') || /^3\b/.test(s)) {
     return { stage: 'Under Production', wasBlank: false };
   }
   if (s.includes('artwork approved')) return { stage: 'Artwork Approved', wasBlank: false };
-  if (s.includes('2') || s.includes('artwork') || s.includes('cylinder')) {
+  if (s.includes('artwork') || s.includes('cylinder') || /^2\b/.test(s)) {
     return { stage: 'Artwork & Cylinder Pending', wasBlank: false };
   }
   if (s.includes('confirm')) return { stage: 'Confirmed on Mail', wasBlank: false };
+  if (s.includes('placed') || /^1\b/.test(s)) return { stage: 'PO Issued', wasBlank: false };
   return { stage: 'PO Issued', wasBlank: false };
 }
 
 function mapExcelPaymentStatus(raw: unknown): { status: PurchasePaymentStatus; extraTerm?: string } {
   const s = String(raw ?? '').trim().toLowerCase();
-  if (s.includes('paid') && !s.includes('unpaid') && !s.includes('partial')) {
-    return { status: 'Fully Paid' };
-  }
+  if (s.includes('unpaid') || s.includes('pending')) return { status: 'Unpaid' };
   if (s.includes('partial')) return { status: 'Partially Paid' };
   if (s.includes('advance')) return { status: 'Advance Paid' };
   if (s.includes('credit')) return { status: 'Unpaid', extraTerm: 'Credit Terms' };
+  if (s.includes('paid')) return { status: 'Fully Paid' };
   return { status: 'Unpaid' };
 }
 
@@ -356,14 +384,33 @@ export async function parsePoMasterExcelWorkbook(
     });
     const hdrIdx = findHeaderRow(grid, ['po ref', 'brand', 'manufacturer'], 12);
     if (hdrIdx >= 0) {
-      const headers = (grid[hdrIdx] || []).map((c) => String(c ?? '').trim().toLowerCase());
+      const headers = (grid[hdrIdx] || []).map((c) =>
+        String(c ?? '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .toLowerCase(),
+      );
       const cPoNo = getColIdx(headers, ['po ref #', 'po ref', 'po no', 'po number']);
       const cDate = getColIdx(headers, ['order placed date', 'po date', 'order date', 'date']);
       const cBrand = getColIdx(headers, ['brand / product name', 'brand name', 'brand', 'product name']);
       const cComp = getColIdx(headers, ['composition / salt', 'composition', 'salt']);
       const cMfg = getColIdx(headers, ['manufacturer name', 'manufacturer', 'plant']);
       const cType = getColIdx(headers, ['order type', 'type']);
-      const cStage = getColIdx(headers, ['status', 'production stage', 'stage']);
+      // IMPORTANT: Match Dispatch / Delivery Status BEFORE generic 'status' so we NEVER pick 'Payment Status'!
+      const cStage = (() => {
+        const specific = getColIdx(headers, [
+          'dispatch / delivery status',
+          'dispatch/delivery status',
+          'delivery status',
+          'dispatch status',
+          'production stage',
+          'order status',
+          'po status',
+          'stage',
+        ]);
+        if (specific >= 0) return specific;
+        return headers.findIndex((h) => h.includes('status') && !h.includes('payment'));
+      })();
       const cMail = getColIdx(headers, ['confirmed on mail', 'mail confirmed']);
       const cDosage = getColIdx(headers, ['dosage form', 'form']);
       const cPack = getColIdx(headers, ['packing', 'pack']);
@@ -392,8 +439,7 @@ export async function parsePoMasterExcelWorkbook(
         const warnings: string[] = [];
         const poNumber = rawPoNo || `LEGACY-${r}`;
         const poDate =
-          (cDate >= 0 ? excelSerialOrDateToIso(row[cDate]) : null) ||
-          new Date().toISOString().slice(0, 10);
+          (cDate >= 0 ? excelSerialOrDateToIso(row[cDate]) : null) || formatLocalYmd(new Date());
 
         // Stage
         const stageInfo = mapExcelStage(cStage >= 0 ? row[cStage] : '');

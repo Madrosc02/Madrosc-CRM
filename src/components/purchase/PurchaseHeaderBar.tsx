@@ -43,7 +43,7 @@ export const PurchaseHeaderBar: React.FC<PurchaseHeaderBarProps> = ({
   const isVendors = location.pathname.startsWith('/purchase/vendors');
 
   return (
-    <div className="sticky top-0 z-20 -mx-4 md:-mx-6 px-4 md:px-6 py-3 bg-white/95 dark:bg-card/95 backdrop-blur border-b border-slate-200 dark:border-border">
+    <div className="-mx-4 md:-mx-6 px-4 md:px-6 py-2.5 bg-white dark:bg-card border-b border-slate-200 dark:border-border">
       <div className="flex flex-wrap items-center justify-between gap-3">
         {/* Left: Title & Restricted Badge */}
         <div className="flex flex-col gap-0.5 min-w-0">

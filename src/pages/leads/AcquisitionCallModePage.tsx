@@ -988,30 +988,30 @@ export const AcquisitionCallModePage: React.FC = () => {
         </div>
       ) : (
         <>
-          {/* 2. FULL-WIDTH DARK NAVY PROSPECT HERO BANNER */}
-          <section className="rounded-2xl border border-slate-800 bg-gradient-to-br from-[#0f172a] via-[#13203d] to-[#0b1326] text-white p-5 shadow-lg space-y-4">
+          {/* 2. SOFT SAGE-SKY PROSPECT HERO BANNER (ADAPTS TO LIGHT / DARK MODE) */}
+          <section className="rounded-2xl border border-[#CDEAE0] border-l-4 border-l-[#0D9488] bg-gradient-to-r from-[#EDF9F5] via-[#F4FAF8] to-[#F5F8FF] text-slate-900 p-5 shadow-sm dark:border-slate-700 dark:border-l-teal-400 dark:from-slate-900 dark:via-slate-900 dark:to-slate-800 dark:text-white dark:shadow-lg space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
               <div className="space-y-2 min-w-0 flex-1">
                 {/* Top Micro-Row */}
                 <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                  <span className="rounded-md border border-white/15 bg-white/10 px-2 py-0.5 font-mono font-bold text-sky-200">
+                  <span className="rounded-md border border-teal-300 bg-white/90 px-2 py-0.5 font-mono font-bold text-teal-800 dark:border-white/15 dark:bg-white/10 dark:text-sky-200">
                     {currentLead.leadCode}
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded-full border border-sky-300/60 bg-sky-500/30 px-2.5 py-0.5 font-extrabold text-white shadow-xs">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-sky-300 bg-sky-100 px-2.5 py-0.5 font-extrabold text-sky-900 shadow-xs dark:border-sky-300/60 dark:bg-sky-500/30 dark:text-white">
                     Stage: {formatLeadStageLabel(currentLead.stage)}
                   </span>
                   {ageInfo && (
                     <>
-                      <span className="rounded-full border border-white/20 bg-white/10 px-2.5 py-0.5 font-semibold text-slate-200">
+                      <span className="rounded-full border border-slate-300 bg-white/85 px-2.5 py-0.5 font-semibold text-slate-700 dark:border-white/20 dark:bg-white/10 dark:text-slate-200">
                         Created: {ageInfo.formattedDate}
                       </span>
                       <span
                         className={`rounded-full border px-2.5 py-0.5 font-bold tabular-nums ${
                           ageInfo.tone === 'rose'
-                            ? 'border-rose-400/50 bg-rose-500/25 text-rose-200'
+                            ? 'border-rose-300 bg-rose-100 text-rose-800 dark:border-rose-400/50 dark:bg-rose-500/25 dark:text-rose-200'
                             : ageInfo.tone === 'amber'
-                            ? 'border-amber-400/50 bg-amber-500/25 text-amber-200'
-                            : 'border-slate-400/40 bg-slate-500/25 text-slate-100'
+                            ? 'border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-400/50 dark:bg-amber-500/25 dark:text-amber-200'
+                            : 'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-400/40 dark:bg-slate-500/25 dark:text-slate-100'
                         }`}
                       >
                         {ageInfo.daysOld} {ageInfo.daysOld === 1 ? 'Day' : 'Days'} Old
@@ -1024,18 +1024,18 @@ export const AcquisitionCallModePage: React.FC = () => {
                         ? ` · Last: ${leadInteractionStats.lastDateLabel}`
                         : ''
                     }`}
-                    className="inline-flex items-center gap-1 rounded-full border border-indigo-400/45 bg-indigo-500/25 px-2.5 py-0.5 font-bold text-indigo-100 tabular-nums"
+                    className="inline-flex items-center gap-1 rounded-full border border-indigo-300 bg-indigo-100 px-2.5 py-0.5 font-bold text-indigo-900 tabular-nums dark:border-indigo-400/45 dark:bg-indigo-500/25 dark:text-indigo-100"
                   >
-                    <PhoneCall className="size-3 text-indigo-300" />
+                    <PhoneCall className="size-3 text-indigo-700 dark:text-indigo-300" />
                     Calls Made: {leadInteractionStats.callsMade}
-                    <span className="font-normal text-indigo-200/85">
+                    <span className="font-normal text-indigo-700 dark:text-indigo-200/85">
                       ({leadInteractionStats.totalInteractions} total
                       {leadInteractionStats.lastDateLabel ? ` · Last: ${leadInteractionStats.lastDateLabel}` : ''})
                     </span>
                   </span>
                   {availability && <TerritoryStatusPill availability={availability} showInquiryCount />}
                   {sla?.isSlaBreached && (
-                    <span className="rounded-full border border-rose-400/40 bg-rose-500/25 px-2.5 py-0.5 font-bold text-rose-200">
+                    <span className="rounded-full border border-rose-300 bg-rose-100 px-2.5 py-0.5 font-bold text-rose-800 dark:border-rose-400/40 dark:bg-rose-500/25 dark:text-rose-200">
                       SLA Breached · {sla.label}
                     </span>
                   )}
@@ -1043,26 +1043,26 @@ export const AcquisitionCallModePage: React.FC = () => {
 
                 {/* Main Title Row */}
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                  <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white">
+                  <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
                     {currentLead.firmName}
                   </h1>
                   <button
                     type="button"
                     onClick={handleCopyPhone}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-mono font-bold text-white hover:bg-white/20 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-mono font-bold text-slate-900 hover:border-teal-400 hover:bg-teal-50/70 dark:border-white/20 dark:bg-white/10 dark:text-white dark:hover:bg-white/20 cursor-pointer"
                   >
-                    <Phone className="size-3 text-emerald-300" />
+                    <Phone className="size-3 text-emerald-600 dark:text-emerald-300" />
                     {currentLead.phoneNormalized}
                     {copiedPhone ? (
-                      <Check className="size-3 text-emerald-300" />
+                      <Check className="size-3 text-emerald-600 dark:text-emerald-300" />
                     ) : (
-                      <Copy className="size-3 text-slate-300" />
+                      <Copy className="size-3 text-slate-400 dark:text-slate-300" />
                     )}
                   </button>
                 </div>
 
-                <p className="text-xs text-slate-300 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                  <span className="font-semibold text-white">{currentLead.contactPerson}</span>
+                <p className="text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <span className="font-semibold text-slate-900 dark:text-white">{currentLead.contactPerson}</span>
                   <span>·</span>
                   <span>{formatBusinessProfileLabel(currentLead.businessProfile)}</span>
                   <span>·</span>
@@ -1079,8 +1079,8 @@ export const AcquisitionCallModePage: React.FC = () => {
 
                 {/* Single-Line Last Contact Amber Strip */}
                 {lastCallSummary && (
-                  <div className="inline-flex max-w-full items-center gap-2 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 py-1 text-xs text-amber-200">
-                    <Clock className="size-3.5 shrink-0 text-amber-300" />
+                  <div className="inline-flex max-w-full items-center gap-2 rounded-lg border border-amber-300/90 bg-[#FEF3C7] px-3 py-1 text-xs text-[#92400E] dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-200">
+                    <Clock className="size-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
                     <span className="truncate">
                       <strong>Last Contact:</strong> {lastCallSummary}
                     </span>
@@ -1093,16 +1093,16 @@ export const AcquisitionCallModePage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setEditLeadOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/20 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 shadow-xs dark:border-white/25 dark:bg-white/10 dark:text-white dark:hover:bg-white/20 cursor-pointer"
                 >
-                  <Edit3 className="size-3.5 text-amber-300" />
+                  <Edit3 className="size-3.5 text-amber-600 dark:text-amber-300" />
                   <span>Edit Lead</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => navigate(`/leads/proforma?leadId=${currentLead.id}`)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-bold text-white hover:bg-sky-400 shadow-sm cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-sky-700 dark:bg-sky-500 dark:hover:bg-sky-400 shadow-sm cursor-pointer"
                 >
                   <FileSpreadsheet className="size-4" />
                   <span>Generate Proforma</span>
@@ -1116,7 +1116,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleCallNow}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-400 shadow-sm cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-400 shadow-sm cursor-pointer"
                 >
                   <PhoneCall className="size-4" />
                   Call Now
@@ -1125,61 +1125,61 @@ export const AcquisitionCallModePage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setConvertLead(currentLead)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/20 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-teal-300 bg-white px-3.5 py-2 text-xs font-bold text-teal-800 hover:bg-teal-50 shadow-xs dark:border-white/20 dark:bg-white/10 dark:text-white dark:hover:bg-white/20 cursor-pointer"
                 >
-                  <UserCheck className="size-4 text-emerald-300" />
+                  <UserCheck className="size-4 text-teal-700 dark:text-emerald-300" />
                   Convert &amp; Onboard
                 </button>
               </div>
             </div>
 
-            {/* 3 Balanced Dark-Surface Status Tiles */}
+            {/* 3 Balanced Status Tiles */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
-              <div className="rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <div className="rounded-xl border border-[#CDEAE0] bg-white/85 px-3.5 py-2.5 dark:border-white/10 dark:bg-white/5">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                   Buyer Readiness &amp; License Gate
                 </p>
                 <div className="mt-1 flex items-center justify-between gap-2">
-                  <span className="text-sm font-extrabold text-white tabular-nums">
+                  <span className="text-sm font-extrabold text-slate-900 dark:text-white tabular-nums">
                     {currentLead.readinessScore}/100
                   </span>
-                  <span className="text-xs font-semibold text-emerald-300 truncate">
+                  <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 truncate">
                     {currentLead.licenseReadiness}
                   </span>
                 </div>
-                <div className="mt-1.5 h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-emerald-400"
+                    className="h-full rounded-full bg-teal-600 dark:bg-emerald-400"
                     style={{ width: `${Math.min(100, currentLead.readinessScore)}%` }}
                   />
                 </div>
               </div>
 
-              <div className="rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <div className="rounded-xl border border-[#CDEAE0] bg-white/85 px-3.5 py-2.5 dark:border-white/10 dark:bg-white/5">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                   Est. 1st Order &amp; Segments
                 </p>
-                <p className="mt-1 text-sm font-extrabold text-white font-mono">
+                <p className="mt-1 text-sm font-extrabold text-slate-900 dark:text-white font-mono">
                   {formatINR(currentLead.expectedFirstOrderValue)}
                 </p>
-                <p className="mt-0.5 text-[11px] text-slate-300 truncate">
+                <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300 truncate">
                   {currentLead.interestedSegments.join(', ') || 'General Range'}
                 </p>
               </div>
 
-              <div className="rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 flex items-center justify-between gap-2">
+              <div className="rounded-xl border border-[#CDEAE0] bg-white/85 px-3.5 py-2.5 flex items-center justify-between gap-2 dark:border-white/10 dark:bg-white/5">
                 <div className="min-w-0">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                     Partner Territory Status &amp; Consent
                   </p>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
                     <span
                       className={
                         availability?.availabilityStatus === 'Locked'
-                          ? 'font-bold text-rose-300'
+                          ? 'font-bold text-rose-700 dark:text-rose-300'
                           : availability?.availabilityStatus === 'Non-Monopoly Open'
-                          ? 'font-semibold text-sky-300'
-                          : 'font-semibold text-emerald-300'
+                          ? 'font-semibold text-sky-700 dark:text-sky-300'
+                          : 'font-semibold text-emerald-700 dark:text-emerald-300'
                       }
                     >
                       {availability?.availabilityStatus === 'Locked'
@@ -1188,13 +1188,19 @@ export const AcquisitionCallModePage: React.FC = () => {
                         ? 'Non-Monopoly Open'
                         : 'Vacant · Monopoly Available'}
                     </span>
-                    <span className="text-slate-500">·</span>
-                    <span className={isDndBlocked ? 'text-rose-300 font-bold' : 'text-emerald-300'}>
+                    <span className="text-slate-400 dark:text-slate-500">·</span>
+                    <span
+                      className={
+                        isDndBlocked
+                          ? 'text-rose-700 dark:text-rose-300 font-bold'
+                          : 'text-emerald-700 dark:text-emerald-300 font-semibold'
+                      }
+                    >
                       {isDndBlocked ? 'Opted Out' : 'DPDP Opt-In'}
                     </span>
                   </div>
                   {(availability?.activeLeadCount ?? 0) > 0 && (
-                    <p className="mt-0.5 text-[10px] text-indigo-200/90">
+                    <p className="mt-0.5 text-[10px] text-indigo-700 dark:text-indigo-200/90">
                       {availability?.activeLeadCount} Active{' '}
                       {availability?.activeLeadCount === 1 ? 'Inquiry' : 'Inquiries'} in District (Non-blocking)
                     </p>
@@ -1205,7 +1211,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                     type="button"
                     disabled={isTogglingDnd}
                     onClick={() => void handleToggleDndOptOut()}
-                    className="rounded-md bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-slate-200 hover:bg-white/20 cursor-pointer"
+                    className="rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-transparent dark:bg-white/10 dark:text-slate-200 dark:hover:bg-white/20 cursor-pointer"
                   >
                     {isDndBlocked ? 'Restore Opt-In' : 'Mark Opt-Out'}
                   </button>

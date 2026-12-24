@@ -440,10 +440,16 @@ export function daysSinceDate(isoDate: string | null | undefined): number | null
 }
 
 export function addDaysToIsoDate(isoDate: string, days: number): string {
-  const dt = new Date(isoDate);
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate || '');
+  const dt = m
+    ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+    : new Date(isoDate);
   if (Number.isNaN(dt.getTime())) return isoDate;
   dt.setDate(dt.getDate() + days);
-  return dt.toISOString().slice(0, 10);
+  const y = dt.getFullYear();
+  const mo = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${mo}-${d}`;
 }
 
 export function isPoDelivered(stage: string | null | undefined): boolean {

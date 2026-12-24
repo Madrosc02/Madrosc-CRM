@@ -98,6 +98,7 @@ export const PurchaseRegisterImporterModal: React.FC<PurchaseRegisterImporterMod
     poImported: number;
     activeCount: number;
     deliveredCount: number;
+    cancelledCount: number;
     mfgCreated: number;
   } | null>(null);
 
@@ -200,12 +201,47 @@ export const PurchaseRegisterImporterModal: React.FC<PurchaseRegisterImporterMod
 
       let mfgCreated = 0;
 
-      // 1. Import missing manufacturers from 5_Manufacturer_Directory if toggled ON
+      // 1. Import missing manufacturers (and backfill blank contact fields on existing plants) from 5_Manufacturer_Directory
       if (importMfgsToggle && workbook.manufacturers.length > 0) {
         setCommitProgress(`Syncing manufacturers from ${workbook.mfgSheetName || 'directory'}...`);
         for (const dm of workbook.manufacturers) {
           const k = normKey(dm.name);
-          if (mfgMap.has(k)) continue;
+          const existingMfg = mfgMap.get(k);
+          if (existingMfg) {
+            const fillPatch: Record<string, any> = {};
+            if (!existingMfg.contact_person && dm.contactPerson) {
+              fillPatch.contact_person = dm.contactPerson;
+            }
+            if (!existingMfg.phone && dm.phone) {
+              fillPatch.phone = dm.phone;
+            }
+            if (!existingMfg.secondary_contact && dm.alternatePhone) {
+              fillPatch.secondary_contact = dm.alternatePhone;
+            }
+            if (!existingMfg.city && dm.city) {
+              fillPatch.city = dm.city;
+            }
+            if (!existingMfg.state && dm.state) {
+              fillPatch.state = dm.state;
+            }
+            if (!existingMfg.state_code && dm.stateCode) {
+              fillPatch.state_code = dm.stateCode;
+            }
+            if (Object.keys(fillPatch).length > 0) {
+              const { data: updatedMfg } = await supabase
+                .from('manufacturers')
+                .update(fillPatch)
+                .eq('id', existingMfg.id)
+                .select('*')
+                .single();
+              if (updatedMfg) {
+                const m = updatedMfg as Manufacturer;
+                mfgMap.set(k, m);
+                mfgById.set(m.id, m);
+              }
+            }
+            continue;
+          }
           const { data: created, error } = await supabase
             .from('manufacturers')
             .insert({
@@ -268,6 +304,7 @@ export const PurchaseRegisterImporterModal: React.FC<PurchaseRegisterImporterMod
       let poImported = 0;
       let activeCount = 0;
       let deliveredCount = 0;
+      let cancelledCount = 0;
 
       // Group duplicate po_numbers within the Excel sheet if any
       const poGroups = new Map<string, ParsedRegisterPoRow[]>();
@@ -299,7 +336,8 @@ export const PurchaseRegisterImporterModal: React.FC<PurchaseRegisterImporterMod
             : Math.round(subtotal + totalTax);
         const isDelivered = head.productionStage === 'GRN Received in Marg';
         if (isDelivered) deliveredCount += 1;
-        else if (head.productionStage !== 'Cancelled') activeCount += 1;
+        else if (head.productionStage === 'Cancelled') cancelledCount += 1;
+        else activeCount += 1;
 
         const basePoPayload: Record<string, any> = {
           po_number: head.poNumber.trim(),
@@ -409,10 +447,10 @@ export const PurchaseRegisterImporterModal: React.FC<PurchaseRegisterImporterMod
         poImported += 1;
       }
 
-      setSummary({ poImported, activeCount, deliveredCount, mfgCreated });
+      setSummary({ poImported, activeCount, deliveredCount, cancelledCount, mfgCreated });
       setStep('done');
       addToast(
-        `Imported ${poImported} POs (${activeCount} Active, ${deliveredCount} Delivered) and ${mfgCreated} Manufacturers — Dashboard Updated!`,
+        `Imported ${poImported} POs (${activeCount} Active, ${deliveredCount} Delivered, ${cancelledCount} Cancelled) and ${mfgCreated} Manufacturers — Dashboard Updated!`,
         'success',
       );
       onImported();
@@ -702,7 +740,7 @@ export const PurchaseRegisterImporterModal: React.FC<PurchaseRegisterImporterMod
               <CheckCircle2 className="size-8" />
             </div>
             <h3 className="text-lg font-extrabold text-slate-900 dark:text-foreground">
-              Imported {summary.poImported} POs ({summary.activeCount} Active, {summary.deliveredCount} Delivered) and {summary.mfgCreated} Manufacturers — Dashboard Updated!
+              Imported {summary.poImported} POs ({summary.activeCount} Active, {summary.deliveredCount} Delivered, {summary.cancelledCount} Cancelled) and {summary.mfgCreated} Manufacturers — Dashboard Updated!
             </h3>
             <button
               type="button"
