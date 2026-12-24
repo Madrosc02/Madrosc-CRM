@@ -140,24 +140,41 @@ export const SaltProductQuickSearch: React.FC<SaltProductQuickSearchProps> = ({
   const results = remoteResults && remoteResults.length > 0 ? remoteResults : localResults;
 
   return (
-    <div className="card-base p-3.5 space-y-3 border-primary/25 bg-card">
+    <div className="rounded-xl border border-[#E5E7EB] dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <PackageCheck className="size-4 text-primary shrink-0" />
-          <div>
-            <h3 className="text-xs font-bold text-foreground">
-              Live Salt &amp; Product Rate / Stock Quick-Check
-            </h3>
-            <p className="text-[11px] text-muted-foreground">
-              Type 2+ initials while talking to check MRP, PTS/PTR, scheme &amp; live stock (cost &amp; manufacturer masked).
-            </p>
-          </div>
+          <PackageCheck className="size-4 text-[#0F6B54] dark:text-emerald-400 shrink-0" />
+          <h3 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
+            Salt &amp; product rate check
+          </h3>
+          <span className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-slate-500 dark:text-slate-400">
+            Masked
+          </span>
         </div>
         {isActive && (
-          <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[10px] font-bold text-primary tabular-nums">
-            {isSearching ? 'Checking live...' : `${results.length} match${results.length === 1 ? '' : 'es'}`}
+          <span className="rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 text-[10px] font-mono font-bold text-[#0F6B54] dark:text-emerald-300 tabular-nums">
+            {isSearching ? 'Searching...' : `${results.length} match${results.length === 1 ? '' : 'es'}`}
           </span>
         )}
+      </div>
+
+      {/* Quick-try salt chips */}
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <span className="text-slate-400 dark:text-slate-500 font-medium mr-0.5">Quick:</span>
+        {['acec', 'cef', 'rab', 'pan', 'cardio', 'zyme'].map((chip) => (
+          <button
+            key={chip}
+            type="button"
+            onClick={() => setQuery(chip)}
+            className={`rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-colors cursor-pointer ${
+              query.trim().toLowerCase() === chip
+                ? 'border-[#0F6B54] bg-[#0F6B54] text-white'
+                : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 hover:border-emerald-400 hover:text-[#0F6B54]'
+            }`}
+          >
+            {chip}
+          </button>
+        ))}
       </div>
 
       <div className="relative">

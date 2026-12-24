@@ -76,6 +76,8 @@ import {
   buildTouchedLeadIds,
   isStrictNewUncalledLead,
   isStrictScheduledLead,
+  matchesNewLeadsWindow,
+  type NewLeadsWindowId,
 } from '../../lib/leadQueueRules';
 import type {
   Lead,
@@ -156,14 +158,23 @@ const VALID_QUEUE_FILTERS: QueueFilterId[] = [
   'all_my_leads',
 ];
 
+const VALID_NEW_WINDOWS: NewLeadsWindowId[] = ['today', '48h', '7d', 'all'];
+
+function getFirmInitials(name?: string | null): string {
+  const parts = (name || 'LD').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'LD';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
 const QUEUE_SHORT_LABELS: Record<QueueFilterId, string> = {
-  new_uncalled: 'New Leads Only',
-  scheduled: 'Scheduled Only',
+  new_uncalled: 'New leads only',
+  scheduled: 'Scheduled only',
   priority_sla: 'Priority SLA',
-  due_today: 'Due Today',
-  monopoly_expiring: 'Hold Expiring',
+  due_today: 'Due today',
+  monopoly_expiring: 'Hold expiring',
   sample_delivered: 'Samples',
-  all_my_leads: 'All Leads',
+  all_my_leads: 'All leads',
 };
 
 export const AcquisitionCallModePage: React.FC = () => {
@@ -219,6 +230,10 @@ export const AcquisitionCallModePage: React.FC = () => {
   } = useCallModeSession('leads_acquisition');
 
   const [queueFilter, setQueueFilter] = useState<QueueFilterId>('priority_sla');
+  const [newWindow, setNewWindow] = useState<NewLeadsWindowId>(() => {
+    const w = searchParams.get('window') as NewLeadsWindowId | null;
+    return w && VALID_NEW_WINDOWS.includes(w) ? w : 'all';
+  });
   const [cursor, setCursor] = useState(0);
   const [autoAdvance, setAutoAdvance] = useState(true);
   const [skipCalledToday, setSkipCalledToday] = useState(true);
@@ -254,8 +269,8 @@ export const AcquisitionCallModePage: React.FC = () => {
     const onScroll = () => {
       const y = window.scrollY || document.documentElement.scrollTop || 0;
       setIsBannerScrolled((prev) => {
-        if (!prev && y > 80) return true;
-        if (prev && y < 20) {
+        if (!prev && y > 100) return true;
+        if (prev && y < 30) {
           setBannerForceExpanded(false);
           return false;
         }
@@ -311,10 +326,15 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [awbNumber, setAwbNumber] = useState('');
   const [isDispatchingKit, setIsDispatchingKit] = useState(false);
 
-  // Sync URL ?queue=... and ?leadId=... strictly preserving queue isolation
+  // Sync URL ?queue=..., ?window=..., and ?leadId=... strictly preserving queue isolation
   useEffect(() => {
     const paramQueue = searchParams.get('queue') as QueueFilterId | null;
+    const paramWindow = searchParams.get('window') as NewLeadsWindowId | null;
     const paramId = searchParams.get('leadId');
+
+    if (paramWindow && VALID_NEW_WINDOWS.includes(paramWindow)) {
+      setNewWindow(paramWindow);
+    }
 
     if (paramQueue && VALID_QUEUE_FILTERS.includes(paramQueue)) {
       setQueueFilter(paramQueue);
@@ -398,20 +418,30 @@ export const AcquisitionCallModePage: React.FC = () => {
     return exactMine.length > 0 ? exactMine : activeLeads;
   }, [activeLeads, isSuperAdmin, enterpriseRole, execName]);
 
-  // Strict zero-action / zero-remark touched IDs (shared with Acquisition Command Dashboard)
+  // Strict zero-action / zero-remark touched IDs across ALL 5 interaction tables
   const touchedLeadIds = useMemo(
     () =>
       buildTouchedLeadIds({
         leads: activeLeads,
         leadActivities,
         leadProformas,
+        sampleDispatches,
+        rateApprovals,
       }),
-    [activeLeads, leadActivities, leadProformas],
+    [activeLeads, leadActivities, leadProformas, sampleDispatches, rateApprovals],
   );
 
   const queues = useMemo(() => {
+    const nowMs = Date.now();
+    const d = new Date(nowMs);
+    const startOfTodayMs = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+
     const new_uncalled = myLeadsPool
-      .filter((l) => isStrictNewUncalledLead(l, touchedLeadIds))
+      .filter(
+        (l) =>
+          isStrictNewUncalledLead(l, touchedLeadIds) &&
+          matchesNewLeadsWindow(l, newWindow, nowMs, startOfTodayMs),
+      )
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
     const scheduled = myLeadsPool
@@ -447,7 +477,7 @@ export const AcquisitionCallModePage: React.FC = () => {
       sample_delivered,
       all_my_leads: myLeadsPool,
     };
-  }, [activeLeads, touchedLeadIds, deliveredLeadIds, myLeadsPool]);
+  }, [activeLeads, touchedLeadIds, newWindow, deliveredLeadIds, myLeadsPool]);
 
   const activeQueue = queues[queueFilter];
   const safeIndex = useMemo(() => {
@@ -578,13 +608,22 @@ export const AcquisitionCallModePage: React.FC = () => {
       .filter((a) => a.leadId === currentLead.id && a.activityType === 'Call')
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
     if (!latest) return null;
-    const dt = new Date(latest.createdAt).toLocaleString('en-IN', {
+    return latest.notes || latest.outcome || 'Call logged';
+  }, [leadActivities, currentLead]);
+
+  const lastCallTimestamp = useMemo(() => {
+    if (!currentLead) return null;
+    const latest = leadActivities
+      .filter((a) => a.leadId === currentLead.id && a.activityType === 'Call')
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
+    if (!latest) return null;
+    return new Date(latest.createdAt).toLocaleString('en-IN', {
       day: '2-digit',
       month: 'short',
-      hour: '2-digit',
+      hour: 'numeric',
       minute: '2-digit',
+      hour12: true,
     });
-    return `${latest.notes || latest.outcome || 'Call logged'} · ${dt}`;
   }, [leadActivities, currentLead]);
 
   const currentCart = currentLead ? proformaCartByLead[currentLead.id] || [] : [];
@@ -717,7 +756,13 @@ export const AcquisitionCallModePage: React.FC = () => {
 
   const handleCallNow = () => {
     if (!currentLead) return;
-    if (!isTimerRunning) setIsTimerRunning(true);
+    if (isTimerRunning) {
+      setIsTimerRunning(false);
+      setActiveTab('activity');
+      addToast('Call ended — log outcome & notes on the right.', 'info');
+      return;
+    }
+    setIsTimerRunning(true);
     window.location.href = `tel:${currentLead.phoneNormalized}`;
   };
 
@@ -885,32 +930,39 @@ export const AcquisitionCallModePage: React.FC = () => {
   const isDndBlocked = currentLead ? currentLead.doNotDisturb || !currentLead.whatsappOptIn : false;
 
   const queueTabs: { id: QueueFilterId; label: string; count: number }[] = [
-    { id: 'new_uncalled', label: 'New Uncalled', count: queues.new_uncalled.length },
+    { id: 'new_uncalled', label: 'New uncalled', count: queues.new_uncalled.length },
     { id: 'scheduled', label: 'Scheduled', count: queues.scheduled.length },
     { id: 'priority_sla', label: 'Priority SLA', count: queues.priority_sla.length },
-    { id: 'due_today', label: 'Due Today', count: queues.due_today.length },
+    { id: 'due_today', label: 'Due today', count: queues.due_today.length },
     { id: 'sample_delivered', label: 'Samples', count: queues.sample_delivered.length },
     { id: 'all_my_leads', label: 'All', count: queues.all_my_leads.length },
   ];
 
   const mainTabs: { id: CallModeTabId; label: string; badge?: number }[] = [
-    { id: 'activity', label: 'Activity & Call Log', badge: leadActivitiesFiltered.length || undefined },
-    { id: 'overview', label: 'Overview & Pitch', badge: currentCart.length || undefined },
-    { id: 'territory', label: 'Territory Context' },
+    { id: 'activity', label: 'Activity & call log', badge: leadActivitiesFiltered.length || undefined },
+    { id: 'overview', label: 'Overview & pitch', badge: currentCart.length || undefined },
+    { id: 'territory', label: 'Territory context' },
     {
       id: 'proformas',
-      label: 'Proforma Invoices & Approvals',
+      label: 'Proforma invoices & approvals',
       badge: leadSavedProformas.length + leadApprovalHistory.length || undefined,
     },
   ];
 
+  const WINDOW_CHIPS: { id: NewLeadsWindowId; label: string }[] = [
+    { id: 'today', label: 'Today' },
+    { id: '48h', label: '48h' },
+    { id: '7d', label: '7d' },
+    { id: 'all', label: 'All untouched' },
+  ];
+
   return (
-    <div className="space-y-2.5 pb-16">
-      {/* 1. ONE SLEEK 44px UNIFIED COMMAND RIBBON (Replaces 3 Stacked Bars) */}
-      <div className="flex min-h-[44px] flex-wrap xl:flex-nowrap items-center justify-between gap-2 rounded-xl border border-slate-200/90 dark:border-border bg-white dark:bg-card px-2.5 py-1.5 shadow-xs">
-        {/* Left: Compact Queue Pills (xl+) or Sleek Dropdown (<xl) */}
+    <div className="space-y-3 pb-16">
+      {/* 1. CLEAN SINGLE-ROW QUEUE & NAVIGATION BAR (Duplicate Top Stopwatch Removed) */}
+      <div className="flex min-h-[42px] flex-wrap xl:flex-nowrap items-center justify-between gap-2.5 rounded-xl border border-[#E5E7EB] dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-1.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        {/* Left: Restrained Queue Filter Tabs (xl+) or Dropdown (<xl) */}
         <div className="flex items-center gap-1 min-w-0">
-          <div className="hidden xl:flex items-center gap-1">
+          <div className="hidden xl:flex items-center gap-0.5">
             {queueTabs.map((tab) => {
               const active = queueFilter === tab.id;
               return (
@@ -918,20 +970,16 @@ export const AcquisitionCallModePage: React.FC = () => {
                   key={tab.id}
                   type="button"
                   onClick={() => handleQueueTabClick(tab.id)}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                     active
-                      ? tab.id === 'new_uncalled'
-                        ? 'bg-emerald-600 text-white shadow-xs'
-                        : tab.id === 'scheduled'
-                          ? 'bg-blue-600 text-white shadow-xs'
-                          : 'bg-[#0F172A] text-white dark:bg-primary shadow-xs'
-                      : 'text-slate-600 dark:text-muted-foreground hover:bg-slate-100 dark:hover:bg-muted hover:text-slate-900'
+                      ? 'bg-[#0F6B54] text-white font-semibold shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
                   }`}
                 >
                   <span>{tab.label}</span>
                   <span
-                    className={`rounded-full px-1.5 py-0 text-[9.5px] font-bold tabular-nums ${
-                      active ? 'bg-white/25 text-white' : 'bg-slate-100 dark:bg-muted text-slate-600 dark:text-foreground'
+                    className={`font-mono text-[10px] font-semibold tabular-nums ${
+                      active ? 'text-emerald-100' : 'text-slate-400 dark:text-slate-500'
                     }`}
                   >
                     {tab.count}
@@ -945,7 +993,7 @@ export const AcquisitionCallModePage: React.FC = () => {
             aria-label="Select Call Mode queue"
             value={queueFilter}
             onChange={(e) => handleQueueTabClick(e.target.value as QueueFilterId)}
-            className="xl:hidden h-7 rounded-lg border border-slate-300 dark:border-input bg-slate-50 dark:bg-background px-2 text-[11px] font-bold text-foreground cursor-pointer focus:border-primary focus:outline-none"
+            className="xl:hidden h-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 text-[11.5px] font-semibold text-foreground cursor-pointer focus:border-[#0F6B54] focus:outline-none"
           >
             {queueTabs.map((tab) => (
               <option key={tab.id} value={tab.id}>
@@ -953,158 +1001,60 @@ export const AcquisitionCallModePage: React.FC = () => {
               </option>
             ))}
           </select>
+        </div>
 
+        {/* Right: Active Lock Chip + Freshness Window + Skip/Reset + Pitch Tools + Stepper */}
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
           {(queueFilter === 'new_uncalled' || queueFilter === 'scheduled') && (
-            <span
-              className={`hidden md:inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-bold whitespace-nowrap ${
-                queueFilter === 'new_uncalled'
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
-                  : 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300'
-              }`}
-            >
+            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F6B54] dark:text-emerald-300 whitespace-nowrap">
+              <Check className="size-3" />
               {QUEUE_SHORT_LABELS[queueFilter]}
             </span>
           )}
-        </div>
 
-        {/* Center: Talk Timer + Pitch Tools Popover */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <div
-            className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2 text-[11px] font-bold tabular-nums ${
-              isTimerRunning
-                ? 'border-emerald-400/60 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
-                : 'border-slate-200 dark:border-border bg-slate-50 dark:bg-muted/60 text-foreground'
-            }`}
-          >
-            <span
-              className={`size-1.5 rounded-full ${
-                isTimerRunning ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
-              }`}
-            />
-            <span className="font-mono">{formatDurationMmSs(callDurationSecs)}</span>
-            {isTimerRunning ? (
-              <>
+          {queueFilter === 'new_uncalled' && (
+            <div className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-0.5 text-[10px]">
+              {WINDOW_CHIPS.map((w) => (
                 <button
-                  type="button"
-                  onClick={() => setIsTimerRunning(false)}
-                  title="Pause Timer"
-                  className="rounded p-0.5 hover:bg-background/60 cursor-pointer"
-                >
-                  <Pause className="size-3" />
-                </button>
-                <button
+                  key={w.id}
                   type="button"
                   onClick={() => {
-                    setIsTimerRunning(false);
-                    setActiveTab('activity');
+                    setNewWindow(w.id);
+                    setPinnedLeadId(null);
+                    setCursor(0);
+                    setSearchParams({ queue: 'new_uncalled', window: w.id }, { replace: true });
                   }}
-                  className="rounded bg-emerald-600 px-1.5 py-0.5 text-[9.5px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                  className={`rounded px-1.5 py-0.5 font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    newWindow === w.id
+                      ? 'bg-[#0E1715] text-white dark:bg-[#0F6B54]'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
                 >
-                  Log
+                  {w.label}
                 </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setIsTimerRunning(true)}
-                className="inline-flex items-center gap-0.5 rounded bg-emerald-600/15 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600/25 cursor-pointer"
-              >
-                <Play className="size-2.5" /> Start
-              </button>
-            )}
-          </div>
+              ))}
+            </div>
+          )}
 
-          <div ref={pitchToolsRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setPitchToolsOpen((v) => !v)}
-              className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                pitchToolsOpen || battlecardsDrawerOpen
-                  ? 'border-primary/40 bg-primary/10 text-primary'
-                  : 'border-slate-200 dark:border-border bg-white dark:bg-background text-slate-700 dark:text-foreground hover:bg-slate-50'
-              }`}
-            >
-              <Settings2 className="size-3.5" />
-              <span>Pitch Tools</span>
-              <ChevronDown className={`size-3 transition-transform ${pitchToolsOpen ? 'rotate-180' : ''}`} />
-            </button>
-
-            {pitchToolsOpen && (
-              <div className="absolute right-0 top-full z-[70] mt-1.5 w-48 overflow-hidden rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card p-1 shadow-xl text-xs">
-                <button
-                  type="button"
-                  disabled={!currentLead}
-                  onClick={() => {
-                    setMarginModalOpen(true);
-                    setPitchToolsOpen(false);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-foreground hover:bg-muted disabled:opacity-40 cursor-pointer"
-                >
-                  <Calculator className="size-3.5 text-primary" />
-                  Margin &amp; ROI
-                </button>
-                <button
-                  type="button"
-                  disabled={!currentLead}
-                  onClick={() => {
-                    setCollateralDrawerOpen(true);
-                    setPitchToolsOpen(false);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-foreground hover:bg-muted disabled:opacity-40 cursor-pointer"
-                >
-                  <FolderKanban className="size-3.5 text-primary" />
-                  Collaterals Vault
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBattlecardsDrawerOpen((v) => !v);
-                    setPitchToolsOpen(false);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-foreground hover:bg-muted cursor-pointer"
-                >
-                  <Swords className="size-3.5 text-amber-600" />
-                  {battlecardsDrawerOpen ? 'Hide Objection Tips' : 'Objection Tips'}
-                </button>
-                {currentLead && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDossierLeadId(currentLead.id);
-                      setPitchToolsOpen(false);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-foreground hover:bg-muted cursor-pointer"
-                  >
-                    <Info className="size-3.5 text-emerald-600" />
-                    360° Lead Dossier
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Right: Stepper + Skip Called + Reset + Inline Resume Chip */}
-        <div className="flex items-center gap-1.5 shrink-0">
           {resumeBanner && !resumeBanner.dismissed && (
             <span
               title={`${resumeBanner.text} in ${QUEUE_SHORT_LABELS[queueFilter]}`}
-              className="hidden sm:inline-flex items-center gap-1 rounded-full border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap"
+              className="hidden sm:inline-flex items-center gap-1 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-mono font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap"
             >
-              <span className="size-1.5 rounded-full bg-emerald-500" />
+              <span className="size-1.5 rounded-full bg-[#10B981]" />
               {resumeBanner.text}
             </span>
           )}
 
           <label
             title="Skip leads already called today"
-            className="hidden sm:inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 dark:border-border bg-slate-50 dark:bg-muted/40 px-2 text-[10.5px] font-semibold text-slate-600 dark:text-muted-foreground cursor-pointer select-none whitespace-nowrap"
+            className="hidden sm:inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 text-[10.5px] font-medium text-slate-600 dark:text-slate-300 cursor-pointer select-none whitespace-nowrap"
           >
             <input
               type="checkbox"
               checked={skipCalledToday}
               onChange={(e) => setSkipCalledToday(e.target.checked)}
-              className="size-3 rounded border-slate-300 text-emerald-600"
+              className="size-3 rounded border-slate-300 text-[#0F6B54]"
             />
             Skip ({calledTodayCount})
           </label>
@@ -1118,30 +1068,99 @@ export const AcquisitionCallModePage: React.FC = () => {
               setPinnedLeadId(null);
               setCursor(0);
             }}
-            className="inline-flex size-7 items-center justify-center rounded-lg border border-slate-200 dark:border-border bg-white dark:bg-background text-slate-500 hover:bg-slate-50 hover:text-slate-900 cursor-pointer"
+            className="inline-flex size-7 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:hover:text-white cursor-pointer"
           >
             <RotateCcw className="size-3" />
           </button>
 
+          <div ref={pitchToolsRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setPitchToolsOpen((v) => !v)}
+              className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                pitchToolsOpen || battlecardsDrawerOpen
+                  ? 'border-[#0F6B54]/40 bg-emerald-50 dark:bg-emerald-950/40 text-[#0F6B54] dark:text-emerald-300'
+                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <Settings2 className="size-3" />
+              <span>Pitch tools</span>
+              <ChevronDown className={`size-3 transition-transform ${pitchToolsOpen ? 'rotate-180' : ''}`} />
+            </button>
+
+            {pitchToolsOpen && (
+              <div className="absolute right-0 top-full z-[70] mt-1.5 w-48 overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1 shadow-xl text-xs">
+                <button
+                  type="button"
+                  disabled={!currentLead}
+                  onClick={() => {
+                    setMarginModalOpen(true);
+                    setPitchToolsOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-foreground hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+                >
+                  <Calculator className="size-3.5 text-[#0F6B54]" />
+                  Margin &amp; ROI
+                </button>
+                <button
+                  type="button"
+                  disabled={!currentLead}
+                  onClick={() => {
+                    setCollateralDrawerOpen(true);
+                    setPitchToolsOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-foreground hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+                >
+                  <FolderKanban className="size-3.5 text-[#0F6B54]" />
+                  Collaterals
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBattlecardsDrawerOpen((v) => !v);
+                    setPitchToolsOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-foreground hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <Swords className="size-3.5 text-amber-600" />
+                  {battlecardsDrawerOpen ? 'Hide Objection Tips' : 'Objection Tips'}
+                </button>
+                {currentLead && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDossierLeadId(currentLead.id);
+                      setPitchToolsOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium text-foreground hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <Info className="size-3.5 text-[#0F6B54]" />
+                    360° Dossier
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
           {activeQueue.length > 0 && (
-            <div className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-slate-200 dark:border-border bg-slate-50 dark:bg-muted/50 px-1 text-[11px]">
+            <div className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1 text-[11px]">
               <button
                 type="button"
                 disabled={safeIndex <= 0}
                 onClick={() => stepLead(-1)}
-                className="rounded p-0.5 hover:bg-white dark:hover:bg-background disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                className="rounded p-0.5 hover:bg-white dark:hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                 title="Previous Lead"
               >
                 <ChevronLeft className="size-3.5" />
               </button>
-              <span className="px-1.5 font-bold tabular-nums text-foreground whitespace-nowrap">
+              <span className="px-1.5 font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
                 {safeIndex + 1} / {activeQueue.length}
               </span>
               <button
                 type="button"
                 disabled={safeIndex >= activeQueue.length - 1}
                 onClick={() => stepLead(1)}
-                className="rounded p-0.5 hover:bg-white dark:hover:bg-background disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                className="rounded p-0.5 hover:bg-white dark:hover:bg-slate-700 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                 title="Next Lead"
               >
                 <ChevronRight className="size-3.5" />
@@ -1180,40 +1199,44 @@ export const AcquisitionCallModePage: React.FC = () => {
         </div>
       ) : (
         <>
-          {/* 2. STICKY DEEP EXECUTIVE PINE-EMERALD BANNER + PINNED 4-TAB BAR */}
-          <div className="sticky top-14 z-30 -mx-4 px-4 md:-mx-6 md:px-6 pt-1 pb-0 bg-background/95 backdrop-blur-sm space-y-2">
+          {/* 2. STICKY V0.DEV DEEP CHARCOAL-EMERALD INK LEAD COMMAND CONSOLE */}
+          <div className="sticky top-14 z-30 -mx-3 px-3 md:-mx-5 md:px-5 pt-0.5 pb-0 bg-background/95 backdrop-blur-sm space-y-1.5">
           <section
-            className={`rounded-2xl border border-[#1E5C5E] bg-gradient-to-r from-[#0B2829] via-[#0F3A3C] to-[#134B4E] text-white shadow-md dark:border-[#1E5C5E] dark:from-[#0B2829] dark:via-[#0F3A3C] dark:to-[#134B4E] transition-all duration-200 ease-out ${
-              isBannerCompact ? 'px-4 py-2 space-y-1.5' : 'px-4 py-3 md:px-5 space-y-2.5'
-            }`}
+            aria-label="Active lead command console"
+            className="rounded-2xl border border-[#1E2E2A] bg-[#0E1715] text-white shadow-sm overflow-hidden transition-all duration-200 ease-out"
           >
             {isBannerCompact ? (
-              /* Balanced 2-Row Executive Sticky Header (~100-112px) */
+              /* Balanced 2-Row Sticky Dark-Ink Bar (~96-104px) */
               <>
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    <h1 className="text-lg font-bold tracking-tight text-white truncate max-w-[260px]">
+                    <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-emerald-500/30 bg-[#16332B] text-[11px] font-bold text-emerald-300">
+                      {getFirmInitials(currentLead.firmName)}
+                    </span>
+                    <h1 className="text-base font-semibold tracking-tight text-white truncate max-w-[240px]">
                       {currentLead.firmName}
                     </h1>
                     <button
                       type="button"
                       onClick={handleCopyPhone}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-mono font-semibold text-slate-900 shadow-xs hover:bg-slate-50 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-[#16221F] px-2 py-0.5 text-xs font-mono font-medium text-white hover:bg-white/10 cursor-pointer"
                     >
-                      <Phone className="size-3 text-emerald-600" />
+                      <Phone className="size-3 text-emerald-400" />
                       {currentLead.phoneNormalized}
                       {copiedPhone ? (
-                        <Check className="size-3 text-emerald-600" />
+                        <Check className="size-3 text-emerald-400" />
                       ) : (
                         <Copy className="size-3 text-slate-400" />
                       )}
                     </button>
-                    <span className="inline-flex items-center rounded-md border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-teal-50">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 font-medium">
+                      <span className="size-1.5 rounded-full bg-emerald-400" />
                       {formatLeadStageLabel(currentLead.stage)}
                     </span>
                     {sla?.isSlaBreached && (
-                      <span className="rounded-md bg-[#DC2626] px-2 py-0.5 text-[10px] font-bold text-white shadow-xs">
-                        SLA Breached
+                      <span className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-rose-300">
+                        <span className="size-1.5 rounded-full bg-rose-400" />
+                        SLA breached
                       </span>
                     )}
                   </div>
@@ -1221,46 +1244,50 @@ export const AcquisitionCallModePage: React.FC = () => {
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <button
                       type="button"
-                      onClick={() => setEditLeadOpen(true)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-white hover:bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-900 shadow-xs cursor-pointer"
+                      onClick={handleCallNow}
+                      className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold text-white cursor-pointer ${
+                        isTimerRunning
+                          ? 'bg-rose-600 hover:bg-rose-700'
+                          : 'bg-[#108A68] hover:bg-[#0D7557]'
+                      }`}
                     >
-                      <Edit3 className="size-3 text-amber-600" />
-                      <span>Edit</span>
+                      <PhoneCall className="size-3" />
+                      {isTimerRunning ? 'End call' : 'Call now'}
                     </button>
                     <button
                       type="button"
                       onClick={() => navigate(`/leads/proforma?leadId=${currentLead.id}`)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm cursor-pointer"
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-white/15 bg-white/10 hover:bg-white/15 px-2.5 text-[11px] font-medium text-white cursor-pointer"
                     >
                       <FileSpreadsheet className="size-3" />
                       <span>Proforma</span>
                       {currentCart.length > 0 && (
-                        <span className="rounded-full bg-white text-[#1D4ED8] px-1 text-[9px] font-extrabold tabular-nums">
+                        <span className="rounded bg-emerald-500/30 px-1 text-[9.5px] font-mono font-bold text-emerald-200 tabular-nums">
                           {currentCart.length}
                         </span>
                       )}
                     </button>
                     <button
                       type="button"
-                      onClick={handleCallNow}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#10B981] hover:bg-[#059669] px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm cursor-pointer"
+                      onClick={() => setEditLeadOpen(true)}
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-transparent hover:border-white/15 hover:bg-white/10 px-2 text-[11px] font-medium text-slate-200 cursor-pointer"
                     >
-                      <PhoneCall className="size-3" />
-                      Call Now
+                      <Edit3 className="size-3" />
+                      <span>Edit</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setConvertLead(currentLead)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/25 bg-white/12 hover:bg-white/20 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-transparent hover:border-white/15 hover:bg-white/10 px-2 text-[11px] font-medium text-emerald-300 cursor-pointer"
                     >
-                      <UserCheck className="size-3 text-emerald-300" />
+                      <UserCheck className="size-3" />
                       <span>Convert</span>
                     </button>
                     <button
                       type="button"
-                      title="Expand full banner"
+                      title="Expand full console"
                       onClick={() => setBannerForceExpanded(true)}
-                      className="inline-flex items-center gap-0.5 rounded-lg border border-white/25 bg-white/10 px-2 py-1 text-[10.5px] font-semibold text-teal-50 hover:bg-white/20 cursor-pointer"
+                      className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-white/15 bg-white/5 px-2 text-[10.5px] font-medium text-slate-200 hover:bg-white/10 cursor-pointer"
                     >
                       <span>Expand</span>
                       <ChevronDown className="size-3" />
@@ -1268,264 +1295,278 @@ export const AcquisitionCallModePage: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-1.5 text-[11px]">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-teal-100/90 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-white/[0.03] px-4 py-1.5 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-slate-300 tabular-nums">
                     <span>
-                      {currentLead.district && currentLead.state
-                        ? `${currentLead.district}, ${currentLead.state}`
-                        : 'Location Pending'}
+                      Readiness <strong className="text-white font-mono">{currentLead.readinessScore}/100</strong>
                     </span>
-                    <span className="text-white/30">·</span>
-                    <span className="tabular-nums">Calls: {leadInteractionStats.callsMade}</span>
-                    <span className="text-white/30">·</span>
-                    <span className="font-semibold text-white tabular-nums">
-                      Readiness {currentLead.readinessScore}/100
+                    <span className="text-white/20">·</span>
+                    <span>
+                      Est. <strong className="text-white font-mono">{formatINR(currentLead.expectedFirstOrderValue)}</strong>
                     </span>
-                    <span className="text-white/30">·</span>
-                    <span className="font-semibold text-white tabular-nums">
-                      Est {formatINR(currentLead.expectedFirstOrderValue)}
-                    </span>
-                    <span className="text-white/30">·</span>
+                    <span className="text-white/20">·</span>
                     <span
-                      className={`font-semibold ${
+                      className={
                         availability?.availabilityStatus === 'Locked'
-                          ? 'text-rose-300'
-                          : availability?.availabilityStatus === 'Non-Monopoly Open'
-                            ? 'text-sky-200'
-                            : 'text-emerald-300'
-                      }`}
+                          ? 'text-amber-300 font-medium'
+                          : 'text-emerald-300 font-medium'
+                      }
                     >
                       {availability?.availabilityStatus === 'Locked'
-                        ? 'Locked'
+                        ? 'Occupied'
                         : availability?.availabilityStatus === 'Non-Monopoly Open'
-                          ? 'Non-Monopoly'
-                          : 'Vacant Monopoly'}
+                          ? 'Non-monopoly open'
+                          : 'Vacant monopoly'}
                     </span>
                   </div>
 
                   {lastCallSummary && (
                     <div
                       title={lastCallSummary}
-                      className="inline-flex max-w-full lg:max-w-[400px] items-center gap-1.5 rounded-md border border-[#F59E0B]/50 bg-[#FEF3C7] px-2 py-0.5 text-[10.5px] text-[#78350F] shadow-xs min-w-0"
+                      className="inline-flex max-w-full lg:max-w-[440px] items-center gap-2 min-w-0 text-[11px]"
                     >
-                      <Clock className="size-3 shrink-0 text-[#B45309]" />
-                      <span className="truncate">
-                        <strong>Last:</strong> {lastCallSummary}
+                      <span className="font-mono text-[9.5px] uppercase tracking-wider text-slate-400 shrink-0">
+                        Last contact
                       </span>
+                      <span className="truncate text-slate-100">{lastCallSummary}</span>
                     </div>
                   )}
                 </div>
               </>
             ) : (
-              /* Executive Pine-Emerald Hero Banner (Zero Pill Clutter Above Name + Dark-Glass KPI Ribbon) */
+              /* Full Viewport-Adaptive Executive Ink Console (Generous >=1440x820, Compact on Laptops) */
               <>
-                {/* Row 1: Identity Left + Action Cluster Right */}
-                <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                      <h1 className="text-xl font-bold tracking-tight text-white truncate max-w-full">
-                        {currentLead.firmName}
-                      </h1>
-                      <button
-                        type="button"
-                        onClick={handleCopyPhone}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-0.5 text-xs font-mono font-semibold text-slate-900 shadow-xs hover:bg-slate-50 cursor-pointer"
-                      >
-                        <Phone className="size-3 text-emerald-600" />
-                        {currentLead.phoneNormalized}
-                        {copiedPhone ? (
-                          <Check className="size-3 text-emerald-600" />
-                        ) : (
-                          <Copy className="size-3 text-slate-400" />
+                <div className="px-5 py-3 [@media(min-width:1440px)_and_(min-height:820px)]:px-6 [@media(min-width:1440px)_and_(min-height:820px)]:py-4 space-y-2">
+                  {/* Top Row: Monogram + Identity Left, Executive Actions Right */}
+                  <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/30 bg-[#16332B] text-sm font-bold text-emerald-300">
+                        {getFirmInitials(currentLead.firmName)}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                        <h1 className="text-xl xl:text-2xl font-semibold tracking-tight text-white truncate max-w-full">
+                          {currentLead.firmName}
+                        </h1>
+                        <button
+                          type="button"
+                          onClick={handleCopyPhone}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#16221F] px-2.5 py-1 text-sm font-mono font-medium text-white hover:bg-white/10 cursor-pointer"
+                        >
+                          <Phone className="size-3.5 text-emerald-400" />
+                          {currentLead.phoneNormalized}
+                          {copiedPhone ? (
+                            <Check className="size-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="size-3.5 text-slate-400" />
+                          )}
+                        </button>
+                        {sla?.isSlaBreached && (
+                          <span className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/40 bg-rose-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-rose-300">
+                            <span className="size-1.5 rounded-full bg-rose-400" />
+                            SLA breached
+                          </span>
                         )}
-                      </button>
-                      {sla?.isSlaBreached && (
-                        <span className="rounded-md bg-[#DC2626] px-2 py-0.5 text-[10.5px] font-bold text-white shadow-xs">
-                          SLA Breached
-                        </span>
-                      )}
+                      </div>
                     </div>
 
-                    {/* Clean Single-Line Inline Metadata */}
-                    <p className="text-xs text-teal-100/90 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                      <span className="font-mono font-semibold text-teal-50">{currentLead.leadCode}</span>
-                      <span className="text-white/30">·</span>
-                      <span className="font-medium text-white">{currentLead.contactPerson}</span>
-                      <span className="text-white/30">·</span>
-                      <span>{formatBusinessProfileLabel(currentLead.businessProfile)}</span>
-                      <span className="text-white/30">·</span>
-                      <span>
-                        {currentLead.district && currentLead.state
-                          ? `${currentLead.district}, ${currentLead.state}`
-                          : currentLead.rawLocationHint
-                          ? `Location Pending (${currentLead.rawLocationHint})`
-                          : 'Location Pending'}
-                      </span>
-                      <span className="text-white/30">·</span>
-                      <span className="text-teal-50 font-medium">{formatLeadStageLabel(currentLead.stage)}</span>
-                      <span className="text-white/30">·</span>
-                      <span className="tabular-nums">Calls: {leadInteractionStats.callsMade}</span>
-                      {ageInfo && (
-                        <>
-                          <span className="text-white/30">·</span>
-                          <span className="tabular-nums">{ageInfo.daysOld}d old</span>
-                        </>
-                      )}
-                    </p>
-                  </div>
-
-                  {/* Right Action Buttons (Compact Labels Below xl) */}
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setEditLeadOpen(true)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-white hover:bg-slate-50 px-2.5 xl:px-3 py-1.5 text-xs font-bold text-slate-900 shadow-xs cursor-pointer"
-                    >
-                      <Edit3 className="size-3.5 text-amber-600" />
-                      <span className="hidden xl:inline">Edit Lead</span>
-                      <span className="xl:hidden">Edit</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/leads/proforma?leadId=${currentLead.id}`)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] px-2.5 xl:px-3 py-1.5 text-xs font-bold text-white shadow-sm cursor-pointer"
-                    >
-                      <FileSpreadsheet className="size-3.5" />
-                      <span className="hidden xl:inline">Generate Proforma</span>
-                      <span className="xl:hidden">Proforma</span>
-                      {currentCart.length > 0 && (
-                        <span className="rounded-full bg-white text-[#1D4ED8] px-1.5 py-0 text-[9.5px] font-extrabold tabular-nums">
-                          {currentCart.length}
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleCallNow}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] px-3 py-1.5 text-xs font-semibold text-white shadow-sm cursor-pointer"
-                    >
-                      <PhoneCall className="size-3.5" />
-                      Call Now
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setConvertLead(currentLead)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/12 hover:bg-white/20 px-2.5 xl:px-3 py-1.5 text-xs font-bold text-white shadow-sm cursor-pointer"
-                    >
-                      <UserCheck className="size-3.5 text-emerald-300" />
-                      <span className="hidden xl:inline">Convert &amp; Onboard</span>
-                      <span className="xl:hidden">Convert</span>
-                    </button>
-
-                    {isBannerScrolled && (
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        title="Collapse to compact 2-row banner"
-                        onClick={() => setBannerForceExpanded(false)}
-                        className="inline-flex size-7 items-center justify-center rounded-lg border border-white/25 bg-white/10 text-white hover:bg-white/20 cursor-pointer"
+                        onClick={handleCallNow}
+                        className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold text-white transition-colors cursor-pointer ${
+                          isTimerRunning
+                            ? 'bg-rose-600 hover:bg-rose-700'
+                            : 'bg-[#108A68] hover:bg-[#0D7557]'
+                        }`}
                       >
-                        <ChevronDown className="size-3.5 rotate-180" />
+                        <PhoneCall className="size-3.5" />
+                        {isTimerRunning ? 'End call' : 'Call now'}
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/leads/proforma?leadId=${currentLead.id}`)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 hover:bg-white/15 px-3 text-xs font-medium text-white transition-colors cursor-pointer"
+                      >
+                        <FileSpreadsheet className="size-3.5" />
+                        <span className="hidden sm:inline">Generate proforma</span>
+                        <span className="sm:hidden">Proforma</span>
+                        {currentCart.length > 0 && (
+                          <span className="rounded bg-emerald-500/30 px-1.5 text-[10px] font-mono font-bold text-emerald-200 tabular-nums">
+                            {currentCart.length}
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setEditLeadOpen(true)}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-transparent hover:border-white/15 hover:bg-white/10 px-2.5 text-xs font-medium text-slate-200 cursor-pointer"
+                      >
+                        <Edit3 className="size-3.5" />
+                        <span className="hidden xl:inline">Edit lead</span>
+                        <span className="xl:hidden">Edit</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setConvertLead(currentLead)}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-transparent hover:border-white/15 hover:bg-white/10 px-2.5 text-xs font-medium text-emerald-300 cursor-pointer"
+                      >
+                        <UserCheck className="size-3.5" />
+                        <span className="hidden xl:inline">Convert &amp; onboard</span>
+                        <span className="xl:hidden">Convert</span>
+                      </button>
+
+                      {isBannerScrolled && (
+                        <button
+                          type="button"
+                          title="Collapse to compact 2-row bar"
+                          onClick={() => setBannerForceExpanded(false)}
+                          className="inline-flex size-8 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-200 hover:bg-white/10 cursor-pointer"
+                        >
+                          <ChevronDown className="size-3.5 rotate-180" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Clean Dot-Separated Metadata Line */}
+                  <p className="text-xs text-slate-300/90 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-[52px]">
+                    <span className="font-mono text-slate-200">{currentLead.leadCode}</span>
+                    <span className="text-white/25">·</span>
+                    <span>{currentLead.contactPerson}</span>
+                    <span className="text-white/25">·</span>
+                    <span>{formatBusinessProfileLabel(currentLead.businessProfile)}</span>
+                    <span className="text-white/25">·</span>
+                    <span>
+                      {currentLead.district && currentLead.state
+                        ? `${currentLead.district}, ${currentLead.state}`
+                        : currentLead.rawLocationHint
+                          ? `Location pending (${currentLead.rawLocationHint})`
+                          : 'Location pending'}
+                    </span>
+                    <span className="text-white/25">·</span>
+                    <span className="inline-flex items-center gap-1.5 text-white font-medium">
+                      <span className="size-1.5 rounded-full bg-emerald-400" />
+                      {formatLeadStageLabel(currentLead.stage)}
+                    </span>
+                    <span className="text-white/25">·</span>
+                    <span className="tabular-nums">
+                      {leadInteractionStats.callsMade} {leadInteractionStats.callsMade === 1 ? 'call' : 'calls'}
+                    </span>
+                    {ageInfo && (
+                      <>
+                        <span className="text-white/25">·</span>
+                        <span className="tabular-nums">{ageInfo.daysOld}d old</span>
+                      </>
                     )}
+                  </p>
+
+                  {/* Translucent Inline Quick Confirm Bar (Only when Location/Firm Pending) */}
+                  <div className="pt-0.5">
+                    <QuickConfirmLeadBar lead={currentLead} />
                   </div>
                 </div>
 
-                {/* Slim 1-Line Quick Confirm Details Bar (Only when Location/Firm Pending) */}
-                <QuickConfirmLeadBar lead={currentLead} />
-
-                {/* Row 2: Compact Translucent Dark-Glass KPI Ribbon (Replaces 3 Giant White Boxes) */}
-                <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-lg border border-white/15 bg-white/10 px-3.5 py-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                    {/* Readiness */}
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-teal-200/90">
-                        Readiness
-                      </span>
-                      <span className="font-extrabold text-white tabular-nums">
-                        {currentLead.readinessScore}/100
-                      </span>
-                      <div className="hidden sm:block h-1.5 w-14 rounded-full bg-white/20 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-[#34D399]"
-                          style={{ width: `${Math.min(100, currentLead.readinessScore)}%` }}
-                        />
-                      </div>
-                      <span className="text-[11px] text-teal-100/90 truncate max-w-[140px]">
-                        {currentLead.licenseReadiness}
-                      </span>
+                {/* 4-Cell Divided Metric Strip */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 border-t border-white/10 divide-x divide-y lg:divide-y-0 divide-white/10">
+                  <div className="px-4 py-2 [@media(min-width:1440px)_and_(min-height:820px)]:px-6 [@media(min-width:1440px)_and_(min-height:820px)]:py-3.5">
+                    <p className="font-mono text-[9.5px] font-semibold uppercase tracking-widest text-slate-400">
+                      Readiness
+                    </p>
+                    <p className="mt-0.5 text-lg font-semibold text-white tabular-nums leading-tight">
+                      {currentLead.readinessScore}{' '}
+                      <span className="text-xs font-normal text-slate-400">/100</span>
+                    </p>
+                    <div className="mt-1.5 h-[3px] w-full rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#10B981]"
+                        style={{ width: `${Math.min(100, currentLead.readinessScore)}%` }}
+                      />
                     </div>
+                  </div>
 
-                    <span className="hidden md:block h-3.5 w-px bg-white/20" />
+                  <div className="px-4 py-2 [@media(min-width:1440px)_and_(min-height:820px)]:px-6 [@media(min-width:1440px)_and_(min-height:820px)]:py-3.5">
+                    <p className="font-mono text-[9.5px] font-semibold uppercase tracking-widest text-slate-400">
+                      Application
+                    </p>
+                    <p className="mt-0.5 text-[13px] font-semibold text-white truncate">
+                      {currentLead.licenseReadiness || 'Pending verification'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-400 truncate">
+                      {ageInfo ? `Updated ${ageInfo.formattedDate}` : 'License gate active'}
+                    </p>
+                  </div>
 
-                    {/* Est. 1st Order */}
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-teal-200/90">
-                        Est. Order
-                      </span>
-                      <span className="font-extrabold text-white font-mono tabular-nums">
-                        {formatINR(currentLead.expectedFirstOrderValue)}
-                      </span>
-                      <span className="text-[11px] text-teal-100/80 truncate max-w-[120px]">
-                        ({currentLead.interestedSegments.join(', ') || 'General'})
-                      </span>
-                    </div>
+                  <div className="px-4 py-2 [@media(min-width:1440px)_and_(min-height:820px)]:px-6 [@media(min-width:1440px)_and_(min-height:820px)]:py-3.5">
+                    <p className="font-mono text-[9.5px] font-semibold uppercase tracking-widest text-slate-400">
+                      Estimated order
+                    </p>
+                    <p className="mt-0.5 text-lg font-semibold text-white font-mono tabular-nums leading-tight">
+                      {formatINR(currentLead.expectedFirstOrderValue)}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-400 truncate">
+                      {currentLead.interestedSegments.join(' · ') || 'General range'}
+                    </p>
+                  </div>
 
-                    <span className="hidden md:block h-3.5 w-px bg-white/20" />
-
-                    {/* Territory + Consent */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={`font-bold ${
-                          availability?.availabilityStatus === 'Locked'
-                            ? 'text-rose-300'
-                            : availability?.availabilityStatus === 'Non-Monopoly Open'
-                              ? 'text-sky-200'
-                              : 'text-emerald-300'
-                        }`}
-                      >
-                        {availability?.availabilityStatus === 'Locked'
-                          ? 'Locked'
-                          : availability?.availabilityStatus === 'Non-Monopoly Open'
-                            ? 'Non-Monopoly'
-                            : 'Vacant · Monopoly'}
-                      </span>
-                      <span className="text-white/30">·</span>
+                  <div className="px-4 py-2 [@media(min-width:1440px)_and_(min-height:820px)]:px-6 [@media(min-width:1440px)_and_(min-height:820px)]:py-3.5">
+                    <p className="font-mono text-[9.5px] font-semibold uppercase tracking-widest text-slate-400">
+                      Standing
+                    </p>
+                    <p
+                      className={`mt-0.5 text-[13px] font-semibold truncate ${
+                        availability?.availabilityStatus === 'Locked'
+                          ? 'text-amber-300'
+                          : 'text-emerald-300'
+                      }`}
+                    >
+                      {availability?.availabilityStatus === 'Locked'
+                        ? 'Occupied'
+                        : availability?.availabilityStatus === 'Non-Monopoly Open'
+                          ? 'Non-monopoly open'
+                          : 'Vacant monopoly'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-400 flex items-center gap-1.5 truncate">
+                      <span>{isDndBlocked ? 'DPDP opted out' : 'DPDP opt-in on file'}</span>
+                      <span>·</span>
                       <button
                         type="button"
                         disabled={isTogglingDnd}
                         onClick={() => void handleToggleDndOptOut()}
-                        title="Toggle DPDP Opt-In / Opt-Out"
-                        className={`text-[11px] font-semibold underline-offset-2 hover:underline cursor-pointer ${
-                          isDndBlocked ? 'text-rose-300' : 'text-teal-100'
-                        }`}
+                        className="text-slate-300 underline-offset-2 hover:underline hover:text-white cursor-pointer"
                       >
-                        {isDndBlocked ? 'DPDP Opted Out' : 'DPDP Opt-In'}
+                        {isDndBlocked ? 'Restore' : 'Opt out'}
                       </button>
-                    </div>
+                    </p>
                   </div>
+                </div>
 
-                  {/* Last Contact inline warm-amber chip */}
-                  {lastCallSummary && (
-                    <div
-                      title={lastCallSummary}
-                      className="inline-flex max-w-full lg:max-w-[340px] items-center gap-1.5 rounded-md border border-[#F59E0B]/50 bg-[#FEF3C7] px-2.5 py-0.5 text-[11px] text-[#78350F] shadow-xs min-w-0"
-                    >
-                      <Clock className="size-3 shrink-0 text-[#B45309]" />
-                      <span className="truncate">
-                        <strong>Last:</strong> {lastCallSummary}
+                {/* Integrated LAST CONTACT Footer Strip */}
+                {lastCallSummary && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-white/[0.03] px-5 py-1.5 [@media(min-width:1440px)_and_(min-height:820px)]:px-6 [@media(min-width:1440px)_and_(min-height:820px)]:py-2.5 text-xs">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <span className="font-mono text-[9.5px] font-semibold uppercase tracking-widest text-slate-400 shrink-0">
+                        Last contact
+                      </span>
+                      <span className="text-slate-100 truncate" title={lastCallSummary}>
+                        {lastCallSummary}
                       </span>
                     </div>
-                  )}
-                </div>
+                    {lastCallTimestamp && (
+                      <span className="font-mono text-[11px] text-slate-400 whitespace-nowrap shrink-0 tabular-nums">
+                        {lastCallTimestamp}
+                      </span>
+                    )}
+                  </div>
+                )}
               </>
             )}
           </section>
 
-          {/* 3. FOUR TABS PINNED DIRECTLY BENEATH HERO BANNER */}
-          <div className="border-b border-border flex flex-wrap items-center gap-1">
+          {/* 3. CLEAN UNDERLINE TAB BAR PINNED DIRECTLY BENEATH CONSOLE */}
+          <div className="border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-1 px-1">
             {mainTabs.map((t) => {
               const active = activeTab === t.id;
               return (
@@ -1533,19 +1574,19 @@ export const AcquisitionCallModePage: React.FC = () => {
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id)}
-                  className={`inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-2 border-b-2 px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                     active
-                      ? 'border-primary text-primary'
-                      : 'border-transparent text-muted-foreground hover:text-foreground'
+                      ? 'border-[#0E1715] dark:border-emerald-400 text-[#0E1715] dark:text-white'
+                      : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
                   <span>{t.label}</span>
                   {t.badge !== undefined && (
                     <span
-                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                      className={`rounded-full px-1.5 py-0 font-mono text-[10px] font-semibold tabular-nums ${
                         active
-                          ? 'bg-primary/15 text-primary'
-                          : 'bg-muted text-muted-foreground'
+                          ? 'bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-emerald-300'
+                          : 'bg-slate-100 dark:bg-slate-800/70 text-slate-500 dark:text-slate-400'
                       }`}
                     >
                       {t.badge}
@@ -1959,110 +2000,124 @@ export const AcquisitionCallModePage: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 1: ACTIVITY & CALL LOG (DEFAULT TAB + LIVE SALT/STOCK QUICK-SEARCH) */}
+          {/* TAB 2: ACTIVITY & CALL LOG (V0.DEV 2-COLUMN CONSOLE + STICKY RIGHT RAIL) */}
           {activeTab === 'activity' && (
-            <div className="space-y-4">
-              {/* Live Salt & Product Initials Quick-Search Bar */}
-              <SaltProductQuickSearch
-                products={pitchCatalogProducts}
-                cartIds={currentCartIds}
-                onToggleProforma={(product) => toggleProformaCartSku(currentLead.id, product)}
-              />
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* Left 7/8 cols: Salt & Product Rate Check + Account Activity Timeline */}
+              <div className="lg:col-span-7 xl:col-span-8 space-y-4 min-w-0">
+                <SaltProductQuickSearch
+                  products={pitchCatalogProducts}
+                  cartIds={currentCartIds}
+                  onToggleProforma={(product) => toggleProformaCartSku(currentLead.id, product)}
+                />
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-              {/* Left 65% (7 cols): Filterable Chronological Timeline (NO Sequence/Cadence Box) */}
-              <div className="lg:col-span-7 card-base overflow-hidden">
-                <div className="border-b border-border px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Activity className="size-4 text-primary" />
-                    <h2 className="text-sm font-bold text-foreground">Account Activity</h2>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1">
-                    {(
-                      ['all', 'Calls', 'Samples', 'Proformas', 'Approvals', 'Monopoly Locks'] as TimelineFilterId[]
-                    ).map((f) => (
-                      <button
-                        key={f}
-                        type="button"
-                        onClick={() => setTimelineFilter(f)}
-                        className={`rounded-md px-2 py-1 text-[11px] font-semibold cursor-pointer ${
-                          timelineFilter === f
-                            ? 'bg-primary text-primary-foreground'
-                            : 'bg-muted/60 text-muted-foreground hover:text-foreground'
-                        }`}
-                      >
-                        {f === 'all' ? 'All Activity' : f}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="divide-y divide-border max-h-[600px] overflow-y-auto">
-                  {leadActivitiesFiltered.length === 0 ? (
-                    <div className="p-8 text-center text-xs text-muted-foreground">
-                      No interactions matching &quot;{timelineFilter}&quot; recorded yet for {currentLead.firmName}.
+                <div className="rounded-xl border border-[#E5E7EB] dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                  <div className="border-b border-slate-200 dark:border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Activity className="size-4 text-[#0F6B54] dark:text-emerald-400" />
+                      <h2 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
+                        Account activity
+                      </h2>
+                      <span className="font-mono text-[10.5px] font-semibold text-slate-400 tabular-nums">
+                        ({leadActivitiesFiltered.length})
+                      </span>
                     </div>
-                  ) : (
-                    leadActivitiesFiltered.map((act) => (
-                      <div key={act.id} className="px-4 py-3 flex items-start justify-between gap-3">
-                        <div className="space-y-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded bg-muted px-2 py-0.5 text-[10px] font-bold text-foreground">
-                              {act.activityType}
-                            </span>
-                            {act.outcome && (
-                              <span className="text-xs font-bold text-primary">{act.outcome}</span>
-                            )}
-                            {act.durationSeconds ? (
-                              <span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-300">
-                                {formatDurationMmSs(act.durationSeconds)} talk-time
-                              </span>
-                            ) : null}
-                          </div>
-                          <p className="text-xs text-foreground leading-relaxed">{act.notes || act.outcome || 'Activity logged'}</p>
-                          <p className="text-[11px] text-muted-foreground">By {act.performedBy}</p>
-                        </div>
 
-                        <span className="text-[11px] text-muted-foreground whitespace-nowrap shrink-0">
-                          {new Date(act.createdAt).toLocaleString('en-IN', {
-                            day: '2-digit',
-                            month: 'short',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {(
+                        ['all', 'Calls', 'Samples', 'Proformas', 'Approvals', 'Monopoly Locks'] as TimelineFilterId[]
+                      ).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setTimelineFilter(f)}
+                          className={`rounded-md px-2 py-1 text-[10.5px] font-medium transition-colors cursor-pointer ${
+                            timelineFilter === f
+                              ? 'bg-[#0E1715] dark:bg-[#0F6B54] text-white'
+                              : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900'
+                          }`}
+                        >
+                          {f === 'all' ? 'All activity' : f}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[600px] overflow-y-auto">
+                    {leadActivitiesFiltered.length === 0 ? (
+                      <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                        No interactions matching &ldquo;{timelineFilter}&rdquo; recorded yet for {currentLead.firmName}.
                       </div>
-                    ))
-                  )}
+                    ) : (
+                      leadActivitiesFiltered.map((act) => (
+                        <div key={act.id} className="px-4 py-3 flex items-start justify-between gap-3 hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors">
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                                {act.activityType}
+                              </span>
+                              {act.outcome && (
+                                <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                                  {act.outcome}
+                                </span>
+                              )}
+                              {act.durationSeconds ? (
+                                <span className="font-mono text-[10.5px] text-[#0F6B54] dark:text-emerald-400">
+                                  {formatDurationMmSs(act.durationSeconds)}
+                                </span>
+                              ) : null}
+                            </div>
+                            <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                              {act.notes || act.outcome || 'Activity logged'}
+                            </p>
+                            <p className="text-[10.5px] text-slate-400 dark:text-slate-500">
+                              By {act.performedBy}
+                            </p>
+                          </div>
+
+                          <span className="font-mono text-[10.5px] text-slate-400 dark:text-slate-500 whitespace-nowrap shrink-0 tabular-nums">
+                            {new Date(act.createdAt).toLocaleString('en-IN', {
+                              day: '2-digit',
+                              month: 'short',
+                              hour: 'numeric',
+                              minute: '2-digit',
+                              hour12: true,
+                            })}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
               </div>
 
-              {/* Right 35% (5 cols): Streamlined Log Call & Next Action */}
-              <div className="lg:col-span-5 card-base p-4 space-y-4">
-                <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
+              {/* Right 5/4 cols: Sticky Log Call & Next Action Rail */}
+              <div className="lg:col-span-5 xl:col-span-4 lg:sticky lg:top-[190px] rounded-xl border border-[#E5E7EB] dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2.5">
                   <div className="flex items-center gap-2">
-                    <PhoneCall className="size-4 text-emerald-600 dark:text-emerald-400" />
-                    <h2 className="text-sm font-bold text-foreground">Log Call &amp; Next Action</h2>
+                    <PhoneCall className="size-4 text-[#0F6B54] dark:text-emerald-400" />
+                    <h2 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
+                      Log call &amp; next action
+                    </h2>
                   </div>
 
                   <button
                     type="button"
                     onClick={() => setSampleModalOpen(true)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 cursor-pointer"
                   >
-                    <Truck className="size-3.5" />
-                    Dispatch Sample
+                    <Truck className="size-3.5 text-[#0F6B54] dark:text-emerald-400" />
+                    Dispatch sample
                   </button>
                 </div>
 
-                {/* Synced Stopwatch + Manual Mins/Secs */}
-                <div className="rounded-xl border border-border bg-muted/35 p-3 space-y-2">
+                {/* Single Unified Synced TALK-TIME STOPWATCH */}
+                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 p-3 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                      Talk-Time Stopwatch
+                    <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Talk-time stopwatch
                     </span>
-                    <span className="font-mono text-sm font-extrabold text-foreground">
+                    <span className={`font-mono text-base font-bold tabular-nums ${isTimerRunning ? 'text-[#0F6B54] dark:text-emerald-400' : 'text-slate-900 dark:text-white'}`}>
                       {formatDurationMmSs(callDurationSecs)}
                     </span>
                   </div>
@@ -2071,14 +2126,14 @@ export const AcquisitionCallModePage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setIsTimerRunning((r) => !r)}
-                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
                           isTimerRunning
                             ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
-                            : 'bg-emerald-600 text-white'
+                            : 'bg-[#0F6B54] text-white hover:bg-[#0D5B47]'
                         }`}
                       >
                         {isTimerRunning ? <Pause className="size-3" /> : <Play className="size-3" />}
-                        {isTimerRunning ? 'Pause' : 'Start'}
+                        {isTimerRunning ? 'Pause' : callDurationSecs > 0 ? 'Resume' : 'Start'}
                       </button>
                       <button
                         type="button"
@@ -2086,14 +2141,14 @@ export const AcquisitionCallModePage: React.FC = () => {
                           setIsTimerRunning(false);
                           setCallDurationSecs(0);
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2 py-1 text-xs font-semibold cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer"
                       >
                         <RotateCcw className="size-3" />
                         Reset
                       </button>
                     </div>
 
-                    <div className="flex items-center gap-1 text-[11px]">
+                    <div className="flex items-center gap-1 text-[11px] text-slate-500">
                       <input
                         type="number"
                         min={0}
@@ -2103,7 +2158,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                           const mins = Math.max(0, Number(e.target.value) || 0);
                           setCallDurationSecs(mins * 60 + (callDurationSecs % 60));
                         }}
-                        className="w-12 rounded border border-input bg-background px-1.5 py-0.5 text-center font-mono"
+                        className="w-11 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-1 py-0.5 text-center font-mono text-foreground"
                       />
                       <span>m</span>
                       <input
@@ -2115,17 +2170,17 @@ export const AcquisitionCallModePage: React.FC = () => {
                           const secs = Math.max(0, Math.min(59, Number(e.target.value) || 0));
                           setCallDurationSecs(Math.floor(callDurationSecs / 60) * 60 + secs);
                         }}
-                        className="w-12 rounded border border-input bg-background px-1.5 py-0.5 text-center font-mono"
+                        className="w-11 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-1 py-0.5 text-center font-mono text-foreground"
                       />
                       <span>s</span>
                     </div>
                   </div>
                 </div>
 
-                {/* Single Unified Call Outcome Grid (eliminates duplicate Pipeline Stage dropdown) */}
+                {/* Call Outcome & Auto-Stage 2x3 Tile Grid */}
                 <div className="space-y-1.5">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                    Call Outcome &amp; Auto-Stage
+                  <label className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Call outcome &amp; auto-stage
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                     {UNIFIED_CALL_OUTCOMES.map((opt, idx) => {
@@ -2140,16 +2195,23 @@ export const AcquisitionCallModePage: React.FC = () => {
                               applyFollowupPresetHours(opt.defaultFollowupHours);
                             }
                           }}
-                          className={`rounded-xl border p-2 text-left transition-colors cursor-pointer ${
+                          className={`relative rounded-lg border p-2 text-left transition-colors cursor-pointer ${
                             active
-                              ? 'border-primary bg-primary/10 text-foreground'
-                              : 'border-border bg-background hover:bg-muted/50 text-muted-foreground'
+                              ? 'border-[#0F6B54] bg-emerald-50/60 dark:bg-emerald-950/35 text-slate-900 dark:text-white'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/70'
                           }`}
                         >
-                          <p className="text-xs font-bold text-foreground leading-tight">
-                            {opt.outcome}
-                          </p>
-                          <p className="text-[10px] font-semibold text-primary mt-0.5">
+                          <div className="flex items-start justify-between gap-1.5">
+                            <p className="text-[11.5px] font-semibold text-slate-900 dark:text-slate-100 leading-tight">
+                              {opt.outcome}
+                            </p>
+                            {active && (
+                              <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-[#0F6B54] text-white">
+                                <Check className="size-2.5" />
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[10px] font-medium text-[#0F6B54] dark:text-emerald-400 mt-0.5">
                             {opt.stageHint}
                           </p>
                         </button>
@@ -2157,30 +2219,26 @@ export const AcquisitionCallModePage: React.FC = () => {
                     })}
                   </div>
 
-                  {/* Highlighted Manual Stage Override Button */}
-                  <div className="pt-1.5">
+                  {/* Manual Stage Override Toggle */}
+                  <div className="pt-1">
                     <button
                       type="button"
                       onClick={() => setOverrideStageOpen((v) => !v)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[10.5px] font-semibold transition-colors cursor-pointer ${
                         overrideStageOpen
-                          ? 'border-indigo-500 bg-indigo-600 text-white shadow-sm'
-                          : 'border-amber-500/50 bg-amber-50/90 text-amber-800 hover:bg-amber-100 dark:border-amber-400/50 dark:bg-amber-950/45 dark:text-amber-200 dark:hover:bg-amber-900/50'
+                          ? 'border-[#0E1715] bg-[#0E1715] text-white dark:border-emerald-500 dark:bg-emerald-700'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
                       }`}
                     >
-                      <SlidersHorizontal className="size-3.5" />
-                      <span>Override Stage Manually</span>
-                      <ChevronDown
-                        className={`size-3 transition-transform ${
-                          overrideStageOpen ? 'rotate-180' : ''
-                        }`}
-                      />
+                      <SlidersHorizontal className="size-3" />
+                      <span>Override stage manually</span>
+                      <ChevronDown className={`size-3 transition-transform ${overrideStageOpen ? 'rotate-180' : ''}`} />
                     </button>
                     {overrideStageOpen && (
                       <select
                         value={manualStage}
                         onChange={(e) => setManualStage((e.target.value as LeadStage) || '')}
-                        className="mt-2 w-full rounded-lg border border-indigo-400/60 bg-background px-2.5 py-2 text-xs font-semibold text-foreground"
+                        className="mt-1.5 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-foreground"
                       >
                         <option value="">Use Outcome Auto-Stage ({selectedOutcome.stageHint})</option>
                         {LEAD_STAGES.filter((s) => s !== 'Converted').map((st) => (
@@ -2195,7 +2253,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                   {effectiveNextStage === 'Lost' && (
                     <div className="pt-1">
                       <label className="text-[10px] font-bold uppercase text-rose-600">
-                        Lost Reason
+                        Lost reason
                       </label>
                       <select
                         value={lostReason}
@@ -2212,61 +2270,61 @@ export const AcquisitionCallModePage: React.FC = () => {
                   )}
                 </div>
 
-                {/* Next Follow-Up Quick Chips */}
+                {/* Next Follow-Up */}
                 {effectiveNextStage !== 'Lost' && (
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                      Next Follow-Up
+                  <div className="space-y-1">
+                    <label className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Next follow-up
                     </label>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-1">
                       <button
                         type="button"
                         onClick={() => applyFollowupPresetHours(2)}
-                        className="rounded-md border border-border bg-muted/50 px-2 py-1 text-[11px] font-semibold hover:bg-muted cursor-pointer"
+                        className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-[10.5px] font-medium hover:bg-slate-100 cursor-pointer"
                       >
-                        +2 Hours
+                        +2h
                       </button>
                       <button
                         type="button"
                         onClick={() => applyFollowupPresetHours(null, true)}
-                        className="rounded-md border border-border bg-muted/50 px-2 py-1 text-[11px] font-semibold hover:bg-muted cursor-pointer"
+                        className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-[10.5px] font-medium hover:bg-slate-100 cursor-pointer"
                       >
-                        Tomorrow 11 AM
+                        Tmr 11 AM
                       </button>
                       <button
                         type="button"
                         onClick={() => applyFollowupPresetHours(72)}
-                        className="rounded-md border border-border bg-muted/50 px-2 py-1 text-[11px] font-semibold hover:bg-muted cursor-pointer"
+                        className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-[10.5px] font-medium hover:bg-slate-100 cursor-pointer"
                       >
-                        +3 Days
+                        +3d
                       </button>
                     </div>
                     <input
                       type="datetime-local"
                       value={nextFollowup}
                       onChange={(e) => setNextFollowup(e.target.value)}
-                      className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
+                      className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-foreground"
                     />
                   </div>
                 )}
 
-                {/* Call Summary Notes + Voice Dictation */}
-                <div className="space-y-1.5">
+                {/* Call Notes + Voice Dictation */}
+                <div className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                      Call Summary Notes
+                    <label className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Call notes
                     </label>
                     <button
                       type="button"
                       onClick={handleToggleDictation}
-                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold cursor-pointer ${
+                      className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer ${
                         isListening
                           ? 'bg-rose-600 text-white animate-pulse'
-                          : 'border border-border bg-muted/50 text-foreground hover:bg-muted'
+                          : 'border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
                       }`}
                     >
                       {isListening ? <MicOff className="size-3" /> : <Mic className="size-3" />}
-                      {isListening ? 'Stop Voice' : 'Dictate Note'}
+                      {isListening ? 'Stop' : 'Dictate'}
                     </button>
                   </div>
                   <textarea
@@ -2274,30 +2332,39 @@ export const AcquisitionCallModePage: React.FC = () => {
                     value={callNotes}
                     onChange={(e) => setCallNotes(e.target.value)}
                     placeholder="Capture distributor feedback, demanded products, opening order budget..."
-                    className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs text-foreground"
+                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-foreground focus:border-[#0F6B54] focus:outline-none focus:ring-2 focus:ring-emerald-500/15"
                   />
                 </div>
 
-                {/* Primary CTAs */}
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  <button
-                    type="button"
-                    disabled={isLoggingCall}
-                    onClick={() => void handleLogCall(false)}
-                    className="rounded-xl border border-border bg-background py-2.5 text-xs font-bold text-foreground hover:bg-muted cursor-pointer disabled:opacity-50"
-                  >
-                    Log Call
-                  </button>
+                {/* Auto-Advance + Primary Deep Emerald Save CTA */}
+                <label className="inline-flex items-center gap-2 text-[11px] font-medium text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={autoAdvance}
+                    onChange={(e) => setAutoAdvance(e.target.checked)}
+                    className="size-3.5 rounded border-slate-300 text-[#0F6B54]"
+                  />
+                  Auto-advance on save
+                </label>
+
+                <div className="flex flex-col gap-1.5">
                   <button
                     type="button"
                     disabled={isLoggingCall}
                     onClick={() => void handleLogCall(true)}
-                    className="rounded-xl bg-primary py-2.5 text-xs font-bold text-primary-foreground hover:bg-primary-hover cursor-pointer disabled:opacity-50"
+                    className="w-full rounded-lg bg-[#0F6B54] hover:bg-[#0D5B47] py-2.5 text-xs font-semibold text-white shadow-xs transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    {isLoggingCall ? 'Saving...' : 'Log Call & Next Lead'}
+                    {isLoggingCall ? 'Saving...' : 'Save & next lead →'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isLoggingCall}
+                    onClick={() => void handleLogCall(false)}
+                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 py-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                  >
+                    Save &amp; stay on this lead
                   </button>
                 </div>
-              </div>
               </div>
             </div>
           )}

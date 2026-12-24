@@ -174,6 +174,8 @@ export const AcquisitionDashboardPage: React.FC = () => {
     leads,
     leadActivities,
     leadProformas,
+    sampleDispatches,
+    rateApprovals,
     collateralShareEvents,
     collaterals,
     acquisitionTargets,
@@ -467,6 +469,8 @@ export const AcquisitionDashboardPage: React.FC = () => {
       leads: execLeads,
       leadActivities,
       leadProformas,
+      sampleDispatches,
+      rateApprovals,
     });
 
     const scheduledQueue = execLeads
@@ -592,6 +596,8 @@ export const AcquisitionDashboardPage: React.FC = () => {
     repeatBillingByClientId,
     leadActivities,
     leadProformas,
+    sampleDispatches,
+    rateApprovals,
     leads,
     collateralShareEvents,
     collaterals,
@@ -609,8 +615,10 @@ export const AcquisitionDashboardPage: React.FC = () => {
         leads: execLeads,
         leadActivities,
         leadProformas,
+        sampleDispatches,
+        rateApprovals,
       }),
-    [execLeads, leadActivities, leadProformas],
+    [execLeads, leadActivities, leadProformas, sampleDispatches, rateApprovals],
   );
 
   // Task Hub Filtering by Scope / Actor
@@ -1180,7 +1188,9 @@ export const AcquisitionDashboardPage: React.FC = () => {
           leads={execLeads}
           calledLeadIds={calledLeadIds}
           isManager={isManager}
-          onDialNewLeads={() => navigate('/leads/call-mode?queue=new_uncalled')}
+          onDialNewLeads={(windowId) =>
+            navigate(`/leads/call-mode?queue=new_uncalled&window=${windowId}`)
+          }
           onOpenLeadInCallMode={(leadId) => navigate(`/leads/call-mode?queue=new_uncalled&leadId=${leadId}`)}
           onOpenDossier={(leadId) => setDossierLeadId(leadId)}
           onViewAllInPipeline={() => navigate('/leads/hub')}

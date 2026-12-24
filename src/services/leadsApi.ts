@@ -239,51 +239,61 @@ const mapAvailabilityRow = (r: any): DistrictAvailabilityInfo => ({
   nonMonopolyCount: Number(r.non_monopoly_count) || 0,
 });
 
+async function fetchAllByDemoPaginated(table: string, isDemo: boolean): Promise<any[]> {
+  const all: any[] = [];
+  const chunkSize = 1000;
+  for (let i = 0; i < 25; i += 1) {
+    const from = i * chunkSize;
+    const to = from + chunkSize - 1;
+    const { data, error } = await supabase
+      .from(table)
+      .select('*')
+      .eq('is_demo', isDemo)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(from, to);
+    if (error) {
+      if (i === 0) throw error;
+      break;
+    }
+    const batch = data || [];
+    all.push(...batch);
+    if (batch.length < chunkSize) break;
+  }
+  return all;
+}
+
 export async function fetchLeadsFromDb(isDemo: boolean): Promise<Lead[]> {
   await ensureAuthenticatedSession();
-  const { data, error } = await supabase
-    .from('leads')
-    .select('*')
-    .eq('is_demo', isDemo)
-    .order('created_at', { ascending: false });
-
-  if (error) {
-    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+  try {
+    const rows = await fetchAllByDemoPaginated('leads', isDemo);
+    return rows.map(mapLead);
+  } catch (error: any) {
+    if (/does not exist|schema cache|42P01|PGRST/i.test(error?.message || '')) return [];
     throw error;
   }
-  return (data || []).map(mapLead);
 }
 
 export async function fetchLeadActivitiesFromDb(isDemo: boolean): Promise<LeadActivity[]> {
   await ensureAuthenticatedSession();
-  const { data, error } = await supabase
-    .from('lead_activities')
-    .select('*')
-    .eq('is_demo', isDemo)
-    .order('created_at', { ascending: false })
-    .limit(500);
-
-  if (error) {
-    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+  try {
+    const rows = await fetchAllByDemoPaginated('lead_activities', isDemo);
+    return rows.map(mapLeadActivity);
+  } catch (error: any) {
+    if (/does not exist|schema cache|42P01|PGRST/i.test(error?.message || '')) return [];
     throw error;
   }
-  return (data || []).map(mapLeadActivity);
 }
 
 export async function fetchSampleDispatchesFromDb(isDemo: boolean): Promise<LeadSampleDispatch[]> {
   await ensureAuthenticatedSession();
-  const { data, error } = await supabase
-    .from('lead_sample_dispatches')
-    .select('*')
-    .eq('is_demo', isDemo)
-    .order('created_at', { ascending: false })
-    .limit(300);
-
-  if (error) {
-    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+  try {
+    const rows = await fetchAllByDemoPaginated('lead_sample_dispatches', isDemo);
+    return rows.map(mapSampleDispatch);
+  } catch (error: any) {
+    if (/does not exist|schema cache|42P01|PGRST/i.test(error?.message || '')) return [];
     throw error;
   }
-  return (data || []).map(mapSampleDispatch);
 }
 
 export async function fetchDistrictAvailabilityView(): Promise<DistrictAvailabilityInfo[]> {

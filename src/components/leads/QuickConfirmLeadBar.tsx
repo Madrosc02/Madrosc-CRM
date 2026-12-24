@@ -71,13 +71,13 @@ export const QuickConfirmLeadBar: React.FC<QuickConfirmLeadBarProps> = ({ lead }
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-amber-300/80 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-950 shadow-xs">
-      <div className="inline-flex items-center gap-1 font-bold text-amber-900 whitespace-nowrap">
-        <AlertTriangle className="size-3 text-amber-700 shrink-0" />
-        <span>{needsLocation ? 'Location Pending' : 'Firm Pending'}</span>
+    <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-400/12 px-2.5 py-1.5 text-[11px] text-amber-100">
+      <div className="inline-flex items-center gap-1 font-semibold text-amber-200 whitespace-nowrap">
+        <AlertTriangle className="size-3 text-amber-300 shrink-0" />
+        <span>{needsLocation ? 'Location pending' : 'Firm pending'}</span>
         {lead.rawLocationHint && needsLocation && (
-          <span className="font-normal text-amber-800 max-w-[160px] truncate" title={lead.rawLocationHint}>
-            (Clue: {lead.rawLocationHint})
+          <span className="font-normal text-amber-100/80 max-w-[160px] truncate" title={lead.rawLocationHint}>
+            ({lead.rawLocationHint})
           </span>
         )}
       </div>
@@ -87,8 +87,8 @@ export const QuickConfirmLeadBar: React.FC<QuickConfirmLeadBarProps> = ({ lead }
           type="text"
           value={firmName}
           onChange={(e) => setFirmName(e.target.value)}
-          placeholder="Firm Name..."
-          className="h-6 w-36 rounded border border-amber-300 bg-white px-2 text-[11px] text-slate-900 placeholder:text-slate-400 focus:border-[#0F766E] focus:outline-none"
+          placeholder="Firm name..."
+          className="h-6 w-36 rounded border border-white/20 bg-[#16221F] px-2 text-[11px] text-white placeholder:text-slate-400 focus:border-emerald-400 focus:outline-none"
         />
       )}
 
@@ -100,11 +100,11 @@ export const QuickConfirmLeadBar: React.FC<QuickConfirmLeadBarProps> = ({ lead }
               setState(e.target.value);
               setDistrict('');
             }}
-            className="h-6 max-w-[135px] rounded border border-amber-300 bg-white px-1.5 text-[11px] font-medium text-slate-900 focus:border-[#0F766E] focus:outline-none"
+            className="h-6 max-w-[140px] rounded border border-white/20 bg-[#16221F] px-1.5 text-[11px] font-medium text-white focus:border-emerald-400 focus:outline-none"
           >
-            <option value="">State...</option>
+            <option value="" className="bg-[#0E1715] text-slate-200">State...</option>
             {indianStates.map((st) => (
-              <option key={st} value={st}>
+              <option key={st} value={st} className="bg-[#0E1715] text-white">
                 {st}
               </option>
             ))}
@@ -114,11 +114,11 @@ export const QuickConfirmLeadBar: React.FC<QuickConfirmLeadBarProps> = ({ lead }
             value={district}
             onChange={(e) => setDistrict(e.target.value)}
             disabled={!state}
-            className="h-6 max-w-[135px] rounded border border-amber-300 bg-white px-1.5 text-[11px] font-medium text-slate-900 disabled:opacity-50 focus:border-[#0F766E] focus:outline-none"
+            className="h-6 max-w-[140px] rounded border border-white/20 bg-[#16221F] px-1.5 text-[11px] font-medium text-white disabled:opacity-45 focus:border-emerald-400 focus:outline-none"
           >
-            <option value="">District...</option>
+            <option value="" className="bg-[#0E1715] text-slate-200">District...</option>
             {districts.map((d) => (
-              <option key={d} value={d}>
+              <option key={d} value={d} className="bg-[#0E1715] text-white">
                 {d}
               </option>
             ))}
@@ -130,7 +130,7 @@ export const QuickConfirmLeadBar: React.FC<QuickConfirmLeadBarProps> = ({ lead }
         type="button"
         disabled={saving}
         onClick={() => void handleSave()}
-        className="inline-flex h-6 items-center gap-1 rounded bg-[#0F766E] px-2.5 text-[11px] font-bold text-white hover:bg-[#0D9488] disabled:opacity-50 cursor-pointer ml-auto sm:ml-0"
+        className="inline-flex h-6 items-center gap-1 rounded bg-[#108A68] px-2.5 text-[11px] font-semibold text-white hover:bg-[#0D7557] disabled:opacity-50 cursor-pointer ml-auto sm:ml-0"
       >
         <Check className="size-3" />
         {saving ? 'Saving...' : 'Save'}

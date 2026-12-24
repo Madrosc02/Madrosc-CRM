@@ -11,13 +11,23 @@ import {
 import type { Lead } from '../../types';
 import { buildWhatsAppUrl } from '../../utils';
 
+import {
+  isStrictNewUncalledLead,
+  matchesNewLeadsWindow,
+  type NewLeadsWindowId,
+} from '../../lib/leadQueueRules';
+
 export type NewLeadsTimeWindow = 'today' | '48h' | '7d' | 'all_uncalled';
+
+function toUrlWindow(w: NewLeadsTimeWindow): NewLeadsWindowId {
+  return w === 'all_uncalled' ? 'all' : w;
+}
 
 interface NewAddedLeadsPanelProps {
   leads: Lead[];
   calledLeadIds: Set<string>;
   isManager: boolean;
-  onDialNewLeads: () => void;
+  onDialNewLeads: (windowId: NewLeadsWindowId) => void;
   onOpenLeadInCallMode: (leadId: string) => void;
   onOpenDossier: (leadId: string) => void;
   onViewAllInPipeline: () => void;
@@ -80,15 +90,6 @@ function formatSourceBadge(lead: Lead): string {
   return lead.source || 'Manual';
 }
 
-function matchesTimeWindow(lead: Lead, windowId: NewLeadsTimeWindow, nowMs: number, startOfTodayMs: number): boolean {
-  if (windowId === 'all_uncalled') return true;
-  const ts = new Date(lead.createdAt).getTime();
-  if (Number.isNaN(ts)) return false;
-  if (windowId === 'today') return ts >= startOfTodayMs;
-  if (windowId === '48h') return ts >= nowMs - 48 * 3_600_000;
-  return ts >= nowMs - 7 * 86_400_000;
-}
-
 export const NewAddedLeadsPanel: React.FC<NewAddedLeadsPanelProps> = ({
   leads,
   calledLeadIds,
@@ -98,6 +99,10 @@ export const NewAddedLeadsPanel: React.FC<NewAddedLeadsPanelProps> = ({
   onOpenDossier,
   onViewAllInPipeline,
 }) => {
+  // Strictly use shared matchesNewLeadsWindow for identical Dashboard <-> Call Mode counts
+  const matchesWindow = (lead: Lead, windowId: NewLeadsTimeWindow, nowMs: number, startOfTodayMs: number) =>
+    matchesNewLeadsWindow(lead, toUrlWindow(windowId), nowMs, startOfTodayMs);
+
   // Active (non-Lost, non-Converted) leads sorted newest first
   const activeNewestFirst = useMemo(
     () =>
@@ -120,10 +125,10 @@ export const NewAddedLeadsPanel: React.FC<NewAddedLeadsPanelProps> = ({
     const now = new Date();
     const nowMs = now.getTime();
     const startOfTodayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const uncalledActive = activeNewestFirst.filter((l) => !calledLeadIds.has(l.id));
-    if (uncalledActive.some((l) => matchesTimeWindow(l, 'today', nowMs, startOfTodayMs))) {
+    const strictUntouched = activeNewestFirst.filter((l) => isStrictNewUncalledLead(l, calledLeadIds));
+    if (strictUntouched.some((l) => matchesWindow(l, 'today', nowMs, startOfTodayMs))) {
       setTimeWindow('today');
-    } else if (uncalledActive.some((l) => matchesTimeWindow(l, '7d', nowMs, startOfTodayMs))) {
+    } else if (strictUntouched.some((l) => matchesWindow(l, '7d', nowMs, startOfTodayMs))) {
       setTimeWindow('7d');
     } else {
       setTimeWindow('all_uncalled');
@@ -135,27 +140,28 @@ export const NewAddedLeadsPanel: React.FC<NewAddedLeadsPanelProps> = ({
     const nowMs = now.getTime();
     const startOfTodayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
 
-    const basePool = uncalledOnly
-      ? activeNewestFirst.filter((l) => !calledLeadIds.has(l.id))
-      : activeNewestFirst;
+    const strictUntouchedAll = activeNewestFirst.filter((l) =>
+      isStrictNewUncalledLead(l, calledLeadIds),
+    );
+    const basePool = uncalledOnly ? strictUntouchedAll : activeNewestFirst;
 
     const counts: Record<NewLeadsTimeWindow, number> = {
       today: 0,
       '48h': 0,
       '7d': 0,
-      all_uncalled: activeNewestFirst.filter((l) => !calledLeadIds.has(l.id)).length,
+      all_uncalled: strictUntouchedAll.length,
     };
 
     for (const l of basePool) {
-      if (matchesTimeWindow(l, 'today', nowMs, startOfTodayMs)) counts.today += 1;
-      if (matchesTimeWindow(l, '48h', nowMs, startOfTodayMs)) counts['48h'] += 1;
-      if (matchesTimeWindow(l, '7d', nowMs, startOfTodayMs)) counts['7d'] += 1;
+      if (matchesWindow(l, 'today', nowMs, startOfTodayMs)) counts.today += 1;
+      if (matchesWindow(l, '48h', nowMs, startOfTodayMs)) counts['48h'] += 1;
+      if (matchesWindow(l, '7d', nowMs, startOfTodayMs)) counts['7d'] += 1;
     }
 
     const inWindow =
       timeWindow === 'all_uncalled'
-        ? activeNewestFirst.filter((l) => !calledLeadIds.has(l.id))
-        : basePool.filter((l) => matchesTimeWindow(l, timeWindow, nowMs, startOfTodayMs));
+        ? strictUntouchedAll
+        : basePool.filter((l) => matchesWindow(l, timeWindow, nowMs, startOfTodayMs));
 
     const unassigned = inWindow.filter(isLeadUnassigned).length;
     const finalList = unassignedOnly ? inWindow.filter(isLeadUnassigned) : inWindow;
@@ -198,8 +204,8 @@ export const NewAddedLeadsPanel: React.FC<NewAddedLeadsPanelProps> = ({
 
           <button
             type="button"
-            disabled={uncalledTotalCount === 0}
-            onClick={onDialNewLeads}
+            disabled={windowCounts[timeWindow] === 0 && uncalledTotalCount === 0}
+            onClick={() => onDialNewLeads(toUrlWindow(timeWindow))}
             className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed px-2.5 py-1 text-[11px] font-bold text-white shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <span>Dial New</span>
