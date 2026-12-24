@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   CalendarClock,
@@ -12,7 +13,10 @@ import {
   FileText,
   IndianRupee,
   Mail,
+  Maximize2,
   MessageCircle,
+  Minimize2,
+  MoreHorizontal,
   PackageCheck,
   PackageSearch,
   Pencil,
@@ -60,12 +64,13 @@ import { ManufacturerModal } from '../components/purchase/ManufacturerModal';
 
 type OrdersSubView = 'active' | 'overdue' | 'delivered' | 'reorder' | 'deleted';
 
-const PO_COLUMNS_STORAGE_KEY = 'madrosc_po_cols_v2';
+const PO_COLUMNS_STORAGE_KEY = 'madrosc_po_cols_v3';
 
 interface PoColumnPrefs {
   rateMrp: boolean;
   etaAging: boolean;
-  cylinderRemark: boolean;
+  cylinder: boolean;
+  remarks: boolean;
   followUp: boolean;
   eway: boolean;
 }
@@ -73,7 +78,8 @@ interface PoColumnPrefs {
 const DEFAULT_COL_PREFS: PoColumnPrefs = {
   rateMrp: true,
   etaAging: true,
-  cylinderRemark: true,
+  cylinder: false,
+  remarks: false,
   followUp: false,
   eway: false,
 };
@@ -188,10 +194,40 @@ export const PurchasePage: React.FC = () => {
   const [followUpDueOnly, setFollowUpDueOnly] = useState(false);
   const [columnsMenuOpen, setColumnsMenuOpen] = useState(false);
   const [colPrefs, setColPrefs] = useState<PoColumnPrefs>(() => loadPoColumnPrefs());
+  const [sheetExpanded, setSheetExpanded] = useState(false);
+  const [density, setDensity] = useState<'compact' | 'comfortable'>('comfortable');
   const [expandedSaltPoIds, setExpandedSaltPoIds] = useState<Set<string>>(() => new Set());
   const [openRemarkPoId, setOpenRemarkPoId] = useState<string | null>(null);
   const [openItemsPoId, setOpenItemsPoId] = useState<string | null>(null);
+  const [actionMenuState, setActionMenuState] = useState<{
+    po: PurchaseOrder;
+    top: number;
+    left: number;
+    openUp: boolean;
+  } | null>(null);
   const { products: canonicalProducts } = useCanonicalProducts();
+
+  // Close portal overflow menu & fullscreen sheet on Escape, and close menu on scroll
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (actionMenuState) setActionMenuState(null);
+        else if (columnsMenuOpen) setColumnsMenuOpen(false);
+        else if (sheetExpanded) setSheetExpanded(false);
+      }
+    };
+    const onScrollOrResize = () => {
+      if (actionMenuState) setActionMenuState(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onScrollOrResize);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onScrollOrResize);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+    };
+  }, [actionMenuState, columnsMenuOpen, sheetExpanded]);
 
   const toggleSaltExpand = (poId: string) => {
     setExpandedSaltPoIds((prev) => {
@@ -437,15 +473,59 @@ export const PurchasePage: React.FC = () => {
     return { count: filteredOrders.length, totalValue, totalAdvance, totalBalance };
   }, [filteredOrders]);
 
+  // In Expand Sheet view, surface Cylinder / Inv & Last Remark automatically for full visibility
+  const showCylinderCol = sheetExpanded || colPrefs.cylinder;
+  const showRemarksCol = sheetExpanded || colPrefs.remarks;
+  const showRateMrpCol = colPrefs.rateMrp;
+  const showEtaAgingCol = colPrefs.etaAging;
+  const showFollowUpCol = colPrefs.followUp;
+  const showEwayCol = colPrefs.eway;
+
   const visibleColCount = useMemo(() => {
-    let n = 6; // Sticky Left PO#, Brand/Composition, Mfg/Contact, Total/Balance, Stage/Checkpoints, Sticky Right Actions
-    if (colPrefs.rateMrp) n += 1;
-    if (colPrefs.etaAging) n += 1;
-    if (colPrefs.cylinderRemark) n += 1;
-    if (colPrefs.followUp) n += 1;
-    if (colPrefs.eway) n += 1;
+    let n = 6; // PO#, Brand/Composition, Mfg/Contact, Total/Balance, Stage, Actions
+    if (showRateMrpCol) n += 1;
+    if (showEtaAgingCol) n += 1;
+    if (showCylinderCol) n += 1;
+    if (showRemarksCol) n += 1;
+    if (showFollowUpCol) n += 1;
+    if (showEwayCol) n += 1;
     return n;
-  }, [colPrefs]);
+  }, [showRateMrpCol, showEtaAgingCol, showCylinderCol, showRemarksCol, showFollowUpCol, showEwayCol]);
+
+  const tableMinWidthPx = useMemo(() => {
+    let w = 108 + 220 + 172 + 144 + 134 + 88; // 866px fixed core without Rate & ETA
+    if (showRateMrpCol) w += 122;
+    if (showEtaAgingCol) w += 108; // 1096px total for the 8 core columns!
+    if (showCylinderCol) w += 112;
+    if (showRemarksCol) w += 185;
+    if (showFollowUpCol) w += 112;
+    if (showEwayCol) w += 130;
+    return w;
+  }, [showRateMrpCol, showEtaAgingCol, showCylinderCol, showRemarksCol, showFollowUpCol, showEwayCol]);
+
+  const cellPadY = density === 'compact' ? 'py-1.5' : 'py-2.5';
+
+  const openRowActionMenu = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    po: PurchaseOrder,
+    rowIdx: number,
+    totalRows: number,
+  ) => {
+    e.stopPropagation();
+    if (actionMenuState?.po.id === po.id) {
+      setActionMenuState(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const menuWidth = 224;
+    const estimatedMenuHeight = 256;
+    const isLastRows = totalRows >= 4 && rowIdx >= totalRows - 3;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = isLastRows || spaceBelow < estimatedMenuHeight;
+    const left = Math.max(12, Math.min(window.innerWidth - menuWidth - 12, rect.right - menuWidth));
+    const top = openUp ? rect.top - 6 : rect.bottom + 6;
+    setActionMenuState({ po, top, left, openUp });
+  };
 
   const handleSoftDelete = async () => {
     if (!deleteTargetPo || !isSuperAdmin) return;
@@ -795,8 +875,21 @@ export const PurchasePage: React.FC = () => {
         </div>
       </div>
 
-      {/* Section 3: Live Current Orders Command Workspace */}
-      <div className="rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card shadow-sm overflow-hidden">
+      {/* Section 3: Live Current Orders Command Workspace (Supports Fullscreen Expand Sheet) */}
+      <div
+        className={
+          sheetExpanded
+            ? 'fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-3 backdrop-blur-[2px]'
+            : ''
+        }
+        onClick={sheetExpanded ? () => setSheetExpanded(false) : undefined}
+      >
+      <div
+        onClick={sheetExpanded ? (e) => e.stopPropagation() : undefined}
+        className={`rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card shadow-sm overflow-hidden flex flex-col ${
+          sheetExpanded ? 'w-[96vw] h-[88vh] shadow-2xl border-slate-300 dark:border-slate-700' : ''
+        }`}
+      >
         {/* Sub-views & Filters */}
         <div className="border-b border-slate-200 dark:border-border p-3.5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -964,11 +1057,20 @@ export const PurchasePage: React.FC = () => {
                   <label className="flex items-center gap-2 rounded px-1.5 py-1 hover:bg-slate-50 dark:hover:bg-muted cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={colPrefs.cylinderRemark}
-                      onChange={() => toggleColPref('cylinderRemark')}
+                      checked={colPrefs.cylinder}
+                      onChange={() => toggleColPref('cylinder')}
                       className="size-3.5 accent-[#1E3A5F]"
                     />
-                    Cylinder / Inv &amp; Last Remark
+                    Cylinder / Inv
+                  </label>
+                  <label className="flex items-center gap-2 rounded px-1.5 py-1 hover:bg-slate-50 dark:hover:bg-muted cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={colPrefs.remarks}
+                      onChange={() => toggleColPref('remarks')}
+                      className="size-3.5 accent-[#1E3A5F]"
+                    />
+                    Last Remark
                   </label>
                   <label className="flex items-center gap-2 rounded px-1.5 py-1 hover:bg-slate-50 dark:hover:bg-muted cursor-pointer">
                     <input
@@ -992,6 +1094,49 @@ export const PurchasePage: React.FC = () => {
               )}
             </div>
 
+            <div
+              className="inline-flex items-center rounded-lg border border-slate-200 dark:border-border bg-slate-100/80 dark:bg-muted p-0.5 text-[11px] font-semibold"
+              role="group"
+              aria-label="Row density"
+            >
+              <button
+                type="button"
+                onClick={() => setDensity('compact')}
+                className={`rounded-md px-2 py-1 transition-colors cursor-pointer ${
+                  density === 'compact'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-card dark:text-foreground'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-muted-foreground'
+                }`}
+              >
+                Compact
+              </button>
+              <button
+                type="button"
+                onClick={() => setDensity('comfortable')}
+                className={`rounded-md px-2 py-1 transition-colors cursor-pointer ${
+                  density === 'comfortable'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-card dark:text-foreground'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-muted-foreground'
+                }`}
+              >
+                Comfortable
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSheetExpanded((v) => !v)}
+              title={sheetExpanded ? 'Exit fullscreen sheet (Esc)' : 'Expand sheet to inspect all columns'}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold cursor-pointer transition-colors ${
+                sheetExpanded
+                  ? 'border-[#1E3A5F] bg-[#1E3A5F] text-white hover:bg-slate-800'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-border dark:bg-card dark:text-foreground'
+              }`}
+            >
+              {sheetExpanded ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+              {sheetExpanded ? 'Close' : 'Expand'}
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -1005,53 +1150,65 @@ export const PurchasePage: React.FC = () => {
           </div>
         </div>
 
-        {/* MNC Boxed Scrollable PO Sheet with Sticky Soft Header, Edge Columns & Totals Footer */}
-        <div className="max-h-[68vh] min-h-[420px] overflow-auto">
-          <table className="w-full min-w-[1380px] border-separate border-spacing-0 text-left text-xs">
-            <thead className="sticky top-0 z-20 bg-[#EEF3FB] text-[#1E3A5F] text-[11px] font-semibold uppercase tracking-wider dark:bg-slate-800/95 dark:text-slate-200">
+        {/* Top-Grade MNC Boxed Scrollable PO Sheet */}
+        <div
+          className={`po-sheet-scrollbar overflow-auto ${
+            sheetExpanded ? 'flex-1 min-h-0' : 'max-h-[68vh] min-h-[420px]'
+          }`}
+        >
+          <table
+            className="w-full table-fixed border-separate border-spacing-0 text-left text-xs"
+            style={{ minWidth: `${tableMinWidthPx}px` }}
+          >
+            <thead className="sticky top-0 z-20 bg-[#EBF2FC] text-[#1E3A5F] text-[11px] font-semibold uppercase tracking-wider dark:bg-slate-800/95 dark:text-slate-200">
               <tr>
-                <th className="sticky left-0 top-0 z-30 min-w-[138px] border-b-2 border-[#CBD9F0] bg-[#EEF3FB] px-3.5 py-3 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)] dark:border-slate-700 dark:bg-slate-800">
+                <th className="sticky left-0 top-0 z-30 w-[108px] min-w-[104px] border-b border-[#C7D9F2] bg-[#EBF2FC] px-3 py-2.5 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.08)] dark:border-slate-700 dark:bg-slate-800">
                   PO # &amp; Date
                 </th>
-                <th className="min-w-[260px] max-w-[330px] border-b-2 border-[#CBD9F0] px-3 py-3 dark:border-slate-700">
+                <th className="w-[220px] min-w-[205px] max-w-[240px] border-b border-[#C7D9F2] px-3 py-2.5 dark:border-slate-700">
                   Brand, Packing &amp; Composition
                 </th>
-                <th className="min-w-[210px] max-w-[240px] border-b-2 border-[#CBD9F0] px-3 py-3 dark:border-slate-700">
+                <th className="w-[172px] min-w-[162px] max-w-[185px] border-b border-[#C7D9F2] px-3 py-2.5 dark:border-slate-700">
                   Manufacturer &amp; Contact
                 </th>
-                {colPrefs.rateMrp && (
-                  <th className="min-w-[140px] border-b-2 border-[#CBD9F0] px-3 py-3 text-right dark:border-slate-700">
+                {showRateMrpCol && (
+                  <th className="w-[122px] min-w-[116px] border-b border-[#C7D9F2] px-3 py-2.5 text-right dark:border-slate-700">
                     Rate &amp; MRP
                   </th>
                 )}
-                <th className="min-w-[152px] border-b-2 border-[#CBD9F0] px-3 py-3 text-right dark:border-slate-700">
-                  Total Value &amp; Balance
+                <th className="w-[144px] min-w-[138px] border-b border-[#C7D9F2] px-3 py-2.5 text-right dark:border-slate-700">
+                  Total &amp; Balance
                 </th>
-                <th className="min-w-[172px] border-b-2 border-[#CBD9F0] px-3 py-3 dark:border-slate-700">
-                  Stage &amp; Checkpoints
+                <th className="w-[134px] min-w-[128px] border-b border-[#C7D9F2] px-3 py-2.5 dark:border-slate-700">
+                  Stage
                 </th>
-                {colPrefs.etaAging && (
-                  <th className="min-w-[148px] border-b-2 border-[#CBD9F0] px-3 py-3 dark:border-slate-700">
+                {showEtaAgingCol && (
+                  <th className="w-[108px] min-w-[102px] border-b border-[#C7D9F2] px-3 py-2.5 dark:border-slate-700">
                     ETA &amp; Aging
                   </th>
                 )}
-                {colPrefs.cylinderRemark && (
-                  <th className="min-w-[175px] max-w-[215px] border-b-2 border-[#CBD9F0] px-3 py-3 dark:border-slate-700">
-                    Cylinder / Inv &amp; Remark
+                {showCylinderCol && (
+                  <th className="w-[112px] min-w-[110px] border-b border-[#C7D9F2] px-3 py-2.5 dark:border-slate-700">
+                    Cylinder / Inv
                   </th>
                 )}
-                {colPrefs.followUp && (
-                  <th className="min-w-[116px] border-b-2 border-[#CBD9F0] px-2.5 py-3 dark:border-slate-700">
-                    Next Follow-Up
+                {showRemarksCol && (
+                  <th className="w-[185px] min-w-[175px] max-w-[205px] border-b border-[#C7D9F2] px-3 py-2.5 dark:border-slate-700">
+                    Last Remark
                   </th>
                 )}
-                {colPrefs.eway && (
-                  <th className="min-w-[130px] border-b-2 border-[#CBD9F0] px-2.5 py-3 dark:border-slate-700">
+                {showFollowUpCol && (
+                  <th className="w-[112px] min-w-[108px] border-b border-[#C7D9F2] px-2.5 py-2.5 dark:border-slate-700">
+                    Follow-Up
+                  </th>
+                )}
+                {showEwayCol && (
+                  <th className="w-[130px] min-w-[124px] border-b border-[#C7D9F2] px-2.5 py-2.5 dark:border-slate-700">
                     E-Way / Bilty
                   </th>
                 )}
-                <th className="sticky right-0 top-0 z-30 min-w-[184px] border-b-2 border-[#CBD9F0] bg-[#EEF3FB] px-3.5 py-3 text-right shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.12)] dark:border-slate-700 dark:bg-slate-800">
-                  Quick Actions
+                <th className="sticky right-0 top-0 z-30 w-[88px] min-w-[88px] border-b border-[#C7D9F2] bg-[#EBF2FC] px-2 py-2.5 text-center shadow-[-6px_0_10px_-4px_rgba(15,23,42,0.10)] dark:border-slate-700 dark:bg-slate-800">
+                  Actions
                 </th>
               </tr>
             </thead>
@@ -1071,11 +1228,11 @@ export const PurchasePage: React.FC = () => {
                 filteredOrders.map((po, rowIdx) => {
                   const isEvenRow = rowIdx % 2 === 1;
                   const stickyCellBg = isEvenRow
-                    ? 'bg-slate-50 group-hover:bg-[#EEF5FF] dark:bg-slate-900/70 dark:group-hover:bg-slate-800'
+                    ? 'bg-slate-50 group-hover:bg-[#EEF5FF] dark:bg-slate-900/80 dark:group-hover:bg-slate-800'
                     : 'bg-white group-hover:bg-[#EEF5FF] dark:bg-card dark:group-hover:bg-slate-800';
                   const rowBg = isEvenRow
-                    ? 'bg-slate-50/70 hover:bg-blue-50/45 dark:bg-slate-900/40 dark:hover:bg-slate-800/70'
-                    : 'bg-white hover:bg-blue-50/45 dark:bg-card dark:hover:bg-slate-800/70';
+                    ? 'bg-slate-50/65 hover:bg-blue-50/40 dark:bg-slate-900/40 dark:hover:bg-slate-800/70'
+                    : 'bg-white hover:bg-blue-50/40 dark:bg-card dark:hover:bg-slate-800/70';
 
                   const mfgSnap = po.manufacturer_snapshot;
                   const mfgLive = manufacturerById.get(po.manufacturer_id);
@@ -1086,12 +1243,6 @@ export const PurchasePage: React.FC = () => {
                     mfgLive?.contact_person || mfgSnap?.contact_person || '';
                   const mfgPhone = mfgLive?.phone || mfgLive?.whatsapp || mfgSnap?.phone || '';
                   const mfgWaPhone = mfgLive?.whatsapp || mfgLive?.phone || mfgSnap?.phone || '';
-                  const mfgCityState = [
-                    mfgLive?.city || mfgSnap?.city,
-                    mfgLive?.state || mfgSnap?.state,
-                  ]
-                    .filter(Boolean)
-                    .join(', ');
                   const telUrl = formatTelUrl(mfgPhone);
 
                   const items = po.items || [];
@@ -1136,7 +1287,8 @@ export const PurchasePage: React.FC = () => {
                       ? addDaysToIsoDate(po.po_date, po.order_type === 'New Order' ? 45 : 25)
                       : null;
                   const isPastEta = Boolean(etaIso && !delivered && !cancelled && etaIso < todayIso);
-                  const isCriticalAge = !delivered && !cancelled && (overdueInfo.overdue || daysShown > 60 || isPastEta);
+                  const isCriticalAge =
+                    !delivered && !cancelled && (overdueInfo.overdue || daysShown > 60 || isPastEta);
 
                   const progress = STAGE_PROGRESS[po.production_stage] ?? 0;
                   const waUrl = formatWhatsAppUrl(
@@ -1150,48 +1302,42 @@ export const PurchasePage: React.FC = () => {
                       onClick={() => setSelectedPoId(po.id)}
                       className={`group cursor-pointer transition-colors ${rowBg}`}
                     >
-                      {/* Col 1 — PO # & Date (Sticky Left) */}
+                      {/* Col 1 — PO # & DATE (Sticky Left) */}
                       <td
-                        className={`sticky left-0 z-10 border-b border-slate-100 px-3.5 py-3 align-top whitespace-nowrap shadow-[4px_0_8px_-4px_rgba(15,23,42,0.12)] transition-colors dark:border-border ${stickyCellBg}`}
+                        className={`sticky left-0 z-10 w-[108px] min-w-[104px] border-b border-slate-100 px-3 ${cellPadY} align-top whitespace-nowrap shadow-[4px_0_8px_-4px_rgba(15,23,42,0.08)] transition-colors dark:border-border ${stickyCellBg}`}
                       >
-                        <div className="font-extrabold text-slate-900 dark:text-foreground tabular-nums">
+                        <div className="font-bold text-slate-900 dark:text-foreground tabular-nums text-[11.5px]">
                           {po.po_number}
                         </div>
-                        <div className="mt-0.5 text-[10.5px] text-slate-500 tabular-nums">
+                        <div className="mt-0.5 text-[10px] text-slate-500 tabular-nums">
                           {formatReadablePoDate(po.po_date)}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1">
-                          <span
-                            className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
-                              po.order_type === 'New Order'
-                                ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
-                                : 'bg-slate-100 text-slate-600 dark:bg-muted dark:text-slate-300'
-                            }`}
-                          >
+                          <span className="rounded bg-slate-100 px-1 py-0.5 text-[8.5px] font-semibold uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                             {po.order_type === 'New Order' ? 'NEW' : 'REPEAT'}
                           </span>
-                          {(po.revision_no ?? 1) > 1 && (
-                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
-                              Rev {po.revision_no}
-                            </span>
-                          )}
                           {po.entry_source === 'Manual Entry' && (
-                            <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[9px] font-bold text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300">
+                            <span className="rounded bg-indigo-50/80 px-1 py-0.5 text-[8.5px] font-semibold text-indigo-700/80 dark:bg-indigo-950/40 dark:text-indigo-300">
                               Manual
                             </span>
                           )}
                           {po.entry_source === 'Excel Import' && (
-                            <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+                            <span className="rounded bg-slate-100 px-1 py-0.5 text-[8.5px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                               Imported
+                            </span>
+                          )}
+                          {(po.revision_no ?? 1) > 1 && (
+                            <span className="rounded bg-slate-100 px-1 py-0.5 text-[8.5px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                              Rev {po.revision_no}
                             </span>
                           )}
                         </div>
                       </td>
 
-                      {/* Col 2 — Brand, Packing & Collapsible Composition */}
-                      <td className="relative border-b border-slate-100 px-3 py-3 align-top max-w-[330px] dark:border-border">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-extrabold text-slate-900 dark:text-foreground">
+                      {/* Col 2 — BRAND, PACKING & COMPOSITION */}
+                      <td className={`w-[220px] min-w-[205px] max-w-[240px] border-b border-slate-100 px-3 ${cellPadY} align-top dark:border-border`}>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="font-bold text-slate-900 dark:text-foreground leading-tight">
                             {primaryItem?.brand_name || '—'}
                           </span>
                           {moreCount > 0 && (
@@ -1201,7 +1347,7 @@ export const PurchasePage: React.FC = () => {
                                 e.stopPropagation();
                                 setOpenItemsPoId((cur) => (cur === po.id ? null : po.id));
                               }}
-                              className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[9.5px] font-bold text-blue-700 hover:bg-blue-100 cursor-pointer dark:border-blue-700/60 dark:bg-blue-950/40 dark:text-blue-300"
+                              className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-slate-600 hover:bg-slate-200 cursor-pointer dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                               title={items.map((it) => it.brand_name).join(', ')}
                             >
                               +{moreCount} more
@@ -1212,14 +1358,14 @@ export const PurchasePage: React.FC = () => {
                         {openItemsPoId === po.id && moreCount > 0 && (
                           <div
                             onClick={(e) => e.stopPropagation()}
-                            className="mt-1.5 rounded-lg border border-blue-200 bg-blue-50/90 p-2 text-[10.5px] space-y-1 shadow-sm dark:border-blue-800 dark:bg-slate-800"
+                            className="mt-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2 text-[10px] space-y-1 shadow-xs dark:border-slate-700 dark:bg-slate-800"
                           >
-                            <div className="flex items-center justify-between font-bold text-blue-900 dark:text-blue-200">
-                              <span>All {items.length} Items in {po.po_number}</span>
+                            <div className="flex items-center justify-between font-semibold text-slate-800 dark:text-slate-200">
+                              <span>{items.length} Items</span>
                               <button
                                 type="button"
                                 onClick={() => setOpenItemsPoId(null)}
-                                className="text-slate-500 hover:text-slate-800 cursor-pointer"
+                                className="text-slate-400 hover:text-slate-700 cursor-pointer"
                               >
                                 <X className="size-3" />
                               </button>
@@ -1229,8 +1375,8 @@ export const PurchasePage: React.FC = () => {
                                 key={`${po.id}-it-${idx}`}
                                 className="flex items-center justify-between gap-2 text-slate-700 dark:text-slate-200"
                               >
-                                <span className="truncate font-semibold">{it.brand_name}</span>
-                                <span className="shrink-0 tabular-nums text-[10px] text-slate-500 dark:text-slate-400">
+                                <span className="truncate font-medium">{it.brand_name}</span>
+                                <span className="shrink-0 tabular-nums text-[9.5px] text-slate-500 dark:text-slate-400">
                                   {Number(it.batch_qty || 0).toLocaleString('en-IN')} × {it.packing || '—'} · ₹{Number(it.unit_rate || 0).toFixed(2)}
                                 </span>
                               </div>
@@ -1239,26 +1385,28 @@ export const PurchasePage: React.FC = () => {
                         )}
 
                         {primaryItem && (
-                          <div className="mt-0.5 text-[10.5px] font-semibold text-slate-600 dark:text-muted-foreground tabular-nums">
-                            {[primaryItem.dosage_form, `${Number(primaryItem.batch_qty || 0).toLocaleString('en-IN')} × ${primaryItem.packing || '—'}`]
+                          <div className="mt-0.5 text-[10.5px] font-medium text-slate-600 dark:text-muted-foreground tabular-nums truncate">
+                            {[
+                              primaryItem.dosage_form,
+                              `${Number(primaryItem.batch_qty || 0).toLocaleString('en-IN')} × ${primaryItem.packing || '—'}`,
+                            ]
                               .filter(Boolean)
                               .join(' · ')}
                           </div>
                         )}
 
-                        {/* Line 3: Composition / Salt with Smart Auto-Collapse */}
                         <div className="mt-1">
                           {resolvedComp ? (
                             <div className="space-y-0.5">
                               <p
-                                className={`text-[10.5px] leading-snug text-slate-600 dark:text-slate-300 ${
+                                className={`text-[10.5px] leading-snug text-slate-500 dark:text-slate-400 ${
                                   compNeedsCollapse && !isSaltExpanded ? 'line-clamp-1' : ''
                                 }`}
                                 title={resolvedComp}
                               >
                                 {resolvedComp}
                                 {compIsFromCatalog && (
-                                  <span className="ml-1 rounded bg-sky-100 px-1 py-0.5 text-[8.5px] font-semibold text-sky-700 dark:bg-sky-900/40 dark:text-sky-300">
+                                  <span className="ml-1 rounded bg-slate-100 px-1 py-0.5 text-[8.5px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                                     Catalog
                                   </span>
                                 )}
@@ -1270,7 +1418,7 @@ export const PurchasePage: React.FC = () => {
                                     e.stopPropagation();
                                     toggleSaltExpand(po.id);
                                   }}
-                                  className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[9.5px] font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer dark:border-indigo-700/60 dark:bg-indigo-950/40 dark:text-indigo-300"
+                                  className="inline-flex items-center rounded bg-slate-100 px-1.5 py-0.5 text-[9.5px] font-semibold text-indigo-700 hover:bg-indigo-50 cursor-pointer dark:bg-slate-800 dark:text-indigo-300"
                                 >
                                   {isSaltExpanded ? 'Hide' : '+ View full salt'}
                                 </button>
@@ -1282,11 +1430,11 @@ export const PurchasePage: React.FC = () => {
                         </div>
                       </td>
 
-                      {/* Col 3 — Manufacturer & Live Contact Number */}
-                      <td className="border-b border-slate-100 px-3 py-3 align-top max-w-[240px] dark:border-border">
-                        <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-foreground">
+                      {/* Col 3 — MANUFACTURER & CONTACT (Balanced Compact) */}
+                      <td className={`w-[172px] min-w-[162px] max-w-[185px] border-b border-slate-100 px-3 ${cellPadY} align-top dark:border-border`}>
+                        <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-foreground">
                           <span
-                            className={`size-2 rounded-full shrink-0 ${
+                            className={`size-1.5 rounded-full shrink-0 ${
                               mfgScheduleM === 'Verified Compliant'
                                 ? 'bg-emerald-500'
                                 : mfgScheduleM === 'High Risk - PO Blocked'
@@ -1295,19 +1443,22 @@ export const PurchasePage: React.FC = () => {
                             }`}
                             title={`Schedule M: ${mfgScheduleM}`}
                           />
-                          <span className="truncate" title={mfgName}>
+                          <span className="truncate text-[11.5px]" title={mfgName}>
                             {mfgName}
                           </span>
                         </div>
-                        <div className="mt-0.5 space-y-0.5 pl-3.5 text-[10.5px]">
-                          {(mfgContactPerson || mfgCityState) && (
-                            <div className="truncate text-slate-500 dark:text-muted-foreground">
-                              {[mfgContactPerson, mfgCityState].filter(Boolean).join(' · ')}
+                        <div className="mt-0.5 pl-3 space-y-0.5 text-[10px]">
+                          {mfgContactPerson && (
+                            <div
+                              className="truncate text-slate-500 dark:text-muted-foreground"
+                              title={mfgContactPerson}
+                            >
+                              {mfgContactPerson}
                             </div>
                           )}
                           {mfgPhone ? (
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-mono font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+                            <div className="flex items-center gap-1">
+                              <span className="font-mono font-medium tabular-nums text-slate-600 dark:text-slate-300 truncate">
                                 {mfgPhone}
                               </span>
                               {telUrl && (
@@ -1315,7 +1466,7 @@ export const PurchasePage: React.FC = () => {
                                   href={telUrl}
                                   onClick={(e) => e.stopPropagation()}
                                   title={`Call ${mfgPhone}`}
-                                  className="inline-flex size-5 items-center justify-center rounded border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300"
+                                  className="inline-flex size-4.5 shrink-0 items-center justify-center rounded border border-slate-200 bg-white text-blue-600 hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400"
                                 >
                                   <Phone className="size-2.5" />
                                 </a>
@@ -1327,7 +1478,7 @@ export const PurchasePage: React.FC = () => {
                                   rel="noopener noreferrer"
                                   onClick={(e) => e.stopPropagation()}
                                   title={`WhatsApp ${mfgName}`}
-                                  className="inline-flex size-5 items-center justify-center rounded border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                                  className="inline-flex size-4.5 shrink-0 items-center justify-center rounded border border-slate-200 bg-white text-emerald-600 hover:bg-emerald-50 dark:border-slate-700 dark:bg-slate-800 dark:text-emerald-400"
                                 >
                                   <MessageCircle className="size-2.5" />
                                 </a>
@@ -1339,36 +1490,29 @@ export const PurchasePage: React.FC = () => {
                         </div>
                       </td>
 
-                      {/* Col 4 — Purchase Rate & MRP */}
-                      {colPrefs.rateMrp && (
-                        <td className="border-b border-slate-100 px-3 py-3 align-top text-right whitespace-nowrap dark:border-border">
-                          <div className="flex items-center justify-end gap-1">
-                            <span className="font-bold tabular-nums text-slate-900 dark:text-foreground">
-                              Rate: ₹{unitRate.toFixed(2)}
+                      {/* Col 4 — RATE & MRP */}
+                      {showRateMrpCol && (
+                        <td className={`w-[122px] min-w-[116px] border-b border-slate-100 px-3 ${cellPadY} align-top text-right whitespace-nowrap dark:border-border`}>
+                          <div className="tabular-nums">
+                            <span className="font-bold text-slate-900 dark:text-foreground">
+                              ₹{unitRate.toFixed(2)}
                             </span>
-                            <span className="rounded bg-slate-100 px-1 py-0.5 text-[8.5px] font-bold text-slate-600 dark:bg-muted dark:text-slate-300">
-                              {gstPct}% GST
+                            <span className="ml-1 text-[9px] font-medium text-slate-400">
+                              +{gstPct}%
                             </span>
                           </div>
-                          <div className="mt-0.5 text-[10.5px] tabular-nums text-slate-600 dark:text-muted-foreground">
-                            MRP: {mrp > 0 ? `₹${mrp.toFixed(2)}` : '—'}
+                          <div className="mt-0.5 text-[10px] tabular-nums text-slate-500 dark:text-muted-foreground">
+                            MRP {mrp > 0 ? `₹${mrp.toFixed(0)}` : '—'}
                           </div>
-                          {(marginPct !== null || mrpMultiplier !== null) && (
+                          {(mrpMultiplier !== null || marginPct !== null) && (
                             <div className="mt-1 flex items-center justify-end gap-1">
-                              {marginPct !== null && (
-                                <span
-                                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
-                                    marginPct >= 30
-                                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
-                                      : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
-                                  }`}
-                                >
-                                  {marginPct}% GM
-                                </span>
-                              )}
-                              {mrpMultiplier !== null && (
-                                <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[9px] font-bold text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300 tabular-nums">
+                              {mrpMultiplier !== null ? (
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-medium tabular-nums text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                                   {mrpMultiplier.toFixed(1)}× MRP
+                                </span>
+                              ) : (
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-medium tabular-nums text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                                  {marginPct}% GM
                                 </span>
                               )}
                             </div>
@@ -1376,90 +1520,91 @@ export const PurchasePage: React.FC = () => {
                         </td>
                       )}
 
-                      {/* Col 5 — Total Value & Balance */}
-                      <td className="border-b border-slate-100 px-3 py-3 align-top text-right whitespace-nowrap dark:border-border">
-                        <div className="font-extrabold text-slate-900 dark:text-foreground tabular-nums">
+                      {/* Col 5 — TOTAL & BALANCE */}
+                      <td className={`w-[144px] min-w-[138px] border-b border-slate-100 px-3 ${cellPadY} align-top text-right whitespace-nowrap dark:border-border`}>
+                        <div className="font-bold text-slate-900 dark:text-foreground tabular-nums">
                           {formatINR(grandTotal)}
                         </div>
                         <div className="mt-0.5 text-[10px] text-slate-500 tabular-nums">
-                          Adv: {formatINR(adv)} | Bal: {formatINR(bal)}
+                          Adv {formatINR(adv)} · Bal {formatINR(bal)}
                         </div>
                         <span
-                          className={`mt-1 inline-block rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                          className={`mt-1 inline-block rounded px-1.5 py-0.5 text-[9px] font-semibold ${
                             payStatus === 'Fully Paid'
-                              ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
                               : payStatus === 'Advance Paid' || payStatus === 'Partially Paid'
-                                ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
-                                : 'bg-slate-100 text-slate-600 dark:bg-muted dark:text-slate-300'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
                           }`}
                         >
                           {payStatus}
                         </span>
                       </td>
 
-                      {/* Col 6 — Production Stage & Checkpoints */}
-                      <td className="border-b border-slate-100 px-3 py-3 align-top min-w-[172px] dark:border-border">
+                      {/* Col 6 — STAGE */}
+                      <td className={`w-[134px] min-w-[128px] border-b border-slate-100 px-3 ${cellPadY} align-top dark:border-border`}>
                         <span
-                          className={`inline-block rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${getStageBadgeClass(
+                          className={`inline-block max-w-full truncate rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getStageBadgeClass(
                             po.production_stage,
                           )}`}
+                          title={po.production_stage}
                         >
                           {SHORT_STAGE_LABELS[po.production_stage] || po.production_stage}
                         </span>
-                        <div className="mt-1.5 h-1.5 w-full max-w-[140px] rounded-full bg-slate-200/80 dark:bg-muted overflow-hidden">
+                        <div className="mt-1.5 h-1 w-full rounded-full bg-slate-200/80 dark:bg-muted overflow-hidden">
                           <div
                             className={`h-full rounded-full ${
                               delivered
                                 ? 'bg-emerald-500'
                                 : isCriticalAge
                                   ? 'bg-rose-500'
-                                  : 'bg-[#1E3A5F] dark:bg-blue-500'
+                                  : 'bg-blue-600 dark:bg-blue-500'
                             }`}
                             style={{ width: `${progress}%` }}
                           />
                         </div>
-                        <div className="mt-1.5 flex items-center gap-2 text-[9.5px] font-semibold">
+                        <div className="mt-1.5 flex items-center gap-1.5 text-[9.5px] font-medium">
                           <span
                             title={po.mail_confirmed ? 'Mail Confirmed' : 'Mail Pending'}
-                            className={`inline-flex items-center gap-0.5 ${
-                              po.mail_confirmed ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-300 dark:text-slate-600'
-                            }`}
+                            className={
+                              po.mail_confirmed
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-slate-300 dark:text-slate-600'
+                            }
                           >
-                            <Mail className="size-3" /> Mail
+                            Mail
                           </span>
+                          <span className="text-slate-300 dark:text-slate-700">·</span>
                           <span
                             title={po.coa_received ? 'COA Verified' : 'COA Pending'}
-                            className={`inline-flex items-center gap-0.5 ${
-                              po.coa_received ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-300 dark:text-slate-600'
-                            }`}
+                            className={
+                              po.coa_received
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-slate-300 dark:text-slate-600'
+                            }
                           >
-                            <ClipboardCheck className="size-3" /> COA
+                            COA
                           </span>
+                          <span className="text-slate-300 dark:text-slate-700">·</span>
                           <span
                             title={po.bilty_number ? `Bilty: ${po.bilty_number}` : 'No Bilty yet'}
-                            className={`inline-flex items-center gap-0.5 ${
-                              po.bilty_number ? 'text-teal-700 dark:text-teal-400' : 'text-slate-300 dark:text-slate-600'
-                            }`}
+                            className={
+                              po.bilty_number
+                                ? 'text-blue-700 dark:text-blue-400'
+                                : 'text-slate-300 dark:text-slate-600'
+                            }
                           >
-                            <Truck className="size-3" /> Bilty
+                            Bilty
                           </span>
-                          {po.purchase_invoice_pdf_url && (
-                            <span
-                              title="Purchase Invoice PDF Attached"
-                              className="inline-flex items-center gap-0.5 text-blue-600 dark:text-blue-400"
-                            >
-                              <FileText className="size-3" />
-                            </span>
-                          )}
                         </div>
                       </td>
 
-                      {/* Col 7 — Expected Delivery (ETA) & Aging */}
-                      {colPrefs.etaAging && (
-                        <td className="border-b border-slate-100 px-3 py-3 align-top whitespace-nowrap dark:border-border">
+                      {/* Col 7 — ETA & AGING */}
+                      {showEtaAgingCol && (
+                        <td className={`w-[108px] min-w-[102px] border-b border-slate-100 px-3 ${cellPadY} align-top whitespace-nowrap dark:border-border`}>
                           {delivered ? (
-                            <div className="space-y-1">
-                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+                            <div className="space-y-0.5">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
                                 <CheckCircle2 className="size-3" /> Delivered
                               </span>
                               {po.delivered_at && (
@@ -1467,25 +1612,20 @@ export const PurchasePage: React.FC = () => {
                                   {formatReadablePoDate(po.delivered_at)}
                                 </div>
                               )}
-                              {po.products_synced_at && (
-                                <div className="text-[9.5px] font-bold text-emerald-700 dark:text-emerald-400">
-                                  ✓ Synced to Products
-                                </div>
-                              )}
                             </div>
                           ) : cancelled ? (
-                            <span className="inline-flex items-center rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                            <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                               Cancelled
                             </span>
                           ) : (
-                            <div className="space-y-1">
+                            <div className="space-y-0.5">
                               {etaIso && (
-                                <div className="flex items-center gap-1 text-[10.5px] font-bold tabular-nums text-slate-800 dark:text-foreground">
+                                <div className="flex items-center gap-1 text-[10px] font-semibold tabular-nums text-slate-800 dark:text-foreground">
                                   <span>{formatReadablePoDate(etaIso)}</span>
                                   {isEstimatedEta && (
                                     <span
                                       title={`Estimated from PO Date + ${po.order_type === 'New Order' ? 45 : 25}d`}
-                                      className="rounded bg-slate-100 px-1 py-0.5 text-[8.5px] font-semibold text-slate-500 dark:bg-muted dark:text-slate-400"
+                                      className="text-[8.5px] font-medium text-slate-400"
                                     >
                                       Est.
                                     </span>
@@ -1493,85 +1633,81 @@ export const PurchasePage: React.FC = () => {
                                 </div>
                               )}
                               {isCriticalAge ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700 tabular-nums dark:bg-rose-900/40 dark:text-rose-300">
-                                  <AlertTriangle className="size-3" /> PO: {daysPo}d
-                                  {isPastEta ? ' · Past ETA' : ' · >60d'}
+                                <span className="inline-flex items-center gap-0.5 rounded bg-rose-100 px-1.5 py-0.5 text-[9.5px] font-bold text-rose-700 tabular-nums dark:bg-rose-900/40 dark:text-rose-300">
+                                  PO: {daysPo}d{isPastEta ? '!' : ''}
                                 </span>
                               ) : daysShown >= 45 ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 tabular-nums dark:bg-amber-900/40 dark:text-amber-300">
-                                  <Clock className="size-3" /> PO: {daysPo}d
+                                <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-800 tabular-nums dark:bg-amber-900/40 dark:text-amber-300">
+                                  PO: {daysPo}d
                                 </span>
                               ) : (
-                                <div className="text-[10.5px] font-bold text-slate-700 dark:text-slate-200 tabular-nums">
+                                <div className="text-[10px] font-medium text-slate-600 dark:text-slate-300 tabular-nums">
                                   PO: {daysPo}d
                                 </div>
                               )}
                               {daysArt !== null && (
-                                <div className="text-[9.5px] text-slate-500 tabular-nums">
+                                <div className="text-[9.5px] text-slate-400 tabular-nums">
                                   Art: {daysArt}d
                                 </div>
-                              )}
-                              {po.next_follow_up_date && po.next_follow_up_date <= todayIso && (
-                                <span className="inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">
-                                  Follow-Up Due
-                                </span>
                               )}
                             </div>
                           )}
                         </td>
                       )}
 
-                      {/* Col 8 — Cylinder / Inv & Last Remark */}
-                      {colPrefs.cylinderRemark && (
-                        <td className="border-b border-slate-100 px-3 py-3 align-top max-w-[215px] dark:border-border">
-                          <div className="space-y-1">
-                            {po.cylinder_inventory_note ? (
-                              <span className="inline-block rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[9.5px] font-bold text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300">
-                                {po.cylinder_inventory_note}
-                              </span>
-                            ) : (
-                              <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-500 dark:bg-muted dark:text-slate-400">
-                                Cyl: No
-                              </span>
-                            )}
-                            {po.special_instructions ? (
-                              <div>
+                      {/* Optional — Cylinder / Inv */}
+                      {showCylinderCol && (
+                        <td className={`w-[112px] min-w-[110px] border-b border-slate-100 px-3 ${cellPadY} align-top whitespace-nowrap dark:border-border`}>
+                          {po.cylinder_inventory_note ? (
+                            <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[9.5px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                              {po.cylinder_inventory_note}
+                            </span>
+                          ) : (
+                            <span className="text-[10px] text-slate-400">No</span>
+                          )}
+                        </td>
+                      )}
+
+                      {/* Optional — Last Remark */}
+                      {showRemarksCol && (
+                        <td className={`w-[185px] min-w-[175px] max-w-[205px] border-b border-slate-100 px-3 ${cellPadY} align-top dark:border-border`}>
+                          {po.special_instructions ? (
+                            <div>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOpenRemarkPoId((cur) => (cur === po.id ? null : po.id));
+                                }}
+                                title={po.special_instructions}
+                                className={`w-full text-left text-[10.5px] text-slate-600 hover:text-slate-900 dark:text-slate-300 cursor-pointer ${
+                                  openRemarkPoId === po.id ? '' : 'line-clamp-1'
+                                }`}
+                              >
+                                {po.special_instructions}
+                              </button>
+                              {po.special_instructions.length > 34 && (
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setOpenRemarkPoId((cur) => (cur === po.id ? null : po.id));
                                   }}
-                                  title={po.special_instructions}
-                                  className={`w-full text-left text-[10.5px] text-slate-600 hover:text-slate-900 dark:text-muted-foreground dark:hover:text-foreground cursor-pointer ${
-                                    openRemarkPoId === po.id ? '' : 'line-clamp-1'
-                                  }`}
+                                  className="text-[9.5px] font-medium text-blue-600 hover:underline cursor-pointer"
                                 >
-                                  {po.special_instructions}
+                                  {openRemarkPoId === po.id ? 'Collapse' : 'Read full'}
                                 </button>
-                                {po.special_instructions.length > 36 && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setOpenRemarkPoId((cur) => (cur === po.id ? null : po.id));
-                                    }}
-                                    className="text-[9.5px] font-semibold text-blue-600 hover:underline cursor-pointer"
-                                  >
-                                    {openRemarkPoId === po.id ? 'Collapse' : 'Read full remark'}
-                                  </button>
-                                )}
-                              </div>
-                            ) : (
-                              <div className="text-[10px] text-slate-300">No remarks</div>
-                            )}
-                          </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[10px] text-slate-400">—</span>
+                          )}
                         </td>
                       )}
 
-                      {/* Optional: Next Follow-Up */}
-                      {colPrefs.followUp && (
-                        <td className="border-b border-slate-100 px-2.5 py-3 align-top whitespace-nowrap text-[10.5px] tabular-nums dark:border-border">
+                      {/* Optional — Next Follow-Up */}
+                      {showFollowUpCol && (
+                        <td className={`w-[112px] min-w-[108px] border-b border-slate-100 px-2.5 ${cellPadY} align-top whitespace-nowrap text-[10px] tabular-nums dark:border-border`}>
                           {po.next_follow_up_date ? (
                             <span
                               className={
@@ -1588,18 +1724,18 @@ export const PurchasePage: React.FC = () => {
                         </td>
                       )}
 
-                      {/* Optional: E-Way Bill / Bilty */}
-                      {colPrefs.eway && (
-                        <td className="border-b border-slate-100 px-2.5 py-3 align-top whitespace-nowrap text-[10px] font-mono dark:border-border">
+                      {/* Optional — E-Way Bill / Bilty */}
+                      {showEwayCol && (
+                        <td className={`w-[130px] min-w-[124px] border-b border-slate-100 px-2.5 ${cellPadY} align-top whitespace-nowrap text-[10px] font-mono dark:border-border`}>
                           {po.eway_bill_no || po.bilty_number ? (
                             <div className="space-y-0.5">
                               {po.eway_bill_no && (
-                                <div className="text-slate-700 dark:text-foreground">
+                                <div className="text-slate-700 dark:text-foreground truncate">
                                   EWB: {po.eway_bill_no}
                                 </div>
                               )}
                               {po.bilty_number && (
-                                <div className="text-teal-700 dark:text-teal-400">
+                                <div className="text-blue-700 dark:text-blue-400 truncate">
                                   LR: {po.bilty_number}
                                 </div>
                               )}
@@ -1610,79 +1746,58 @@ export const PurchasePage: React.FC = () => {
                         </td>
                       )}
 
-                      {/* Col 9 — Quick Actions (Sticky Right) */}
+                      {/* Col 8 — ACTIONS (Sticky Right — Sleek 2-Icon + ⋯ Overflow Menu) */}
                       <td
-                        className={`sticky right-0 z-10 border-b border-slate-100 px-3.5 py-3 align-top text-right whitespace-nowrap shadow-[-4px_0_8px_-4px_rgba(15,23,42,0.12)] transition-colors dark:border-border ${stickyCellBg}`}
+                        className={`sticky right-0 z-10 w-[88px] min-w-[88px] border-b border-slate-100 px-2 ${cellPadY} align-top text-center whitespace-nowrap shadow-[-6px_0_10px_-4px_rgba(15,23,42,0.10)] transition-colors dark:border-border ${stickyCellBg}`}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="flex items-center justify-end gap-1">
+                        <div className="flex items-center justify-center gap-1">
                           {subView === 'deleted' ? (
                             <button
                               type="button"
+                              title="Restore PO"
                               onClick={() => void handleRestorePo(po)}
-                              className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                              className="inline-flex size-7 items-center justify-center rounded-md border border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
                             >
-                              <RotateCcw className="size-3" /> Restore
+                              <RotateCcw className="size-3.5" />
                             </button>
                           ) : (
                             <>
-                              <button
-                                type="button"
-                                title="Open Control Drawer"
-                                onClick={() => setSelectedPoId(po.id)}
-                                className="rounded-md border border-slate-200 dark:border-border bg-white dark:bg-card p-1.5 text-slate-600 hover:bg-slate-100 dark:hover:bg-muted cursor-pointer"
-                              >
-                                <ExternalLink className="size-3.5" />
-                              </button>
-                              {!delivered && !cancelled && (
+                              {!delivered && !cancelled ? (
                                 <button
                                   type="button"
-                                  title="Mark Received & Upload Purchase PDF"
+                                  title="Mark Received (PDF)"
                                   onClick={() => setGrnPo(po)}
-                                  className="inline-flex items-center gap-1 rounded-md bg-emerald-600 hover:bg-emerald-700 p-1.5 text-white cursor-pointer"
+                                  className="inline-flex size-7 items-center justify-center rounded-md bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs cursor-pointer"
                                 >
                                   <PackageCheck className="size-3.5" />
                                 </button>
-                              )}
-                              {waUrl && (
-                                <a
-                                  href={waUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  title="WhatsApp Follow-Up"
-                                  className="rounded-md border border-emerald-200 bg-emerald-50 p-1.5 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                              ) : (
+                                <button
+                                  type="button"
+                                  title="View / Download A4 PO PDF"
+                                  onClick={() => openPurchaseOrderPrintWindow({ po })}
+                                  className="inline-flex size-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 cursor-pointer dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                                 >
-                                  <MessageCircle className="size-3.5" />
-                                </a>
+                                  <FileText className="size-3.5" />
+                                </button>
                               )}
                               <button
                                 type="button"
-                                title="Download A4 PO PDF"
-                                onClick={() => openPurchaseOrderPrintWindow({ po })}
-                                className="rounded-md border border-slate-200 dark:border-border bg-white dark:bg-card p-1.5 text-slate-600 hover:bg-slate-100 dark:hover:bg-muted cursor-pointer"
+                                title="More actions"
+                                aria-haspopup="menu"
+                                aria-expanded={actionMenuState?.po.id === po.id}
+                                onClick={(e) =>
+                                  openRowActionMenu(e, po, rowIdx, filteredOrders.length)
+                                }
+                                className={`inline-flex size-7 items-center justify-center rounded-md border transition-colors cursor-pointer ${
+                                  actionMenuState?.po.id === po.id
+                                    ? 'border-slate-400 bg-slate-200 text-slate-900 dark:border-slate-500 dark:bg-slate-700 dark:text-white'
+                                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                                }`}
                               >
-                                <Printer className="size-3.5" />
+                                <MoreHorizontal className="size-4" />
                               </button>
-                              {isSuperAdmin && (
-                                <>
-                                  <button
-                                    type="button"
-                                    title="Edit PO (Super Admin)"
-                                    onClick={() => openPoBuilder({ editPo: po })}
-                                    className="rounded-md border border-amber-200 bg-amber-50 p-1.5 text-amber-700 hover:bg-amber-100 cursor-pointer dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
-                                  >
-                                    <Pencil className="size-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    title="Delete PO (Super Admin)"
-                                    onClick={() => setDeleteTargetPo(po)}
-                                    className="rounded-md border border-rose-200 bg-rose-50 p-1.5 text-rose-700 hover:bg-rose-100 cursor-pointer dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
-                                  >
-                                    <Trash2 className="size-3.5" />
-                                  </button>
-                                </>
-                              )}
                             </>
                           )}
                         </div>
@@ -1697,11 +1812,15 @@ export const PurchasePage: React.FC = () => {
               <tr>
                 <td
                   colSpan={visibleColCount}
-                  className="border-t-2 border-slate-200 px-4 py-2.5 text-xs font-bold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+                  className="border-t-2 border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
                     <span>
-                      Showing <strong className="text-slate-900 dark:text-white">{visibleTotals.count}</strong> PO{visibleTotals.count === 1 ? '' : 's'}
+                      Showing{' '}
+                      <strong className="text-slate-900 dark:text-white">
+                        {visibleTotals.count}
+                      </strong>{' '}
+                      PO{visibleTotals.count === 1 ? '' : 's'}
                     </span>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                       <span>
@@ -1732,6 +1851,143 @@ export const PurchasePage: React.FC = () => {
           </table>
         </div>
       </div>
+      </div>
+
+      {/* High-Z Portal Overflow Action Menu (Never Clipped by Scroll Box) */}
+      {actionMenuState &&
+        createPortal(
+          <>
+            <div
+              className="fixed inset-0 z-[85]"
+              onClick={() => setActionMenuState(null)}
+            />
+            <div
+              role="menu"
+              style={{
+                position: 'fixed',
+                left: `${actionMenuState.left}px`,
+                top: `${actionMenuState.top}px`,
+                transform: actionMenuState.openUp ? 'translateY(-100%)' : 'none',
+                width: '224px',
+              }}
+              className="z-[90] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900 text-xs"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {(() => {
+                const po = actionMenuState.po;
+                const mfgLive = manufacturerById.get(po.manufacturer_id);
+                const waPhone =
+                  mfgLive?.whatsapp || mfgLive?.phone || po.manufacturer_snapshot?.phone || '';
+                const waUrl = formatWhatsAppUrl(
+                  waPhone,
+                  `Namaste from Madrosc Pharma! Follow-up on PO ${po.po_number} (${po.production_stage}). Please share update & COA status.`,
+                );
+                const isOpen =
+                  !isPoDelivered(po.production_stage) && po.production_stage !== 'Cancelled';
+                return (
+                  <>
+                    <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-800 mb-1 truncate">
+                      {po.po_number}
+                    </div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setSelectedPoId(po.id);
+                        setActionMenuState(null);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <ExternalLink className="size-3.5 text-slate-500" />
+                      Open Order Control Drawer
+                    </button>
+                    {waUrl && (
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        role="menuitem"
+                        onClick={() => setActionMenuState(null)}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-emerald-50 hover:text-emerald-800 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <MessageCircle className="size-3.5 text-emerald-600" />
+                        WhatsApp Vendor Follow-Up
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        openPurchaseOrderPrintWindow({ po });
+                        setActionMenuState(null);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <Printer className="size-3.5 text-slate-500" />
+                      Download A4 PO PDF
+                    </button>
+                    {isOpen && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setGrnPo(po);
+                          setActionMenuState(null);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium text-emerald-700 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <PackageCheck className="size-3.5" />
+                        Mark Received &amp; Sync Products
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        openPoBuilder({ repeatPo: po });
+                        setActionMenuState(null);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <Repeat className="size-3.5 text-slate-500" />
+                      Repeat PO (Clone)
+                    </button>
+                    {isSuperAdmin && (
+                      <>
+                        <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            openPoBuilder({ editPo: po });
+                            setActionMenuState(null);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium text-amber-800 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          <Pencil className="size-3.5" />
+                          Edit PO
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setDeleteTargetPo(po);
+                            setActionMenuState(null);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium text-rose-700 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30 cursor-pointer"
+                        >
+                          <Trash2 className="size-3.5" />
+                          Delete PO
+                        </button>
+                      </>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+          </>,
+          document.body,
+        )}
 
       {/* Persistent PO Staging Tray Bar */}
       {stagedItems.length > 0 && (

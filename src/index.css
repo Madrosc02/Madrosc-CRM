@@ -331,4 +331,35 @@
   .custom-scrollbar::-webkit-scrollbar-thumb:hover {
     background: rgba(148, 163, 184, 0.55);
   }
+
+  .po-sheet-scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.65) rgba(241, 245, 249, 0.9);
+  }
+  .dark .po-sheet-scrollbar {
+    scrollbar-color: rgba(100, 116, 139, 0.7) rgba(15, 23, 42, 0.6);
+  }
+  .po-sheet-scrollbar::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .po-sheet-scrollbar::-webkit-scrollbar-track {
+    background: rgba(241, 245, 249, 0.9);
+    border-radius: 9999px;
+  }
+  .dark .po-sheet-scrollbar::-webkit-scrollbar-track {
+    background: rgba(15, 23, 42, 0.6);
+  }
+  .po-sheet-scrollbar::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.65);
+    border-radius: 9999px;
+    border: 2px solid rgba(241, 245, 249, 0.9);
+  }
+  .dark .po-sheet-scrollbar::-webkit-scrollbar-thumb {
+    background: rgba(100, 116, 139, 0.7);
+    border: 2px solid rgba(15, 23, 42, 0.6);
+  }
+  .po-sheet-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: rgba(100, 116, 139, 0.85);
+  }
 }
