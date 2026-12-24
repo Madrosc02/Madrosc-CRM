@@ -39,11 +39,11 @@ interface CallModeHeroBannerProps {
 }
 
 const TIER_BADGE_CLASSES: Record<string, string> = {
-    Platinum: 'bg-white/15 backdrop-blur-sm text-white border-white/25',
-    Gold: 'bg-amber-400/25 backdrop-blur-sm text-amber-50 border-amber-200/40',
-    Silver: 'bg-white/15 backdrop-blur-sm text-white border-white/25',
-    Bronze: 'bg-white/15 backdrop-blur-sm text-white border-white/25',
-    Dead: 'bg-red-500 text-white border-red-400/80 shadow-xs',
+    Platinum: 'bg-white/10 text-slate-100 border-white/20',
+    Gold: 'bg-amber-400/20 text-amber-100 border-amber-300/35',
+    Silver: 'bg-white/10 text-slate-100 border-white/20',
+    Bronze: 'bg-white/10 text-slate-100 border-white/20',
+    Dead: 'bg-[#DC2626] text-white border-red-400/70 shadow-xs',
 };
 
 function isDateExpired(dateStr: string): boolean {
@@ -164,7 +164,7 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
     return (
         <section
             aria-label="Active franchise partner identity header"
-            className={`mx-auto w-full max-w-[1680px] shrink-0 rounded-2xl border border-[#1E40AF]/40 bg-gradient-to-r from-[#1D4ED8] via-[#2563EB] to-[#0369A1] text-white shadow-md dark:border-slate-700 dark:from-[#0F172A] dark:via-[#1E293B] dark:to-[#0F172A] transition-all duration-200 ease-out ${
+            className={`mx-auto w-full max-w-[1680px] shrink-0 rounded-2xl border border-[#264785] bg-gradient-to-r from-[#0F1E3D] via-[#162C56] to-[#1B3A6B] text-white shadow-md dark:border-[#264785] dark:from-[#0F1E3D] dark:via-[#162C56] dark:to-[#1B3A6B] transition-all duration-200 ease-out ${
                 isCompact ? 'px-4 py-2.5' : 'px-4 py-3.5 md:px-5'
             }`}
         >
@@ -176,10 +176,10 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
             >
                 <div className="overflow-hidden">
                     <div className="flex flex-wrap items-center gap-2 pb-1.5">
-                        <span className="text-[10px] font-bold uppercase tracking-widest text-blue-100 tabular-nums">
+                        <span className="text-[10px] font-bold uppercase tracking-widest text-slate-300 tabular-nums">
                             Partner {totalCustomers > 0 ? currentIndex + 1 : 0} of {totalCustomers}
                         </span>
-                        <span className="text-white/40">•</span>
+                        <span className="text-white/30">•</span>
                         <span
                             className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
                                 TIER_BADGE_CLASSES[customer.tier] || TIER_BADGE_CLASSES.Bronze
@@ -190,10 +190,10 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                         <span
                             className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
                                 cohort === 'At-Risk'
-                                    ? 'bg-red-500 text-white border-red-400/80 shadow-xs'
+                                    ? 'bg-[#DC2626] text-white border-red-400/70 shadow-xs'
                                     : cohort === 'Slipping'
-                                      ? 'bg-amber-400/25 backdrop-blur-sm text-amber-50 border-amber-200/40'
-                                      : 'bg-white/15 backdrop-blur-sm text-white border-white/25'
+                                      ? 'bg-amber-400/20 text-amber-100 border-amber-300/35'
+                                      : 'bg-white/10 text-slate-100 border-white/20'
                             }`}
                         >
                             {cohort}
@@ -201,8 +201,8 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                         <span
                             className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
                                 partnerMeta.monopolyStatus === 'Monopoly'
-                                    ? 'bg-emerald-500/25 backdrop-blur-sm text-emerald-50 border-emerald-300/40'
-                                    : 'bg-white/15 backdrop-blur-sm text-white border-white/25'
+                                    ? 'bg-emerald-500/20 text-emerald-100 border-emerald-300/35'
+                                    : 'bg-white/10 text-slate-100 border-white/20'
                             }`}
                         >
                             {partnerMeta.monopolyStatus === 'Monopoly' ? (
@@ -236,8 +236,8 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                                 <span
                                     className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${
                                         partnerMeta.monopolyStatus === 'Monopoly'
-                                            ? 'bg-emerald-500/25 backdrop-blur-sm text-emerald-50 border-emerald-300/40'
-                                            : 'bg-white/15 backdrop-blur-sm text-white border-white/25'
+                                            ? 'bg-emerald-500/20 text-emerald-100 border-emerald-300/35'
+                                            : 'bg-white/10 text-slate-100 border-white/20'
                                     }`}
                                 >
                                     {partnerMeta.monopolyStatus === 'Monopoly' ? (
@@ -252,9 +252,9 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                     </div>
 
                     {/* Proprietor, 1-Click Copy Phone, City/State & Sticky Credit Summary */}
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-blue-50">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-200">
                         <span className="inline-flex items-center gap-1.5 font-semibold text-white">
-                            <User className="h-3.5 w-3.5 text-blue-200 shrink-0" />
+                            <User className="h-3.5 w-3.5 text-sky-300 shrink-0" />
                             <span>{proprietorName}</span>
                         </span>
 
@@ -263,7 +263,7 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                                 type="button"
                                 onClick={handleCopyPrimaryPhone}
                                 title="Click to copy primary phone"
-                                className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-0.5 font-mono text-xs font-semibold text-slate-900 shadow-xs hover:bg-blue-50 transition-colors cursor-pointer"
+                                className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-0.5 font-mono text-xs font-semibold text-slate-900 shadow-xs hover:bg-slate-50 transition-colors cursor-pointer"
                             >
                                 <Phone className="h-3 w-3 text-emerald-600 shrink-0" />
                                 <span>{primaryPhone}</span>
@@ -275,8 +275,8 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                             </button>
                         )}
 
-                        <span className="inline-flex items-center gap-1 font-medium text-blue-50 min-w-0">
-                            <MapPin className="h-3.5 w-3.5 shrink-0 text-sky-200" />
+                        <span className="inline-flex items-center gap-1 font-medium text-slate-200 min-w-0">
+                            <MapPin className="h-3.5 w-3.5 shrink-0 text-sky-300" />
                             <span className="truncate">{locationLine}</span>
                         </span>
 
@@ -285,13 +285,13 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                                 <span
                                     className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
                                         has31PlusOverdue
-                                            ? 'border-red-400/80 bg-red-500 text-white shadow-xs'
-                                            : 'border-white/25 bg-white/15 backdrop-blur-sm text-white'
+                                            ? 'border-red-400/70 bg-[#DC2626] text-white shadow-xs'
+                                            : 'border-white/20 bg-white/10 text-slate-100'
                                     }`}
                                 >
                                     {overdueText}
                                 </span>
-                                <span className="inline-flex items-center rounded-md border border-white/25 bg-white/15 backdrop-blur-sm px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white">
+                                <span className="inline-flex items-center rounded-md border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-100">
                                     Avail {formatLakh(partnerLedger.availableCredit)} /{' '}
                                     {formatLakh(partnerLedger.creditLimit)}
                                 </span>
@@ -301,12 +301,12 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
 
                     {/* Highlighted Last Contact Summary */}
                     <div
-                        className="mt-1 inline-flex max-w-full items-center gap-1.5 rounded-lg border border-amber-300/80 bg-amber-50 px-2.5 py-1 text-[11px] text-amber-950 shadow-xs min-w-0"
+                        className="mt-1 inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#F59E0B]/50 bg-[#FEF3C7] px-2.5 py-1 text-[11px] text-[#78350F] shadow-xs min-w-0"
                         title={lastCallNoteText}
                     >
-                        <MessageSquareText className="h-3.5 w-3.5 shrink-0 text-amber-700" />
-                        <span className="font-bold text-amber-950 shrink-0">Last contact:</span>
-                        <span className="truncate font-medium text-amber-900">{lastCallNoteText}</span>
+                        <MessageSquareText className="h-3.5 w-3.5 shrink-0 text-[#B45309]" />
+                        <span className="font-bold text-[#78350F] shrink-0">Last contact:</span>
+                        <span className="truncate font-medium text-[#78350F]">{lastCallNoteText}</span>
                     </div>
                 </div>
 
@@ -315,7 +315,7 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                     <button
                         type="button"
                         onClick={onEmail}
-                        className={`inline-flex items-center gap-1.5 rounded-lg bg-white/95 hover:bg-white font-semibold text-slate-900 shadow-xs transition-all cursor-pointer whitespace-nowrap ${
+                        className={`inline-flex items-center gap-1.5 rounded-lg bg-white hover:bg-slate-50 font-semibold text-slate-900 shadow-xs transition-all cursor-pointer whitespace-nowrap ${
                             isCompact ? 'h-8 px-2.5 text-xs' : 'h-9 px-3 text-xs'
                         }`}
                     >
@@ -326,7 +326,7 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                         <button
                             type="button"
                             onClick={onGenerateProforma}
-                            className={`inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-[#4F46E5] hover:bg-[#4338CA] font-semibold text-white shadow-sm transition-all cursor-pointer whitespace-nowrap ${
+                            className={`inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-[#4F46E5] hover:bg-[#4338CA] font-semibold text-white shadow-sm transition-all cursor-pointer whitespace-nowrap ${
                                 isCompact ? 'h-8 px-2.5 text-xs' : 'h-9 px-3 text-xs'
                             }`}
                         >
@@ -347,7 +347,7 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                     <button
                         type="button"
                         onClick={onCallNow}
-                        className={`inline-flex items-center gap-1.5 rounded-lg bg-white hover:bg-blue-50 font-semibold text-[#1D4ED8] shadow-sm transition-all cursor-pointer whitespace-nowrap ${
+                        className={`inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-[#2563EB] hover:bg-[#1D4ED8] font-semibold text-white shadow-sm transition-all cursor-pointer whitespace-nowrap ${
                             isCompact ? 'h-8 px-3 text-xs' : 'h-9 px-3.5 text-xs'
                         }`}
                     >

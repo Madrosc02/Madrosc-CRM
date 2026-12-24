@@ -218,8 +218,8 @@ export const AcquisitionCallModePage: React.FC = () => {
     const onScroll = () => {
       const y = window.scrollY || document.documentElement.scrollTop || 0;
       setIsBannerScrolled((prev) => {
-        if (!prev && y > 68) return true;
-        if (prev && y < 28) {
+        if (!prev && y > 90) return true;
+        if (prev && y < 25) {
           setBannerForceExpanded(false);
           return false;
         }
@@ -1011,116 +1011,172 @@ export const AcquisitionCallModePage: React.FC = () => {
         </div>
       ) : (
         <>
-          {/* 2. STICKY EXECUTIVE EMERALD-TEAL BANNER + PINNED 4-TAB BAR */}
+          {/* 2. STICKY DEEP EXECUTIVE PINE-EMERALD BANNER + PINNED 4-TAB BAR */}
           <div className="sticky top-14 z-30 -mx-4 px-4 md:-mx-6 md:px-6 pt-1 pb-0 bg-background/95 backdrop-blur-sm space-y-2">
           <section
-            className={`rounded-2xl border border-[#0F766E]/40 bg-gradient-to-r from-[#0F766E] via-[#0D9488] to-[#0369A1] text-white shadow-md dark:border-slate-700 dark:from-[#0F172A] dark:via-[#112A2E] dark:to-[#0F172A] transition-all duration-200 ease-out ${
-              isBannerCompact ? 'px-4 py-2.5' : 'p-5 space-y-3.5'
+            className={`rounded-2xl border border-[#1E5C5E] bg-gradient-to-r from-[#0B2829] via-[#0F3A3C] to-[#134B4E] text-white shadow-md dark:border-[#1E5C5E] dark:from-[#0B2829] dark:via-[#0F3A3C] dark:to-[#134B4E] transition-all duration-200 ease-out ${
+              isBannerCompact ? 'px-4 py-2.5 space-y-2' : 'p-5 space-y-3.5'
             }`}
           >
             {isBannerCompact ? (
-              /* Compact Single/Two-Line Sticky Strip When Scrolled Down */
-              <div className="flex flex-wrap items-center justify-between gap-2.5">
-                <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <h1 className="text-base font-extrabold tracking-tight text-white truncate max-w-[240px]">
-                    {currentLead.firmName}
-                  </h1>
-                  <button
-                    type="button"
-                    onClick={handleCopyPhone}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-mono font-semibold text-slate-900 shadow-xs hover:bg-teal-50 cursor-pointer"
-                  >
-                    <Phone className="size-3 text-emerald-600" />
-                    {currentLead.phoneNormalized}
-                    {copiedPhone ? (
-                      <Check className="size-3 text-emerald-600" />
-                    ) : (
-                      <Copy className="size-3 text-slate-400" />
-                    )}
-                  </button>
-                  <span className="inline-flex items-center rounded-full border border-white/25 bg-white/15 backdrop-blur-sm px-2 py-0.5 text-[10px] font-bold text-white">
-                    {formatLeadStageLabel(currentLead.stage)}
-                  </span>
-                  {sla?.isSlaBreached && (
-                    <span className="rounded-full bg-red-500 px-2 py-0.5 text-[10px] font-semibold text-white shadow-xs">
-                      SLA Breached
+              /* Balanced 2-Row Compact Sticky Header (~105-120px) — Keeps All Call-Critical Context Visible */
+              <>
+                {/* Row 1: Identity + Key Pills + Full Action Buttons */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <h1 className="text-lg font-bold tracking-tight text-white truncate max-w-[260px]">
+                      {currentLead.firmName}
+                    </h1>
+                    <button
+                      type="button"
+                      onClick={handleCopyPhone}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-mono font-semibold text-slate-900 shadow-xs hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Phone className="size-3 text-emerald-600" />
+                      {currentLead.phoneNormalized}
+                      {copiedPhone ? (
+                        <Check className="size-3 text-emerald-600" />
+                      ) : (
+                        <Copy className="size-3 text-slate-400" />
+                      )}
+                    </button>
+                    <span className="rounded-md border border-white/20 bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-teal-50">
+                      {currentLead.leadCode}
                     </span>
-                  )}
-                  <span className="hidden sm:inline-flex items-center rounded-full border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-medium text-teal-50 truncate max-w-[180px]">
-                    {currentLead.district && currentLead.state
-                      ? `${currentLead.district}, ${currentLead.state}`
-                      : 'Location Pending'}
-                  </span>
+                    <span className="inline-flex items-center rounded-full border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-teal-50">
+                      {formatLeadStageLabel(currentLead.stage)}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-teal-50 tabular-nums">
+                      <PhoneCall className="size-2.5 text-teal-200" />
+                      Calls: {leadInteractionStats.callsMade}
+                    </span>
+                    {sla?.isSlaBreached && (
+                      <span className="rounded-full bg-[#DC2626] px-2 py-0.5 text-[10px] font-semibold text-white shadow-xs">
+                        SLA Breached
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setEditLeadOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-white hover:bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-900 shadow-xs cursor-pointer"
+                    >
+                      <Edit3 className="size-3 text-amber-600" />
+                      <span>Edit Lead</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/leads/proforma?leadId=${currentLead.id}`)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-sm cursor-pointer"
+                    >
+                      <FileSpreadsheet className="size-3.5" />
+                      <span>Generate Proforma</span>
+                      {currentCart.length > 0 && (
+                        <span className="rounded-full bg-white text-[#1D4ED8] px-1.5 text-[9.5px] font-extrabold tabular-nums">
+                          {currentCart.length}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCallNow}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#10B981] hover:bg-[#059669] px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-sm cursor-pointer"
+                    >
+                      <PhoneCall className="size-3.5" />
+                      Call Now
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConvertLead(currentLead)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/25 bg-white/12 hover:bg-white/20 px-2.5 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+                    >
+                      <UserCheck className="size-3.5 text-emerald-300" />
+                      <span>Convert</span>
+                    </button>
+                    <button
+                      type="button"
+                      title="Expand full 3-card banner"
+                      onClick={() => setBannerForceExpanded(true)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/25 bg-white/10 px-2 py-1.5 text-[10.5px] font-semibold text-teal-50 hover:bg-white/20 cursor-pointer"
+                    >
+                      <span>Expand</span>
+                      <ChevronDown className="size-3.5" />
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setEditLeadOpen(true)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-white/95 hover:bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-900 shadow-xs cursor-pointer"
-                  >
-                    <Edit3 className="size-3 text-amber-600" />
-                    <span className="hidden xl:inline">Edit Lead</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/leads/proforma?leadId=${currentLead.id}`)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/25 bg-[#2563EB] hover:bg-[#1D4ED8] px-2.5 py-1.5 text-[11px] font-bold text-white shadow-sm cursor-pointer"
-                  >
-                    <FileSpreadsheet className="size-3.5" />
-                    <span className="hidden sm:inline">Proforma</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleCallNow}
-                    className="inline-flex items-center gap-1 rounded-lg bg-white hover:bg-teal-50 px-2.5 py-1.5 text-[11px] font-semibold text-[#0F766E] shadow-sm cursor-pointer"
-                  >
-                    <PhoneCall className="size-3.5" />
-                    Call Now
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConvertLead(currentLead)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-300/40 bg-[#064E3B]/80 hover:bg-[#064E3B] px-2.5 py-1.5 text-[11px] font-bold text-white cursor-pointer"
-                  >
-                    <UserCheck className="size-3.5" />
-                    <span className="hidden lg:inline">Convert</span>
-                  </button>
-                  <button
-                    type="button"
-                    title="Expand full lead details"
-                    onClick={() => setBannerForceExpanded(true)}
-                    className="inline-flex size-7 items-center justify-center rounded-lg border border-white/25 bg-white/15 text-white hover:bg-white/25 cursor-pointer"
-                  >
-                    <ChevronDown className="size-4" />
-                  </button>
+                {/* Row 2: Call-Critical Context Strip + Compact Last Contact */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span className="inline-flex items-center rounded-md border border-white/20 bg-white/10 px-2 py-0.5 text-teal-100/90 font-medium">
+                      {formatBusinessProfileLabel(currentLead.businessProfile)} ·{' '}
+                      {currentLead.district && currentLead.state
+                        ? `${currentLead.district}, ${currentLead.state}`
+                        : 'Location Pending'}
+                    </span>
+                    <span className="inline-flex items-center rounded-md border border-white/20 bg-white/10 px-2 py-0.5 font-semibold text-white tabular-nums">
+                      Readiness: {currentLead.readinessScore}/100
+                    </span>
+                    <span className="inline-flex items-center rounded-md border border-white/20 bg-white/10 px-2 py-0.5 font-semibold text-white tabular-nums">
+                      Est: {formatINR(currentLead.expectedFirstOrderValue)}
+                    </span>
+                    <span
+                      className={`inline-flex items-center rounded-md border px-2 py-0.5 font-semibold ${
+                        availability?.availabilityStatus === 'Locked'
+                          ? 'border-red-400/70 bg-[#DC2626] text-white'
+                          : availability?.availabilityStatus === 'Non-Monopoly Open'
+                            ? 'border-sky-300/40 bg-sky-500/25 text-sky-100'
+                            : 'border-emerald-300/40 bg-emerald-500/25 text-emerald-100'
+                      }`}
+                    >
+                      {availability?.availabilityStatus === 'Locked'
+                        ? 'Locked by Partner'
+                        : availability?.availabilityStatus === 'Non-Monopoly Open'
+                          ? 'Non-Monopoly Open'
+                          : 'Vacant · Monopoly Available'}
+                    </span>
+                  </div>
+
+                  {lastCallSummary && (
+                    <div
+                      title={lastCallSummary}
+                      className="inline-flex max-w-full lg:max-w-[440px] items-center gap-1.5 rounded-md border border-[#F59E0B]/50 bg-[#FEF3C7] px-2.5 py-0.5 text-[11px] text-[#78350F] shadow-xs min-w-0"
+                    >
+                      <Clock className="size-3 shrink-0 text-[#B45309]" />
+                      <span className="truncate">
+                        <strong>Last Contact:</strong> {lastCallSummary}
+                      </span>
+                    </div>
+                  )}
                 </div>
-              </div>
+              </>
             ) : (
-              /* Full Rich Executive Banner */
+              /* Full Rich Executive Pine-Emerald Banner */
               <>
                 <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
                   <div className="space-y-2 min-w-0 flex-1">
                     {/* Top Micro-Row */}
                     <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                      <span className="rounded-md border border-white/25 bg-white/15 backdrop-blur-sm px-2 py-0.5 font-mono font-bold text-white">
+                      <span className="rounded-md border border-white/20 bg-white/10 px-2 py-0.5 font-mono font-bold text-teal-50">
                         {currentLead.leadCode}
                       </span>
-                      <span className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/15 backdrop-blur-sm px-2.5 py-0.5 font-bold text-white">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-white/10 px-2.5 py-0.5 font-bold text-teal-50">
                         Stage: {formatLeadStageLabel(currentLead.stage)}
                       </span>
                       {ageInfo && (
                         <>
-                          <span className="rounded-full border border-white/25 bg-white/15 backdrop-blur-sm px-2.5 py-0.5 font-semibold text-white">
+                          <span className="rounded-full border border-white/20 bg-white/10 px-2.5 py-0.5 font-semibold text-teal-50">
                             Created: {ageInfo.formattedDate}
                           </span>
                           <span
                             className={`rounded-full border px-2.5 py-0.5 font-bold tabular-nums ${
                               ageInfo.tone === 'rose'
-                                ? 'border-red-400/80 bg-red-500 text-white shadow-xs'
+                                ? 'border-red-400/70 bg-[#DC2626] text-white shadow-xs'
                                 : ageInfo.tone === 'amber'
-                                ? 'border-amber-200/50 bg-amber-400/25 backdrop-blur-sm text-amber-50'
-                                : 'border-white/25 bg-white/15 backdrop-blur-sm text-white'
+                                ? 'border-amber-300/40 bg-amber-400/20 text-amber-100'
+                                : 'border-white/20 bg-white/10 text-teal-50'
                             }`}
                           >
                             {ageInfo.daysOld} {ageInfo.daysOld === 1 ? 'Day' : 'Days'} Old
@@ -1133,18 +1189,18 @@ export const AcquisitionCallModePage: React.FC = () => {
                             ? ` · Last: ${leadInteractionStats.lastDateLabel}`
                             : ''
                         }`}
-                        className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/15 backdrop-blur-sm px-2.5 py-0.5 font-bold text-white tabular-nums"
+                        className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-white/10 px-2.5 py-0.5 font-bold text-teal-50 tabular-nums"
                       >
-                        <PhoneCall className="size-3 text-teal-100" />
+                        <PhoneCall className="size-3 text-teal-200" />
                         Calls Made: {leadInteractionStats.callsMade}
-                        <span className="font-normal text-teal-50/90">
+                        <span className="font-normal text-teal-100/80">
                           ({leadInteractionStats.totalInteractions} total
                           {leadInteractionStats.lastDateLabel ? ` · Last: ${leadInteractionStats.lastDateLabel}` : ''})
                         </span>
                       </span>
                       {availability && <TerritoryStatusPill availability={availability} showInquiryCount />}
                       {sla?.isSlaBreached && (
-                        <span className="rounded-full bg-red-500 px-2.5 py-0.5 font-semibold text-white shadow-xs">
+                        <span className="rounded-full bg-[#DC2626] px-2.5 py-0.5 font-semibold text-white shadow-xs">
                           SLA Breached · {sla.label}
                         </span>
                       )}
@@ -1158,7 +1214,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                       <button
                         type="button"
                         onClick={handleCopyPhone}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-mono font-semibold text-slate-900 shadow-xs hover:bg-teal-50 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-mono font-semibold text-slate-900 shadow-xs hover:bg-slate-50 cursor-pointer"
                       >
                         <Phone className="size-3 text-emerald-600" />
                         {currentLead.phoneNormalized}
@@ -1170,7 +1226,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                       </button>
                     </div>
 
-                    <p className="text-xs text-teal-50 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <p className="text-xs text-teal-100/90 flex flex-wrap items-center gap-x-2.5 gap-y-1">
                       <span className="font-semibold text-white">{currentLead.contactPerson}</span>
                       <span>·</span>
                       <span>{formatBusinessProfileLabel(currentLead.businessProfile)}</span>
@@ -1188,8 +1244,8 @@ export const AcquisitionCallModePage: React.FC = () => {
 
                     {/* Single-Line Last Contact Amber-Cream Strip */}
                     {lastCallSummary && (
-                      <div className="inline-flex max-w-full items-center gap-2 rounded-lg border border-amber-300/80 bg-amber-50 px-3 py-1 text-xs text-amber-950 shadow-xs">
-                        <Clock className="size-3.5 shrink-0 text-amber-700" />
+                      <div className="inline-flex max-w-full items-center gap-2 rounded-lg border border-[#F59E0B]/50 bg-[#FEF3C7] px-3 py-1 text-xs text-[#78350F] shadow-xs">
+                        <Clock className="size-3.5 shrink-0 text-[#B45309]" />
                         <span className="truncate">
                           <strong>Last Contact:</strong> {lastCallSummary}
                         </span>
@@ -1202,7 +1258,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setEditLeadOpen(true)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-white/95 hover:bg-white px-3.5 py-2 text-xs font-bold text-slate-900 shadow-xs cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-900 shadow-xs cursor-pointer"
                     >
                       <Edit3 className="size-3.5 text-amber-600" />
                       <span>Edit Lead</span>
@@ -1211,7 +1267,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => navigate(`/leads/proforma?leadId=${currentLead.id}`)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-[#2563EB] hover:bg-[#1D4ED8] px-3.5 py-2 text-xs font-bold text-white shadow-sm cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] px-3.5 py-2 text-xs font-bold text-white shadow-sm cursor-pointer"
                     >
                       <FileSpreadsheet className="size-4" />
                       <span>Generate Proforma</span>
@@ -1225,7 +1281,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                     <button
                       type="button"
                       onClick={handleCallNow}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-teal-50 px-3.5 py-2 text-xs font-semibold text-[#0F766E] shadow-sm cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#10B981] hover:bg-[#059669] px-3.5 py-2 text-xs font-semibold text-white shadow-sm cursor-pointer"
                     >
                       <PhoneCall className="size-4" />
                       Call Now
@@ -1234,18 +1290,18 @@ export const AcquisitionCallModePage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setConvertLead(currentLead)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300/40 bg-[#064E3B]/80 hover:bg-[#064E3B] px-3.5 py-2 text-xs font-bold text-white shadow-sm cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/12 hover:bg-white/20 px-3.5 py-2 text-xs font-bold text-white shadow-sm cursor-pointer"
                     >
-                      <UserCheck className="size-4 text-emerald-200" />
+                      <UserCheck className="size-4 text-emerald-300" />
                       Convert &amp; Onboard
                     </button>
 
                     {isBannerScrolled && (
                       <button
                         type="button"
-                        title="Collapse banner"
+                        title="Collapse to compact 2-row banner"
                         onClick={() => setBannerForceExpanded(false)}
-                        className="inline-flex size-8 items-center justify-center rounded-xl border border-white/25 bg-white/15 text-white hover:bg-white/25 cursor-pointer"
+                        className="inline-flex size-8 items-center justify-center rounded-xl border border-white/25 bg-white/10 text-white hover:bg-white/20 cursor-pointer"
                       >
                         <ChevronDown className="size-4 rotate-180" />
                       </button>
@@ -1269,7 +1325,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                     </div>
                     <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                       <div
-                        className="h-full rounded-full bg-[#0D9488] dark:bg-emerald-400"
+                        className="h-full rounded-full bg-[#10B981] dark:bg-emerald-400"
                         style={{ width: `${Math.min(100, currentLead.readinessScore)}%` }}
                       />
                     </div>
