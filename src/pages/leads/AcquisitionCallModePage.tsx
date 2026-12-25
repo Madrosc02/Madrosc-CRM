@@ -93,6 +93,12 @@ import { TerritoryStatusPill } from '../../components/leads/TerritoryStatusPill'
 import { AdminPiDeleteButton } from '../../components/leads/AdminPiDeleteControls';
 import { QuickConfirmLeadBar } from '../../components/leads/QuickConfirmLeadBar';
 import { LeadDossierDrawer } from '../../components/leads/LeadDossierDrawer';
+import {
+  AIRemarkPolishButton,
+  AIRemarkSuggestionCard,
+  useAIRemarkPolish,
+} from '../../components/common/AIRemarkPolisher';
+import type { PolishOutcomeHint } from '../../utils/localRemarkCleaner';
 import { ConvertLeadWizardModal } from '../../components/leads/ConvertLeadWizardModal';
 import { EditLeadModal } from '../../components/leads/EditLeadModal';
 import { SaltProductQuickSearch } from '../../components/leads/SaltProductQuickSearch';
@@ -285,10 +291,37 @@ export const AcquisitionCallModePage: React.FC = () => {
 
   // Voice-to-Text Dictation
   const [isListening, setIsListening] = useState(false);
+  const [voiceTriggerKey, setVoiceTriggerKey] = useState(0);
   const recognitionRef = useRef<any>(null);
   const speechSupported =
     typeof window !== 'undefined' &&
     Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+
+  const notesPolish = useAIRemarkPolish({
+    value: callNotes,
+    onApply: (nextText) => setCallNotes(nextText),
+    workspace: 'leads_acquisition',
+    voiceTriggerKey,
+    autoSuggestDefault: true,
+  });
+
+  const handleApplyLeadOutcomeHint = (hint: Exclude<PolishOutcomeHint, null>) => {
+    const idxMap: Record<string, number> = {
+      'High Interest': 0,
+      'Quote Sent': 1,
+      'Order Taken': 1,
+      'Payment Promised': 1,
+      'Sample Requested': 2,
+      'DL Under Process': 3,
+      'No Answer': 4,
+    };
+    const nextIdx = idxMap[hint];
+    if (nextIdx !== undefined && UNIFIED_CALL_OUTCOMES[nextIdx]) {
+      setSelectedOutcomeIdx(nextIdx);
+      const outcome = UNIFIED_CALL_OUTCOMES[nextIdx];
+      addToast(`Outcome selected: ${outcome.outcome}`, 'info');
+    }
+  };
 
   // Modals / Drawers
   const [usesModalBrand, setUsesModalBrand] = useState<{ brand: string; uses: string[] } | null>(null);
@@ -810,6 +843,7 @@ export const AcquisitionCallModePage: React.FC = () => {
         const cleaned = transcript.trim();
         if (cleaned) {
           setCallNotes((prev) => (prev ? `${prev.trim()} ${cleaned}` : cleaned));
+          setVoiceTriggerKey((k) => k + 1);
         }
       };
       recognition.onerror = () => setIsListening(false);
@@ -2154,24 +2188,34 @@ export const AcquisitionCallModePage: React.FC = () => {
                   </div>
                 )}
 
-                {/* Call Notes + Voice Dictation */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
+                {/* Call Notes + AI Polish + Voice Dictation */}
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <label className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       Call notes
                     </label>
-                    <button
-                      type="button"
-                      onClick={handleToggleDictation}
-                      className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer ${
-                        isListening
-                          ? 'bg-rose-600 text-white animate-pulse'
-                          : 'border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
-                      }`}
-                    >
-                      {isListening ? <MicOff className="size-3" /> : <Mic className="size-3" />}
-                      {isListening ? 'Stop' : 'Dictate'}
-                    </button>
+                    <div className="inline-flex items-center gap-1.5">
+                      <AIRemarkPolishButton
+                        onClick={notesPolish.triggerManualPolish}
+                        disabled={!callNotes.trim()}
+                        isLoading={notesPolish.isLoading}
+                        autoEnabled={notesPolish.autoEnabled}
+                        onToggleAuto={notesPolish.toggleAutoSuggest}
+                        variant="growth"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleToggleDictation}
+                        className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer ${
+                          isListening
+                            ? 'bg-rose-600 text-white animate-pulse'
+                            : 'border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        {isListening ? <MicOff className="size-3" /> : <Mic className="size-3" />}
+                        {isListening ? 'Stop' : 'Dictate'}
+                      </button>
+                    </div>
                   </div>
                   <textarea
                     rows={3}
@@ -2179,6 +2223,23 @@ export const AcquisitionCallModePage: React.FC = () => {
                     onChange={(e) => setCallNotes(e.target.value)}
                     placeholder="Capture distributor feedback, demanded products, opening order budget..."
                     className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-foreground focus:border-[#0F6B54] focus:outline-none focus:ring-2 focus:ring-emerald-500/15"
+                  />
+                  <AIRemarkSuggestionCard
+                    isLoading={notesPolish.isLoading}
+                    suggestion={notesPolish.suggestion}
+                    selectedStyle={notesPolish.selectedStyle}
+                    onSelectStyle={notesPolish.setSelectedStyle}
+                    onApply={notesPolish.applySuggestion}
+                    onDismiss={notesPolish.dismissSuggestion}
+                    undoAvailable={notesPolish.undoText !== null}
+                    onUndo={notesPolish.undoApply}
+                    currentOutcomeLabel={UNIFIED_CALL_OUTCOMES[selectedOutcomeIdx]?.outcome || ''}
+                    onApplyFollowUpDate={(isoDate) => {
+                      setNextFollowup(`${isoDate}T11:00`);
+                      addToast(`Follow-up set to ${isoDate}, 11:00 AM`, 'info');
+                    }}
+                    onApplyOutcomeHint={handleApplyLeadOutcomeHint}
+                    variant="growth"
                   />
                 </div>
 

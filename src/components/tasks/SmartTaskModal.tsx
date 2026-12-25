@@ -15,6 +15,11 @@ import { useLeads } from '../../contexts/LeadsContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { createSmartTask, updateSmartTask } from '../../services/smartTasksApi';
+import {
+  AIRemarkPolishButton,
+  AIRemarkSuggestionCard,
+  useAIRemarkPolish,
+} from '../common/AIRemarkPolisher';
 import type {
   SmartTaskCategory,
   SmartTaskModalPrefill,
@@ -98,6 +103,14 @@ export const SmartTaskModal: React.FC<SmartTaskModalProps> = ({
   const [description, setDescription] = useState('');
   const [dueLocal, setDueLocal] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const descriptionPolish = useAIRemarkPolish({
+    value: description,
+    onApply: (nextText) => setDescription(nextText),
+    workspace: 'tasks',
+    autoSuggestDefault: false,
+    respectStoredAutoPref: false,
+  });
 
   // Hydrate modal fields when opened
   useEffect(() => {
@@ -621,16 +634,36 @@ export const SmartTaskModal: React.FC<SmartTaskModalProps> = ({
               />
             </div>
 
-            <div>
-              <label className="font-semibold text-slate-700 dark:text-slate-200 block mb-1">
-                Details / Notes
-              </label>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="font-semibold text-slate-700 dark:text-slate-200">
+                  Details / Notes
+                </label>
+                <AIRemarkPolishButton
+                  onClick={descriptionPolish.triggerManualPolish}
+                  disabled={!description.trim()}
+                  isLoading={descriptionPolish.isLoading}
+                  showAutoToggle={false}
+                  variant="compact"
+                />
+              </div>
               <textarea
                 rows={2}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Optional extra instructions, amounts, invoice refs, or callback talking points..."
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-foreground focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
+              />
+              <AIRemarkSuggestionCard
+                isLoading={descriptionPolish.isLoading}
+                suggestion={descriptionPolish.suggestion}
+                selectedStyle={descriptionPolish.selectedStyle}
+                onSelectStyle={descriptionPolish.setSelectedStyle}
+                onApply={descriptionPolish.applySuggestion}
+                onDismiss={descriptionPolish.dismissSuggestion}
+                undoAvailable={descriptionPolish.undoText !== null}
+                onUndo={descriptionPolish.undoApply}
+                variant="compact"
               />
             </div>
           </div>

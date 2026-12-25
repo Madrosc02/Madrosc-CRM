@@ -33,6 +33,12 @@ import { GstInvoiceUploadModal } from '../financial/GstInvoiceUploadModal';
 import { PaymentProofModal } from '../financial/PaymentProofModal';
 import { BiltyUploadModal } from '../financial/BiltyUploadModal';
 import { DocumentPreviewModal } from '../financial/DocumentPreviewModal';
+import {
+    AIRemarkPolishButton,
+    AIRemarkSuggestionCard,
+    useAIRemarkPolish,
+} from '../common/AIRemarkPolisher';
+import type { PolishOutcomeHint } from '../../utils/localRemarkCleaner';
 import type { Customer, Invoice, Payment, Remark } from '../../types';
 
 interface CallModeRightColumnProps {
@@ -134,12 +140,42 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
     const [followUpDate, setFollowUpDate] = useState(() => addDaysLocalIso(5));
     const [isSaving, setIsSaving] = useState(false);
     const [isRecording, setIsRecording] = useState(false);
+    const [voiceTriggerKey, setVoiceTriggerKey] = useState(0);
     const [feedFilter, setFeedFilter] = useState<ActivityFeedFilter>('all');
     const [showGstModal, setShowGstModal] = useState(false);
     const [showPaymentModal, setShowPaymentModal] = useState(false);
     const [showBiltyModal, setShowBiltyModal] = useState(false);
     const [previewDoc, setPreviewDoc] = useState<{ title: string; subtitle?: string; url: string } | null>(null);
     const recognitionRef = useRef<any>(null);
+
+    const handleApplyOutcomeHint = (hint: Exclude<PolishOutcomeHint, null>) => {
+        const map: Record<string, ActivityOutcome> = {
+            'Payment Promised': 'PaymentPromised',
+            'Order Taken': 'OrderTaken',
+            'Quote Sent': 'QuoteSent',
+            'No Answer': 'NoAnswer',
+            'High Interest': 'Connected',
+            'Sample Requested': 'QuoteSent',
+            'DL Under Process': 'Connected',
+        };
+        const targetVal = map[hint];
+        const match = DISPOSITIONS.find((d) => d.value === targetVal);
+        if (match) {
+            handleDispositionSelect(match);
+            addToast(`Outcome tagged: ${match.label}`, 'info');
+        }
+    };
+
+    const currentDispositionLabel =
+        DISPOSITIONS.find((d) => d.value === disposition)?.label || '';
+
+    const remarkPolish = useAIRemarkPolish({
+        value: remarkText,
+        onApply: (nextText) => setRemarkText(nextText),
+        workspace: 'partner_crm',
+        voiceTriggerKey,
+        autoSuggestDefault: true,
+    });
 
     useEffect(() => {
         return () => {
@@ -172,6 +208,7 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
         recognition.onresult = (event: any) => {
             const transcript = event.results[0][0].transcript;
             setRemarkText((prev) => (prev ? `${prev} ${transcript}` : transcript));
+            setVoiceTriggerKey((k) => k + 1);
         };
         recognition.onerror = () => setIsRecording(false);
         recognition.onend = () => setIsRecording(false);
@@ -361,19 +398,29 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
         <section className="rounded-xl border border-border bg-card shadow-sm flex flex-col overflow-hidden">
             <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-blue-50/50 dark:bg-blue-950/30 px-4 py-2.5">
                 <h3 className="text-sm font-bold text-foreground">Log a call</h3>
-                <button
-                    type="button"
-                    onClick={handleVoiceRecord}
-                    title={isRecording ? 'Stop dictation' : 'Voice dictation'}
-                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                        isRecording
-                            ? 'border-red-500/50 bg-red-500/15 text-red-700 dark:text-red-300 animate-pulse'
-                            : 'border-border bg-card/80 text-foreground hover:bg-muted'
-                    }`}
-                >
-                    {isRecording ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
-                    {isRecording ? 'Listening…' : 'Voice note'}
-                </button>
+                <div className="inline-flex items-center gap-1.5">
+                    <AIRemarkPolishButton
+                        onClick={remarkPolish.triggerManualPolish}
+                        disabled={!remarkText.trim()}
+                        isLoading={remarkPolish.isLoading}
+                        autoEnabled={remarkPolish.autoEnabled}
+                        onToggleAuto={remarkPolish.toggleAutoSuggest}
+                        variant="partner"
+                    />
+                    <button
+                        type="button"
+                        onClick={handleVoiceRecord}
+                        title={isRecording ? 'Stop dictation' : 'Voice dictation'}
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                            isRecording
+                                ? 'border-red-500/50 bg-red-500/15 text-red-700 dark:text-red-300 animate-pulse'
+                                : 'border-border bg-card/80 text-foreground hover:bg-muted'
+                        }`}
+                    >
+                        {isRecording ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
+                        {isRecording ? 'Listening…' : 'Voice note'}
+                    </button>
+                </div>
             </div>
 
             <form onSubmit={handleSave} className="flex flex-1 flex-col justify-between gap-3 p-4">
@@ -436,14 +483,34 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                     ))}
                 </div>
 
-                <textarea
-                    ref={textareaRef}
-                    rows={variant === 'full' ? 4 : 3}
-                    value={remarkText}
-                    onChange={(e) => setRemarkText(e.target.value)}
-                    placeholder="Log call outcome, promised UTR date, scheme feedback, or order indent…"
-                    className="w-full resize-none rounded-lg border border-border bg-background p-3 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/40"
-                />
+                <div className="space-y-2">
+                    <textarea
+                        ref={textareaRef}
+                        rows={variant === 'full' ? 4 : 3}
+                        value={remarkText}
+                        onChange={(e) => setRemarkText(e.target.value)}
+                        placeholder="Log call outcome, promised UTR date, scheme feedback, or order indent…"
+                        className="w-full resize-none rounded-lg border border-border bg-background p-3 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/40"
+                    />
+                    <AIRemarkSuggestionCard
+                        isLoading={remarkPolish.isLoading}
+                        suggestion={remarkPolish.suggestion}
+                        selectedStyle={remarkPolish.selectedStyle}
+                        onSelectStyle={remarkPolish.setSelectedStyle}
+                        onApply={remarkPolish.applySuggestion}
+                        onDismiss={remarkPolish.dismissSuggestion}
+                        undoAvailable={remarkPolish.undoText !== null}
+                        onUndo={remarkPolish.undoApply}
+                        currentOutcomeLabel={currentDispositionLabel}
+                        onApplyFollowUpDate={(isoDate) => {
+                            setScheduleFollowUp(true);
+                            setFollowUpDate(isoDate);
+                            addToast(`Follow-up date set to ${isoDate}`, 'info');
+                        }}
+                        onApplyOutcomeHint={handleApplyOutcomeHint}
+                        variant="partner"
+                    />
+                </div>
 
                 {/* Auto-suggested Follow-Up Task Date */}
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">

@@ -10,12 +10,184 @@ const corsHeaders = {
 }
 
 interface ParseRequest {
-  customerId: string
-  customerName: string
+  action?: 'extract' | 'polish_remark'
+  customerId?: string
+  customerName?: string
   remarkId?: string | null
-  remarkText: string
+  remarkText?: string
+  text?: string
+  workspace?: 'partner_crm' | 'leads_acquisition' | 'tasks'
+  currentDateIst?: string
+  style?: 'standard' | 'concise'
   execName?: string | null
   referenceDateIso?: string
+}
+
+type PolishOutcomeHint =
+  | 'Payment Promised'
+  | 'Order Taken'
+  | 'Quote Sent'
+  | 'No Answer'
+  | 'High Interest'
+  | 'Sample Requested'
+  | 'DL Under Process'
+  | null
+
+interface PolishResult {
+  polished: string
+  concise: string
+  changed: boolean
+  detected_followup_date: string | null
+  detected_outcome_hint: PolishOutcomeHint
+  source: 'ai' | 'local'
+}
+
+const VALID_OUTCOME_HINTS = new Set<string>([
+  'Payment Promised',
+  'Order Taken',
+  'Quote Sent',
+  'No Answer',
+  'High Interest',
+  'Sample Requested',
+  'DL Under Process',
+])
+
+function fallbackPolishRemark(rawText: string, currentDateIst: string): PolishResult {
+  const raw = rawText.replace(/\s+/g, ' ').trim()
+  const base = /^\d{4}-\d{2}-\d{2}$/.test(currentDateIst)
+    ? new Date(`${currentDateIst}T00:00:00.000Z`)
+    : new Date()
+  const lower = raw.toLowerCase()
+
+  let detectedDate: string | null = null
+  const iso = /\b(20\d{2}-\d{2}-\d{2})\b/.exec(raw)
+  if (iso) detectedDate = iso[1]
+  else if (/\b(parso|day after tomorrow)\b/i.test(lower)) detectedDate = addDaysIsoDate(base, 2)
+  else if (/\b(tomorrow|tmrw|tmr|tomorow|kal|kl)\b/i.test(lower)) detectedDate = addDaysIsoDate(base, 1)
+  else if (/\b(today|aaj|aj)\b/i.test(lower)) detectedDate = addDaysIsoDate(base, 0)
+  else if (/\bnext week\b/i.test(lower)) detectedDate = addDaysIsoDate(base, 7)
+
+  let detectedOutcome: PolishOutcomeHint = null
+  if (/\b(order\s+(?:taken|booked|confirmed|placed)|(?:confirmed|booked|placed)\s+(?:an?\s+)?order|indent)\b/i.test(lower)) detectedOutcome = 'Order Taken'
+  else if (/\b(utr|neft|rtgs|imps|upi|cheque|payment|pay|bhej)\b/i.test(lower)) detectedOutcome = 'Payment Promised'
+  else if (/\b(dl\s+(?:apply|applied|under process|pending)|form\s*20b|form\s*21b)\b/i.test(lower)) detectedOutcome = 'DL Under Process'
+  else if (/\bsample\b/i.test(lower)) detectedOutcome = 'Sample Requested'
+  else if (/\b(proforma|price\s*list|quotation|quote|rate\s*card)\b/i.test(lower)) detectedOutcome = 'Quote Sent'
+  else if (/\b(no answer|not answering|busy|switched off|not reachable)\b/i.test(lower)) detectedOutcome = 'No Answer'
+  else if (/\b(interested|positive|monopoly)\b/i.test(lower)) detectedOutcome = 'High Interest'
+
+  let cleaned = raw
+    .replace(/\bparty\s+bol\s+(?:rha|raha|rhi|rahi)(?:\s+h(?:ai)?)?\b/gi, 'Partner mentioned that')
+    .replace(/\bparty\s+ne\s+bola\b/gi, 'Partner informed that')
+    .replace(/\bnot\s+answ(?:ring|ring)\b/gi, 'not answering')
+    .replace(/\bagian\b/gi, 'again')
+    .replace(/\btomorow|\btmrw|\btmr\b|\bkal\b|\bkl\b/gi, 'tomorrow')
+    .replace(/\baaj\b|\baj\b/gi, 'today')
+    .replace(/\bprofrma\b/gi, 'proforma')
+    .replace(/\bpaymnt|\bpymt|\bpmt\b/gi, 'payment')
+    .replace(/\bchq\b/gi, 'cheque')
+    .replace(/\bcalld\b/gi, 'called')
+    .replace(/\bmrng\b/gi, 'morning')
+    .replace(/\bcll\b/gi, 'call')
+    .replace(/\bpt\b/gi, 'party')
+    .replace(/\butr\b/gi, 'UTR')
+    .replace(/\bgstin\b/gi, 'GSTIN')
+    .replace(/\bmrp\b/gi, 'MRP')
+    .replace(/\bdl\b/gi, 'DL')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  if (cleaned) {
+    cleaned = cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
+    if (!/[.!?]$/.test(cleaned)) cleaned += '.'
+  }
+  const concise = cleaned.length > 96 ? `${cleaned.slice(0, 93).replace(/\s+\S*$/, '')}…` : cleaned
+
+  return {
+    polished: cleaned,
+    concise,
+    changed: cleaned !== raw,
+    detected_followup_date: detectedDate,
+    detected_outcome_hint: detectedOutcome,
+    source: 'local',
+  }
+}
+
+async function polishWithGemini(
+  apiKey: string,
+  text: string,
+  workspace: string,
+  currentDateIst: string,
+): Promise<PolishResult | null> {
+  const systemInstruction = `You are a senior B2B Indian PCD Pharma CRM editor.
+Your job is to polish raw inside-sales call remarks into crisp, neutral, factual, audit-ready professional English.
+
+INPUT CHARACTERISTICS:
+- May contain broken English, typos, voice-dictation run-on text, Indian sales shorthand (pt, chq, pmt, cll, tmrw, mrng, profrma, 10+2), or Hinglish (Hindi typed in English letters like "party bol rha 15k kal bhejega", "rate kam karo", "dl apply kiya hai", "call nahi uthaya").
+- Workspace context: "${workspace}". Current IST date: ${currentDateIst}.
+
+ZERO-HALLUCINATION & PRESERVATION RULES:
+1. Preserve EVERY exact number, rupee amount (e.g. ₹15,000, 15k -> ₹15,000 only if unambiguous, otherwise keep exact value), quantity (e.g. 20 boxes), UTR/cheque reference, scheme (e.g. 10+2), GST/DL form (Form 20B/21B, GSTIN), and Madrosc brand or salt name (e.g. MadroCef-200, MadroClav, Madrodom DSR, Aceclofenac) verbatim.
+2. NEVER invent prices, promises, dates, quantities, product names, or facts not present in the input.
+3. Keep tone professional, factual, neutral, and suitable for a B2B Indian pharmaceutical CRM log.
+4. "polished" should be 1–3 crisp sentences max. "concise" should be an ultra-short 1-line summary.
+5. If the input is ALREADY clean, grammatical, professional English with no spelling/clarity issues, return "changed": false and keep "polished" identical to the input.
+6. Set "detected_followup_date" to YYYY-MM-DD (relative to ${currentDateIst}) ONLY if a specific future/today follow-up or commitment day is mentioned (e.g. kal/tomorrow, Monday, next week, 26 Dec), else null.
+7. Set "detected_outcome_hint" to EXACTLY one of: "Payment Promised", "Order Taken", "Quote Sent", "No Answer", "High Interest", "Sample Requested", "DL Under Process", or null.
+
+Return ONLY valid JSON matching:
+{
+  "polished": "string",
+  "concise": "string",
+  "changed": true,
+  "detected_followup_date": "YYYY-MM-DD or null",
+  "detected_outcome_hint": "string or null"
+}`
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemInstruction }] },
+        contents: [{ parts: [{ text: `Raw CRM remark:\n"""${text.slice(0, 1200)}"""` }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.15,
+        },
+      }),
+    },
+  )
+
+  if (!res.ok) return null
+  const json = await res.json()
+  const rawJson = json?.candidates?.[0]?.content?.parts?.[0]?.text
+  if (!rawJson) return null
+  const parsed = JSON.parse(rawJson)
+  if (!parsed || typeof parsed.polished !== 'string') return null
+
+  const cleanInput = text.replace(/\s+/g, ' ').trim()
+  const polished = parsed.polished.trim() || cleanInput
+  const concise = (typeof parsed.concise === 'string' && parsed.concise.trim()) || polished
+  const dateVal =
+    typeof parsed.detected_followup_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.detected_followup_date)
+      ? parsed.detected_followup_date
+      : null
+  const hintVal =
+    typeof parsed.detected_outcome_hint === 'string' && VALID_OUTCOME_HINTS.has(parsed.detected_outcome_hint)
+      ? (parsed.detected_outcome_hint as PolishOutcomeHint)
+      : null
+  const changed = Boolean(parsed.changed) && polished !== cleanInput
+
+  return {
+    polished: changed ? polished : cleanInput,
+    concise,
+    changed,
+    detected_followup_date: dateVal,
+    detected_outcome_hint: hintVal,
+    source: 'ai',
+  }
 }
 
 interface ExtractedResult {
@@ -196,6 +368,45 @@ Deno.serve(async (req: Request) => {
     }
 
     const body = (await req.json()) as ParseRequest
+
+    // Phase 9B: Fast AI Remark Autocorrect & Professional Pharma Polisher mode
+    // Strictly stateless: NEVER touches DB, NEVER receives purchase/vendor data.
+    if (body?.action === 'polish_remark') {
+      const rawText = String(body.text ?? '').trim()
+      if (!rawText) {
+        return new Response(JSON.stringify({ error: 'text is required' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        })
+      }
+
+      const workspace =
+        body.workspace === 'leads_acquisition' || body.workspace === 'tasks'
+          ? body.workspace
+          : 'partner_crm'
+      const currentDateIst =
+        typeof body.currentDateIst === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.currentDateIst)
+          ? body.currentDateIst
+          : new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+
+      let polishedResult: PolishResult | null = null
+      if (geminiKey) {
+        try {
+          polishedResult = await polishWithGemini(geminiKey, rawText, workspace, currentDateIst)
+        } catch {
+          polishedResult = null
+        }
+      }
+      if (!polishedResult) {
+        polishedResult = fallbackPolishRemark(rawText, currentDateIst)
+      }
+
+      return new Response(JSON.stringify(polishedResult), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
+
     if (!body?.customerId || !body?.remarkText?.trim()) {
       return new Response(JSON.stringify({ error: 'customerId and remarkText are required' }), {
         status: 400,
