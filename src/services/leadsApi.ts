@@ -185,6 +185,8 @@ const mapLead = (r: any): Lead => ({
   assignedAt: r.assigned_at || r.created_at,
   firstContactedAt: r.first_contacted_at ?? null,
   nextFollowupAt: r.next_followup_at ?? null,
+  nextFollowupOwnerId: r.next_followup_owner_id ?? null,
+  nextFollowupNote: r.next_followup_note ?? null,
   slaBreached: Boolean(r.sla_breached),
   territoryLockType: r.territory_lock_type ?? null,
   monopolyReservedUntil: r.monopoly_reserved_until ?? null,
@@ -490,6 +492,8 @@ export async function updateLeadInDb(
     consentSource: string;
     doNotDisturb: boolean;
     optOutReason: string | null;
+    nextFollowupOwnerId: string | null;
+    nextFollowupNote: string | null;
   }>,
 ): Promise<Lead> {
   await ensureAuthenticatedSession();
@@ -513,6 +517,8 @@ export async function updateLeadInDb(
   if (patch.assignedTo !== undefined) dbPatch.assigned_to = patch.assignedTo;
   if (patch.firstContactedAt !== undefined) dbPatch.first_contacted_at = patch.firstContactedAt;
   if (patch.nextFollowupAt !== undefined) dbPatch.next_followup_at = patch.nextFollowupAt;
+  if (patch.nextFollowupOwnerId !== undefined) dbPatch.next_followup_owner_id = patch.nextFollowupOwnerId;
+  if (patch.nextFollowupNote !== undefined) dbPatch.next_followup_note = patch.nextFollowupNote;
   if (patch.slaBreached !== undefined) dbPatch.sla_breached = patch.slaBreached;
   if (patch.territoryLockType !== undefined) dbPatch.territory_lock_type = patch.territoryLockType;
   if (patch.monopolyReservedUntil !== undefined) dbPatch.monopoly_reserved_until = patch.monopolyReservedUntil;
@@ -559,6 +565,8 @@ export async function updateLeadInDb(
       delete legacyPatch.consent_source;
       delete legacyPatch.do_not_disturb;
       delete legacyPatch.opt_out_reason;
+      delete legacyPatch.next_followup_owner_id;
+      delete legacyPatch.next_followup_note;
       if (Object.keys(legacyPatch).length === 0) {
         const existing = await supabase.from('leads').select('*').eq('id', leadId).single();
         if (existing.error) throw existing.error;
@@ -571,6 +579,34 @@ export async function updateLeadInDb(
     throw error;
   }
   return mapLead(data);
+}
+
+export async function updateLeadFollowupMeta(
+  leadId: string,
+  payload: {
+    nextFollowupAt: string | null;
+    ownerId?: string | null;
+    note?: string | null;
+  },
+): Promise<boolean> {
+  try {
+    const dbPatch: Record<string, any> = {
+      next_followup_at: payload.nextFollowupAt,
+      next_followup_owner_id: payload.ownerId ?? null,
+      next_followup_note: payload.note ?? null,
+    };
+    let { error } = await supabase.from('leads').update(dbPatch).eq('id', leadId);
+    if (error && /column|schema cache|PGRST204|42703/i.test(error.message || '')) {
+      const retry = await supabase
+        .from('leads')
+        .update({ next_followup_at: payload.nextFollowupAt })
+        .eq('id', leadId);
+      error = retry.error;
+    }
+    return !error;
+  } catch {
+    return false;
+  }
 }
 
 export async function logLeadActivityInDb(input: {

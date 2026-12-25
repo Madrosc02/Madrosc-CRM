@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { useApp } from '../contexts/AppContext';
 import { useToast } from '../contexts/ToastContext';
 import { Task } from '../types';
+import { formatCallbackIst } from './common/FollowUpDateTimePicker';
 import TableSkeleton from './skeletons/TableSkeleton';
 
 const TaskItem: React.FC<{ task: Task }> = ({ task }) => {
@@ -39,8 +40,8 @@ const TaskItem: React.FC<{ task: Task }> = ({ task }) => {
                 <p className="text-xs text-[var(--text-secondary-light)] dark:text-[var(--text-secondary-dark)]">
                     For: <span className="font-semibold text-[var(--text-primary-light)] dark:text-[var(--text-primary-dark)]">{customerName}</span>
                 </p>
-                <p className={`text-xs font-semibold ${isOverdue ? 'text-red-500' : 'text-[var(--text-secondary-light)] dark:text-[var(--text-secondary-dark)]'}`}>
-                    Due: {hasValidDate ? due.toLocaleDateString() : 'No valid date'}
+                <p className={`text-xs font-semibold tabular-nums ${isOverdue ? 'text-red-500' : 'text-[var(--text-secondary-light)] dark:text-[var(--text-secondary-dark)]'}`}>
+                    Due: {hasValidDate ? formatCallbackIst(task.dueDate) : 'No valid date'}
                 </p>
             </div>
         </div>

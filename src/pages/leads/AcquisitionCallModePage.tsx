@@ -98,6 +98,15 @@ import {
   AIRemarkSuggestionCard,
   useAIRemarkPolish,
 } from '../../components/common/AIRemarkPolisher';
+import {
+  emitScheduleUpdated,
+  FollowUpDateTimePicker,
+  formatCallbackIst,
+  localDateTimeToIso,
+  smartDefaultTimeForDate,
+} from '../../components/common/FollowUpDateTimePicker';
+import { updateLeadFollowupMeta } from '../../services/leadsApi';
+import { createSmartTask } from '../../services/smartTasksApi';
 import type { PolishOutcomeHint } from '../../utils/localRemarkCleaner';
 import { ConvertLeadWizardModal } from '../../components/leads/ConvertLeadWizardModal';
 import { EditLeadModal } from '../../components/leads/EditLeadModal';
@@ -213,7 +222,7 @@ export const AcquisitionCallModePage: React.FC = () => {
     refreshLeads,
   } = useLeads();
   const { addToast } = useToast();
-  const { openSmartTaskModal } = useNotifications();
+  const { openSmartTaskModal, refreshSmartTasks } = useNotifications();
 
   const execName = userDisplayName || user?.email?.split('@')[0] || 'Executive';
   const isSuperAdmin = enterpriseRole === 'super_admin';
@@ -879,7 +888,7 @@ export const AcquisitionCallModePage: React.FC = () => {
         effectiveNextStage === 'Lost'
           ? undefined
           : nextFollowup
-            ? new Date(nextFollowup).toISOString()
+            ? localDateTimeToIso(nextFollowup) || undefined
             : undefined;
 
       await logLeadCall({
@@ -892,6 +901,35 @@ export const AcquisitionCallModePage: React.FC = () => {
         isConnected: selectedOutcome.isConnected,
       });
 
+      if (followIso) {
+        const senderName = userDisplayName || user?.email?.split('@')[0] || 'Team';
+        void updateLeadFollowupMeta(currentLead.id, {
+          nextFollowupAt: followIso,
+          ownerId: user?.id || null,
+          note: composedSummary.slice(0, 300),
+        });
+        void createSmartTask({
+          title: `Scheduled Callback: ${currentLead.firmName}`,
+          description: composedSummary,
+          priority: selectedOutcome.isConnected ? 'Medium' : 'High',
+          category: 'Scheduled Callback',
+          workspace: 'leads_acquisition',
+          dueDateIso: followIso,
+          assignedToUserId: user?.id || null,
+          assignedToName: senderName,
+          assignedToRole: 'Executive',
+          createdByUserId: user?.id || null,
+          createdByName: senderName,
+          leadId: currentLead.id,
+          entityName: currentLead.firmName,
+        })
+          .then(() => refreshSmartTasks())
+          .catch(() => {
+            // Non-blocking task sync
+          });
+        emitScheduleUpdated();
+      }
+
       setIsTimerRunning(false);
       setCallDurationSecs(0);
       markCalled({
@@ -902,7 +940,9 @@ export const AcquisitionCallModePage: React.FC = () => {
         activeFilters: { queueFilter },
       });
       addToast(
-        `Logged "${selectedOutcome.outcome}" for ${currentLead.firmName}`,
+        followIso
+          ? `Logged "${selectedOutcome.outcome}" · Alarm set for ${formatCallbackIst(followIso)}`
+          : `Logged "${selectedOutcome.outcome}" for ${currentLead.firmName}`,
         'success',
       );
       if (queueFilter === 'new_uncalled') {
@@ -2150,40 +2190,16 @@ export const AcquisitionCallModePage: React.FC = () => {
                   )}
                 </div>
 
-                {/* Next Follow-Up */}
+                {/* Next Follow-Up (Exact Date + Time Scheduler & Screen Alarm) */}
                 {effectiveNextStage !== 'Lost' && (
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <label className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      Next follow-up
+                      Next follow-up &amp; alarm
                     </label>
-                    <div className="flex flex-wrap gap-1">
-                      <button
-                        type="button"
-                        onClick={() => applyFollowupPresetHours(2)}
-                        className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-[10.5px] font-medium hover:bg-slate-100 cursor-pointer"
-                      >
-                        +2h
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applyFollowupPresetHours(null, true)}
-                        className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-[10.5px] font-medium hover:bg-slate-100 cursor-pointer"
-                      >
-                        Tmr 11 AM
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applyFollowupPresetHours(72)}
-                        className="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-[10.5px] font-medium hover:bg-slate-100 cursor-pointer"
-                      >
-                        +3d
-                      </button>
-                    </div>
-                    <input
-                      type="datetime-local"
+                    <FollowUpDateTimePicker
                       value={nextFollowup}
-                      onChange={(e) => setNextFollowup(e.target.value)}
-                      className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-foreground"
+                      onChange={setNextFollowup}
+                      variant="growth"
                     />
                   </div>
                 )}
@@ -2235,8 +2251,9 @@ export const AcquisitionCallModePage: React.FC = () => {
                     onUndo={notesPolish.undoApply}
                     currentOutcomeLabel={UNIFIED_CALL_OUTCOMES[selectedOutcomeIdx]?.outcome || ''}
                     onApplyFollowUpDate={(isoDate) => {
-                      setNextFollowup(`${isoDate}T11:00`);
-                      addToast(`Follow-up set to ${isoDate}, 11:00 AM`, 'info');
+                      const smartTime = smartDefaultTimeForDate(isoDate);
+                      setNextFollowup(`${isoDate}T${smartTime}`);
+                      addToast(`Follow-up set to ${formatCallbackIst(`${isoDate}T${smartTime}`)}`, 'info');
                     }}
                     onApplyOutcomeHint={handleApplyLeadOutcomeHint}
                     variant="growth"

@@ -56,9 +56,45 @@ const mapCustomer = (data: any): Customer => ({
     outstandingBalance: Number(data.outstanding_balance) || 0,
     daysSinceLastOrder: Number(data.days_since_last_order) || 0,
     lastUpdated: data.last_updated,
+    nextFollowUpAt: data.next_follow_up_at || null,
+    nextFollowUpOwnerId: data.next_follow_up_owner_id || null,
+    nextFollowUpNote: data.next_follow_up_note || null,
     flag: data.flag,
     tags: data.tags || [],
 });
+
+/**
+ * Phase 9C: Persist exact callback timestamp + owner + note on public.customers.
+ * Gracefully no-ops if migration_phase9c_exact_time_call_schedule.sql has not been applied yet.
+ */
+export const updateCustomerNextFollowUp = async (
+    customerId: string,
+    payload: {
+        nextFollowUpAt: string | null;
+        ownerId?: string | null;
+        note?: string | null;
+    },
+): Promise<boolean> => {
+    try {
+        const { error } = await supabase
+            .from('customers')
+            .update({
+                next_follow_up_at: payload.nextFollowUpAt,
+                next_follow_up_owner_id: payload.ownerId ?? null,
+                next_follow_up_note: payload.note ?? null,
+            })
+            .eq('id', customerId);
+        if (error) {
+            if (/column .* does not exist|schema cache|PGRST204|42703/i.test(error.message || '')) {
+                return false;
+            }
+            return false;
+        }
+        return true;
+    } catch {
+        return false;
+    }
+};
 
 const mapSale = (data: any): Sale => ({
     id: data.id,

@@ -41,6 +41,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { ResumeCallSessionBanner } from '../../components/call-mode/ResumeCallSessionBanner';
 import { useCallModeSession } from '../../hooks/useCallModeSession';
 import { formatINR, formatLakhs } from '../../lib/currencyFormat';
+import { formatCallbackIst } from '../../components/common/FollowUpDateTimePicker';
 import {
   formatDailyAvgTalkTime,
   formatTalkTimeMinutes,
@@ -481,18 +482,8 @@ export const AcquisitionDashboardPage: React.FC = () => {
         const isToday = !isOverdue && targetTs >= startOfTodayMs && targetTs <= endOfTodayMs;
         const diffMins = Math.max(1, Math.round(Math.abs(Date.now() - targetTs) / 60_000));
         const timeTag = isOverdue
-          ? diffMins >= 60
-            ? `Overdue ${Math.round(diffMins / 60)}h`
-            : `Overdue ${diffMins}m`
-          : targetTs > endOfTodayMs
-          ? new Date(l.nextFollowupAt as string).toLocaleDateString('en-IN', {
-              day: '2-digit',
-              month: 'short',
-            })
-          : `Due ${new Date(l.nextFollowupAt as string).toLocaleTimeString('en-IN', {
-              hour: '2-digit',
-              minute: '2-digit',
-            })}`;
+          ? `${formatCallbackIst(l.nextFollowupAt)} · Overdue`
+          : formatCallbackIst(l.nextFollowupAt);
         return {
           lead: l,
           isOverdue,

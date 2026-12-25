@@ -55,6 +55,9 @@ export interface Customer {
   outstandingBalance: number;
   daysSinceLastOrder: number;
   lastUpdated: string; // ISO string
+  nextFollowUpAt?: string | null;
+  nextFollowUpOwnerId?: string | null;
+  nextFollowUpNote?: string | null;
   flag?: 'Green' | 'Red'; // Added for Call Mode
   tags?: string[]; // Custom labels
 }
@@ -629,6 +632,8 @@ export interface Lead {
   assignedAt: string;
   firstContactedAt?: string | null;
   nextFollowupAt?: string | null;
+  nextFollowupOwnerId?: string | null;
+  nextFollowupNote?: string | null;
   slaBreached: boolean;
   territoryLockType?: MonopolyStatus | null;
   monopolyReservedUntil?: string | null;

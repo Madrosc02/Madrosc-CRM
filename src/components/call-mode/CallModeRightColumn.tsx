@@ -20,7 +20,19 @@ import {
     Zap,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import { useNotifications } from '../notifications/GlobalNotificationCenter';
+import { updateCustomerNextFollowUp } from '../../services/api';
+import { createSmartTask } from '../../services/smartTasksApi';
+import {
+    buildFutureLocalDateTime,
+    emitScheduleUpdated,
+    FollowUpDateTimePicker,
+    formatCallbackIst,
+    localDateTimeToIso,
+    smartDefaultTimeForDate,
+} from '../common/FollowUpDateTimePicker';
 import {
     formatActivityRemark,
     parseActivityRemark,
@@ -132,12 +144,16 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
     onOpenFullActivityTab,
 }) => {
     const { addRemark, addTask, parseRemarkAndExtract } = useApp();
+    const { user, userDisplayName } = useAuth();
+    const { refreshSmartTasks } = useNotifications();
     const { addToast } = useToast();
     const navigate = useNavigate();
 
     const [disposition, setDisposition] = useState<ActivityOutcome>('Connected');
     const [scheduleFollowUp, setScheduleFollowUp] = useState(true);
-    const [followUpDate, setFollowUpDate] = useState(() => addDaysLocalIso(5));
+    const [followUpDateTime, setFollowUpDateTime] = useState(() =>
+        buildFutureLocalDateTime({ daysFromToday: 5, hour: 11, minute: 0 }),
+    );
     const [isSaving, setIsSaving] = useState(false);
     const [isRecording, setIsRecording] = useState(false);
     const [voiceTriggerKey, setVoiceTriggerKey] = useState(0);
@@ -185,7 +201,9 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
 
     const handleDispositionSelect = (opt: (typeof DISPOSITIONS)[number]) => {
         setDisposition(opt.value);
-        setFollowUpDate(addDaysLocalIso(opt.followUpDays));
+        setFollowUpDateTime(
+            buildFutureLocalDateTime({ daysFromToday: opt.followUpDays, hour: 11, minute: 0 }),
+        );
     };
 
     const handleVoiceRecord = () => {
@@ -240,13 +258,44 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                 body: preset.note,
             });
             await addRemark(customer.id, formatted);
-            await addTask({
-                customerId: customer.id,
-                customerName: customer.firmName || customer.name,
-                task: preset.taskTitle,
-                dueDate: preset.dueIso,
+
+            const firmName = customer.firmName || customer.name;
+            const senderName = userDisplayName || user?.email?.split('@')[0] || owner || 'Team';
+            try {
+                await createSmartTask({
+                    title: preset.taskTitle,
+                    description: preset.note,
+                    priority: preset.outcome === 'NoAnswer' ? 'Medium' : 'High',
+                    category: 'Scheduled Callback',
+                    workspace: 'partner_crm',
+                    dueDateIso: preset.dueIso,
+                    assignedToUserId: user?.id || null,
+                    assignedToName: senderName,
+                    assignedToRole: 'Executive',
+                    createdByUserId: user?.id || null,
+                    createdByName: senderName,
+                    customerId: customer.id,
+                    customerName: firmName,
+                    entityName: firmName,
+                });
+                void refreshSmartTasks();
+            } catch {
+                await addTask({
+                    customerId: customer.id,
+                    customerName: firmName,
+                    task: preset.taskTitle,
+                    dueDate: preset.dueIso,
+                });
+            }
+
+            void updateCustomerNextFollowUp(customer.id, {
+                nextFollowUpAt: preset.dueIso,
+                ownerId: user?.id || null,
+                note: preset.note,
             });
-            addToast(`Logged "${preset.label}" & scheduled follow-up`, 'success');
+            emitScheduleUpdated();
+
+            addToast(`Logged "${preset.label}" · Alarm set for ${formatCallbackIst(preset.dueIso)}`, 'success');
             onNoteSaved?.();
         } catch (err: any) {
             addToast(err?.message || 'Failed to save quick outcome', 'error');
@@ -271,25 +320,56 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                 body: `${remarkText.trim()}${durationTag}`,
             });
             const savedRemark = await addRemark(customer.id, formatted);
+            const exactFollowUpIso = scheduleFollowUp ? localDateTimeToIso(followUpDateTime) : null;
+            const firmName = customer.firmName || customer.name;
+            const senderName = userDisplayName || user?.email?.split('@')[0] || owner || 'Team';
 
-            if (scheduleFollowUp && followUpDate) {
-                await addTask({
-                    customerId: customer.id,
-                    customerName: customer.firmName || customer.name,
-                    task: `${dispConfig.label}: ${dispConfig.defaultTask(customer.firmName || customer.name)}`,
-                    dueDate: `${followUpDate}T10:00:00`,
+            if (scheduleFollowUp && exactFollowUpIso) {
+                const taskTitle = `${dispConfig.label}: ${dispConfig.defaultTask(firmName)}`;
+                try {
+                    await createSmartTask({
+                        title: taskTitle,
+                        description: remarkText.trim(),
+                        priority: disposition === 'PaymentPromised' ? 'High' : 'Medium',
+                        category: 'Scheduled Callback',
+                        workspace: 'partner_crm',
+                        dueDateIso: exactFollowUpIso,
+                        assignedToUserId: user?.id || null,
+                        assignedToName: senderName,
+                        assignedToRole: 'Executive',
+                        createdByUserId: user?.id || null,
+                        createdByName: senderName,
+                        customerId: customer.id,
+                        customerName: firmName,
+                        entityName: firmName,
+                    });
+                    void refreshSmartTasks();
+                } catch {
+                    await addTask({
+                        customerId: customer.id,
+                        customerName: firmName,
+                        task: taskTitle,
+                        dueDate: exactFollowUpIso,
+                    });
+                }
+
+                void updateCustomerNextFollowUp(customer.id, {
+                    nextFollowUpAt: exactFollowUpIso,
+                    ownerId: user?.id || null,
+                    note: remarkText.trim().slice(0, 300),
                 });
+                emitScheduleUpdated();
             }
 
             let aiSummary = '';
             try {
                 const extracted = await parseRemarkAndExtract({
                     customerId: customer.id,
-                    customerName: customer.firmName || customer.name,
+                    customerName: firmName,
                     remarkId: savedRemark?.id ?? null,
                     remarkText: remarkText.trim(),
                     execName: owner,
-                    skipTaskIfAlreadyScheduled: Boolean(scheduleFollowUp && followUpDate),
+                    skipTaskIfAlreadyScheduled: Boolean(scheduleFollowUp && exactFollowUpIso),
                 });
                 const extras: string[] = [];
                 if (extracted.createdCommitment) {
@@ -312,8 +392,8 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
 
             setRemarkText('');
             addToast(
-                scheduleFollowUp
-                    ? `Call logged (${dispConfig.label}) & follow-up set for ${formatDisplayDate(followUpDate)}${aiSummary}`
+                scheduleFollowUp && exactFollowUpIso
+                    ? `Call logged (${dispConfig.label}) · Alarm set for ${formatCallbackIst(exactFollowUpIso)}${aiSummary}`
                     : `Call logged (${dispConfig.label})${aiSummary}`,
                 'success',
             );
@@ -392,7 +472,10 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
     }, [unifiedFeed, feedFilter]);
 
     const firmLabel = customer.firmName || customer.name;
-    const plus2hIso = new Date(Date.now() + 2 * 3600 * 1000).toISOString().slice(0, 19);
+    const plus2hIso = new Date(Date.now() + 2 * 3600 * 1000).toISOString();
+    const tomorrow11Iso = localDateTimeToIso(
+        buildFutureLocalDateTime({ daysFromToday: 1, hour: 11, minute: 0 }),
+    )!;
 
     const logCallCard = (
         <section className="rounded-xl border border-border bg-card shadow-sm flex flex-col overflow-hidden">
@@ -438,8 +521,8 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                                 outcome: 'NoAnswer',
                                 note: 'Dialed partner — no answer / ringing. Retry tomorrow.',
                                 taskTitle: `Retry Call (No Answer): ${firmLabel}`,
-                                dueIso: `${addDaysLocalIso(1)}T10:00:00`,
-                                label: 'No Answer +1d',
+                                dueIso: tomorrow11Iso,
+                                label: 'No Answer +1d (11 AM)',
                             })
                         }
                         className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-0.5 font-semibold text-foreground hover:border-primary hover:text-primary cursor-pointer"
@@ -503,37 +586,33 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                         onUndo={remarkPolish.undoApply}
                         currentOutcomeLabel={currentDispositionLabel}
                         onApplyFollowUpDate={(isoDate) => {
+                            const smartTime = smartDefaultTimeForDate(isoDate);
                             setScheduleFollowUp(true);
-                            setFollowUpDate(isoDate);
-                            addToast(`Follow-up date set to ${isoDate}`, 'info');
+                            setFollowUpDateTime(`${isoDate}T${smartTime}`);
+                            addToast(`Follow-up set to ${formatCallbackIst(`${isoDate}T${smartTime}`)}`, 'info');
                         }}
                         onApplyOutcomeHint={handleApplyOutcomeHint}
                         variant="partner"
                     />
                 </div>
 
-                {/* Auto-suggested Follow-Up Task Date */}
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
-                    <label className="inline-flex items-center gap-2 text-foreground cursor-pointer">
+                {/* Auto-suggested Exact Date + Time Follow-Up Scheduler */}
+                <div className="space-y-2 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs">
+                    <label className="inline-flex items-center gap-2 font-semibold text-foreground cursor-pointer">
                         <input
                             type="checkbox"
                             checked={scheduleFollowUp}
                             onChange={(e) => setScheduleFollowUp(e.target.checked)}
                             className="h-3.5 w-3.5 rounded border-border bg-card text-primary focus:ring-primary"
                         />
-                        <span>Auto-schedule follow-up</span>
+                        <span>Auto-schedule callback &amp; screen alarm</span>
                     </label>
                     {scheduleFollowUp && (
-                        <div className="inline-flex items-center gap-1.5">
-                            <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
-                            <input
-                                type="date"
-                                aria-label="Suggested follow-up date"
-                                value={followUpDate}
-                                onChange={(e) => setFollowUpDate(e.target.value)}
-                                className="rounded border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground focus:border-primary focus:outline-none"
-                            />
-                        </div>
+                        <FollowUpDateTimePicker
+                            value={followUpDateTime}
+                            onChange={setFollowUpDateTime}
+                            variant="partner"
+                        />
                     )}
                 </div>
 
@@ -620,7 +699,7 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                                             {item.badge && item.badge !== item.kind ? ` · ${item.badge}` : ''}
                                         </span>
                                         <span className="text-[10px] text-muted-foreground tabular-nums">
-                                            {item.dateIso ? formatDisplayDate(item.dateIso.slice(0, 10)) : '—'}
+                                            {item.dateIso ? formatCallbackIst(item.dateIso) : '—'}
                                         </span>
                                     </div>
                                     <p className="mt-0.5 text-foreground leading-snug whitespace-pre-line">
