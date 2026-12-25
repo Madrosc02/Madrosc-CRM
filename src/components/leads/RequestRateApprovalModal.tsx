@@ -71,7 +71,7 @@ export const RequestRateApprovalModal: React.FC<RequestRateApprovalModalProps> =
         proformaId,
         requestType,
         productSummary: productSummary.trim(),
-        standardOffer: standardOffer.trim() || 'Standard Company PTR/PTS & 10+1',
+        standardOffer: standardOffer.trim() || 'Standard Company Rate & 10+1',
         requestedOffer: requestedOffer.trim(),
         expectedOrderValue: Number(expectedOrderValue) || 0,
         justification: justification.trim() || `Exception requested for ${lead.firmName}.`,
@@ -187,7 +187,7 @@ export const RequestRateApprovalModal: React.FC<RequestRateApprovalModalProps> =
                 type="text"
                 value={standardOffer}
                 onChange={(e) => setStandardOffer(e.target.value)}
-                placeholder="e.g. ₹410 PTS · 10+1 Standard"
+                placeholder="e.g. ₹410 Rate · 10+1 Standard"
                 className="w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground"
               />
             </div>
@@ -200,7 +200,7 @@ export const RequestRateApprovalModal: React.FC<RequestRateApprovalModalProps> =
                 required
                 value={requestedOffer}
                 onChange={(e) => setRequestedOffer(e.target.value)}
-                placeholder="e.g. ₹390 PTS · 10+2 Intro Slab"
+                placeholder="e.g. ₹390 Rate · 10+2 Intro Slab"
                 className="w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground"
               />
             </div>

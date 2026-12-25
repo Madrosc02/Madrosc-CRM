@@ -670,7 +670,7 @@ const CallMode: React.FC = () => {
                 gst += sub * (gstPct / 100);
                 return `• ${l.product.brandName} (${l.product.packing || '10x10'}): ${l.qty} Boxes${
                     free > 0 ? ` + ${free} Free` : ''
-                } @ PTR ₹${ptr} [${l.slab}] = ${formatINR(Math.round(sub))}`;
+                } @ Rate ₹${ptr} [${l.slab}] = ${formatINR(Math.round(sub))}`;
             })
             .join('\n');
 

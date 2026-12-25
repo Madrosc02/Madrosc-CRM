@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { formatINR } from '../../lib/currencyFormat';
 import type { ProductMetrics } from '../../utils/productAnalytics';
@@ -33,6 +34,10 @@ export const PriceListExporterModal: React.FC<PriceListExporterModalProps> = ({
   preselectedIds,
 }) => {
   const { addToast } = useToast();
+  const { user, enterpriseRole } = useAuth();
+  const isSuperAdmin =
+    user?.email?.toLowerCase() === 'mirmehrajahmad31@gmail.com' ||
+    enterpriseRole === 'super_admin';
 
   const allSegments = useMemo(
     () =>
@@ -45,6 +50,7 @@ export const PriceListExporterModal: React.FC<PriceListExporterModalProps> = ({
   const [selectedSegments, setSelectedSegments] = useState<Set<string>>(new Set());
   const [schemeOverride, setSchemeOverride] = useState<(typeof SCHEME_OPTIONS)[number]>('SKU Default');
   const [hideConfidential, setHideConfidential] = useState<boolean>(true);
+  const effectiveHideConfidential = isSuperAdmin ? hideConfidential : true;
   const [onlySelectedRows, setOnlySelectedRows] = useState<boolean>(
     Boolean(preselectedIds && preselectedIds.size > 0),
   );
@@ -85,7 +91,7 @@ export const PriceListExporterModal: React.FC<PriceListExporterModalProps> = ({
       return [
         `${idx + 1}. *${p.brandName}* (${p.packing})`,
         `   ${p.composition}`,
-        `   MRP: ${formatINR(econ?.mrp ?? p.mrp)} | PTR: ${formatINR(econ?.ptr ?? 0)} | *Net Rate: ${formatINR(econ?.netPcdRate ?? p.purchaseRate)}* | Scheme: *${scheme}*`,
+        `   *Rate: ${formatINR(econ?.netPcdRate ?? p.purchaseRate)}* | MRP: ${formatINR(econ?.mrp ?? p.mrp)} | Scheme: *${scheme}*`,
       ].join('\n');
     });
 
@@ -113,14 +119,12 @@ export const PriceListExporterModal: React.FC<PriceListExporterModalProps> = ({
       'Pack Size',
       'HSN Code',
       'GST %',
+      'Rate (INR)',
       'MRP (INR)',
-      'PTR (INR)',
-      'PTS (INR)',
-      'Net PCD Rate (INR)',
       'Trade Scheme',
       'Packaging Status',
     ];
-    const headers = hideConfidential
+    const headers = effectiveHideConfidential
       ? baseHeaders
       : [...baseHeaders, 'Landing Cost (INR)', 'Net Margin %'];
 
@@ -136,14 +140,12 @@ export const PriceListExporterModal: React.FC<PriceListExporterModalProps> = ({
         `"${(p.packing || '').replace(/"/g, '""')}"`,
         `"${p.hsnCode || '30049099'}"`,
         econ?.gstPercentage ?? p.gstPercentage ?? 5,
-        econ?.mrp ?? p.mrp,
-        econ?.ptr ?? 0,
-        econ?.pts ?? 0,
         econ?.netPcdRate ?? p.purchaseRate,
+        econ?.mrp ?? p.mrp,
         `"${scheme}"`,
         `"${econ?.artworkStatus || 'Market Ready'}"`,
       ];
-      if (!hideConfidential) {
+      if (!effectiveHideConfidential) {
         baseCols.push(econ?.landingCost ?? 0, (m?.averageMarginPercent ?? 0).toFixed(1));
       }
       return baseCols.join(',');
@@ -153,11 +155,11 @@ export const PriceListExporterModal: React.FC<PriceListExporterModalProps> = ({
     const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `madrosc_pcd_price_list_${hideConfidential ? 'partner_safe' : 'internal'}_${new Date().toISOString().split('T')[0]}.csv`;
+    link.download = `madrosc_pcd_price_list_${effectiveHideConfidential ? 'partner_safe' : 'internal'}_${new Date().toISOString().split('T')[0]}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    addToast(`Exported ${targetProducts.length} SKU(s) CSV (${hideConfidential ? 'Partner-Safe' : 'Internal'}).`, 'success');
+    addToast(`Exported ${targetProducts.length} SKU(s) CSV (${effectiveHideConfidential ? 'Partner-Safe' : 'Internal'}).`, 'success');
   };
 
   const handlePrintPdf = () => {
@@ -185,12 +187,11 @@ export const PriceListExporterModal: React.FC<PriceListExporterModalProps> = ({
             <td>${esc(p.composition)}</td>
             <td>${esc(p.packing)}</td>
             <td style="font-family:monospace">${esc(p.hsnCode || '30049099')} (${econ?.gstPercentage ?? 5}%)</td>
-            <td style="text-align:right;font-family:monospace">${formatINR(econ?.mrp ?? p.mrp)}</td>
-            <td style="text-align:right;font-family:monospace">${formatINR(econ?.ptr ?? 0)}</td>
             <td style="text-align:right;font-family:monospace;font-weight:700;color:#1d4ed8">${formatINR(econ?.netPcdRate ?? p.purchaseRate)}</td>
+            <td style="text-align:right;font-family:monospace">${formatINR(econ?.mrp ?? p.mrp)}</td>
             <td style="text-align:center"><strong>${esc(scheme)}</strong></td>
             ${
-              hideConfidential
+              effectiveHideConfidential
                 ? ''
                 : `<td style="text-align:right;font-family:monospace">${formatINR(econ?.landingCost ?? 0)}</td><td style="text-align:right;font-weight:700">${(m?.averageMarginPercent ?? 0).toFixed(1)}%</td>`
             }
@@ -220,15 +221,15 @@ export const PriceListExporterModal: React.FC<PriceListExporterModalProps> = ({
             </div>
             <div style="text-align:right;font-size:11px;color:#475569;">
               Generated: ${new Date().toLocaleDateString('en-IN')}<br/>
-              ${hideConfidential ? 'Partner-Safe Edition (Costs Hidden)' : 'Internal Deal-Desk Edition'}
+              ${effectiveHideConfidential ? 'Partner-Safe Edition (Costs Hidden)' : 'Internal Admin Edition'}
             </div>
           </div>
           <table>
             <thead>
               <tr>
                 <th>#</th><th>Brand &amp; Segment</th><th>Composition / Salt</th><th>Pack</th><th>HSN / GST</th>
-                <th style="text-align:right">MRP</th><th style="text-align:right">PTR</th><th style="text-align:right">Net PCD</th><th style="text-align:center">Scheme</th>
-                ${hideConfidential ? '' : '<th style="text-align:right">Cost</th><th style="text-align:right">Margin %</th>'}
+                <th style="text-align:right">Rate</th><th style="text-align:right">MRP</th><th style="text-align:center">Scheme</th>
+                ${effectiveHideConfidential ? '' : '<th style="text-align:right">Cost</th><th style="text-align:right">Margin %</th>'}
               </tr>
             </thead>
             <tbody>${rowsHtml}</tbody>
@@ -284,26 +285,35 @@ export const PriceListExporterModal: React.FC<PriceListExporterModalProps> = ({
         </div>
 
         <div className="p-5 overflow-y-auto space-y-4 text-xs flex-1 custom-scrollbar">
-          {/* Confidentiality Guardrail */}
-          <label className="flex items-start justify-between gap-3 p-3 rounded-xl border border-emerald-200/80 dark:border-emerald-800/50 bg-emerald-50/70 dark:bg-emerald-950/25 cursor-pointer">
-            <div className="flex items-start gap-2.5">
-              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold text-emerald-900 dark:text-emerald-200">
-                  Hide Confidential Landing Cost &amp; Net Margin Columns
-                </p>
-                <p className="text-[11px] text-emerald-700/90 dark:text-emerald-300/80 mt-0.5">
-                  Recommended before emailing or WhatsApp-ing rate cards to franchise partners.
-                </p>
+          {/* Confidentiality Guardrail (toggle only for Super Admin; forced ON for all other users) */}
+          {isSuperAdmin ? (
+            <label className="flex items-start justify-between gap-3 p-3 rounded-xl border border-emerald-200/80 dark:border-emerald-800/50 bg-emerald-50/70 dark:bg-emerald-950/25 cursor-pointer">
+              <div className="flex items-start gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold text-emerald-900 dark:text-emerald-200">
+                    Hide Confidential Landing Cost &amp; Net Margin Columns
+                  </p>
+                  <p className="text-[11px] text-emerald-700/90 dark:text-emerald-300/80 mt-0.5">
+                    Recommended before emailing or WhatsApp-ing rate cards to franchise partners.
+                  </p>
+                </div>
               </div>
+              <input
+                type="checkbox"
+                checked={hideConfidential}
+                onChange={(e) => setHideConfidential(e.target.checked)}
+                className="mt-0.5 w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+              />
+            </label>
+          ) : (
+            <div className="flex items-start gap-2.5 p-3 rounded-xl border border-emerald-200/80 dark:border-emerald-800/50 bg-emerald-50/70 dark:bg-emerald-950/25">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+              <p className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-200">
+                Partner-Safe Export: Shows only Rate, MRP, Packing, Composition, HSN, GST &amp; Scheme.
+              </p>
             </div>
-            <input
-              type="checkbox"
-              checked={hideConfidential}
-              onChange={(e) => setHideConfidential(e.target.checked)}
-              className="mt-0.5 w-4 h-4 rounded accent-emerald-600 cursor-pointer"
-            />
-          </label>
+          )}
 
           {preselectedIds && preselectedIds.size > 0 && (
             <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">

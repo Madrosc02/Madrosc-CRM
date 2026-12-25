@@ -195,7 +195,8 @@ export const GrowthCommandBar: React.FC<GrowthCommandBarProps> = ({ isOpen, onOp
                       key={sku.id}
                       type="button"
                       onClick={() => {
-                        const snippet = `${sku.brandName} (${sku.composition}) · ${sku.packing} · MRP ₹${sku.mrp} | PTR ₹${sku.ptr} | PTS ₹${sku.pts} · Scheme: ${sku.schemeLabel}`;
+                        const rate = Number(sku.ptr) > 0 ? sku.ptr : Number(sku.pts) > 0 ? sku.pts : sku.mrp;
+                        const snippet = `${sku.brandName} (${sku.composition}) · ${sku.packing} · Rate ₹${rate} | MRP ₹${sku.mrp} · Scheme: ${sku.schemeLabel}`;
                         navigator.clipboard?.writeText(snippet).catch(() => {});
                         addToast(`Copied ${sku.brandName} rates & scheme to clipboard.`, 'success');
                         onOpenChange(false);
@@ -215,7 +216,7 @@ export const GrowthCommandBar: React.FC<GrowthCommandBarProps> = ({ isOpen, onOp
                         </p>
                       </div>
                       <span className="font-mono text-[11px] font-semibold text-foreground shrink-0">
-                        MRP {formatINR(sku.mrp)} · PTR {formatINR(sku.ptr)} · PTS {formatINR(sku.pts)}
+                        Rate {formatINR(Number(sku.ptr) > 0 ? sku.ptr : Number(sku.pts) > 0 ? sku.pts : sku.mrp)} · MRP {formatINR(sku.mrp)}
                       </span>
                     </button>
                   ))
@@ -263,7 +264,7 @@ export const GrowthCommandBar: React.FC<GrowthCommandBarProps> = ({ isOpen, onOp
             <div className="border-t border-border bg-muted/40 px-4 py-2 flex items-center justify-between text-[11px] text-muted-foreground">
               <span className="inline-flex items-center gap-1">
                 <Sparkles className="size-3 text-primary" />
-                Click a lead for Call Mode, or an SKU to copy PTR/PTS + open Catalog
+                Click a lead for Call Mode, or an SKU to copy Rate &amp; MRP + open Catalog
               </span>
               <span className="font-mono">Ctrl+K / Cmd+K</span>
             </div>

@@ -538,10 +538,10 @@ export const LEAD_WHATSAPP_TEMPLATES: LeadWhatsAppTemplate[] = [
   },
   {
     id: 'lead-price-list',
-    name: 'Price List & PTR/PTS Sheet',
+    name: 'Price List & Rate Sheet',
     outcome: 'Price List Shared',
     activityType: 'Price List Shared',
-    body: 'Hi {{contact_person}}, sharing Madrosc Pharma’s latest PCD Rate Card (MRP, PTR & PTS) with active 10+1 / 10+2 scheme slabs for {{firm_name}} ({{district}}). Let us know your priority therapeutic segments ({{segments}}) so we can dispatch your starter visual aid & sample kit!',
+    body: 'Hi {{contact_person}}, sharing Madrosc Pharma’s latest PCD Rate Card (Rate & MRP) with active 10+1 / 10+2 scheme slabs for {{firm_name}} ({{district}}). Let us know your priority therapeutic segments ({{segments}}) so we can dispatch your starter visual aid & sample kit!',
   },
   {
     id: 'lead-followup-reminder',
@@ -714,8 +714,9 @@ export function buildWhatsAppPitchMessage(params: {
   if (selectedSkus.length > 0) {
     lines.push('', '*📋 Curated Product Rate & Scheme Sheet (WHO-GMP):*');
     selectedSkus.forEach((p, idx) => {
+      const rate = Number(p.ptr) > 0 ? Number(p.ptr) : Number(p.pts) > 0 ? Number(p.pts) : Number(p.mrp) || 0;
       lines.push(
-        `${idx + 1}. *${p.brandName}* (${p.composition}) | Pack: ${p.packing} | MRP: ₹${p.mrp} | PTR: ₹${p.ptr} | PTS: ₹${p.pts} | Scheme: *${p.schemeLabel}*`,
+        `${idx + 1}. *${p.brandName}* (${p.composition}) | Pack: ${p.packing} | Rate: ₹${rate} | MRP: ₹${p.mrp} | Scheme: *${p.schemeLabel}*`,
       );
     });
   }

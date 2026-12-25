@@ -47,10 +47,12 @@ export const PitchCatalogPage: React.FC = () => {
   const generatedSheetText = useMemo(() => {
     const list = selectedProducts.length > 0 ? selectedProducts : filtered.slice(0, 10);
     const lines = list.map(
-      (p, i) =>
-        `${i + 1}. *${p.brandName}* (${p.composition}) | Pack: ${p.packing} | MRP: ₹${p.mrp} | PTR: ₹${p.ptr} | PTS: ₹${p.pts} | Scheme: *${p.schemeLabel}*${
+      (p, i) => {
+        const rate = Number(p.ptr) > 0 ? Number(p.ptr) : Number(p.pts) > 0 ? Number(p.pts) : Number(p.mrp) || 0;
+        return `${i + 1}. *${p.brandName}* (${p.composition}) | Pack: ${p.packing} | Rate: ₹${rate} | MRP: ₹${p.mrp} | Scheme: *${p.schemeLabel}*${
           p.lifecycleTag === 'New Launch' ? ' [NEW LAUNCH]' : ''
-        }`,
+        }`;
+      },
     );
     return [
       '*Madrosc Pharma — PCD Franchise Rate & Scheme Sheet*',
@@ -107,7 +109,7 @@ export const PitchCatalogPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground">Product Pitch Catalog</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Commercial PCD portfolio (MRP, PTR, PTS, Schemes &amp; Clinical Uses) synced live for prospect pitching
+            Commercial PCD portfolio (Rate, MRP, Schemes &amp; Clinical Uses) synced live for prospect pitching
           </p>
         </div>
 
@@ -181,9 +183,8 @@ export const PitchCatalogPage: React.FC = () => {
                 <th className="px-4 py-3">Brand &amp; Composition</th>
                 <th className="px-4 py-3">Segment</th>
                 <th className="px-4 py-3">Packing</th>
+                <th className="px-4 py-3 text-right">Rate</th>
                 <th className="px-4 py-3 text-right">MRP</th>
-                <th className="px-4 py-3 text-right">PTR</th>
-                <th className="px-4 py-3 text-right">PTS</th>
                 <th className="px-4 py-3">Scheme</th>
                 <th className="px-4 py-3 text-center">Medical Uses</th>
               </tr>
@@ -191,12 +192,15 @@ export const PitchCatalogPage: React.FC = () => {
             <tbody className="divide-y divide-border">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-6 py-10 text-center text-muted-foreground">
+                  <td colSpan={8} className="px-6 py-10 text-center text-muted-foreground">
                     No active formulations match the current filter.
                   </td>
                 </tr>
               ) : (
-                filtered.map((p) => (
+                filtered.map((p) => {
+                  const billingRate =
+                    Number(p.ptr) > 0 ? Number(p.ptr) : Number(p.pts) > 0 ? Number(p.pts) : Number(p.mrp) || 0;
+                  return (
                   <tr key={p.id} className="hover:bg-muted/30">
                     <td className="px-3 py-3">
                       <input
@@ -218,13 +222,10 @@ export const PitchCatalogPage: React.FC = () => {
                     </td>
                     <td className="px-4 py-3 text-foreground font-medium">{p.segment}</td>
                     <td className="px-4 py-3 font-mono text-muted-foreground">{p.packing}</td>
+                    <td className="px-4 py-3 text-right font-mono font-bold text-primary">
+                      {formatINR(billingRate)}
+                    </td>
                     <td className="px-4 py-3 text-right font-mono">{formatINR(p.mrp)}</td>
-                    <td className="px-4 py-3 text-right font-mono font-semibold text-primary">
-                      {formatINR(p.ptr)}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono font-semibold text-emerald-700 dark:text-emerald-400">
-                      {formatINR(p.pts)}
-                    </td>
                     <td className="px-4 py-3">
                       <span className="rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
                         {p.schemeLabel}
@@ -249,7 +250,8 @@ export const PitchCatalogPage: React.FC = () => {
                       </button>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>

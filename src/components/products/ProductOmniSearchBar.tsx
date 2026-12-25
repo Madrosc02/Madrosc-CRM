@@ -75,7 +75,7 @@ export const ProductOmniSearchBar: React.FC<ProductOmniSearchBarProps> = ({
 
   const handleCopyQuoteSnippet = (item: (typeof results)[number]) => {
     const { product, econ } = item;
-    const text = `${product.brandName} (${product.composition}) | Pack: ${product.packing} | PTR: ${formatINR(econ.ptr)} | Net Rate: ${formatINR(econ.netPcdRate)} | Scheme: ${econ.schemeLabel} | Stock: ${econ.availableBoxes} boxes`;
+    const text = `${product.brandName} (${product.composition}) | Pack: ${product.packing} | Rate: ${formatINR(econ.netPcdRate)} | MRP: ${formatINR(econ.mrp)} | Scheme: ${econ.schemeLabel} | Stock: ${econ.availableBoxes} boxes`;
     navigator.clipboard.writeText(text);
     setCopiedId(product.id);
     addToast(`Copied rate card for ${product.brandName}`, 'success');
@@ -253,11 +253,11 @@ export const ProductOmniSearchBar: React.FC<ProductOmniSearchBarProps> = ({
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0 text-[11px]">
                       <div className="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 font-mono">
-                        <span className="text-slate-500 dark:text-slate-400">PTR </span>
-                        <strong className="text-slate-900 dark:text-white">{formatINR(econ.ptr)}</strong>
-                        <span className="mx-1.5 text-slate-300 dark:text-slate-600">|</span>
-                        <span className="text-slate-500 dark:text-slate-400">Net </span>
+                        <span className="text-slate-500 dark:text-slate-400">Rate </span>
                         <strong className="text-blue-600 dark:text-blue-400">{formatINR(econ.netPcdRate)}</strong>
+                        <span className="mx-1.5 text-slate-300 dark:text-slate-600">|</span>
+                        <span className="text-slate-500 dark:text-slate-400">MRP </span>
+                        <strong className="text-slate-900 dark:text-white">{formatINR(econ.mrp)}</strong>
                       </div>
 
                       <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-bold text-[10px]">

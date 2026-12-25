@@ -190,20 +190,15 @@ export const MargProductSelectModal: React.FC<MargProductSelectModalProps> = ({
                 <th className="px-4 py-2.5 text-left font-bold">Brand Name &amp; Packing</th>
                 <th className="px-3 py-2.5 text-left font-bold">Salt / Composition</th>
                 <th className="px-3 py-2.5 text-center font-bold">Stock</th>
-                <th className="px-3 py-2.5 text-right font-bold">MRP</th>
-                <th className="px-3 py-2.5 text-right font-bold">
-                  PTR {rateBasis === 'PTR' ? '★' : ''}
-                </th>
-                <th className="px-3 py-2.5 text-right font-bold">
-                  PTS {rateBasis === 'PTS' ? '★' : ''}
-                </th>
+                <th className="px-3 py-2.5 text-right font-bold">Rate (₹)</th>
+                <th className="px-3 py-2.5 text-right font-bold">MRP (₹)</th>
                 <th className="px-4 py-2.5 text-left font-bold">Scheme</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-sm text-muted-foreground">
+                  <td colSpan={6} className="py-12 text-center text-sm text-muted-foreground">
                     No live products matched &ldquo;{query}&rdquo;.
                   </td>
                 </tr>
@@ -211,6 +206,12 @@ export const MargProductSelectModal: React.FC<MargProductSelectModalProps> = ({
                 filtered.map((product, idx) => {
                   const isActive = idx === activeIndex;
                   const stock = getStockPill(product);
+                  const displayRate =
+                    Number(product.ptr) > 0
+                      ? Number(product.ptr)
+                      : Number(product.pts) > 0
+                        ? Number(product.pts)
+                        : Number(product.mrp) || 0;
                   return (
                     <tr
                       key={product.id}
@@ -245,26 +246,11 @@ export const MargProductSelectModal: React.FC<MargProductSelectModalProps> = ({
                           {stock.label}
                         </span>
                       </td>
-                      <td className="px-3 py-2.5 text-right font-mono font-semibold">
+                      <td className="px-3 py-2.5 text-right font-mono font-extrabold text-primary">
+                        {formatINR(displayRate)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono font-semibold text-foreground">
                         {formatINR(product.mrp)}
-                      </td>
-                      <td
-                        className={`px-3 py-2.5 text-right font-mono ${
-                          rateBasis === 'PTR'
-                            ? 'font-extrabold text-primary'
-                            : 'text-foreground'
-                        }`}
-                      >
-                        {formatINR(product.ptr)}
-                      </td>
-                      <td
-                        className={`px-3 py-2.5 text-right font-mono ${
-                          rateBasis === 'PTS'
-                            ? 'font-extrabold text-primary'
-                            : 'text-foreground'
-                        }`}
-                      >
-                        {formatINR(product.pts)}
                       </td>
                       <td className="px-4 py-2.5 whitespace-nowrap">
                         <span className="rounded border border-emerald-500/35 bg-emerald-50/80 dark:bg-emerald-950/35 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">

@@ -98,6 +98,7 @@ export function openProformaPrintWindow(params: {
           <td>${esc(sanitizePharmaText(item.packing))}</td>
           <td class="num">${item.qty}</td>
           <td class="num">${item.freeQty > 0 ? `+${item.freeQty}` : '—'}</td>
+          <td class="num">${item.mrp && item.mrp > 0 ? formatINR(item.mrp) : '—'}</td>
           <td class="num">
             ${formatINR(item.appliedRate)}
             ${rateChanged ? `<div class="strike">${formatINR(item.standardRate)}</div>` : ''}
@@ -361,7 +362,7 @@ export function openProformaPrintWindow(params: {
             <div><strong>PI No:</strong> ${esc(proforma.proformaNumber)}</div>
             <div><strong>Date:</strong> ${esc(issueDate)}</div>
             <div><strong>Valid Until:</strong> ${esc(validUntilDate)} (${proforma.validityDays}d)</div>
-            <div><strong>Rate Basis:</strong> ${esc(proforma.rateBasis)} Billing</div>
+            <div><strong>Billing:</strong> Franchise Rate</div>
             <div><strong>Status:</strong> ${esc(proforma.status)}</div>
           </div>
         </div>
@@ -398,7 +399,8 @@ export function openProformaPrintWindow(params: {
             <th>Pack</th>
             <th class="num">Qty</th>
             <th class="num">Free</th>
-            <th class="num">${esc(proforma.rateBasis)} Rate</th>
+            <th class="num">MRP</th>
+            <th class="num">Rate</th>
             <th class="num">Disc</th>
             <th class="num">GST</th>
             <th class="num">Taxable</th>

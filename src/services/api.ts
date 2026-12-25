@@ -2180,8 +2180,11 @@ const mapSpecialMoleculeDemand = (row: any): SpecialMoleculeDemand => ({
 });
 
 export const fetchSpecialMoleculeDemands = async (
-    customersForSeed: Customer[] = []
+    _customersForSeed: Customer[] = []
 ): Promise<SpecialMoleculeDemand[]> => {
+    const cleanLocal = () =>
+        loadLocalSpecialDemands().filter((row) => !String(row.id || '').startsWith('smd-demo-'));
+
     try {
         await ensureAuthenticatedSession();
         const { data, error } = await supabase
@@ -2190,20 +2193,12 @@ export const fetchSpecialMoleculeDemands = async (
             .order('created_at', { ascending: false });
 
         if (error) {
-            console.warn('special_molecule_demands unavailable, using local store:', error.message);
-            const local = loadLocalSpecialDemands();
-            if (local.length > 0) return local;
-            const seeded = getDemoSpecialDemands(customersForSeed);
-            saveLocalSpecialDemands(seeded);
-            return seeded;
+            console.warn('special_molecule_demands unavailable, returning non-demo local entries only:', error.message);
+            return cleanLocal();
         }
-        const mapped = (data || []).map(mapSpecialMoleculeDemand);
-        if (mapped.length > 0) return mapped;
-        const local = loadLocalSpecialDemands();
-        return local.length > 0 ? local : getDemoSpecialDemands(customersForSeed);
+        return (data || []).map(mapSpecialMoleculeDemand);
     } catch {
-        const local = loadLocalSpecialDemands();
-        return local.length > 0 ? local : getDemoSpecialDemands(customersForSeed);
+        return cleanLocal();
     }
 };
 

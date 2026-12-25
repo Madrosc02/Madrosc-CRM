@@ -27,6 +27,7 @@ import {
   savePcdProductOverride,
   simulateDealDeskScheme,
 } from '../../lib/pcdUnitEconomics';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 
 interface SkuDossierDrawerProps {
@@ -36,6 +37,7 @@ interface SkuDossierDrawerProps {
   invoices: Invoice[];
   payments: Payment[];
   products: Product[];
+  showAdminCost?: boolean;
   onClose: () => void;
   onEdit: (product: Product) => void;
 }
@@ -50,10 +52,16 @@ export const SkuDossierDrawer: React.FC<SkuDossierDrawerProps> = ({
   invoices,
   payments,
   products,
+  showAdminCost = false,
   onClose,
   onEdit,
 }) => {
   const navigate = useNavigate();
+  const { user, enterpriseRole } = useAuth();
+  const isSuperAdmin =
+    user?.email?.toLowerCase() === 'mirmehrajahmad31@gmail.com' ||
+    enterpriseRole === 'super_admin';
+  const canViewAdminCost = isSuperAdmin && showAdminCost;
   const { addToast } = useToast();
   const [activeTab, setActiveTab] = useState<SkuTab>('buying');
 
@@ -162,7 +170,7 @@ export const SkuDossierDrawer: React.FC<SkuDossierDrawerProps> = ({
     { id: 'buying', label: `Buying Partners (${metrics.buyers.length})` },
     { id: 'whitespace', label: `Cross-Sell White-Space (${whiteSpacePartners.length})` },
     { id: 'regional', label: 'State & Regional Demand' },
-    { id: 'batch-margin', label: 'Batch (FEFO), Procurement & Margin' },
+    { id: 'batch-margin', label: canViewAdminCost ? 'Batch (FEFO), Procurement & Margin' : 'Batch (FEFO) & Pricing' },
   ];
 
   return (
@@ -181,9 +189,11 @@ export const SkuDossierDrawer: React.FC<SkuDossierDrawerProps> = ({
                 <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200/80 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800/50">
                   {product.segment || 'General'}
                 </span>
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/50 tabular-nums">
-                  {econ.netMarginPercent.toFixed(1)}% Net Margin
-                </span>
+                {canViewAdminCost && (
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/50 tabular-nums">
+                    {econ.netMarginPercent.toFixed(1)}% Net Margin
+                  </span>
+                )}
                 <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/50">
                   {econ.schemeLabel}
                 </span>
@@ -214,9 +224,9 @@ export const SkuDossierDrawer: React.FC<SkuDossierDrawerProps> = ({
           {/* Summary Mini Strip */}
           <div className="grid grid-cols-4 gap-2 mt-3">
             <div className="p-2 rounded-lg bg-white dark:bg-[#0e1525] border border-slate-200/80 dark:border-slate-800">
-              <p className="text-[10px] uppercase font-semibold text-slate-400">MRP / Net PCD</p>
+              <p className="text-[10px] uppercase font-semibold text-slate-400">Rate / MRP</p>
               <p className="text-xs font-bold font-mono text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
-                {formatINR(econ.mrp)} / {formatINR(econ.netPcdRate)}
+                {formatINR(econ.netPcdRate)} / {formatINR(econ.mrp)}
               </p>
             </div>
             <div className="p-2 rounded-lg bg-white dark:bg-[#0e1525] border border-slate-200/80 dark:border-slate-800">
@@ -283,8 +293,8 @@ export const SkuDossierDrawer: React.FC<SkuDossierDrawerProps> = ({
                       <tr>
                         <th className="py-2.5 px-3">Partner</th>
                         <th className="py-2.5 px-3 text-right">Volume</th>
-                        <th className="py-2.5 px-3 text-right">Revenue (Qty×Net)</th>
-                        <th className="py-2.5 px-3 text-right">Margin</th>
+                        <th className="py-2.5 px-3 text-right">Revenue (Qty×Rate)</th>
+                        {canViewAdminCost && <th className="py-2.5 px-3 text-right">Margin</th>}
                         <th className="py-2.5 px-3 text-right">Last Order</th>
                       </tr>
                     </thead>
@@ -303,9 +313,11 @@ export const SkuDossierDrawer: React.FC<SkuDossierDrawerProps> = ({
                           <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
                             {formatINR(b.revenue)}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-                            {b.averageMargin.toFixed(1)}%
-                          </td>
+                          {canViewAdminCost && (
+                            <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                              {b.averageMargin.toFixed(1)}%
+                            </td>
+                          )}
                           <td className="py-2.5 px-3 text-right text-slate-500 dark:text-slate-400 tabular-nums">
                             {new Date(b.lastPurchaseDate).toLocaleDateString('en-IN')}
                           </td>
@@ -517,10 +529,12 @@ export const SkuDossierDrawer: React.FC<SkuDossierDrawerProps> = ({
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                  <div className="p-2.5 rounded-lg bg-white dark:bg-[#0e1525] border border-slate-200/80 dark:border-slate-800 col-span-2">
-                    <p className="text-[10px] uppercase text-slate-400 font-semibold">Contract Manufacturer / Vendor</p>
-                    <p className="font-bold text-slate-900 dark:text-slate-100 mt-0.5">{econ.vendorName}</p>
-                  </div>
+                  {canViewAdminCost && (
+                    <div className="p-2.5 rounded-lg bg-white dark:bg-[#0e1525] border border-slate-200/80 dark:border-slate-800 col-span-2">
+                      <p className="text-[10px] uppercase text-slate-400 font-semibold">Contract Manufacturer / Vendor</p>
+                      <p className="font-bold text-slate-900 dark:text-slate-100 mt-0.5">{econ.vendorName}</p>
+                    </div>
+                  )}
                   <div className="p-2.5 rounded-lg bg-white dark:bg-[#0e1525] border border-slate-200/80 dark:border-slate-800">
                     <p className="text-[10px] uppercase text-slate-400 font-semibold">Batch MOQ</p>
                     <p className="font-mono font-bold text-slate-900 dark:text-slate-100 mt-0.5 tabular-nums">
@@ -635,8 +649,8 @@ export const SkuDossierDrawer: React.FC<SkuDossierDrawerProps> = ({
                 </div>
               </div>
 
-              {/* Interactive Live Deal-Desk Scheme & Margin Guardrail Simulator */}
-              {simResult && (
+              {/* Interactive Live Deal-Desk Scheme & Margin Guardrail Simulator (Super Admin + Cost View ON) */}
+              {canViewAdminCost && simResult && (
                 <div className="p-4 rounded-xl border border-blue-200/80 dark:border-blue-800/60 bg-blue-50/40 dark:bg-[#141e33]/80 space-y-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-blue-800 dark:text-blue-300 flex items-center gap-1.5">
@@ -735,23 +749,29 @@ export const SkuDossierDrawer: React.FC<SkuDossierDrawerProps> = ({
                 </div>
               )}
 
-              {/* Full Rate Ladder Waterfall */}
+              {/* Full Rate Summary (Admin Cost Waterfall only when Super Admin enables Cost View) */}
               <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#141e33]/60 space-y-3">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                   <BarChart3 className="w-3.5 h-3.5 text-emerald-500" />
-                  PCD Unit Economics Waterfall (MRP → PTR → PTS → Landing Cost)
+                  {canViewAdminCost ? 'Admin Unit Economics Waterfall (MRP → Rate → Cost)' : 'Pricing Summary (Rate & MRP)'}
                 </h4>
 
                 <div className="space-y-2 text-xs">
-                  {[
-                    { label: 'MRP (Max Retail Price incl. GST)', value: formatINR(econ.mrp), tone: 'text-slate-900 dark:text-white' },
-                    { label: `PTR (Price to Retailer · Excl. ${econ.gstPercentage}% GST [${econ.cgstRate}% CGST + ${econ.sgstRate}% SGST])`, value: formatINR(econ.ptr), tone: 'text-slate-700 dark:text-slate-200' },
-                    { label: 'PTS (Price to Stockist · -10% margin)', value: formatINR(econ.pts), tone: 'text-slate-700 dark:text-slate-200' },
-                    { label: 'Net PCD Franchise Billing Rate', value: formatINR(econ.netPcdRate), tone: 'text-blue-700 dark:text-blue-400 font-bold' },
-                    { label: `Trade Scheme Dilution (${econ.schemeLabel})`, value: `-${econ.schemeDilutionPct.toFixed(1)}%`, tone: 'text-amber-700 dark:text-amber-400' },
-                    { label: 'Effective Net Realization / Box', value: formatINR(econ.effectiveNetRealization), tone: 'text-indigo-700 dark:text-indigo-300 font-bold' },
-                    { label: 'Landing Cost / Manufacturing COGS', value: `-${formatINR(econ.landingCost)}`, tone: 'text-rose-600 dark:text-rose-400' },
-                  ].map(step => (
+                  {(canViewAdminCost
+                    ? [
+                        { label: 'MRP (Max Retail Price incl. GST)', value: formatINR(econ.mrp), tone: 'text-slate-900 dark:text-white' },
+                        { label: `Franchise Billing Rate (GST ${econ.gstPercentage}% [${econ.cgstRate}% CGST + ${econ.sgstRate}% SGST])`, value: formatINR(econ.netPcdRate), tone: 'text-blue-700 dark:text-blue-400 font-bold' },
+                        { label: `Trade Scheme Dilution (${econ.schemeLabel})`, value: `-${econ.schemeDilutionPct.toFixed(1)}%`, tone: 'text-amber-700 dark:text-amber-400' },
+                        { label: 'Effective Net Realization / Box', value: formatINR(econ.effectiveNetRealization), tone: 'text-indigo-700 dark:text-indigo-300 font-bold' },
+                        { label: 'Landing Cost / Manufacturing COGS', value: `-${formatINR(econ.landingCost)}`, tone: 'text-rose-600 dark:text-rose-400' },
+                      ]
+                    : [
+                        { label: 'Franchise Billing Rate', value: formatINR(econ.netPcdRate), tone: 'text-blue-700 dark:text-blue-400 font-bold' },
+                        { label: 'MRP (Max Retail Price incl. GST)', value: formatINR(econ.mrp), tone: 'text-slate-900 dark:text-white' },
+                        { label: 'Active Trade Scheme', value: econ.schemeLabel, tone: 'text-amber-700 dark:text-amber-400 font-semibold' },
+                        { label: `HSN & GST`, value: `${product.hsnCode || '30049099'} · ${econ.gstPercentage}% GST`, tone: 'text-slate-700 dark:text-slate-200' },
+                      ]
+                  ).map(step => (
                     <div
                       key={step.label}
                       className="flex items-center justify-between py-1.5 border-b border-slate-200/60 dark:border-slate-800 last:border-b-0"
@@ -760,14 +780,16 @@ export const SkuDossierDrawer: React.FC<SkuDossierDrawerProps> = ({
                       <span className={`font-mono tabular-nums ${step.tone}`}>{step.value}</span>
                     </div>
                   ))}
-                  <div className="flex items-center justify-between pt-2 border-t-2 border-emerald-500/40">
-                    <span className="font-bold text-slate-900 dark:text-white">
-                      Net PCD Margin / Box
-                    </span>
-                    <span className="font-mono font-extrabold text-sm text-emerald-600 dark:text-emerald-400 tabular-nums">
-                      {formatINR(econ.netMarginAmount)} ({econ.netMarginPercent.toFixed(1)}%)
-                    </span>
-                  </div>
+                  {canViewAdminCost && (
+                    <div className="flex items-center justify-between pt-2 border-t-2 border-emerald-500/40">
+                      <span className="font-bold text-slate-900 dark:text-white">
+                        Net PCD Margin / Box
+                      </span>
+                      <span className="font-mono font-extrabold text-sm text-emerald-600 dark:text-emerald-400 tabular-nums">
+                        {formatINR(econ.netMarginAmount)} ({econ.netMarginPercent.toFixed(1)}%)
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

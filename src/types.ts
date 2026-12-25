@@ -1025,6 +1025,7 @@ export interface ProformaItem {
   composition: string;
   hsnCode: string;
   packing: string;
+  mrp?: number;
   qty: number;
   freeQty: number;
   schemeLabel: string;

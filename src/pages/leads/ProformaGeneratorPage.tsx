@@ -154,6 +154,7 @@ function buildProformaItemFromProduct(
       composition: sanitizePharmaText(product.composition),
       hsnCode: product.hsnCode || '30049099',
       packing: sanitizePharmaText(product.packing),
+      mrp: Number(product.mrp) || 0,
       qty: defaultQty,
       freeQty,
       schemeLabel: product.schemeLabel || 'Net',
@@ -920,22 +921,11 @@ const ProformaGeneratorPage: React.FC = () => {
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-sky-200">
-                  Rate Basis
+                  Billing Basis
                 </span>
-                <div className="inline-flex rounded-md border border-white/20 overflow-hidden">
-                  {(['PTS', 'PTR'] as const).map((b) => (
-                    <button
-                      key={b}
-                      type="button"
-                      onClick={() => handleRateBasisChange(b)}
-                      className={`px-2.5 py-0.5 text-[11px] font-bold cursor-pointer ${
-                        rateBasis === b ? 'bg-sky-500 text-white' : 'bg-transparent text-slate-300'
-                      }`}
-                    >
-                      {b}
-                    </button>
-                  ))}
-                </div>
+                <span className="rounded-md border border-white/20 bg-white/10 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                  Franchise Rate &amp; MRP
+                </span>
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-sky-200">
@@ -1113,10 +1103,10 @@ const ProformaGeneratorPage: React.FC = () => {
                     </div>
                     <div className="text-right shrink-0">
                       <p className="text-xs font-mono font-bold text-primary">
-                        {formatINR(rateBasis === 'PTS' ? p.pts : p.ptr)}
+                        Rate {formatINR(Number(p.ptr) > 0 ? p.ptr : Number(p.pts) > 0 ? p.pts : p.mrp)}
                       </p>
                       <p className="text-[10px] text-emerald-600 dark:text-emerald-400">
-                        {p.schemeLabel || 'Std'} · + Add
+                        MRP {formatINR(p.mrp)} · {p.schemeLabel || 'Std'} · + Add
                       </p>
                     </div>
                   </button>
@@ -1143,8 +1133,9 @@ const ProformaGeneratorPage: React.FC = () => {
                 <th className="px-2.5 py-2.5 text-left font-bold">Pack</th>
                 <th className="px-2 py-2.5 text-right font-bold">Qty</th>
                 <th className="px-2.5 py-2.5 text-right font-bold">Free Qty</th>
-                <th className="px-2.5 py-2.5 text-right font-bold">Std {rateBasis}</th>
-                <th className="px-2.5 py-2.5 text-right font-bold">Applied {rateBasis}</th>
+                <th className="px-2.5 py-2.5 text-right font-bold">MRP (₹)</th>
+                <th className="px-2.5 py-2.5 text-right font-bold">Std Rate</th>
+                <th className="px-2.5 py-2.5 text-right font-bold">Rate (₹)</th>
                 <th className="px-2.5 py-2.5 text-right font-bold">Disc %</th>
                 <th className="px-2.5 py-2.5 text-right font-bold">GST %</th>
                 <th className="px-2.5 py-2.5 text-right font-bold">Taxable ₹</th>
@@ -1155,7 +1146,7 @@ const ProformaGeneratorPage: React.FC = () => {
             <tbody className="divide-y divide-border">
               {items.length === 0 ? (
                 <tr>
-                  <td colSpan={12} className="px-4 py-8 text-center text-muted-foreground">
+                  <td colSpan={13} className="px-4 py-8 text-center text-muted-foreground">
                     Press <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px]">Enter</kbd> in the Marg Fast-Entry bar below to add your first product.
                   </td>
                 </tr>
@@ -1261,6 +1252,9 @@ const ProformaGeneratorPage: React.FC = () => {
                         />
                       </td>
                       <td className="px-2.5 py-2.5 text-right font-mono text-muted-foreground">
+                        {item.mrp && item.mrp > 0 ? formatINR(item.mrp) : '—'}
+                      </td>
+                      <td className="px-2.5 py-2.5 text-right font-mono text-muted-foreground">
                         {formatINR(item.standardRate)}
                       </td>
                       <td className="px-2.5 py-2.5 text-right">
@@ -1339,7 +1333,7 @@ const ProformaGeneratorPage: React.FC = () => {
               )}
               {/* Permanent Active Marg Fast-Entry Row */}
               <tr className="bg-primary/5 dark:bg-primary/10 border-t-2 border-primary/30">
-                <td colSpan={12} className="px-3 py-2">
+                <td colSpan={13} className="px-3 py-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded bg-primary px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-primary-foreground">
                       Marg Fast-Entry
@@ -1383,7 +1377,7 @@ const ProformaGeneratorPage: React.FC = () => {
         {/* Shortcut Legend Bar */}
         <div className="px-4 py-2 border-t border-border bg-muted/30 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
           <span>
-            Showing <strong className="text-foreground">{effectiveCatalog.length}</strong> live canonical SKUs from Products master (exact MRP / PTS / PTR).
+            Showing <strong className="text-foreground">{effectiveCatalog.length}</strong> live canonical SKUs from Products master (exact Rate &amp; MRP).
           </span>
           <span className="font-mono">
             <kbd className="rounded border border-border bg-background px-1.5 py-0.5">Enter</kbd> Next Field / Open Item ·{' '}

@@ -42,6 +42,7 @@ interface Props {
   activeQuadrant?: ProfitabilityQuadrant | null;
   onSelectQuadrant?: (quadrant: ProfitabilityQuadrant | null) => void;
   thresholds?: { volumeThreshold: number; marginThreshold: number };
+  showAdminCost?: boolean;
 }
 
 type PerformerMetric = 'revenue' | 'profit' | 'units';
@@ -55,6 +56,7 @@ export const ProductAnalyticsDashboard: React.FC<Props> = ({
   activeQuadrant = null,
   onSelectQuadrant,
   thresholds: externalThresholds,
+  showAdminCost = false,
 }) => {
   const [performerMetric, setPerformerMetric] = useState<PerformerMetric>('revenue');
 
@@ -244,7 +246,7 @@ export const ProductAnalyticsDashboard: React.FC<Props> = ({
 
   return (
     <div className="space-y-5">
-      {totalAnomalies > 0 && (
+      {showAdminCost && totalAnomalies > 0 && (
         <div className="bg-rose-50/90 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60 rounded-xl p-4 flex items-start gap-3.5 shadow-xs">
           <div className="bg-rose-100 dark:bg-rose-900/50 p-2 rounded-lg shrink-0">
             <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400" />
@@ -259,8 +261,9 @@ export const ProductAnalyticsDashboard: React.FC<Props> = ({
       )}
 
       {/* Charts Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 min-w-0">
-        {/* 4-Quadrant Bubble Chart */}
+      <div className={`grid grid-cols-1 ${showAdminCost ? 'lg:grid-cols-2' : ''} gap-6 min-w-0`}>
+        {/* 4-Quadrant Bubble Chart (Super Admin + Cost View ON Only) */}
+        {showAdminCost && (
         <div className="min-w-0 bg-white dark:bg-[#0e1525] p-6 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
           <div className="flex flex-wrap items-start justify-between gap-2 mb-4">
             <div>
@@ -443,6 +446,7 @@ export const ProductAnalyticsDashboard: React.FC<Props> = ({
             </div>
           )}
         </div>
+        )}
 
         {/* Top Performers Horizontal Bar Chart with Toggle */}
         <div className="min-w-0 bg-white dark:bg-[#0e1525] p-6 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
@@ -457,12 +461,16 @@ export const ProductAnalyticsDashboard: React.FC<Props> = ({
             </div>
 
             <div className="inline-flex bg-slate-100 dark:bg-[#141e33] p-1 rounded-lg border border-slate-200/80 dark:border-slate-700">
-              {(
-                [
-                  { id: 'revenue', label: 'Revenue (₹)' },
-                  { id: 'profit', label: 'Net Profit (₹)' },
-                  { id: 'units', label: 'Units Sold' },
-                ] as const
+              {(showAdminCost
+                ? ([
+                    { id: 'revenue', label: 'Revenue (₹)' },
+                    { id: 'profit', label: 'Net Profit (₹)' },
+                    { id: 'units', label: 'Units Sold' },
+                  ] as const)
+                : ([
+                    { id: 'revenue', label: 'Revenue (₹)' },
+                    { id: 'units', label: 'Units Sold' },
+                  ] as const)
               ).map(opt => (
                 <button
                   key={opt.id}

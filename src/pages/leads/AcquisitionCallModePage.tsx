@@ -1530,7 +1530,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                   </span>
                   {leadApprovalHistory.length === 0 ? (
                     <span className="text-xs text-muted-foreground">
-                      Standard company PTR/PTS rates active for {currentLead.firmName}.
+                      Standard company franchise rates (Rate &amp; MRP) active for {currentLead.firmName}.
                     </span>
                   ) : (
                     leadApprovalHistory.slice(0, 3).map((req) => (
@@ -1708,9 +1708,8 @@ export const AcquisitionCallModePage: React.FC = () => {
                         <th className="px-4 py-2.5 text-left font-bold">Brand &amp; Salt Composition</th>
                         <th className="px-3 py-2.5 text-left font-bold">Segment</th>
                         <th className="px-3 py-2.5 text-left font-bold">Packing</th>
+                        <th className="px-3 py-2.5 text-right font-bold">Rate</th>
                         <th className="px-3 py-2.5 text-right font-bold">MRP</th>
-                        <th className="px-3 py-2.5 text-right font-bold">PTR</th>
-                        <th className="px-3 py-2.5 text-right font-bold">PTS</th>
                         <th className="px-3 py-2.5 text-left font-bold">Scheme</th>
                         <th className="px-4 py-2.5 text-right font-bold">Action</th>
                       </tr>
@@ -1769,11 +1768,10 @@ export const AcquisitionCallModePage: React.FC = () => {
                             <td className="px-3 py-2.5 text-muted-foreground whitespace-nowrap">
                               {product.packing}
                             </td>
-                            <td className="px-3 py-2.5 text-right font-mono">{formatINR(product.mrp)}</td>
-                            <td className="px-3 py-2.5 text-right font-mono">{formatINR(product.ptr)}</td>
                             <td className="px-3 py-2.5 text-right font-mono font-bold text-primary">
-                              {formatINR(product.pts)}
+                              {formatINR(Number(product.ptr) > 0 ? product.ptr : Number(product.pts) > 0 ? product.pts : product.mrp)}
                             </td>
+                            <td className="px-3 py-2.5 text-right font-mono">{formatINR(product.mrp)}</td>
                             <td className="px-3 py-2.5">
                               {product.schemeLabel ? (
                                 <span className="inline-flex rounded border border-emerald-500/35 bg-emerald-50/80 dark:bg-emerald-950/35 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">

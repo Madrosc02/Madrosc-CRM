@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../contexts/AppContext';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { determineProductSegment } from '../../utils/productAI';
 import { ProductFormData, type PackagingArtworkStatus, type ProductLifecycleTag } from '../../types';
@@ -46,6 +47,10 @@ const MONTH_PILLS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Se
 
 const AddProductDrawer: React.FC = () => {
   const { isAddProductModalOpen, editingProduct, closeAddProductModal, addProduct, updateProduct } = useApp();
+  const { user, enterpriseRole } = useAuth();
+  const isSuperAdmin =
+    user?.email?.toLowerCase() === 'mirmehrajahmad31@gmail.com' ||
+    enterpriseRole === 'super_admin';
   const { addToast } = useToast();
 
   const [formData, setFormData] = useState<ProductFormData>(EMPTY_FORM);
@@ -348,18 +353,39 @@ const AddProductDrawer: React.FC = () => {
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-blue-800 dark:text-blue-300 flex items-center gap-1.5">
                   <Calculator className="w-4 h-4" />
-                  Live PCD Pricing &amp; Scheme Margin Calculator
+                  Pricing &amp; Trade Scheme
                 </h3>
                 <button
                   type="button"
                   onClick={handleApplyAutoRates}
                   className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                 >
-                  Auto-Calc PTR/PTS from MRP
+                  Auto-Calc Rate from MRP
                 </button>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Rate (₹) *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={Number.isFinite(netPcdRate) ? netPcdRate : ''}
+                    onChange={e => {
+                      const v = e.target.value === '' ? 0 : parseFloat(e.target.value) || 0;
+                      setAutoSyncFromMrp(false);
+                      setNetPcdRate(v);
+                      setPtr(v);
+                      setPts(v);
+                      setFormData(prev => ({ ...prev, purchaseRate: v }));
+                    }}
+                    className={`${inputCls} font-mono`}
+                  />
+                </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                     MRP (₹) *
@@ -375,74 +401,6 @@ const AddProductDrawer: React.FC = () => {
                         e.target.value === '' ? 0 : parseFloat(e.target.value) || 0,
                         formData.gstPercentage ?? 5,
                       )
-                    }
-                    className={`${inputCls} font-mono`}
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                    PTR (₹)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={Number.isFinite(ptr) ? ptr : ''}
-                    onChange={e => {
-                      const nextPtr = e.target.value === '' ? 0 : parseFloat(e.target.value) || 0;
-                      setAutoSyncFromMrp(false);
-                      setPtr(nextPtr);
-                      setPts(Math.round(nextPtr * 0.9 * 100) / 100);
-                    }}
-                    className={`${inputCls} font-mono`}
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                    PTS (₹)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={Number.isFinite(pts) ? pts : ''}
-                    onChange={e => {
-                      setAutoSyncFromMrp(false);
-                      setPts(e.target.value === '' ? 0 : parseFloat(e.target.value) || 0);
-                    }}
-                    className={`${inputCls} font-mono`}
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                    Net PCD Rate (₹) *
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    required
-                    value={Number.isFinite(netPcdRate) ? netPcdRate : ''}
-                    onChange={e => {
-                      const v = e.target.value === '' ? 0 : parseFloat(e.target.value) || 0;
-                      setAutoSyncFromMrp(false);
-                      setNetPcdRate(v);
-                      setFormData(prev => ({ ...prev, purchaseRate: v }));
-                    }}
-                    className={`${inputCls} font-mono`}
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                    Landing Cost / COGS (₹)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={Number.isFinite(landingCost) ? landingCost : ''}
-                    onChange={e =>
-                      setLandingCost(e.target.value === '' ? 0 : parseFloat(e.target.value) || 0)
                     }
                     className={`${inputCls} font-mono`}
                   />
@@ -465,41 +423,60 @@ const AddProductDrawer: React.FC = () => {
                     ))}
                   </datalist>
                 </div>
+                {isSuperAdmin && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-amber-700 dark:text-amber-300 mb-1">
+                      Cost / Purchase Rate (Admin Only)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={Number.isFinite(landingCost) ? landingCost : ''}
+                      onChange={e =>
+                        setLandingCost(e.target.value === '' ? 0 : parseFloat(e.target.value) || 0)
+                      }
+                      className={`${inputCls} font-mono border-amber-300/80 dark:border-amber-800/70`}
+                    />
+                  </div>
+                )}
               </div>
 
-              {/* Live Calculated Readout */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-blue-200/70 dark:border-slate-700 text-[11px]">
-                <div className="p-2 rounded-lg bg-white dark:bg-[#0e1525] border border-slate-200/70 dark:border-slate-800">
-                  <p className="text-[10px] text-slate-400 uppercase font-semibold">GST Split</p>
-                  <p className="font-mono font-bold text-slate-800 dark:text-slate-200 mt-0.5">
-                    {livePricing.cgstRate}% + {livePricing.sgstRate}%
-                  </p>
+              {/* Live Calculated Readout (Margin & Dilution strictly Super Admin Only) */}
+              {isSuperAdmin && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-blue-200/70 dark:border-slate-700 text-[11px]">
+                  <div className="p-2 rounded-lg bg-white dark:bg-[#0e1525] border border-slate-200/70 dark:border-slate-800">
+                    <p className="text-[10px] text-slate-400 uppercase font-semibold">GST Split</p>
+                    <p className="font-mono font-bold text-slate-800 dark:text-slate-200 mt-0.5">
+                      {livePricing.cgstRate}% + {livePricing.sgstRate}%
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white dark:bg-[#0e1525] border border-slate-200/70 dark:border-slate-800">
+                    <p className="text-[10px] text-slate-400 uppercase font-semibold">Scheme Dilution</p>
+                    <p className="font-mono font-bold text-amber-600 dark:text-amber-400 mt-0.5 tabular-nums">
+                      -{livePricing.schemeDilutionPct.toFixed(1)}%
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white dark:bg-[#0e1525] border border-slate-200/70 dark:border-slate-800">
+                    <p className="text-[10px] text-slate-400 uppercase font-semibold">Net Realization</p>
+                    <p className="font-mono font-bold text-blue-600 dark:text-blue-400 mt-0.5 tabular-nums">
+                      {formatINR(livePricing.effectiveNetRealization)}
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white dark:bg-[#0e1525] border border-slate-200/70 dark:border-slate-800">
+                    <p className="text-[10px] text-slate-400 uppercase font-semibold">Net Margin %</p>
+                    <p className={`font-mono font-extrabold mt-0.5 tabular-nums ${
+                      livePricing.netMarginPercent >= 35
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : livePricing.netMarginPercent >= 20
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                    }`}>
+                      {livePricing.netMarginPercent.toFixed(1)}% ({formatINR(livePricing.netMarginAmount)})
+                    </p>
+                  </div>
                 </div>
-                <div className="p-2 rounded-lg bg-white dark:bg-[#0e1525] border border-slate-200/70 dark:border-slate-800">
-                  <p className="text-[10px] text-slate-400 uppercase font-semibold">Scheme Dilution</p>
-                  <p className="font-mono font-bold text-amber-600 dark:text-amber-400 mt-0.5 tabular-nums">
-                    -{livePricing.schemeDilutionPct.toFixed(1)}%
-                  </p>
-                </div>
-                <div className="p-2 rounded-lg bg-white dark:bg-[#0e1525] border border-slate-200/70 dark:border-slate-800">
-                  <p className="text-[10px] text-slate-400 uppercase font-semibold">Net Realization</p>
-                  <p className="font-mono font-bold text-blue-600 dark:text-blue-400 mt-0.5 tabular-nums">
-                    {formatINR(livePricing.effectiveNetRealization)}
-                  </p>
-                </div>
-                <div className="p-2 rounded-lg bg-white dark:bg-[#0e1525] border border-slate-200/70 dark:border-slate-800">
-                  <p className="text-[10px] text-slate-400 uppercase font-semibold">Net Margin %</p>
-                  <p className={`font-mono font-extrabold mt-0.5 tabular-nums ${
-                    livePricing.netMarginPercent >= 35
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : livePricing.netMarginPercent >= 20
-                        ? 'text-amber-600 dark:text-amber-400'
-                        : 'text-rose-600 dark:text-rose-400'
-                  }`}>
-                    {livePricing.netMarginPercent.toFixed(1)}% ({formatINR(livePricing.netMarginAmount)})
-                  </p>
-                </div>
-              </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
@@ -603,21 +580,23 @@ const AddProductDrawer: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                    Contract Manufacturer / Vendor Name
-                  </label>
-                  <input
-                    type="text"
-                    value={vendorName}
-                    onChange={e => {
-                      setVendorName(e.target.value);
-                      setFormData({ ...formData, manufacturer: e.target.value });
-                    }}
-                    placeholder="e.g. SJS Pharma Pvt. Ltd."
-                    className={inputCls}
-                  />
-                </div>
+                {isSuperAdmin && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-amber-700 dark:text-amber-300 mb-1">
+                      Contract Manufacturer / Vendor (Admin Only)
+                    </label>
+                    <input
+                      type="text"
+                      value={vendorName}
+                      onChange={e => {
+                        setVendorName(e.target.value);
+                        setFormData({ ...formData, manufacturer: e.target.value });
+                      }}
+                      placeholder="e.g. SJS Pharma Pvt. Ltd."
+                      className={inputCls}
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                     Packaging / Artwork Status

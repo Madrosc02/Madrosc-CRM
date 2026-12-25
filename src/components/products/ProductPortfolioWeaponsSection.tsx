@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
+  ArrowRight,
   Award,
   CheckCircle2,
   Flame,
@@ -49,12 +51,14 @@ const LAUNCH_STATUS_STYLES: Record<SpecialMoleculeLaunchStatus, string> = {
 interface AutoSchemeAdvisorProps {
   products: Product[];
   invoices: Invoice[];
+  showAdminCost?: boolean;
   onOpenDossier: (product: Product) => void;
 }
 
 export const AutoSchemeAdvisorBanner: React.FC<AutoSchemeAdvisorProps> = ({
   products,
   invoices,
+  showAdminCost = false,
   onOpenDossier,
 }) => {
   const { addToast } = useToast();
@@ -105,9 +109,11 @@ export const AutoSchemeAdvisorBanner: React.FC<AutoSchemeAdvisorProps> = ({
               <span className="px-2 py-0.5 rounded-full bg-amber-600 text-white text-[10px] font-bold">
                 {recommendations.length} SKUs Flagged
               </span>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold">
-                <ShieldCheck className="w-3 h-3" /> Strict &ge;18.0% Net Margin Floor Enforced
-              </span>
+              {showAdminCost && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold">
+                  <ShieldCheck className="w-3 h-3" /> Strict &ge;18.0% Net Margin Floor Enforced
+                </span>
+              )}
             </div>
             <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
               Scans 90-day billed boxes for Non-Moving (0 boxes) &amp; Slow-Moving (&gt;30% drop) SKUs with safe margin clearance slabs
@@ -173,7 +179,7 @@ export const AutoSchemeAdvisorBanner: React.FC<AutoSchemeAdvisorProps> = ({
                   {rec.rationale}
                 </p>
 
-                <div className="grid grid-cols-3 gap-1.5 pt-1 text-[10px] font-mono">
+                <div className={`grid ${showAdminCost ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5 pt-1 text-[10px] font-mono`}>
                   <div className="p-1.5 rounded bg-slate-50 dark:bg-[#141e33] border border-slate-200/70 dark:border-slate-800">
                     <span className="text-slate-400 block uppercase">Current</span>
                     <strong className="text-slate-800 dark:text-slate-200">{rec.currentScheme}</strong>
@@ -182,12 +188,14 @@ export const AutoSchemeAdvisorBanner: React.FC<AutoSchemeAdvisorProps> = ({
                     <span className="text-indigo-500 dark:text-indigo-300 block uppercase">Suggested</span>
                     <strong className="text-indigo-700 dark:text-indigo-200">{rec.recommendedScheme}</strong>
                   </div>
-                  <div className="p-1.5 rounded bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800">
-                    <span className="text-emerald-600 dark:text-emerald-400 block uppercase">New Margin</span>
-                    <strong className="text-emerald-700 dark:text-emerald-300">
-                      {rec.projectedNetMarginPct.toFixed(1)}%
-                    </strong>
-                  </div>
+                  {showAdminCost && (
+                    <div className="p-1.5 rounded bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800">
+                      <span className="text-emerald-600 dark:text-emerald-400 block uppercase">New Margin</span>
+                      <strong className="text-emerald-700 dark:text-emerald-300">
+                        {rec.projectedNetMarginPct.toFixed(1)}%
+                      </strong>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -337,14 +345,17 @@ export const SeasonalNewLaunchSpotlight: React.FC<SeasonalSpotlightProps> = ({
 interface SpecialDemandRadarProps {
   specialDemands: SpecialMoleculeDemand[];
   customers: Customer[];
+  isSuperAdmin?: boolean;
   onUpdateStatus: (id: string, status: SpecialMoleculeLaunchStatus) => Promise<void>;
 }
 
 export const SpecialDemandNewLaunchRadar: React.FC<SpecialDemandRadarProps> = ({
   specialDemands,
   customers,
+  isSuperAdmin = false,
   onUpdateStatus,
 }) => {
+  const navigate = useNavigate();
   const { addToast } = useToast();
   const [statusFilter, setStatusFilter] = useState<'All' | SpecialMoleculeLaunchStatus>('All');
 
@@ -459,14 +470,28 @@ export const SpecialDemandNewLaunchRadar: React.FC<SpecialDemandRadarProps> = ({
                   </div>
                 </div>
 
-                <div className="mt-2 flex items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400">
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400">
                   <span className="truncate">
                     Reps:{' '}
                     {Array.from(new Set(cand.demands.map((d) => d.executiveName).filter(Boolean))).join(', ')}
                   </span>
-                  <span className={`px-1.5 py-0.5 rounded border font-bold ${LAUNCH_STATUS_STYLES[cand.latestStatus]}`}>
-                    {cand.latestStatus}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className={`px-1.5 py-0.5 rounded border font-bold ${LAUNCH_STATUS_STYLES[cand.latestStatus]}`}>
+                      {cand.latestStatus}
+                    </span>
+                    {isSuperAdmin && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          navigate(`/purchase/vendors?q=${encodeURIComponent(cand.saltComposition)}`)
+                        }
+                        className="inline-flex items-center gap-1 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 cursor-pointer"
+                      >
+                        Find Approved Plants
+                        <ArrowRight className="w-2.5 h-2.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             ))}
@@ -573,6 +598,17 @@ export const SpecialDemandNewLaunchRadar: React.FC<SpecialDemandRadarProps> = ({
                             </option>
                           ))}
                         </select>
+                        {isSuperAdmin && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              navigate(`/purchase/vendors?q=${encodeURIComponent(row.saltComposition)}`)
+                            }
+                            className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                          >
+                            Find Approved Plants →
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );
