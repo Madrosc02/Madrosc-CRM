@@ -75,6 +75,7 @@ RETURNS BOOLEAN
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
+SET search_path = public
 AS $$
     SELECT (
         LOWER(COALESCE(auth.jwt() ->> 'email', '')) = 'mirmehrajahmad31@gmail.com'
@@ -83,8 +84,8 @@ AS $$
             FROM public.user_roles ur
             WHERE ur.user_id = auth.uid()
               AND (
-                  LOWER(COALESCE(ur.role, '')) IN ('admin', 'manager')
-                  OR LOWER(COALESCE(ur.enterprise_role, '')) IN ('super_admin', 'sales_manager')
+                  LOWER(COALESCE(ur.role::text, '')) IN ('admin', 'manager')
+                  OR LOWER(COALESCE(ur.enterprise_role::text, '')) IN ('super_admin', 'sales_manager')
               )
         )
     );
