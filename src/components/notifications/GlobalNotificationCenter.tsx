@@ -7,14 +7,18 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
   Bell,
   BellOff,
   CheckCheck,
+  CheckCircle2,
+  ClipboardCheck,
   Clock,
   Phone,
   PhoneCall,
+  Trash2,
   Volume2,
   VolumeX,
   X,
@@ -25,9 +29,12 @@ import { useApp } from '../../contexts/AppContext';
 import { useLeads } from '../../contexts/LeadsContext';
 import { useToast } from '../../contexts/ToastContext';
 import {
+  clearAllNotificationsInDb,
+  deleteNotificationInDb,
   fetchActiveTeamMembersForTasks,
   fetchAllSmartTasks,
   fetchMyCrmNotifications,
+  insertCrmNotification,
   mapCrmNotification,
   markAllNotificationsReadInDb,
   markNotificationReadInDb,
@@ -89,6 +96,9 @@ interface NotificationContextValue {
   refreshNotifications: () => Promise<void>;
   markAsRead: (id: string) => Promise<void>;
   markAllAsRead: () => Promise<void>;
+  deleteNotification: (id: string) => Promise<void>;
+  clearAllNotifications: () => Promise<void>;
+  snoozeNotificationCall: (notif: CrmNotification, minutes: number) => Promise<void>;
   openSmartTaskModal: (prefill?: SmartTaskModalPrefill) => void;
   closeSmartTaskModal: () => void;
 }
@@ -191,6 +201,8 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
 
   const firedAlarmsRef = useRef<Set<string>>(readFiredAlarms());
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const notificationsRef = useRef<CrmNotification[]>(notifications);
+  notificationsRef.current = notifications;
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
 
@@ -503,6 +515,68 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
         saveFiredAlarms(firedAlarmsRef.current);
         setCallAlerts((prev) => [...nextAlerts, ...prev].slice(0, 3));
         if (soundEnabledRef.current) playGentleChime(nextAlerts.some((a) => a.stage === 'due'));
+
+        // Phase 9E: Persist every scheduled call alert into public.crm_notifications
+        // with strict deduplication across memory & existing recent notifications (no duplicates across tabs!)
+        for (const a of nextAlerts) {
+          const title =
+            a.stage === 'due'
+              ? `Scheduled Call Due · ${a.name}`
+              : `Upcoming Call in 5 min · ${a.name}`;
+          const timeLabel = formatCallbackTimeOnly(a.scheduledAtIso);
+          const message = `${timeLabel}${a.phone ? ` · ${a.phone}` : ''} — ${a.subtitle}`;
+          const alreadySaved = notificationsRef.current.some(
+            (n) =>
+              n.type === 'scheduled_call_due' &&
+              n.entityId === a.entityId &&
+              n.title === title &&
+              (n.message || '').startsWith(timeLabel),
+          );
+          if (!alreadySaved) {
+            const tempId = `local-call-${a.alertKey}`;
+            const optimistic: CrmNotification = {
+              id: tempId,
+              recipientUserId: userId,
+              senderUserId: null,
+              senderName: 'Call Alarm',
+              type: 'scheduled_call_due',
+              priority: a.stage === 'due' ? 'High' : 'Medium',
+              title,
+              message,
+              workspace: a.workspace === 'Madrosc Growth' ? 'leads_acquisition' : 'partner_crm',
+              entityType: a.entityType,
+              entityId: a.entityId,
+              actionUrl: a.actionUrl,
+              isRead: false,
+              readAt: null,
+              createdAt: new Date().toISOString(),
+            };
+            seenNotifIdsRef.current.add(tempId);
+            setNotifications((prev) => [optimistic, ...prev].slice(0, 60));
+
+            void insertCrmNotification({
+              recipientUserId: userId,
+              senderUserId: null,
+              senderName: 'Call Alarm',
+              type: 'scheduled_call_due',
+              priority: a.stage === 'due' ? 'High' : 'Medium',
+              title,
+              message,
+              workspace: a.workspace === 'Madrosc Growth' ? 'leads_acquisition' : 'partner_crm',
+              entityType: a.entityType,
+              entityId: a.entityId,
+              actionUrl: a.actionUrl,
+            }).then((saved) => {
+              if (saved) {
+                seenNotifIdsRef.current.add(saved.id);
+                setNotifications((prev) =>
+                  prev.map((x) => (x.id === tempId ? saved : x)),
+                );
+              }
+            });
+          }
+        }
+
         if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
           for (const a of nextAlerts) {
             try {
@@ -533,7 +607,9 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
   const markAsRead = useCallback(async (id: string) => {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
     setLivePushes((prev) => prev.filter((n) => n.id !== id));
-    await markNotificationReadInDb(id);
+    if (!id.startsWith('local-call-')) {
+      await markNotificationReadInDb(id);
+    }
   }, []);
 
   const markAllAsRead = useCallback(async () => {
@@ -542,6 +618,50 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
     setLivePushes([]);
     await markAllNotificationsReadInDb(userId);
   }, [userId]);
+
+  const deleteNotification = useCallback(async (id: string) => {
+    setNotifications((prev) => prev.filter((n) => n.id !== id));
+    setLivePushes((prev) => prev.filter((n) => n.id !== id));
+    if (!id.startsWith('local-call-')) {
+      await deleteNotificationInDb(id);
+    }
+  }, []);
+
+  const clearAllNotifications = useCallback(async () => {
+    if (!userId) return;
+    setNotifications([]);
+    setLivePushes([]);
+    await clearAllNotificationsInDb(userId);
+    addToast('All notifications cleared.', 'info');
+  }, [userId, addToast]);
+
+  const snoozeNotificationCall = useCallback(
+    async (notif: CrmNotification, minutes: number) => {
+      const newIso = new Date(Date.now() + minutes * 60_000).toISOString();
+      try {
+        if (notif.entityType === 'lead' && notif.entityId) {
+          await rescheduleLeadFollowup(notif.entityId, newIso);
+          void updateLeadFollowupMeta(notif.entityId, {
+            nextFollowupAt: newIso,
+            ownerId: userId,
+            note: notif.message || notif.title,
+          });
+        } else if (notif.entityType === 'customer' && notif.entityId) {
+          await updateCustomerNextFollowUp(notif.entityId, {
+            nextFollowUpAt: newIso,
+            ownerId: userId,
+            note: notif.message || notif.title,
+          });
+        }
+        await markAsRead(notif.id);
+        emitScheduleUpdated();
+        addToast(`Snoozed call by ${minutes}m (alarm at ${formatCallbackTimeOnly(newIso)}).`, 'info');
+      } catch {
+        addToast('Could not snooze call.', 'error');
+      }
+    },
+    [userId, rescheduleLeadFollowup, markAsRead, addToast],
+  );
 
   const toggleSound = useCallback(() => {
     setSoundEnabled((prev) => {
@@ -633,6 +753,9 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
       refreshNotifications,
       markAsRead,
       markAllAsRead,
+      deleteNotification,
+      clearAllNotifications,
+      snoozeNotificationCall,
       openSmartTaskModal,
       closeSmartTaskModal,
     }),
@@ -651,6 +774,9 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
       refreshNotifications,
       markAsRead,
       markAllAsRead,
+      deleteNotification,
+      clearAllNotifications,
+      snoozeNotificationCall,
       openSmartTaskModal,
       closeSmartTaskModal,
     ],
@@ -827,7 +953,8 @@ export function useNotifications(): NotificationContextValue {
 }
 
 /**
- * Reusable Top-Bar Notification Bell Popover (Single unified Bell for BOTH Partner CRM & Growth).
+ * Phase 9E: Laptop-Style Top-Right Notification Center Slide-Over Drawer
+ * (Single unified Notification Center for BOTH Partner CRM & Madrosc Growth).
  */
 export const NotificationBellDropdown: React.FC = () => {
   const navigate = useNavigate();
@@ -841,185 +968,379 @@ export const NotificationBellDropdown: React.FC = () => {
     requestDesktopPermission,
     markAsRead,
     markAllAsRead,
+    deleteNotification,
+    clearAllNotifications,
+    snoozeNotificationCall,
   } = useNotifications();
 
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<'all' | 'tasks' | 'calls'>('all');
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [tab, setTab] = useState<'all' | 'unread' | 'calls' | 'tasks'>('all');
 
   useEffect(() => {
     if (!open) return;
-    const onOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
     };
-    document.addEventListener('mousedown', onOutside);
-    return () => document.removeEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [open]);
 
   const filtered = useMemo(() => {
-    if (tab === 'tasks') return notifications.filter((n) => n.type !== 'scheduled_call_due');
+    if (tab === 'unread') return notifications.filter((n) => !n.isRead);
     if (tab === 'calls') return notifications.filter((n) => n.type === 'scheduled_call_due');
+    if (tab === 'tasks') return notifications.filter((n) => n.type !== 'scheduled_call_due');
     return notifications;
   }, [notifications, tab]);
 
+  const grouped = useMemo(() => {
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const todayTs = startOfToday.getTime();
+    const today: CrmNotification[] = [];
+    const earlier: CrmNotification[] = [];
+    for (const n of filtered) {
+      const ts = new Date(n.createdAt).getTime();
+      if (!Number.isNaN(ts) && ts >= todayTs) today.push(n);
+      else earlier.push(n);
+    }
+    return { today, earlier };
+  }, [filtered]);
+
+  const renderNotifIcon = (n: CrmNotification) => {
+    if (n.type === 'scheduled_call_due') {
+      return (
+        <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
+          <PhoneCall className="size-4" />
+        </span>
+      );
+    }
+    if (n.type === 'task_completed') {
+      return (
+        <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-green-100 dark:bg-green-950/60 text-green-700 dark:text-green-300">
+          <CheckCircle2 className="size-4" />
+        </span>
+      );
+    }
+    const tone =
+      n.priority === 'Urgent'
+        ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+        : n.priority === 'High'
+          ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+          : 'bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300';
+    return (
+      <span className={`inline-flex size-8 shrink-0 items-center justify-center rounded-lg ${tone}`}>
+        <ClipboardCheck className="size-4" />
+      </span>
+    );
+  };
+
+  const renderCard = (n: CrmNotification) => {
+    const isCall = n.type === 'scheduled_call_due';
+    const workspaceLabel = n.workspace === 'leads_acquisition' ? 'Madrosc Growth' : 'Partner CRM';
+    return (
+      <div
+        key={n.id}
+        role="button"
+        tabIndex={0}
+        onClick={() => {
+          void markAsRead(n.id);
+          setOpen(false);
+          if (n.actionUrl) navigate(n.actionUrl);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            void markAsRead(n.id);
+            setOpen(false);
+            if (n.actionUrl) navigate(n.actionUrl);
+          }
+        }}
+        className={`group relative flex gap-3 px-4 py-3 text-left transition-colors cursor-pointer ${
+          !n.isRead
+            ? 'bg-blue-50/55 dark:bg-indigo-950/25 hover:bg-blue-50 dark:hover:bg-indigo-950/40'
+            : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+        }`}
+      >
+        {renderNotifIcon(n)}
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex items-start justify-between gap-2 pr-5">
+            <p
+              className={`text-xs leading-snug ${
+                !n.isRead
+                  ? 'font-bold text-slate-900 dark:text-white'
+                  : 'font-semibold text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              {n.title}
+            </p>
+            {!n.isRead && (
+              <span className="mt-1 size-2 shrink-0 rounded-full bg-blue-600 dark:bg-emerald-400" />
+            )}
+          </div>
+          {n.message && (
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed">
+              {n.message}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px]">
+            <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-semibold text-slate-600 dark:text-slate-300">
+              {workspaceLabel}
+            </span>
+            <span className="inline-flex items-center gap-1 font-mono text-slate-400">
+              <Clock className="size-2.5" />
+              {formatRelativeTime(n.createdAt)}
+            </span>
+          </div>
+
+          {isCall && (
+            <div className="flex items-center gap-1.5 pt-1" onClick={(e) => e.stopPropagation()}>
+              {n.actionUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void markAsRead(n.id);
+                    setOpen(false);
+                    navigate(n.actionUrl!);
+                  }}
+                  className="rounded-md bg-emerald-600 hover:bg-emerald-700 px-2 py-0.5 text-[10.5px] font-bold text-white cursor-pointer"
+                >
+                  Open Call
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void snoozeNotificationCall(n, 10)}
+                className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 cursor-pointer"
+              >
+                Snooze +10m
+              </button>
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
+          aria-label="Clear notification"
+          title="Dismiss notification"
+          onClick={(e) => {
+            e.stopPropagation();
+            void deleteNotification(n.id);
+          }}
+          className="absolute right-2.5 top-2.5 rounded p-1 text-slate-400 opacity-70 hover:opacity-100 hover:bg-slate-200/70 dark:hover:bg-slate-700 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+        >
+          <X className="size-3.5" />
+        </button>
+      </div>
+    );
+  };
+
   return (
-    <div ref={containerRef} className="relative shrink-0">
+    <div className="relative shrink-0">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="relative inline-flex items-center justify-center rounded-md border border-border bg-card p-2 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
-        title="Notifications & Scheduled Call Alerts"
+        className="relative inline-flex items-center justify-center rounded-md border border-border bg-card p-2 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer transition-colors"
+        title={`Notifications (${unreadCount} unread)`}
+        aria-label={`Notifications (${unreadCount} unread)`}
       >
         <Bell className="size-4" />
         {unreadCount > 0 && (
-          <span className="absolute -top-1 -right-1 flex min-w-[16px] h-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9.5px] font-bold text-white tabular-nums shadow-xs">
+          <span className="absolute -top-1 -right-1 flex min-w-[17px] h-[17px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9.5px] font-bold text-white tabular-nums shadow-sm animate-pulse">
             {unreadCount > 9 ? '9+' : unreadCount}
           </span>
         )}
       </button>
 
-      {open && (
-        <div className="absolute right-0 top-full z-[90] mt-2 w-[360px] max-w-[92vw] overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
-          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 px-3.5 py-2.5">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-foreground">Notifications</span>
-              {unreadCount > 0 && (
-                <span className="rounded-full bg-rose-100 dark:bg-rose-950/60 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300 tabular-nums">
-                  {unreadCount} new
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={toggleSound}
-                title={soundEnabled ? 'Mute sound' : 'Unmute sound'}
-                className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                {soundEnabled ? <Volume2 className="size-3.5 text-emerald-600" /> : <VolumeX className="size-3.5" />}
-              </button>
-              {unreadCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => void markAllAsRead()}
-                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-[10.5px] font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer"
-                >
-                  <CheckCheck className="size-3" /> Read all
-                </button>
-              )}
-            </div>
-          </div>
+      {open &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[95] flex justify-end">
+            {/* Click-outside backdrop */}
+            <div
+              className="fixed inset-0 bg-slate-950/25 backdrop-blur-[1px]"
+              onClick={() => setOpen(false)}
+            />
 
-          {desktopPermission === 'default' && (
-            <div className="flex items-center justify-between gap-2 bg-indigo-50/70 dark:bg-indigo-950/35 border-b border-indigo-100 dark:border-indigo-900/50 px-3.5 py-2 text-[11px]">
-              <span className="text-indigo-900 dark:text-indigo-200 font-medium">
-                Get alerts while using Marg/WhatsApp?
-              </span>
-              <button
-                type="button"
-                onClick={() => void requestDesktopPermission()}
-                className="rounded bg-indigo-600 px-2 py-0.5 text-[10.5px] font-bold text-white hover:bg-indigo-700 cursor-pointer shrink-0"
-              >
-                Enable
-              </button>
-            </div>
-          )}
-
-          <div className="flex items-center gap-1 border-b border-slate-100 dark:border-slate-800 px-3 py-1.5 text-[11px]">
-            {[
-              { id: 'all', label: 'All' },
-              { id: 'tasks', label: 'Tasks' },
-              { id: 'calls', label: 'Scheduled Calls' },
-            ].map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id as 'all' | 'tasks' | 'calls')}
-                className={`rounded-md px-2.5 py-1 font-semibold cursor-pointer ${
-                  tab === t.id
-                    ? 'bg-slate-900 dark:bg-indigo-600 text-white'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-            {tab === 'calls' && upcomingCallbacks.length > 0 && (
-              <div className="bg-slate-50/70 dark:bg-slate-800/35 divide-y divide-slate-100 dark:divide-slate-800">
-                <div className="px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                  Upcoming &amp; Due Callbacks ({upcomingCallbacks.length})
-                </div>
-                {upcomingCallbacks.map((cb) => (
-                  <button
-                    key={cb.alertKey}
-                    type="button"
-                    onClick={() => {
-                      setOpen(false);
-                      navigate(cb.actionUrl);
-                    }}
-                    className="w-full text-left px-3.5 py-2 hover:bg-white dark:hover:bg-slate-800/70 transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                        {cb.name}
+            {/* Right-Side Action Center Drawer */}
+            <aside
+              role="dialog"
+              aria-label="Notifications Center"
+              className="relative z-10 h-full w-full max-w-[400px] bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col"
+            >
+              {/* Sticky Header */}
+              <div className="shrink-0 border-b border-slate-200 dark:border-slate-800 px-4 py-3 space-y-2.5 bg-white dark:bg-slate-900">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Notifications
+                    </h2>
+                    {unreadCount > 0 && (
+                      <span className="rounded-full bg-rose-100 dark:bg-rose-950/60 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300 tabular-nums">
+                        {unreadCount} unread
                       </span>
-                      <span className="shrink-0 rounded bg-emerald-50 dark:bg-emerald-950/50 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                        {formatCallbackIst(cb.scheduledAtIso)}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                      {cb.workspace}
-                      {cb.phone ? ` · ${cb.phone}` : ''} · {cb.subtitle}
-                    </p>
-                  </button>
-                ))}
-              </div>
-            )}
-            {filtered.length === 0 && (tab !== 'calls' || upcomingCallbacks.length === 0) ? (
-              <div className="px-4 py-8 text-center text-xs text-muted-foreground flex flex-col items-center gap-1.5">
-                <BellOff className="size-5 text-slate-300" />
-                No notifications yet
-              </div>
-            ) : (
-              filtered.map((n) => (
-                <button
-                  key={n.id}
-                  type="button"
-                  onClick={() => {
-                    void markAsRead(n.id);
-                    setOpen(false);
-                    if (n.actionUrl) navigate(n.actionUrl);
-                  }}
-                  className={`w-full text-left px-3.5 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer ${
-                    !n.isRead ? 'bg-indigo-50/40 dark:bg-indigo-950/20' : ''
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <p className={`text-xs leading-snug ${!n.isRead ? 'font-bold text-slate-900 dark:text-white' : 'font-medium text-slate-700 dark:text-slate-300'}`}>
-                      {n.title}
-                    </p>
-                    {!n.isRead && <span className="mt-1 size-1.5 shrink-0 rounded-full bg-indigo-600" />}
+                    )}
                   </div>
-                  {n.message && (
-                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
-                      {n.message}
-                    </p>
+                  <div className="flex items-center gap-1">
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void markAllAsRead()}
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer"
+                      >
+                        <CheckCheck className="size-3.5" />
+                        Mark all read
+                      </button>
+                    )}
+                    {notifications.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void clearAllNotifications()}
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                      >
+                        <Trash2 className="size-3" />
+                        Clear all
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setOpen(false)}
+                      aria-label="Close notifications"
+                      className="rounded-md p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Compact 1-Line Preference Strip */}
+                <div className="flex items-center justify-between gap-2 text-[11px] bg-slate-50 dark:bg-slate-800/60 rounded-lg px-2.5 py-1.5 border border-slate-200/70 dark:border-slate-700/70">
+                  <button
+                    type="button"
+                    onClick={toggleSound}
+                    className="inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200 hover:text-indigo-600 cursor-pointer"
+                  >
+                    {soundEnabled ? (
+                      <Volume2 className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      <VolumeX className="size-3.5 text-slate-400" />
+                    )}
+                    <span>Sound: {soundEnabled ? 'On' : 'Off'}</span>
+                  </button>
+
+                  {desktopPermission === 'granted' ? (
+                    <span className="text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-400">
+                      Desktop Alerts: On
+                    </span>
+                  ) : desktopPermission === 'denied' ? (
+                    <span className="text-[10.5px] font-semibold text-slate-400">
+                      Desktop Alerts: Blocked
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void requestDesktopPermission()}
+                      className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                    >
+                      Enable Desktop Alerts
+                    </button>
                   )}
-                  <p className="mt-1 flex items-center gap-1 text-[10px] font-mono text-slate-400">
-                    <Clock className="size-2.5" />
-                    {formatRelativeTime(n.createdAt)}
-                  </p>
-                </button>
-              ))
-            )}
-          </div>
-        </div>
-      )}
+                </div>
+
+                {/* Filter Pills */}
+                <div className="flex items-center gap-1 text-[11px]">
+                  {[
+                    { id: 'all' as const, label: 'All' },
+                    { id: 'unread' as const, label: `Unread (${unreadCount})` },
+                    { id: 'calls' as const, label: 'Calls' },
+                    { id: 'tasks' as const, label: 'Tasks' },
+                  ].map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setTab(t.id)}
+                      className={`rounded-md px-2.5 py-1 font-semibold cursor-pointer transition-colors ${
+                        tab === t.id
+                          ? 'bg-slate-900 dark:bg-indigo-600 text-white'
+                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Scrollable Feed Grouped by Today & Earlier */}
+              <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 custom-scrollbar">
+                {tab === 'calls' && upcomingCallbacks.length > 0 && (
+                  <div className="bg-emerald-50/40 dark:bg-emerald-950/15 divide-y divide-slate-100 dark:divide-slate-800">
+                    <div className="px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+                      Upcoming &amp; Due Callbacks ({upcomingCallbacks.length})
+                    </div>
+                    {upcomingCallbacks.map((cb) => (
+                      <button
+                        key={cb.alertKey}
+                        type="button"
+                        onClick={() => {
+                          setOpen(false);
+                          navigate(cb.actionUrl);
+                        }}
+                        className="w-full text-left px-4 py-2.5 hover:bg-white dark:hover:bg-slate-800/70 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                            {cb.name}
+                          </span>
+                          <span className="shrink-0 rounded bg-emerald-100 dark:bg-emerald-950/60 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-800 dark:text-emerald-300 tabular-nums">
+                            {formatCallbackIst(cb.scheduledAtIso)}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {cb.workspace}
+                          {cb.phone ? ` · ${cb.phone}` : ''} · {cb.subtitle}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {filtered.length === 0 && (tab !== 'calls' || upcomingCallbacks.length === 0) ? (
+                  <div className="h-full flex flex-col items-center justify-center px-6 py-16 text-center gap-2">
+                    <span className="inline-flex size-12 items-center justify-center rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400">
+                      <BellOff className="size-6" />
+                    </span>
+                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                      All caught up — no notifications
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 max-w-[240px]">
+                      Task alerts, nudges, and scheduled call alarms will appear here automatically.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {grouped.today.length > 0 && (
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                        <div className="sticky top-0 z-10 bg-slate-50/95 dark:bg-slate-800/90 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Today
+                        </div>
+                        {grouped.today.map(renderCard)}
+                      </div>
+                    )}
+                    {grouped.earlier.length > 0 && (
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                        <div className="sticky top-0 z-10 bg-slate-50/95 dark:bg-slate-800/90 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Earlier
+                        </div>
+                        {grouped.earlier.map(renderCard)}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </aside>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };

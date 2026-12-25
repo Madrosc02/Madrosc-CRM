@@ -477,3 +477,21 @@ export async function markAllNotificationsReadInDb(userId: string): Promise<void
     // Non-blocking
   }
 }
+
+export async function deleteNotificationInDb(notificationId: string): Promise<void> {
+  if (!notificationId) return;
+  try {
+    await supabase.from('crm_notifications').delete().eq('id', notificationId);
+  } catch {
+    // Non-blocking
+  }
+}
+
+export async function clearAllNotificationsInDb(userId: string): Promise<void> {
+  if (!userId) return;
+  try {
+    await supabase.from('crm_notifications').delete().eq('recipient_user_id', userId);
+  } catch {
+    // Non-blocking
+  }
+}

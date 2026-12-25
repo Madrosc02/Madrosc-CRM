@@ -10,12 +10,26 @@ const corsHeaders = {
 }
 
 interface ParseRequest {
-  action?: 'extract' | 'polish_remark'
+  action?: 'extract' | 'polish_remark' | 'crm_chat'
   customerId?: string
   customerName?: string
   remarkId?: string | null
   remarkText?: string
   text?: string
+  query?: string
+  history?: Array<{ role: 'user' | 'ai'; content: string }>
+  context?: {
+    userName?: string
+    userRole?: string
+    workspace?: string
+    route?: string
+    currentDateTimeIst?: string
+    summaryStats?: Record<string, string | number>
+    pendingTasks?: string[]
+    upcomingCallbacks?: string[]
+    partnerHighlights?: string[]
+    leadHighlights?: string[]
+  }
   workspace?: 'partner_crm' | 'leads_acquisition' | 'tasks'
   currentDateIst?: string
   style?: 'standard' | 'concise'
@@ -368,6 +382,102 @@ Deno.serve(async (req: Request) => {
     }
 
     const body = (await req.json()) as ParseRequest
+
+    // Phase 9E: Server-side Enterprise CRM AI Assistant chat mode
+    // Uses GEMINI_API_KEY + gemini-2.5-flash. Strictly stateless, trade-secret-safe.
+    if (body?.action === 'crm_chat') {
+      const userQuery = String(body.query ?? '').trim()
+      if (!userQuery) {
+        return new Response(JSON.stringify({ error: 'query is required' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        })
+      }
+
+      if (!geminiKey) {
+        return new Response(
+          JSON.stringify({
+            error: 'GEMINI_API_KEY secret is not configured in Supabase Edge Functions.',
+            code: 'MISSING_GEMINI_KEY',
+          }),
+          {
+            status: 503,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          },
+        )
+      }
+
+      const ctx = body.context || {}
+      const sysInstruction = `You are Madrosc Pharma's Enterprise CRM Assistant.
+You help authenticated sales executives and management with:
+- Summarizing overdue tasks, pending actions, and upcoming scheduled calls
+- Prioritizing overdue/silent franchise partners (Partner CRM) or SLA-breached/hot leads (Madrosc Growth)
+- Drafting crisp, professional Indian B2B WhatsApp follow-ups & payment reminders
+- Explaining CRM workflows and Indian PCD Pharma franchise concepts
+
+STRICT GROUNDING & PRIVACY RULES:
+1. Answer ONLY using facts in the live workspace snapshot below (do not invent names, balances, dates, or phone numbers).
+2. If asked about data not present in the snapshot, say so clearly and politely.
+3. NEVER discuss or fabricate confidential manufacturer purchase rates, factory costs, or vendor vault data.
+4. Keep responses concise, structured with clean Markdown bullets/tables, and immediately actionable.
+
+LIVE WORKSPACE SNAPSHOT:
+- User: ${ctx.userName || user.email || 'User'} (${ctx.userRole || 'Executive'})
+- Workspace: ${ctx.workspace || 'partner_crm'} | Route: ${ctx.route || '/'}
+- Current IST Time: ${ctx.currentDateTimeIst || new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
+- Stats: ${JSON.stringify(ctx.summaryStats || {})}
+- Pending / Overdue Tasks (top 15):
+${(ctx.pendingTasks || []).slice(0, 15).map((t, i) => `  ${i + 1}. ${t}`).join('\n') || '  (none)'}
+- Upcoming Scheduled Callbacks:
+${(ctx.upcomingCallbacks || []).slice(0, 10).map((c, i) => `  ${i + 1}. ${c}`).join('\n') || '  (none)'}
+${ctx.partnerHighlights && ctx.partnerHighlights.length > 0 ? `- Partner Highlights (top 15):\n${ctx.partnerHighlights.slice(0, 15).map((p, i) => `  ${i + 1}. ${p}`).join('\n')}` : ''}
+${ctx.leadHighlights && ctx.leadHighlights.length > 0 ? `- Lead Highlights (top 15):\n${ctx.leadHighlights.slice(0, 15).map((l, i) => `  ${i + 1}. ${l}`).join('\n')}` : ''}`
+
+      const contents = [
+        ...(Array.isArray(body.history) ? body.history.slice(-8) : []).map((m) => ({
+          role: m.role === 'ai' ? 'model' : 'user',
+          parts: [{ text: String(m.content || '').slice(0, 1500) }],
+        })),
+        { role: 'user', parts: [{ text: userQuery.slice(0, 1500) }] },
+      ]
+
+      const geminiRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: sysInstruction }] },
+            contents,
+            generationConfig: { temperature: 0.35, maxOutputTokens: 1024 },
+          }),
+        },
+      )
+
+      if (!geminiRes.ok) {
+        const errBody = await geminiRes.text().catch(() => '')
+        return new Response(
+          JSON.stringify({
+            error: `Gemini API returned HTTP ${geminiRes.status}`,
+            detail: errBody.slice(0, 300),
+          }),
+          {
+            status: 502,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          },
+        )
+      }
+
+      const geminiJson = await geminiRes.json()
+      const reply =
+        geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ||
+        'I could not generate a response for that question. Please try rephrasing.'
+
+      return new Response(JSON.stringify({ reply, source: 'ai' }), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
 
     // Phase 9B: Fast AI Remark Autocorrect & Professional Pharma Polisher mode
     // Strictly stateless: NEVER touches DB, NEVER receives purchase/vendor data.
