@@ -1,4 +1,5 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { logCrmActivity } from './activityLogger';
 import type {
   CrmNotification,
   CrmNotificationType,
@@ -234,6 +235,19 @@ export async function createSmartTask(input: CreateSmartTaskInput): Promise<Smar
   if (error) throw error;
   const saved = mapSmartTask(data);
 
+  void logCrmActivity({
+    userId: input.createdByUserId,
+    userName: input.createdByName,
+    workspace: input.workspace === 'leads_acquisition' ? 'leads_acquisition' : 'tasks',
+    actionType: 'task_created',
+    entityType: saved.customerId ? 'customer' : saved.leadId ? 'lead' : 'task',
+    entityId: saved.customerId || saved.leadId || saved.id,
+    entityName: saved.entityName || saved.title || 'Task',
+    outcome: saved.priority,
+    summaryText: saved.title || saved.task.slice(0, 120),
+    metadata: { scheduled_for: saved.dueDate },
+  });
+
   // Instant live push notification when delegated to another user
   if (
     input.assignedToUserId &&
@@ -355,6 +369,18 @@ export async function completeSmartTask(params: {
   }
   if (error) throw error;
   const updated = mapSmartTask(data);
+
+  void logCrmActivity({
+    userId: params.completedByUserId,
+    userName: params.completedByName,
+    workspace: params.task.workspace === 'leads_acquisition' ? 'leads_acquisition' : 'tasks',
+    actionType: 'task_completed',
+    entityType: params.task.customerId ? 'customer' : params.task.leadId ? 'lead' : 'task',
+    entityId: params.task.customerId || params.task.leadId || params.task.id,
+    entityName: params.task.entityName || params.task.title || 'Task',
+    outcome: 'Completed',
+    summaryText: params.completionNote?.trim() || params.task.title || params.task.task.slice(0, 120),
+  });
 
   // Live completion push back to delegator
   if (

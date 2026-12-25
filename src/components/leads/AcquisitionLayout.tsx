@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
+  Activity,
   ArrowLeftRight,
   BarChart3,
   BookOpen,
@@ -46,6 +47,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/leads/dashboard': 'Acquisition Command',
   '/leads/call-mode': 'Acquisition Call Mode',
   '/leads/tasks': 'Tasks',
+  '/leads/activity': 'Activity Monitor',
   '/leads/proforma': 'Proforma Invoice Generator',
   '/leads/pipeline': 'Leads & Pipeline Hub',
   '/leads/sequences': 'Smart Sequences',
@@ -60,6 +62,7 @@ const ROUTE_TITLES_SHORT: Record<string, string> = {
   '/leads/dashboard': 'Command',
   '/leads/call-mode': 'Call Mode',
   '/leads/tasks': 'Tasks',
+  '/leads/activity': 'Activity',
   '/leads/proforma': 'Proforma',
   '/leads/pipeline': 'Pipeline',
   '/leads/sequences': 'Sequences',
@@ -152,6 +155,9 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
       : []),
     ...(canViewModule('leads_catalog')
       ? [{ path: '/leads/catalog', label: 'Product Pitch Catalog', icon: BookOpen }]
+      : []),
+    ...(isSuperAdmin || enterpriseRole === 'sales_manager'
+      ? [{ path: '/leads/activity', label: 'Activity Monitor', icon: Activity }]
       : []),
   ];
 

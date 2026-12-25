@@ -20,6 +20,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { formatINR } from '../../lib/currencyFormat';
 import { computeDefaultFreeQty, numberToIndianWords } from '../../lib/leadsEngine';
 import { openProformaPrintWindow } from '../../lib/proformaPrint';
+import { logCrmActivity } from '../../services/activityLogger';
 import { getEnterpriseSettings } from '../../lib/workspace';
 import { sanitizePharmaText } from '../../lib/textSanitizer';
 import { RequestRateApprovalModal } from '../../components/leads/RequestRateApprovalModal';
@@ -663,6 +664,17 @@ const ProformaGeneratorPage: React.FC = () => {
       setEditingId(saved.id);
       setProformaNumber(saved.proformaNumber);
       setStatus(saved.status);
+      void logCrmActivity({
+        workspace: selectedLead ? 'leads_acquisition' : 'partner_crm',
+        actionType: 'proforma_generated',
+        entityType: 'proforma',
+        entityId: selectedLead?.id || saved.id,
+        entityName: saved.billToFirm || selectedLead?.firmName || saved.proformaNumber,
+        districtState: [saved.billToDistrict, saved.billToState].filter(Boolean).join(', ') || null,
+        outcome: saved.status,
+        summaryText: `Generated ${saved.proformaNumber} (${saved.items.length} SKUs)`,
+        metadata: { amount_inr: Number(saved.grandTotal) || 0 },
+      });
       if (selectedLead) clearProformaCart(selectedLead.id);
       addToast(`Saved ${saved.proformaNumber} (${formatINR(saved.grandTotal)})`, 'success');
       return saved;

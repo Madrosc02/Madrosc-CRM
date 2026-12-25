@@ -107,6 +107,12 @@ import {
 } from '../../components/common/FollowUpDateTimePicker';
 import { updateLeadFollowupMeta } from '../../services/leadsApi';
 import { createSmartTask } from '../../services/smartTasksApi';
+import {
+  checkRemarkQuality,
+  getIstDateKey,
+  logCrmActivity,
+} from '../../services/activityLogger';
+import { LiveSelfScorecardPill } from '../../components/call-mode/LiveSelfScorecardPill';
 import type { PolishOutcomeHint } from '../../utils/localRemarkCleaner';
 import { ConvertLeadWizardModal } from '../../components/leads/ConvertLeadWizardModal';
 import { EditLeadModal } from '../../components/leads/EditLeadModal';
@@ -294,7 +300,10 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [lostReason, setLostReason] = useState<string>(LEAD_LOST_REASONS[0]);
   const [nextFollowup, setNextFollowup] = useState('');
   const [callNotes, setCallNotes] = useState('');
+  const [notesQualityError, setNotesQualityError] = useState<string | null>(null);
   const [isLoggingCall, setIsLoggingCall] = useState(false);
+  const cardOpenedAtRef = useRef<number>(Date.now());
+  const usedAiPolishRef = useRef<boolean>(false);
   const [isTogglingHold, setIsTogglingHold] = useState(false);
   const [isTogglingDnd, setIsTogglingDnd] = useState(false);
 
@@ -308,7 +317,11 @@ export const AcquisitionCallModePage: React.FC = () => {
 
   const notesPolish = useAIRemarkPolish({
     value: callNotes,
-    onApply: (nextText) => setCallNotes(nextText),
+    onApply: (nextText) => {
+      usedAiPolishRef.current = true;
+      setCallNotes(nextText);
+      setNotesQualityError(null);
+    },
     workspace: 'leads_acquisition',
     voiceTriggerKey,
     autoSuggestDefault: true,
@@ -520,6 +533,9 @@ export const AcquisitionCallModePage: React.FC = () => {
     setOverrideStageOpen(false);
     setManualStage('');
     setCallNotes('');
+    setNotesQualityError(null);
+    cardOpenedAtRef.current = Date.now();
+    usedAiPolishRef.current = false;
     setIsTimerRunning(false);
     setCallDurationSecs(0);
     const tomorrow = new Date();
@@ -879,7 +895,17 @@ export const AcquisitionCallModePage: React.FC = () => {
 
   const handleLogCall = async (advanceAfterSave: boolean) => {
     if (!currentLead || isLoggingCall) return;
+
+    // Phase 10: Smart Remark Quality Guard (Connected outcomes only; No Answer/Busy stay 1-click fast!)
+    const quality = checkRemarkQuality(selectedOutcome.outcome, callNotes);
+    if (!quality.ok) {
+      setNotesQualityError(quality.reason || 'Please enter a short meaningful note.');
+      return;
+    }
+    setNotesQualityError(null);
     setIsLoggingCall(true);
+    const prevStage = currentLead.stage;
+    const dwellSecs = Math.max(0, Math.round((Date.now() - cardOpenedAtRef.current) / 1000));
     try {
       const lostSuffix =
         effectiveNextStage === 'Lost' && lostReason ? ` [Reason: ${lostReason}]` : '';
@@ -929,6 +955,33 @@ export const AcquisitionCallModePage: React.FC = () => {
           });
         emitScheduleUpdated();
       }
+
+      // Silent Phase 10 immutable telemetry event
+      const senderLabel = userDisplayName || user?.email?.split('@')[0] || 'Executive';
+      void logCrmActivity({
+        userId: user?.id || null,
+        userEmail: user?.email || null,
+        userName: senderLabel,
+        workspace: 'leads_acquisition',
+        actionType: prevStage !== effectiveNextStage ? 'lead_stage_changed' : 'call_logged',
+        entityType: 'lead',
+        entityId: currentLead.id,
+        entityName: currentLead.firmName,
+        districtState: [currentLead.district, currentLead.state].filter(Boolean).join(', ') || null,
+        outcome: selectedOutcome.outcome,
+        summaryText: composedSummary,
+        metadata: {
+          dwell_seconds: dwellSecs,
+          is_connected: selectedOutcome.isConnected,
+          used_ai_polish: usedAiPolishRef.current,
+          remark_length: callNotes.trim().length,
+          from_stage: prevStage,
+          to_stage: effectiveNextStage,
+          ...(followIso ? { scheduled_for: followIso } : {}),
+        },
+      });
+      cardOpenedAtRef.current = Date.now();
+      usedAiPolishRef.current = false;
 
       setIsTimerRunning(false);
       setCallDurationSecs(0);
@@ -1056,8 +1109,36 @@ export const AcquisitionCallModePage: React.FC = () => {
           </select>
         </div>
 
-        {/* Right: Active Lock Chip + Freshness Window + Skip/Reset + Pitch Tools + Stepper */}
+        {/* Right: Self-Scorecard Pill + Active Lock Chip + Freshness Window + Skip/Reset + Pitch Tools + Stepper */}
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {(() => {
+            const todayKey = getIstDateKey();
+            const myNameLower = execName.trim().toLowerCase();
+            const myTodayActs = leadActivities.filter((a) => {
+              if (getIstDateKey(a.createdAt) !== todayKey) return false;
+              const actor = (a.performedBy || '').trim().toLowerCase();
+              return !actor || actor.includes(myNameLower) || myNameLower.includes(actor);
+            });
+            const todayCalls = myTodayActs.filter((a) => a.activityType === 'Call');
+            const todayConn = todayCalls.filter((a) => a.isConnected).length;
+            const todayQuotes = myTodayActs.filter(
+              (a) => a.activityType === 'Price List Shared' || a.activityType === 'Proforma Sent',
+            ).length;
+            const schedDueNow = queues.scheduled.filter((l) => {
+              if (!l.nextFollowupAt) return false;
+              return getIstDateKey(l.nextFollowupAt) <= todayKey;
+            }).length;
+            return (
+              <LiveSelfScorecardPill
+                callsToday={todayCalls.length}
+                connectedToday={todayConn}
+                quotesToday={todayQuotes}
+                scheduledClearedToday={todayCalls.length > 0 ? Math.min(todayCalls.length, 20) : 0}
+                scheduledDueToday={schedDueNow}
+                onFocusScheduled={() => handleQueueTabClick('scheduled')}
+              />
+            );
+          })()}
           {(queueFilter === 'new_uncalled' || queueFilter === 'scheduled') && (
             <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F6B54] dark:text-emerald-300 whitespace-nowrap">
               <Check className="size-3" />
@@ -2234,10 +2315,22 @@ export const AcquisitionCallModePage: React.FC = () => {
                   <textarea
                     rows={3}
                     value={callNotes}
-                    onChange={(e) => setCallNotes(e.target.value)}
+                    onChange={(e) => {
+                      setCallNotes(e.target.value);
+                      if (notesQualityError) setNotesQualityError(null);
+                    }}
                     placeholder="Capture distributor feedback, demanded products, opening order budget..."
-                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-foreground focus:border-[#0F6B54] focus:outline-none focus:ring-2 focus:ring-emerald-500/15"
+                    className={`w-full rounded-lg border bg-white dark:bg-slate-900 px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 ${
+                      notesQualityError
+                        ? 'border-amber-500 focus:border-amber-500 focus:ring-amber-500/20'
+                        : 'border-slate-200 dark:border-slate-700 focus:border-[#0F6B54] focus:ring-emerald-500/15'
+                    }`}
                   />
+                  {notesQualityError && (
+                    <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                      {notesQualityError}
+                    </p>
+                  )}
                   <AIRemarkSuggestionCard
                     isLoading={notesPolish.isLoading}
                     suggestion={notesPolish.suggestion}

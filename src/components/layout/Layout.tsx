@@ -22,6 +22,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/analytics': 'Analytics',
   '/call-mode': 'Call Mode',
   '/tasks': 'Tasks',
+  '/activity': 'Activity Monitor',
   '/clients': 'Clients',
   '/ledger': 'Party Ledger',
   '/marg-sync': 'Marg Daily Sync',
@@ -153,6 +154,9 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         : []),
       ...(isSuperAdmin || hasAuthority('can_upload_marg_ledger') || canViewModule('marg_daily_sync')
         ? [{ id: 'marg-sync', label: 'Marg Daily Sync', icon: 'sync' as const, href: '/marg-sync' }]
+        : []),
+      ...(isSuperAdmin || userRole === 'manager'
+        ? [{ id: 'activity', label: 'Activity Monitor', icon: 'activity' as const, href: '/activity' }]
         : []),
       ...(canViewModule('reports')
         ? [{ id: 'reports', label: 'Reports', icon: 'reports' as const, href: '/reports' }]

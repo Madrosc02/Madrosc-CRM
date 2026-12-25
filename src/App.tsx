@@ -27,6 +27,7 @@ const ReportsPage = React.lazy(() => import('./components/ReportsPage'));
 const SettingsPage = React.lazy(() => import('./components/SettingsPage'));
 const CallMode = React.lazy(() => import('./components/CallMode'));
 const TasksCommandCenterPage = React.lazy(() => import('./pages/TasksCommandCenterPage'));
+const ActivityCommandCenterPage = React.lazy(() => import('./pages/ActivityCommandCenterPage'));
 
 // Lazy load Growth & Acquisition (Phase 2) pages
 const AcquisitionDashboardPage = React.lazy(() => import('./pages/leads/AcquisitionDashboardPage'));
@@ -80,6 +81,24 @@ const AdminRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         return <div className="flex h-full items-center justify-center p-12"><Spinner className="w-8 h-8" /></div>;
     }
     if (userRole !== 'admin') return <Navigate to="/dashboard" replace />;
+    return <>{children}</>;
+};
+
+const ActivityMonitorRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+    const { user, userRole, enterpriseRole, loading, workspaceAccess } = useAuth();
+    if (loading) {
+        return <div className="flex h-full items-center justify-center p-12"><Spinner className="w-8 h-8" /></div>;
+    }
+    const email = (user?.email || '').toLowerCase();
+    const allowed =
+        email === 'mirmehrajahmad31@gmail.com' ||
+        userRole === 'admin' ||
+        userRole === 'manager' ||
+        enterpriseRole === 'super_admin' ||
+        enterpriseRole === 'sales_manager';
+    if (!allowed) {
+        return <Navigate to={workspaceAccess === 'leads_acquisition' ? '/leads/dashboard' : '/dashboard'} replace />;
+    }
     return <>{children}</>;
 };
 
@@ -173,6 +192,7 @@ const PartnerWorkspaceShell: React.FC = () => {
                     <Route path="/analytics" element={<AnalyticsPage />} />
                     <Route path="/call-mode" element={<CallMode />} />
                     <Route path="/tasks" element={<TasksCommandCenterPage />} />
+                    <Route path="/activity" element={<ActivityMonitorRoute><ActivityCommandCenterPage /></ActivityMonitorRoute>} />
                     <Route path="/proforma" element={<ProformaGeneratorPage />} />
                     <Route path="/clients" element={<ClientsPage />} />
                     <Route path="/ledger" element={<PartyLedgerPage />} />
@@ -219,6 +239,7 @@ const AcquisitionWorkspaceShell: React.FC = () => {
                     <Route path="/dashboard" element={<AcquisitionDashboardPage />} />
                     <Route path="/call-mode" element={<AcquisitionCallModePage />} />
                     <Route path="/tasks" element={<TasksCommandCenterPage />} />
+                    <Route path="/activity" element={<ActivityMonitorRoute><ActivityCommandCenterPage /></ActivityMonitorRoute>} />
                     <Route path="/proforma" element={<ProformaGeneratorPage />} />
                     <Route path="/pipeline" element={<LeadsHubPage />} />
                     <Route path="/sequences" element={<SmartSequencesPage />} />

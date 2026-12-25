@@ -8,6 +8,7 @@ import React, {
 } from 'react';
 import { useAuth } from './AuthContext';
 import { useApp } from './AppContext';
+import { logCrmActivity } from '../services/activityLogger';
 import {
   createDefaultAcquisitionTasks,
   createDefaultBattlecards,
@@ -1715,6 +1716,18 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         isDemo: false,
       });
       setLeadActivities((prev) => [act, ...prev]);
+      void logCrmActivity({
+        userName: actorName,
+        workspace: 'leads_acquisition',
+        actionType: 'whatsapp_sent',
+        entityType: 'lead',
+        entityId: target.id,
+        entityName: target.firmName,
+        districtState: [target.district, target.state].filter(Boolean).join(', ') || null,
+        outcome: params.outcome || params.templateName,
+        summaryText: params.renderedBody.slice(0, 220),
+        metadata: { remark_length: params.renderedBody.length },
+      });
     },
     [leads, isDemoMode, actorName],
   );

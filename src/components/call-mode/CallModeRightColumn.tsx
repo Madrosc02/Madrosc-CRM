@@ -33,6 +33,8 @@ import {
     localDateTimeToIso,
     smartDefaultTimeForDate,
 } from '../common/FollowUpDateTimePicker';
+import { checkRemarkQuality, getIstDateKey, logCrmActivity } from '../../services/activityLogger';
+import { LiveSelfScorecardPill } from './LiveSelfScorecardPill';
 import {
     formatActivityRemark,
     parseActivityRemark,
@@ -143,9 +145,9 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
     variant = 'compact',
     onOpenFullActivityTab,
 }) => {
-    const { addRemark, addTask, parseRemarkAndExtract } = useApp();
+    const { addRemark, addTask, parseRemarkAndExtract, remarks: allRemarks = [] } = useApp();
     const { user, userDisplayName } = useAuth();
-    const { refreshSmartTasks } = useNotifications();
+    const { refreshSmartTasks, smartTasks } = useNotifications();
     const { addToast } = useToast();
     const navigate = useNavigate();
 
@@ -155,6 +157,7 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
         buildFutureLocalDateTime({ daysFromToday: 5, hour: 11, minute: 0 }),
     );
     const [isSaving, setIsSaving] = useState(false);
+    const [remarkQualityError, setRemarkQualityError] = useState<string | null>(null);
     const [isRecording, setIsRecording] = useState(false);
     const [voiceTriggerKey, setVoiceTriggerKey] = useState(0);
     const [feedFilter, setFeedFilter] = useState<ActivityFeedFilter>('all');
@@ -163,6 +166,15 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
     const [showBiltyModal, setShowBiltyModal] = useState(false);
     const [previewDoc, setPreviewDoc] = useState<{ title: string; subtitle?: string; url: string } | null>(null);
     const recognitionRef = useRef<any>(null);
+    const cardOpenedAtRef = useRef<number>(Date.now());
+    const usedAiPolishRef = useRef<boolean>(false);
+
+    // Reset card dwell timer whenever customer changes
+    useEffect(() => {
+        cardOpenedAtRef.current = Date.now();
+        usedAiPolishRef.current = false;
+        setRemarkQualityError(null);
+    }, [customer.id]);
 
     const handleApplyOutcomeHint = (hint: Exclude<PolishOutcomeHint, null>) => {
         const map: Record<string, ActivityOutcome> = {
@@ -187,7 +199,11 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
 
     const remarkPolish = useAIRemarkPolish({
         value: remarkText,
-        onApply: (nextText) => setRemarkText(nextText),
+        onApply: (nextText) => {
+            usedAiPolishRef.current = true;
+            setRemarkText(nextText);
+            setRemarkQualityError(null);
+        },
         workspace: 'partner_crm',
         voiceTriggerKey,
         autoSuggestDefault: true,
@@ -295,6 +311,29 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
             });
             emitScheduleUpdated();
 
+            // Silent immutable Phase 10 audit log (zero extra clicks!)
+            const dwellSecs = Math.max(0, Math.round((Date.now() - cardOpenedAtRef.current) / 1000));
+            void logCrmActivity({
+                userId: user?.id || null,
+                userEmail: user?.email || null,
+                userName: senderName,
+                workspace: 'partner_crm',
+                actionType: 'call_logged',
+                entityType: 'customer',
+                entityId: customer.id,
+                entityName: firmName,
+                districtState: [customer.district, customer.state].filter(Boolean).join(', ') || null,
+                outcome: preset.outcome,
+                summaryText: preset.note,
+                metadata: {
+                    dwell_seconds: dwellSecs,
+                    is_connected: false,
+                    remark_length: preset.note.length,
+                    scheduled_for: preset.dueIso,
+                },
+            });
+            cardOpenedAtRef.current = Date.now();
+
             addToast(`Logged "${preset.label}" · Alarm set for ${formatCallbackIst(preset.dueIso)}`, 'success');
             onNoteSaved?.();
         } catch (err: any) {
@@ -306,10 +345,20 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!remarkText.trim() || isSaving) return;
+        if (isSaving) return;
+        const dispConfig = DISPOSITIONS.find((d) => d.value === disposition) || DISPOSITIONS[0];
+
+        // Phase 10: Smart Remark Quality Guard (Connected outcomes only; No Answer/Busy stay 1-click fast!)
+        const quality = checkRemarkQuality(dispConfig.label, remarkText);
+        if (!quality.ok) {
+            setRemarkQualityError(quality.reason || 'Please enter a short meaningful remark.');
+            return;
+        }
+        setRemarkQualityError(null);
+        if (!remarkText.trim()) return;
+
         setIsSaving(true);
         const owner = extractOwnerTag(customer.tags);
-        const dispConfig = DISPOSITIONS.find((d) => d.value === disposition) || DISPOSITIONS[0];
 
         try {
             const durationTag = callDuration > 0 ? `\n[Call Duration: ${formatDuration(callDuration)}]` : '';
@@ -360,6 +409,39 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                 });
                 emitScheduleUpdated();
             }
+
+            // Silent Phase 10 immutable telemetry event
+            const dwellSecs = Math.max(0, Math.round((Date.now() - cardOpenedAtRef.current) / 1000));
+            const isConn = disposition !== 'NoAnswer';
+            void logCrmActivity({
+                userId: user?.id || null,
+                userEmail: user?.email || null,
+                userName: senderName,
+                workspace: 'partner_crm',
+                actionType:
+                    disposition === 'PaymentPromised'
+                        ? 'payment_committed'
+                        : disposition === 'OrderTaken'
+                          ? 'order_booked'
+                          : disposition === 'QuoteSent'
+                            ? 'price_list_shared'
+                            : 'call_logged',
+                entityType: 'customer',
+                entityId: customer.id,
+                entityName: firmName,
+                districtState: [customer.district, customer.state].filter(Boolean).join(', ') || null,
+                outcome: dispConfig.label,
+                summaryText: remarkText.trim(),
+                metadata: {
+                    dwell_seconds: dwellSecs,
+                    is_connected: isConn,
+                    used_ai_polish: usedAiPolishRef.current,
+                    remark_length: remarkText.trim().length,
+                    ...(exactFollowUpIso ? { scheduled_for: exactFollowUpIso } : {}),
+                },
+            });
+            cardOpenedAtRef.current = Date.now();
+            usedAiPolishRef.current = false;
 
             let aiSummary = '';
             try {
@@ -507,6 +589,32 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
             </div>
 
             <form onSubmit={handleSave} className="flex flex-1 flex-col justify-between gap-3 p-4">
+                {(() => {
+                    const todayKey = getIstDateKey();
+                    const todayRemarks = (allRemarks || []).filter((r: Remark) => getIstDateKey(r.timestamp) === todayKey);
+                    const myName = (userDisplayName || user?.email?.split('@')[0] || '').trim().toLowerCase();
+                    const mineToday = todayRemarks.filter((r: Remark) => {
+                        const u = (r.user || '').toLowerCase();
+                        return !myName || !u || u.includes(myName) || myName.includes(u);
+                    });
+                    const todayTasks = smartTasks.filter(
+                        (t) =>
+                            t.workspace === 'partner_crm' &&
+                            (!t.assignedToUserId || t.assignedToUserId === user?.id) &&
+                            getIstDateKey(t.dueDate) <= todayKey,
+                    );
+                    const cleared = todayTasks.filter((t) => t.completed).length;
+                    const dueLeft = todayTasks.filter((t) => !t.completed).length;
+                    return (
+                        <LiveSelfScorecardPill
+                            callsToday={mineToday.length}
+                            connectedToday={mineToday.filter((r: Remark) => !/no\s*answer|busy|switched\s*off|not\s*reachable/i.test(r.remark)).length}
+                            quotesToday={mineToday.filter((r: Remark) => /quote|proforma|price list/i.test(r.remark)).length}
+                            scheduledClearedToday={cleared}
+                            scheduledDueToday={dueLeft}
+                        />
+                    );
+                })()}
                 {/* 1-Click Speed Dispositions */}
                 <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/35 px-2.5 py-2 text-[10px]">
                     <span className="inline-flex items-center gap-1 font-bold uppercase tracking-wider text-muted-foreground mr-1">
@@ -571,10 +679,22 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                         ref={textareaRef}
                         rows={variant === 'full' ? 4 : 3}
                         value={remarkText}
-                        onChange={(e) => setRemarkText(e.target.value)}
+                        onChange={(e) => {
+                            setRemarkText(e.target.value);
+                            if (remarkQualityError) setRemarkQualityError(null);
+                        }}
                         placeholder="Log call outcome, promised UTR date, scheme feedback, or order indent…"
-                        className="w-full resize-none rounded-lg border border-border bg-background p-3 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/40"
+                        className={`w-full resize-none rounded-lg border bg-background p-3 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 ${
+                            remarkQualityError
+                                ? 'border-amber-500 focus:border-amber-500 focus:ring-amber-500/40'
+                                : 'border-border focus:border-primary focus:ring-primary/40'
+                        }`}
                     />
+                    {remarkQualityError && (
+                        <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                            {remarkQualityError}
+                        </p>
+                    )}
                     <AIRemarkSuggestionCard
                         isLoading={remarkPolish.isLoading}
                         suggestion={remarkPolish.suggestion}

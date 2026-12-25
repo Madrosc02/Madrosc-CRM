@@ -10,7 +10,7 @@ const corsHeaders = {
 }
 
 interface ParseRequest {
-  action?: 'extract' | 'polish_remark' | 'crm_chat'
+  action?: 'extract' | 'polish_remark' | 'crm_chat' | 'activity_eod_brief'
   customerId?: string
   customerName?: string
   remarkId?: string | null
@@ -18,6 +18,10 @@ interface ParseRequest {
   text?: string
   query?: string
   history?: Array<{ role: 'user' | 'ai'; content: string }>
+  dateIst?: string
+  benchmarks?: Record<string, string | number>
+  executivesSummary?: Array<Record<string, unknown>>
+  anomalies?: string[]
   context?: {
     userName?: string
     userRole?: string
@@ -127,6 +131,32 @@ function fallbackPolishRemark(rawText: string, currentDateIst: string): PolishRe
   }
 }
 
+async function callGeminiGenerateContent(
+  apiKey: string,
+  payload: Record<string, unknown>,
+): Promise<Response> {
+  const models = ['gemini-2.5-flash', 'gemini-flash-latest']
+  let lastRes: Response | null = null
+
+  for (const model of models) {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify(payload),
+      },
+    )
+    if (res.status !== 404) return res
+    lastRes = res
+  }
+
+  return lastRes!
+}
+
 async function polishWithGemini(
   apiKey: string,
   text: string,
@@ -158,21 +188,14 @@ Return ONLY valid JSON matching:
   "detected_outcome_hint": "string or null"
 }`
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemInstruction }] },
-        contents: [{ parts: [{ text: `Raw CRM remark:\n"""${text.slice(0, 1200)}"""` }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.15,
-        },
-      }),
+  const res = await callGeminiGenerateContent(apiKey, {
+    systemInstruction: { parts: [{ text: systemInstruction }] },
+    contents: [{ parts: [{ text: `Raw CRM remark:\n"""${text.slice(0, 1200)}"""` }] }],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      temperature: 0.15,
     },
-  )
+  })
 
   if (!res.ok) return null
   const json = await res.json()
@@ -326,17 +349,10 @@ Extract structured JSON with:
 
 Return ONLY valid JSON matching this schema.`
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json' },
-      }),
-    },
-  )
+  const res = await callGeminiGenerateContent(apiKey, {
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: { responseMimeType: 'application/json' },
+  })
 
   if (!res.ok) return null
   const json = await res.json()
@@ -382,6 +398,67 @@ Deno.serve(async (req: Request) => {
     }
 
     const body = (await req.json()) as ParseRequest
+
+    // Phase 10: AI Daily Audit Brief for /activity Command Center (Admin/Manager only)
+    // Strictly grounded in passed sales KPIs — NEVER receives Purchase/Vendor data.
+    if (body?.action === 'activity_eod_brief') {
+      if (!geminiKey) {
+        return new Response(
+          JSON.stringify({
+            error: 'GEMINI_API_KEY secret is not configured in Supabase Edge Functions.',
+            code: 'MISSING_GEMINI_KEY',
+          }),
+          { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        )
+      }
+
+      const dateIst = String(body.dateIst || new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }))
+      const briefPrompt = `You are a Principal Pharma Sales Operations Director preparing the daily Executive Activity Audit Brief for Madrosc Pharma on ${dateIst} (IST).
+
+STRICT ZERO-HALLUCINATION RULES:
+1. Use ONLY the verified numbers and names in the JSON payload below. NEVER invent figures, rupee amounts, names, or percentages.
+2. NEVER mention purchase rates, vendor names, or manufacturing costs.
+3. Output clean, crisp Markdown with EXACTLY these 4 sections:
+### 1. Top Performers & Commercial Output
+### 2. Pipeline Leakage & Missed Commitments
+### 3. Pacing, Idle & Integrity Alerts
+### 4. Tomorrow 9:30 AM Huddle Action Items
+
+BENCHMARKS:
+${JSON.stringify(body.benchmarks || {})}
+
+EXECUTIVES SUMMARY:
+${JSON.stringify(body.executivesSummary || [])}
+
+DETECTED ANOMALIES:
+${JSON.stringify(body.anomalies || [])}`
+
+      const geminiRes = await callGeminiGenerateContent(geminiKey, {
+        contents: [{ parts: [{ text: briefPrompt }] }],
+        generationConfig: { temperature: 0.25, maxOutputTokens: 1024 },
+      })
+
+      if (!geminiRes.ok) {
+        const errBody = await geminiRes.text().catch(() => '')
+        return new Response(
+          JSON.stringify({
+            error: `Gemini API returned HTTP ${geminiRes.status}`,
+            detail: errBody.slice(0, 300),
+          }),
+          { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        )
+      }
+
+      const geminiJson = await geminiRes.json()
+      const brief =
+        geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ||
+        'No audit brief could be generated for the selected date.'
+
+      return new Response(JSON.stringify({ brief, source: 'ai' }), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
 
     // Phase 9E: Server-side Enterprise CRM AI Assistant chat mode
     // Uses GEMINI_API_KEY + gemini-2.5-flash. Strictly stateless, trade-secret-safe.
@@ -441,18 +518,11 @@ ${ctx.leadHighlights && ctx.leadHighlights.length > 0 ? `- Lead Highlights (top 
         { role: 'user', parts: [{ text: userQuery.slice(0, 1500) }] },
       ]
 
-      const geminiRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: sysInstruction }] },
-            contents,
-            generationConfig: { temperature: 0.35, maxOutputTokens: 1024 },
-          }),
-        },
-      )
+      const geminiRes = await callGeminiGenerateContent(geminiKey, {
+        systemInstruction: { parts: [{ text: sysInstruction }] },
+        contents,
+        generationConfig: { temperature: 0.35, maxOutputTokens: 1024 },
+      })
 
       if (!geminiRes.ok) {
         const errBody = await geminiRes.text().catch(() => '')

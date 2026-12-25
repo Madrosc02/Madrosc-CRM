@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import {
+  Activity,
   BookOpen,
   CheckSquare,
   ChevronDown,
@@ -30,6 +31,7 @@ const NAV_ICONS: Record<NavIconKey, LucideIcon> = {
   analytics: TrendingUp,
   call: Phone,
   tasks: CheckSquare,
+  activity: Activity,
   clients: Users,
   ledger: BookOpen,
   sync: RefreshCw,
