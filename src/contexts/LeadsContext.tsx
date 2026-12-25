@@ -201,6 +201,7 @@ interface LeadsContextType {
   recordDemoCollateralView: (token: string) => CollateralShareEvent | null;
   enrollLeadsInSequence: (leadIds: string[], sequenceId: string) => Promise<void>;
   advanceLeadSequenceStep: (leadId: string) => Promise<void>;
+  unenrollLeadFromSequence: (leadId: string) => Promise<void>;
   createSequence: (input: {
     name: string;
     targetProfile: string;
@@ -1377,9 +1378,26 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (!target || !target.sequenceId) return;
       const seq = sequences.find((s) => s.id === target.sequenceId);
       const total = seq?.steps?.length || 5;
-      const nextStep = Math.min(total, (target.sequenceStep || 0) + 1);
+      const curStepIdx = Math.max(1, target.sequenceStep || 1);
+      const curStepObj = seq?.steps?.find((s) => s.step === curStepIdx);
+      const nextStep = Math.min(total, curStepIdx + 1);
       const stepObj = seq?.steps?.find((s) => s.step === nextStep);
       const nextAction = stepObj?.title || `Step ${nextStep} of ${total}`;
+
+      // Phase 9F: Auto-compute exact-time follow-up when advancing to next step
+      let nextFollowupIso: string | undefined;
+      if (stepObj && curStepObj && nextStep > curStepIdx) {
+        const deltaDays = Math.max(0, (stepObj.day ?? 0) - (curStepObj.day ?? 0));
+        const dt = new Date();
+        if (deltaDays === 0) {
+          dt.setTime(dt.getTime() + 2 * 60 * 60_000);
+          dt.setSeconds(0, 0);
+        } else {
+          dt.setDate(dt.getDate() + deltaDays);
+          dt.setHours(11, 0, 0, 0);
+        }
+        nextFollowupIso = dt.toISOString();
+      }
 
       if (isDemoMode) {
         setLeads((prev) =>
@@ -1389,20 +1407,49 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   ...l,
                   sequenceStep: nextStep,
                   nextBestAction: nextAction,
+                  ...(nextFollowupIso ? { nextFollowupAt: nextFollowupIso } : {}),
                   updatedAt: new Date().toISOString(),
                 }
+              : l,
+          ),
+        );
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('madrosc:schedule-updated'));
+        }
+        return;
+      }
+      const updated = await leadsApi.updateLeadInDb(leadId, {
+        sequenceStep: nextStep,
+        nextBestAction: nextAction,
+        ...(nextFollowupIso ? { nextFollowupAt: nextFollowupIso } : {}),
+      });
+      setLeads((prev) => prev.map((l) => (l.id === leadId ? updated : l)));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('madrosc:schedule-updated'));
+      }
+    },
+    [leads, sequences, isDemoMode],
+  );
+
+  const unenrollLeadFromSequence = useCallback(
+    async (leadId: string) => {
+      if (isDemoMode) {
+        setLeads((prev) =>
+          prev.map((l) =>
+            l.id === leadId
+              ? { ...l, sequenceId: null, sequenceStep: 0, updatedAt: new Date().toISOString() }
               : l,
           ),
         );
         return;
       }
       const updated = await leadsApi.updateLeadInDb(leadId, {
-        sequenceStep: nextStep,
-        nextBestAction: nextAction,
+        sequenceId: null,
+        sequenceStep: 0,
       });
       setLeads((prev) => prev.map((l) => (l.id === leadId ? updated : l)));
     },
-    [leads, sequences, isDemoMode],
+    [isDemoMode],
   );
 
   const createSequence = useCallback(
@@ -1511,6 +1558,26 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ? new Date(Date.now() + 2 * 3_600_000).toISOString()
           : target.nextFollowupAt;
 
+      // Phase 9F: Auto-stop sequence on Lost/Converted/DND, or auto-advance if on a Call step
+      let nextSeqId: string | null | undefined = target.sequenceId;
+      let nextSeqStep: number | undefined = target.sequenceStep;
+      let nextBestAction: string | null | undefined = target.nextBestAction;
+      if (target.sequenceId) {
+        if (resolvedStage === 'Lost' || resolvedStage === 'Converted' || target.doNotDisturb) {
+          nextSeqId = null;
+          nextSeqStep = 0;
+        } else {
+          const seq = sequences.find((s) => s.id === target.sequenceId);
+          const curIdx = Math.max(1, target.sequenceStep || 1);
+          const curStep = seq?.steps?.find((s) => s.step === curIdx);
+          if (seq && curStep?.channel === 'Call' && curIdx < seq.steps.length) {
+            nextSeqStep = curIdx + 1;
+            const upcoming = seq.steps.find((s) => s.step === nextSeqStep);
+            if (upcoming) nextBestAction = upcoming.title;
+          }
+        }
+      }
+
       if (isDemoMode) {
         const updated: Lead = {
           ...target,
@@ -1522,6 +1589,9 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           callsConnected: nextConnected,
           lastCallDisposition: params.outcome,
           readinessScore: nextReadiness,
+          sequenceId: nextSeqId,
+          sequenceStep: nextSeqStep ?? target.sequenceStep,
+          nextBestAction: nextBestAction ?? target.nextBestAction,
           updatedAt: nowIso,
         };
         const act: LeadActivity = {
@@ -1550,6 +1620,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         callsConnected: nextConnected,
         lastCallDisposition: params.outcome,
         readinessScore: nextReadiness,
+        ...(target.sequenceId ? { sequenceId: nextSeqId, sequenceStep: nextSeqStep, nextBestAction } : {}),
       });
       const act = await leadsApi.logLeadActivityInDb({
         leadId: target.id,
@@ -1570,13 +1641,20 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 callsConnected: nextConnected,
                 lastCallDisposition: params.outcome,
                 readinessScore: nextReadiness,
+                ...(target.sequenceId
+                  ? {
+                      sequenceId: nextSeqId,
+                      sequenceStep: nextSeqStep ?? target.sequenceStep,
+                      nextBestAction: nextBestAction ?? target.nextBestAction,
+                    }
+                  : {}),
               }
             : l,
         ),
       );
       setLeadActivities((prev) => [act, ...prev]);
     },
-    [leads, isDemoMode, actorName],
+    [leads, sequences, isDemoMode, actorName],
   );
 
   const logLeadWhatsApp = useCallback(
@@ -3020,6 +3098,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       recordDemoCollateralView,
       enrollLeadsInSequence,
       advanceLeadSequenceStep,
+      unenrollLeadFromSequence,
       createSequence,
       upsertChannelSpend,
       logLeadCall,
@@ -3095,6 +3174,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       recordDemoCollateralView,
       enrollLeadsInSequence,
       advanceLeadSequenceStep,
+      unenrollLeadFromSequence,
       createSequence,
       upsertChannelSpend,
       logLeadCall,

@@ -799,7 +799,7 @@ export interface CompanyPitchAsset {
 export interface AcquisitionSequenceStep {
   step: number;
   day: number;
-  channel: 'Call' | 'WhatsApp' | 'Sample Kit';
+  channel: 'Call' | 'WhatsApp' | 'Sample Kit' | 'Proforma';
   title: string;
   goal: string;
 }
