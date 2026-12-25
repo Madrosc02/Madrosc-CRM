@@ -9,6 +9,7 @@ import { AcquisitionLayout } from './components/leads/AcquisitionLayout';
 import Login from './components/Login';
 import WorkspaceSelector from './components/WorkspaceSelector';
 import { useApp } from './contexts/AppContext';
+import { GlobalNotificationProvider } from './components/notifications/GlobalNotificationCenter';
 import Spinner from './components/ui/Spinner';
 import PendingApproval from './components/PendingApproval';
 import AdminPanel from './components/admin/AdminPanel';
@@ -25,6 +26,7 @@ const ProductsPage = React.lazy(() => import('./components/products/ProductsPage
 const ReportsPage = React.lazy(() => import('./components/ReportsPage'));
 const SettingsPage = React.lazy(() => import('./components/SettingsPage'));
 const CallMode = React.lazy(() => import('./components/CallMode'));
+const TasksCommandCenterPage = React.lazy(() => import('./pages/TasksCommandCenterPage'));
 
 // Lazy load Growth & Acquisition (Phase 2) pages
 const AcquisitionDashboardPage = React.lazy(() => import('./pages/leads/AcquisitionDashboardPage'));
@@ -170,6 +172,7 @@ const PartnerWorkspaceShell: React.FC = () => {
                     <Route path="/dashboard" element={<Dashboard />} />
                     <Route path="/analytics" element={<AnalyticsPage />} />
                     <Route path="/call-mode" element={<CallMode />} />
+                    <Route path="/tasks" element={<TasksCommandCenterPage />} />
                     <Route path="/proforma" element={<ProformaGeneratorPage />} />
                     <Route path="/clients" element={<ClientsPage />} />
                     <Route path="/ledger" element={<PartyLedgerPage />} />
@@ -215,6 +218,7 @@ const AcquisitionWorkspaceShell: React.FC = () => {
                     <Route path="/" element={<Navigate to="/leads/dashboard" replace />} />
                     <Route path="/dashboard" element={<AcquisitionDashboardPage />} />
                     <Route path="/call-mode" element={<AcquisitionCallModePage />} />
+                    <Route path="/tasks" element={<TasksCommandCenterPage />} />
                     <Route path="/proforma" element={<ProformaGeneratorPage />} />
                     <Route path="/pipeline" element={<LeadsHubPage />} />
                     <Route path="/sequences" element={<SmartSequencesPage />} />
@@ -233,49 +237,51 @@ const AcquisitionWorkspaceShell: React.FC = () => {
 const App: React.FC = () => {
     return (
         <Router>
-            <Routes>
-                <Route path="/login" element={<Login />} />
-                <Route
-                    path="/share/collateral/:token"
-                    element={
-                        <Suspense fallback={<div className="flex h-screen items-center justify-center"><Spinner className="w-8 h-8" /></div>}>
-                            <CollateralShareViewerPage />
-                        </Suspense>
-                    }
-                />
-                <Route
-                    path="/workspace-selector"
-                    element={
-                        <ProtectedRoute>
-                            <WorkspaceLauncherRoute />
-                        </ProtectedRoute>
-                    }
-                />
-                <Route
-                    path="/leads/*"
-                    element={
-                        <ProtectedRoute>
-                            <AcquisitionWorkspaceShell />
-                        </ProtectedRoute>
-                    }
-                />
-                <Route
-                    path="/"
-                    element={
-                        <ProtectedRoute>
-                            <WorkspaceHomeRedirect />
-                        </ProtectedRoute>
-                    }
-                />
-                <Route
-                    path="/*"
-                    element={
-                        <ProtectedRoute>
-                            <PartnerWorkspaceShell />
-                        </ProtectedRoute>
-                    }
-                />
-            </Routes>
+            <GlobalNotificationProvider>
+                <Routes>
+                    <Route path="/login" element={<Login />} />
+                    <Route
+                        path="/share/collateral/:token"
+                        element={
+                            <Suspense fallback={<div className="flex h-screen items-center justify-center"><Spinner className="w-8 h-8" /></div>}>
+                                <CollateralShareViewerPage />
+                            </Suspense>
+                        }
+                    />
+                    <Route
+                        path="/workspace-selector"
+                        element={
+                            <ProtectedRoute>
+                                <WorkspaceLauncherRoute />
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/leads/*"
+                        element={
+                            <ProtectedRoute>
+                                <AcquisitionWorkspaceShell />
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/"
+                        element={
+                            <ProtectedRoute>
+                                <WorkspaceHomeRedirect />
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/*"
+                        element={
+                            <ProtectedRoute>
+                                <PartnerWorkspaceShell />
+                            </ProtectedRoute>
+                        }
+                    />
+                </Routes>
+            </GlobalNotificationProvider>
         </Router>
     );
 };

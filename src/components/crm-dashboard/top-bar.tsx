@@ -1,9 +1,6 @@
 import {
   ArrowLeftRight,
-  Bell,
-  CheckCircle2,
   ChevronDown,
-  Clock,
   FlaskConical,
   Menu,
   RotateCcw,
@@ -11,6 +8,7 @@ import {
   Settings,
   User,
 } from 'lucide-react'
+import { NotificationBellDropdown } from '../notifications/GlobalNotificationCenter'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -18,7 +16,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import type { Task, Customer } from '../../types'
-import { getOverdueFollowUpDays } from '../../lib/workspace'
 import type { CurrentUser } from './types'
 
 interface TopBarProps {
@@ -196,56 +193,7 @@ export function TopBar({
             </button>
           )}
 
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className="relative shrink-0 rounded-md border border-border p-2 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
-                title="Notifications & Pending Tasks"
-              >
-                <Bell className="size-4" aria-hidden="true" />
-                {overdueCount > 0 && (
-                  <span aria-hidden="true" className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-destructive" />
-                )}
-                <span className="sr-only">Notifications ({overdueCount} overdue)</span>
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-80 bg-popover border-border shadow-xl">
-              <div className="px-3.5 py-2.5 border-b border-border flex items-center justify-between">
-                <span className="text-xs font-semibold text-foreground">Pending Tasks</span>
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-destructive-soft text-destructive">
-                  {overdueCount} overdue
-                </span>
-              </div>
-              {pendingTasks.length === 0 ? (
-                <div className="px-4 py-6 text-center text-xs text-muted-foreground flex items-center justify-center gap-2">
-                  <CheckCircle2 className="size-4 text-emerald-600" /> All caught up!
-                </div>
-              ) : (
-                pendingTasks.map((task) => {
-                  const cust = customers.find((c) => c.id === task.customerId)
-                  const lateDays = getOverdueFollowUpDays(task.dueDate)
-                  return (
-                    <DropdownMenuItem
-                      key={task.id}
-                      onClick={() => onTaskClick(cust)}
-                      className="flex flex-col items-start gap-0.5 py-2.5 px-3.5 cursor-pointer"
-                    >
-                      <span className="text-xs font-medium text-foreground line-clamp-1">{task.task}</span>
-                      <span
-                        className={`text-[11px] flex items-center gap-1 ${
-                          lateDays > 0 ? 'text-destructive font-semibold' : 'text-muted-foreground'
-                        }`}
-                      >
-                        <Clock className="size-3" /> {cust?.firmName || task.customerName || 'Task'}
-                        {lateDays > 0 ? ` · ${lateDays}d overdue` : ''}
-                      </span>
-                    </DropdownMenuItem>
-                  )
-                })
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <NotificationBellDropdown />
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

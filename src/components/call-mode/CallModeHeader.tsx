@@ -5,9 +5,9 @@ import {
     ChevronDown,
     ChevronLeft,
     ChevronRight,
+    ListPlus,
     Phone,
     Play,
-    Plus,
     RotateCcw,
     Search,
     Square,
@@ -313,10 +313,10 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
                     <button
                         type="button"
                         onClick={handleCreateTask}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-muted/60 px-2.5 text-xs font-semibold text-foreground hover:bg-muted transition-colors cursor-pointer whitespace-nowrap"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 px-3 text-xs font-semibold text-white shadow-sm transition-colors cursor-pointer whitespace-nowrap"
                     >
-                        <Plus className="h-3.5 w-3.5 text-primary" />
-                        Task
+                        <ListPlus className="h-3.5 w-3.5" />
+                        + New Task
                     </button>
 
                     {/* Docked Search, Tasks & AI Assistant Trigger */}

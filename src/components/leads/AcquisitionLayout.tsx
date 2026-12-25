@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   BarChart3,
   BookOpen,
+  CheckSquare,
   ChevronDown,
   FileSpreadsheet,
   FlaskConical,
@@ -39,10 +40,12 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { GrowthCommandBar } from './GrowthCommandBar';
+import { NotificationBellDropdown, useNotifications } from '../notifications/GlobalNotificationCenter';
 
 const ROUTE_TITLES: Record<string, string> = {
   '/leads/dashboard': 'Acquisition Command',
   '/leads/call-mode': 'Acquisition Call Mode',
+  '/leads/tasks': 'Tasks',
   '/leads/proforma': 'Proforma Invoice Generator',
   '/leads/pipeline': 'Leads & Pipeline Hub',
   '/leads/sequences': 'Smart Sequences',
@@ -56,6 +59,7 @@ const ROUTE_TITLES: Record<string, string> = {
 const ROUTE_TITLES_SHORT: Record<string, string> = {
   '/leads/dashboard': 'Command',
   '/leads/call-mode': 'Call Mode',
+  '/leads/tasks': 'Tasks',
   '/leads/proforma': 'Proforma',
   '/leads/pipeline': 'Pipeline',
   '/leads/sequences': 'Sequences',
@@ -93,6 +97,7 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
   const { theme, toggleTheme } = useTheme();
   const { isDemoMode, toggleDemoMode, resetDemoData } = useApp();
   const { leads } = useLeads();
+  const { myPendingBadgeCount } = useNotifications();
 
   const urgentLeadsCount = useMemo(
     () =>
@@ -118,6 +123,12 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
           },
         ]
       : []),
+    {
+      path: '/leads/tasks',
+      label: 'Tasks',
+      icon: CheckSquare,
+      badge: myPendingBadgeCount > 0 ? myPendingBadgeCount : undefined,
+    },
     ...(canViewModule('leads_proforma')
       ? [{ path: '/leads/proforma', label: 'Proforma Builder', icon: FileSpreadsheet }]
       : []),
@@ -477,13 +488,16 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
                 </button>
               )}
 
-              <div className="flex items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1 text-xs">
-                <span className="flex size-6 items-center justify-center rounded-full bg-emerald-500/15 font-bold text-emerald-700 dark:text-emerald-300">
-                  {username.charAt(0).toUpperCase()}
-                </span>
-                <div className="hidden sm:block leading-tight">
-                  <p className="font-semibold text-foreground">{username}</p>
-                  <p className="text-[10px] text-muted-foreground">{roleLabel}</p>
+              <div className="flex items-center gap-2">
+                <NotificationBellDropdown />
+                <div className="flex items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1 text-xs">
+                  <span className="flex size-6 items-center justify-center rounded-full bg-emerald-500/15 font-bold text-emerald-700 dark:text-emerald-300">
+                    {username.charAt(0).toUpperCase()}
+                  </span>
+                  <div className="hidden sm:block leading-tight">
+                    <p className="font-semibold text-foreground">{username}</p>
+                    <p className="text-[10px] text-muted-foreground">{roleLabel}</p>
+                  </div>
                 </div>
               </div>
             </div>

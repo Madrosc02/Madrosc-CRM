@@ -4,6 +4,7 @@ export type NavIconKey =
   | 'dashboard'
   | 'analytics'
   | 'call'
+  | 'tasks'
   | 'clients'
   | 'ledger'
   | 'sync'
@@ -18,6 +19,7 @@ export interface NavItem {
   label: string
   icon: NavIconKey
   href: string
+  badge?: number
   children?: Omit<NavItem, 'icon'>[]
 }
 

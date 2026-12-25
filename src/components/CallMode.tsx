@@ -4,6 +4,7 @@ import { LayoutGrid, MapPin, Package, PhoneCall, RotateCcw, X } from 'lucide-rea
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { useNotifications } from './notifications/GlobalNotificationCenter';
 import { resolveResumeQueueIndex, useCallModeSession } from '../hooks/useCallModeSession';
 import { AI_ASSISTANT_TOGGLE_EVENT } from './ai/AIChatAssistant';
 import { CallModeHeader, type CallTimerState } from './call-mode/CallModeHeader';
@@ -81,6 +82,7 @@ const CallMode: React.FC = () => {
     } = useApp();
     const { user, userRole } = useAuth();
     const { addToast } = useToast();
+    const { openSmartTaskModal } = useNotifications();
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
     const requestedCustomerId = searchParams.get('customerId');
@@ -510,12 +512,11 @@ const CallMode: React.FC = () => {
 
     const handleCreateTask = () => {
         if (!currentCustomer) return;
-        const now = new Date();
-        const localIso = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-        openAddTaskModal({
+        openSmartTaskModal({
+            linkType: 'customer',
             customerId: currentCustomer.id,
-            task: '',
-            dueDate: localIso,
+            customerName: currentCustomer.firmName || currentCustomer.name,
+            workspace: 'partner_crm',
         });
     };
 

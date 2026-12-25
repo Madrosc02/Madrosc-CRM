@@ -8,6 +8,7 @@ import { useApp } from '../../contexts/AppContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useUserPermissions } from '../../hooks/useUserPermissions';
 import { useTheme } from '../../contexts/ThemeContext';
+import { useNotifications } from '../notifications/GlobalNotificationCenter';
 import {
   formatWorkspaceSubtitle,
   getOverdueFollowUpDays,
@@ -20,6 +21,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/dashboard': 'Dashboard',
   '/analytics': 'Analytics',
   '/call-mode': 'Call Mode',
+  '/tasks': 'Tasks',
   '/clients': 'Clients',
   '/ledger': 'Party Ledger',
   '/marg-sync': 'Marg Daily Sync',
@@ -73,6 +75,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, userRole, workspaceAccess, selectWorkspace, signOut } = useAuth();
   const { canViewModule, hasAuthority, hasPurchaseAccess, isSuperAdmin } = useUserPermissions();
   const { theme, toggleTheme } = useTheme();
+  const { myPendingBadgeCount } = useNotifications();
   const {
     isDemoMode,
     toggleDemoMode,
@@ -108,6 +111,13 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       ...(canViewModule('call_mode')
         ? [{ id: 'call-mode', label: 'Call Mode', icon: 'call' as const, href: '/call-mode' }]
         : []),
+      {
+        id: 'tasks',
+        label: 'Tasks',
+        icon: 'tasks' as const,
+        href: '/tasks',
+        badge: myPendingBadgeCount > 0 ? myPendingBadgeCount : undefined,
+      },
       ...(canViewModule('clients')
         ? [{ id: 'clients', label: 'Clients', icon: 'clients' as const, href: '/clients' }]
         : []),
@@ -158,7 +168,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       { id: 'core', label: 'Workspace', items: coreItems },
       { id: 'operations', label: 'Operations', items: opsItems },
     ];
-  }, [canViewModule, hasAuthority, hasPurchaseAccess, isSuperAdmin]);
+  }, [canViewModule, hasAuthority, hasPurchaseAccess, isSuperAdmin, myPendingBadgeCount]);
 
   const pendingTasks = useMemo(() => tasks.filter((t) => !t.completed).slice(0, 5), [tasks]);
   const overdueCount = useMemo(

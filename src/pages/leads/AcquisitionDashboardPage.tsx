@@ -1758,13 +1758,22 @@ export const AcquisitionDashboardPage: React.FC = () => {
             <span className="text-slate-500 dark:text-muted-foreground tabular-nums truncate">
               {myTodayOverdueTasks.length} open · {delegatedTasks.length} delegated
             </span>
-            <button
-              type="button"
-              onClick={() => setIsTaskModalOpen(true)}
-              className="font-semibold text-violet-700 dark:text-violet-400 hover:underline whitespace-nowrap cursor-pointer"
-            >
-              + Create &amp; Tag Task
-            </button>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setIsTaskModalOpen(true)}
+                className="font-semibold text-amber-700 dark:text-amber-400 hover:underline whitespace-nowrap cursor-pointer"
+              >
+                + Tag Task
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/leads/tasks')}
+                className="font-semibold text-violet-700 dark:text-violet-400 hover:underline whitespace-nowrap cursor-pointer"
+              >
+                View All Tasks →
+              </button>
+            </div>
           </div>
         </section>
       </div>

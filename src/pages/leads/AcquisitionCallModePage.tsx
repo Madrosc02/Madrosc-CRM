@@ -51,6 +51,7 @@ import { useApp } from '../../contexts/AppContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useLeads } from '../../contexts/LeadsContext';
 import { useToast } from '../../contexts/ToastContext';
+import { useNotifications } from '../../components/notifications/GlobalNotificationCenter';
 import {
   formatBusinessProfileLabel,
   formatDurationMmSs,
@@ -206,6 +207,7 @@ export const AcquisitionCallModePage: React.FC = () => {
     refreshLeads,
   } = useLeads();
   const { addToast } = useToast();
+  const { openSmartTaskModal } = useNotifications();
 
   const execName = userDisplayName || user?.email?.split('@')[0] || 'Executive';
   const isSuperAdmin = enterpriseRole === 'super_admin';
@@ -1285,6 +1287,22 @@ export const AcquisitionCallModePage: React.FC = () => {
                   >
                     <Edit3 className="size-3.5" />
                     <span>Edit</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openSmartTaskModal({
+                        linkType: 'lead',
+                        leadId: currentLead.id,
+                        leadName: currentLead.firmName,
+                        workspace: 'leads_acquisition',
+                      })
+                    }
+                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 px-2.5 text-xs font-semibold text-white shadow-sm cursor-pointer whitespace-nowrap"
+                  >
+                    <Plus className="size-3.5" />
+                    <span>Task</span>
                   </button>
 
                   <button

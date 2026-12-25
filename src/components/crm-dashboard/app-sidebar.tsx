@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import {
   BookOpen,
+  CheckSquare,
   ChevronDown,
   Factory,
   FileText,
@@ -28,6 +29,7 @@ const NAV_ICONS: Record<NavIconKey, LucideIcon> = {
   dashboard: LayoutGrid,
   analytics: TrendingUp,
   call: Phone,
+  tasks: CheckSquare,
   clients: Users,
   ledger: BookOpen,
   sync: RefreshCw,
@@ -225,8 +227,8 @@ export function AppSidebar({
                         onClick={onMobileClose}
                         className={({ isActive }) =>
                           cn(
-                            'flex items-center gap-3 rounded-md py-2 text-sm transition-colors',
-                            isCollapsed ? 'lg:justify-center lg:px-0 px-3' : 'px-3',
+                            'relative flex items-center rounded-md py-2 text-sm transition-colors',
+                            isCollapsed ? 'lg:justify-center lg:px-0 px-3' : 'justify-between gap-2 px-3',
                             'focus-visible:outline-2 focus-visible:outline-sidebar-ring',
                             isActive
                               ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'
@@ -234,8 +236,22 @@ export function AppSidebar({
                           )
                         }
                       >
-                        <Icon className="size-4 shrink-0" aria-hidden="true" />
-                        <span className={cn(isCollapsed && 'lg:hidden')}>{item.label}</span>
+                        <span className={cn('flex items-center gap-3 min-w-0', isCollapsed && 'lg:gap-0')}>
+                          <Icon className="size-4 shrink-0" aria-hidden="true" />
+                          <span className={cn('truncate', isCollapsed && 'lg:hidden')}>{item.label}</span>
+                        </span>
+                        {item.badge !== undefined && item.badge > 0 && (
+                          <span
+                            className={cn(
+                              'rounded-full bg-amber-500/20 border border-amber-400/40 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 tabular-nums',
+                              isCollapsed
+                                ? 'lg:absolute lg:top-0.5 lg:right-0.5 lg:px-1 lg:py-0 lg:text-[8.5px] lg:leading-tight'
+                                : 'ml-auto',
+                            )}
+                          >
+                            {item.badge > 99 ? '99+' : item.badge}
+                          </span>
+                        )}
                       </NavLink>
                     </li>
                   )
