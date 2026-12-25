@@ -170,13 +170,19 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
   children,
 }) => {
   const navigate = useNavigate();
-  const { user, userDisplayName } = useAuth();
+  const { user, userDisplayName, userRole, enterpriseRole } = useAuth();
   const { customers } = useApp();
   const { leads, rescheduleLeadFollowup } = useLeads();
   const { addToast } = useToast();
 
   const userId = user?.id || null;
   const userName = (userDisplayName || user?.email?.split('@')[0] || '').trim().toLowerCase();
+  const isAdminOrManager =
+    user?.email?.toLowerCase() === 'mirmehrajahmad31@gmail.com' ||
+    userRole === 'admin' ||
+    userRole === 'manager' ||
+    enterpriseRole === 'super_admin' ||
+    enterpriseRole === 'sales_manager';
 
   const [smartTasks, setSmartTasks] = useState<SmartTask[]>([]);
   const [liveCustomerFollowUps, setLiveCustomerFollowUps] = useState<LiveCustomerFollowUp[]>([]);
@@ -603,6 +609,103 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
     const timer = window.setInterval(checkAlarms, 20_000);
     return () => window.clearInterval(timer);
   }, [userId, unifiedCallbacks, scheduleVersion, navigate]);
+
+  // Phase 10B: Founder/Admin-only non-spamming daily alerts (10:00 AM IST check-in & 6:15 PM IST EOD Brief)
+  useEffect(() => {
+    if (!userId || !isAdminOrManager || !isSupabaseConfigured) return undefined;
+
+    const checkFounderSchedule = async () => {
+      const now = new Date();
+      const istDate = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+      const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).formatToParts(now);
+      const hh = Number(parts.find((p) => p.type === 'hour')?.value ?? 0);
+      const mm = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
+      const minsOfDay = (hh === 24 ? 0 : hh) * 60 + mm;
+
+      const slot: 'morning' | 'eod' | null =
+        minsOfDay >= 10 * 60 && minsOfDay < 13 * 60
+          ? 'morning'
+          : minsOfDay >= 18 * 60 + 15
+            ? 'eod'
+            : null;
+      if (!slot) return;
+
+      const dedupeKey =
+        slot === 'morning'
+          ? `madrosc_admin_ping_${istDate}_1000`
+          : `madrosc_admin_ping_${istDate}_1815`;
+      try {
+        if (localStorage.getItem(dedupeKey) === '1') return;
+        const targetTitle =
+          slot === 'morning'
+            ? '10:00 AM Activity Check-In'
+            : 'EOD AI Daily Audit Brief Ready';
+        if (
+          notificationsRef.current.some(
+            (n) =>
+              n.title === targetTitle &&
+              new Date(n.createdAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) === istDate,
+          )
+        ) {
+          localStorage.setItem(dedupeKey, '1');
+          return;
+        }
+        localStorage.setItem(dedupeKey, '1');
+
+        const startIso = new Date(`${istDate}T00:00:00.000+05:30`).toISOString();
+        const endIso = new Date(`${istDate}T23:59:59.999+05:30`).toISOString();
+        const { count: existingCount } = await supabase
+          .from('crm_notifications')
+          .select('id', { count: 'exact', head: true })
+          .eq('recipient_user_id', userId)
+          .eq('title', targetTitle)
+          .gte('created_at', startIso)
+          .lte('created_at', endIso);
+        if ((existingCount || 0) > 0) return;
+
+        const [remRes, leadRes] = await Promise.allSettled([
+          supabase.from('remarks').select('id', { count: 'exact', head: true }).gte('timestamp', startIso).lte('timestamp', endIso),
+          supabase.from('lead_activities').select('id', { count: 'exact', head: true }).gte('created_at', startIso).lte('created_at', endIso),
+        ]);
+        const totalCallsToday =
+          (remRes.status === 'fulfilled' ? remRes.value.count || 0 : 0) +
+          (leadRes.status === 'fulfilled' ? leadRes.value.count || 0 : 0);
+
+        const message =
+          slot === 'morning'
+            ? totalCallsToday > 0
+              ? `${totalCallsToday} call${totalCallsToday === 1 ? '' : 's'} logged so far today across Partner CRM & Growth. Open Activity Monitor to review team attendance.`
+              : 'No calls logged yet as of 10:00 AM IST. Open Activity Monitor to check team status.'
+            : `Day wrapped with ${totalCallsToday} logged call${totalCallsToday === 1 ? '' : 's'}. Open Activity Monitor to generate your AI Daily Audit Brief.`;
+
+        const saved = await insertCrmNotification({
+          recipientUserId: userId,
+          senderUserId: null,
+          senderName: 'Activity Monitor',
+          type: 'task_nudge',
+          priority: 'Medium',
+          title: targetTitle,
+          message,
+          workspace: 'partner_crm',
+          entityType: 'task',
+          entityId: null,
+          actionUrl: '/activity',
+        });
+        if (saved) triggerIncomingAlert(saved);
+      } catch {
+        // Non-blocking
+      }
+    };
+
+    void checkFounderSchedule();
+    const timer = window.setInterval(() => void checkFounderSchedule(), 60_000);
+    return () => window.clearInterval(timer);
+  }, [userId, isAdminOrManager, triggerIncomingAlert]);
 
   const markAsRead = useCallback(async (id: string) => {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));

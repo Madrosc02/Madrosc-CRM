@@ -356,3 +356,192 @@ export function computeExpectedCallsNow(
   const elapsedFraction = (nowMin - startMin) / Math.max(1, endMin - startMin);
   return Math.max(1, Math.round(dailyTarget * elapsedFraction));
 }
+
+// ============================================================================
+// PHASE 10B: PER-EXECUTIVE OVERRIDES (CUSTOM TARGETS / LEAVE / FIELD VISIT)
+// AND MANAGER COACHING LOG (Graceful Supabase + localStorage fallback)
+// ============================================================================
+
+export type ExecutiveDayStatus = 'active' | 'leave' | 'field_visit';
+
+export interface ExecutiveActivityOverride {
+  id: string;
+  userKey: string;
+  userName: string;
+  dateIst: string | null;
+  customCallTarget: number | null;
+  dayStatus: ExecutiveDayStatus;
+  note: string | null;
+}
+
+export interface ActivityCoachingEntry {
+  id: string;
+  eventId: string;
+  executiveUserId: string | null;
+  executiveName: string;
+  coachedById: string | null;
+  coachedByName: string;
+  note: string;
+  createdAt: string;
+}
+
+const OVERRIDES_LS_KEY = 'madrosc_activity_exec_overrides_v1';
+const COACHING_LS_KEY = 'madrosc_activity_coaching_v1';
+
+function readLs<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeLs<T>(key: string, value: T): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function fetchExecActivityOverrides(): Promise<ExecutiveActivityOverride[]> {
+  const local = typeof window !== 'undefined' ? readLs<ExecutiveActivityOverride[]>(OVERRIDES_LS_KEY, []) : [];
+  if (!isSupabaseConfigured) return local;
+  try {
+    const { data, error } = await supabase
+      .from('crm_activity_exec_overrides')
+      .select('*')
+      .limit(500);
+    if (error || !Array.isArray(data)) return local;
+    const mapped: ExecutiveActivityOverride[] = data.map((r: any) => ({
+      id: r.id,
+      userKey: r.user_key,
+      userName: r.user_name,
+      dateIst: r.date_ist || null,
+      customCallTarget: r.custom_call_target !== null && r.custom_call_target !== undefined ? Number(r.custom_call_target) : null,
+      dayStatus: (r.day_status || 'active') as ExecutiveDayStatus,
+      note: r.note || null,
+    }));
+    writeLs(OVERRIDES_LS_KEY, mapped);
+    return mapped;
+  } catch {
+    return local;
+  }
+}
+
+export async function saveExecActivityOverride(
+  entry: Omit<ExecutiveActivityOverride, 'id'>,
+): Promise<ExecutiveActivityOverride> {
+  const id = `${entry.userKey}__${entry.dateIst || 'default'}`;
+  const full: ExecutiveActivityOverride = { ...entry, id };
+
+  const existing = typeof window !== 'undefined' ? readLs<ExecutiveActivityOverride[]>(OVERRIDES_LS_KEY, []) : [];
+  const nextLocal = [full, ...existing.filter((x) => x.id !== id)];
+  if (typeof window !== 'undefined') writeLs(OVERRIDES_LS_KEY, nextLocal);
+
+  if (isSupabaseConfigured) {
+    try {
+      await supabase.from('crm_activity_exec_overrides').upsert(
+        [
+          {
+            id,
+            user_key: entry.userKey,
+            user_name: entry.userName,
+            date_ist: entry.dateIst,
+            custom_call_target: entry.customCallTarget,
+            day_status: entry.dayStatus,
+            note: entry.note,
+            updated_at: new Date().toISOString(),
+          },
+        ],
+        { onConflict: 'id' },
+      );
+    } catch {
+      // gracefully persisted locally until Phase 10B migration runs
+    }
+  }
+  return full;
+}
+
+export async function fetchCoachingLogs(): Promise<ActivityCoachingEntry[]> {
+  const local = typeof window !== 'undefined' ? readLs<ActivityCoachingEntry[]>(COACHING_LS_KEY, []) : [];
+  if (!isSupabaseConfigured) return local;
+  try {
+    const { data, error } = await supabase
+      .from('crm_activity_coaching_log')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(500);
+    if (error || !Array.isArray(data)) return local;
+    const mapped: ActivityCoachingEntry[] = data.map((r: any) => ({
+      id: r.id,
+      eventId: r.event_id,
+      executiveUserId: r.executive_user_id || null,
+      executiveName: r.executive_name,
+      coachedById: r.coached_by_id || null,
+      coachedByName: r.coached_by_name,
+      note: r.note,
+      createdAt: r.created_at,
+    }));
+    writeLs(COACHING_LS_KEY, mapped);
+    return mapped;
+  } catch {
+    return local;
+  }
+}
+
+export async function addCoachingLog(input: {
+  eventId: string;
+  executiveUserId: string | null;
+  executiveName: string;
+  coachedById: string | null;
+  coachedByName: string;
+  note: string;
+}): Promise<ActivityCoachingEntry> {
+  const localEntry: ActivityCoachingEntry = {
+    id: `local-coach-${Date.now()}`,
+    ...input,
+    createdAt: new Date().toISOString(),
+  };
+
+  if (isSupabaseConfigured) {
+    try {
+      const { data, error } = await supabase
+        .from('crm_activity_coaching_log')
+        .insert([
+          {
+            event_id: input.eventId,
+            executive_user_id: input.executiveUserId,
+            executive_name: input.executiveName,
+            coached_by_id: input.coachedById,
+            coached_by_name: input.coachedByName,
+            note: input.note.trim(),
+          },
+        ])
+        .select()
+        .single();
+      if (!error && data) {
+        const saved: ActivityCoachingEntry = {
+          id: data.id,
+          eventId: data.event_id,
+          executiveUserId: data.executive_user_id || null,
+          executiveName: data.executive_name,
+          coachedById: data.coached_by_id || null,
+          coachedByName: data.coached_by_name,
+          note: data.note,
+          createdAt: data.created_at,
+        };
+        const prev = typeof window !== 'undefined' ? readLs<ActivityCoachingEntry[]>(COACHING_LS_KEY, []) : [];
+        if (typeof window !== 'undefined') writeLs(COACHING_LS_KEY, [saved, ...prev].slice(0, 300));
+        return saved;
+      }
+    } catch {
+      // fall back to local store
+    }
+  }
+
+  const prev = typeof window !== 'undefined' ? readLs<ActivityCoachingEntry[]>(COACHING_LS_KEY, []) : [];
+  if (typeof window !== 'undefined') writeLs(COACHING_LS_KEY, [localEntry, ...prev].slice(0, 300));
+  return localEntry;
+}

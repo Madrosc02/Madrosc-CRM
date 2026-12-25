@@ -8,6 +8,8 @@ import {
   type ActivitySettings,
   type ActivityWorkspace,
   type CrmActivityEvent,
+  type ExecutiveActivityOverride,
+  type ExecutiveDayStatus,
 } from '../services/activityLogger';
 
 export type TimelineFilter =
@@ -24,8 +26,11 @@ export type IntegrityFlag =
   | 'Late Start'
   | 'Idle >30m'
   | 'Speed-Click Burst'
+  | 'Repeat Dial'
   | 'Short Remarks'
-  | '0 Follow-ups';
+  | '0 Follow-ups'
+  | 'On Leave'
+  | 'Field Visit';
 
 export interface ExecutiveScoreboardRow {
   key: string;
@@ -33,6 +38,8 @@ export interface ExecutiveScoreboardRow {
   userEmail: string | null;
   userName: string;
   workspaces: ActivityWorkspace[];
+  dayStatus: ExecutiveDayStatus;
+  overrideNote: string | null;
   firstActionIso: string | null;
   lastActionIso: string | null;
   minutesSinceLastAction: number | null;
@@ -40,6 +47,8 @@ export interface ExecutiveScoreboardRow {
   isLateStart: boolean;
   longestIdleGapMins: number;
   callsLogged: number;
+  uniqueAccountsTouched: number;
+  repeatDialCount: number;
   connectedCalls: number;
   unansweredCalls: number;
   connectPct: number;
@@ -49,11 +58,14 @@ export interface ExecutiveScoreboardRow {
   paymentPromisedInr: number;
   commercialValueInr: number;
   scheduledCleared: number;
+  followUpsSet: number;
   newUncalledTouched: number;
   tasksCompleted: number;
   fastClickCount: number;
   shortRemarkCount: number;
   targetCalls: number;
+  disciplineScore: number;
+  scoreBreakdown: string;
   integrityFlags: IntegrityFlag[];
   events: CrmActivityEvent[];
 }
@@ -187,10 +199,57 @@ function isConnectedEvent(ev: CrmActivityEvent): boolean {
   return true;
 }
 
+/**
+ * Weighted Daily Discipline Score (0–100):
+ * - 40% Connect / Target Pace
+ * - 25% Commercial Output (Quotes / Orders / Payment Commitments)
+ * - 20% Next Follow-Up Discipline
+ * - 15% Punctuality & Clean Remarks
+ */
+export function computeDisciplineScore(input: {
+  callsLogged: number;
+  connectedCalls: number;
+  targetCalls: number;
+  commercialActions: number;
+  followUpsSet: number;
+  isLateStart: boolean;
+  longestIdleGapMins: number;
+  idleThreshold: number;
+  shortRemarkCount: number;
+  dayStatus: ExecutiveDayStatus;
+}): { score: number; breakdown: string } {
+  if (input.dayStatus === 'leave' || input.dayStatus === 'field_visit') {
+    return { score: 100, breakdown: `Excused (${input.dayStatus === 'leave' ? 'On Leave' : 'Field Visit'})` };
+  }
+  const tgt = Math.max(1, input.targetCalls);
+  const volRatio = Math.min(1, input.callsLogged / tgt);
+  const connRatio = input.callsLogged > 0 ? Math.min(1, (input.connectedCalls / input.callsLogged) / 0.5) : 0;
+  const partCall = Math.round(40 * (0.65 * volRatio + 0.35 * connRatio));
+
+  const partComm = Math.round(25 * Math.min(1, input.commercialActions / 4));
+  const followRatio =
+    input.connectedCalls > 0 ? Math.min(1, input.followUpsSet / input.connectedCalls) : input.followUpsSet > 0 ? 1 : 0;
+  const partFollow = Math.round(20 * followRatio);
+
+  let partHygiene = 15;
+  if (input.isLateStart) partHygiene -= 5;
+  if (input.longestIdleGapMins > input.idleThreshold) partHygiene -= 5;
+  if (input.shortRemarkCount >= 2) partHygiene -= 5;
+  partHygiene = Math.max(0, partHygiene);
+
+  const score = Math.min(100, Math.max(0, partCall + partComm + partFollow + partHygiene));
+  return {
+    score,
+    breakdown: `Calls ${partCall}/40 · Output ${partComm}/25 · Follow-up ${partFollow}/20 · Hygiene ${partHygiene}/15`,
+  };
+}
+
 export function computeExecutiveScoreboard(
   events: CrmActivityEvent[],
   settings: ActivitySettings,
   isViewingToday: boolean,
+  overrides: ExecutiveActivityOverride[] = [],
+  dateIstKey?: string,
 ): ExecutiveScoreboardRow[] {
   const groups = new Map<string, CrmActivityEvent[]>();
   for (const ev of events) {
@@ -204,6 +263,14 @@ export function computeExecutiveScoreboard(
   const lateCutoffMin = workStartMin + settings.lateStartGraceMinutes;
   const nowMs = Date.now();
 
+  const findOverride = (key: string) => {
+    const dateMatch = dateIstKey
+      ? overrides.find((o) => o.userKey === key && o.dateIst === dateIstKey)
+      : undefined;
+    const defMatch = overrides.find((o) => o.userKey === key && !o.dateIst);
+    return { dateMatch, defMatch };
+  };
+
   const rows: ExecutiveScoreboardRow[] = [];
 
   groups.forEach((rawEvents, key) => {
@@ -214,27 +281,47 @@ export function computeExecutiveScoreboard(
     const last = asc[asc.length - 1];
     const wsSet = new Set<ActivityWorkspace>(asc.map((e) => e.workspace));
     const workspaces = Array.from(wsSet);
+    const { dateMatch, defMatch } = findOverride(key);
+    const dayStatus: ExecutiveDayStatus = dateMatch?.dayStatus || 'active';
+    const overrideNote = dateMatch?.note || defMatch?.note || null;
+    const isExcusedDay = dayStatus === 'leave' || dayStatus === 'field_visit';
 
     const firstMin = getIstMinutesOfDay(first.createdAt);
-    const isLateStart = firstMin > lateCutoffMin;
+    const isLateStart = !isExcusedDay && firstMin > lateCutoffMin;
 
     let longestIdleGapMins = 0;
     let speedBurstDetected = false;
     let windowStart = 0;
+    const recentDialByEntity = new Map<string, number[]>();
+    let repeatDialCount = 0;
+    const uniqueAccounts = new Set<string>();
+
     for (let i = 0; i < asc.length; i += 1) {
-      if (i > 0) {
-        const g = classifyGap(asc[i - 1].createdAt, asc[i].createdAt, settings);
+      const ev = asc[i];
+      const curTs = new Date(ev.createdAt).getTime();
+      if (i > 0 && !isExcusedDay) {
+        const g = classifyGap(asc[i - 1].createdAt, ev.createdAt, settings);
         if (g.type === 'idle' && g.minutes > longestIdleGapMins) {
           longestIdleGapMins = g.minutes;
         }
       }
       // Speed-click burst: >5 logs within 3 minutes
-      const curTs = new Date(asc[i].createdAt).getTime();
       while (curTs - new Date(asc[windowStart].createdAt).getTime() > 3 * 60_000) {
         windowStart += 1;
       }
       if (i - windowStart + 1 > 5) {
         speedBurstDetected = true;
+      }
+
+      if (ev.entityId && (ev.entityType === 'customer' || ev.entityType === 'lead')) {
+        uniqueAccounts.add(`${ev.entityType}:${ev.entityId}`);
+      }
+      if (ev.actionType === 'call_logged' && ev.entityId && isConnectedEvent(ev)) {
+        const entKey = ev.entityId;
+        const hits = (recentDialByEntity.get(entKey) || []).filter((t) => curTs - t <= 30 * 60_000);
+        hits.push(curTs);
+        recentDialByEntity.set(entKey, hits);
+        if (hits.length >= 3) repeatDialCount += 1;
       }
     }
 
@@ -306,20 +393,41 @@ export function computeExecutiveScoreboard(
           ? 'Idle'
           : 'Offline';
 
-    const targetCalls =
+    const baseTarget =
       workspaces.length === 1 && workspaces[0] === 'partner_crm'
         ? settings.partnerCallTarget
         : workspaces.length === 1 && workspaces[0] === 'leads_acquisition'
           ? settings.growthCallTarget
           : settings.dailyCallTarget;
+    const targetCalls = dateMatch?.customCallTarget || defMatch?.customCallTarget || baseTarget;
+
+    const { score: disciplineScore, breakdown: scoreBreakdown } = computeDisciplineScore({
+      callsLogged,
+      connectedCalls,
+      targetCalls,
+      commercialActions: proformaCount + orderCount + (paymentPromisedInr > 0 ? 1 : 0),
+      followUpsSet,
+      isLateStart,
+      longestIdleGapMins,
+      idleThreshold: settings.idleGapMinutes,
+      shortRemarkCount,
+      dayStatus,
+    });
 
     const integrityFlags: IntegrityFlag[] = [];
-    if (isLateStart) integrityFlags.push('Late Start');
-    if (longestIdleGapMins > settings.idleGapMinutes) integrityFlags.push('Idle >30m');
-    if (speedBurstDetected || fastClickCount >= 3) integrityFlags.push('Speed-Click Burst');
-    if (shortRemarkCount >= 2) integrityFlags.push('Short Remarks');
-    if (callsLogged >= 5 && followUpsSet === 0) integrityFlags.push('0 Follow-ups');
-    if (integrityFlags.length === 0) integrityFlags.push('Clean');
+    if (dayStatus === 'leave') {
+      integrityFlags.push('On Leave');
+    } else if (dayStatus === 'field_visit') {
+      integrityFlags.push('Field Visit');
+    } else {
+      if (isLateStart) integrityFlags.push('Late Start');
+      if (longestIdleGapMins > settings.idleGapMinutes) integrityFlags.push('Idle >30m');
+      if (speedBurstDetected || fastClickCount >= 3) integrityFlags.push('Speed-Click Burst');
+      if (repeatDialCount > 0) integrityFlags.push('Repeat Dial');
+      if (shortRemarkCount >= 2) integrityFlags.push('Short Remarks');
+      if (callsLogged >= 5 && followUpsSet === 0) integrityFlags.push('0 Follow-ups');
+      if (integrityFlags.length === 0) integrityFlags.push('Clean');
+    }
 
     rows.push({
       key,
@@ -327,6 +435,8 @@ export function computeExecutiveScoreboard(
       userEmail: first.userEmail,
       userName: last.userName || first.userName,
       workspaces,
+      dayStatus,
+      overrideNote,
       firstActionIso: first.createdAt,
       lastActionIso: last.createdAt,
       minutesSinceLastAction: isViewingToday ? minutesSinceLast : null,
@@ -334,6 +444,8 @@ export function computeExecutiveScoreboard(
       isLateStart,
       longestIdleGapMins,
       callsLogged,
+      uniqueAccountsTouched: uniqueAccounts.size,
+      repeatDialCount,
       connectedCalls,
       unansweredCalls,
       connectPct: callsLogged > 0 ? Math.round((connectedCalls / callsLogged) * 100) : 0,
@@ -343,18 +455,21 @@ export function computeExecutiveScoreboard(
       paymentPromisedInr,
       commercialValueInr,
       scheduledCleared: Math.max(scheduledCleared, connectedCalls > 0 && followUpsSet > 0 ? 1 : 0),
+      followUpsSet,
       newUncalledTouched: newTouchedSet.size,
       tasksCompleted,
       fastClickCount,
       shortRemarkCount,
       targetCalls,
+      disciplineScore,
+      scoreBreakdown,
       integrityFlags,
       events: asc,
     });
   });
 
   return rows.sort(
-    (a, b) => b.callsLogged - a.callsLogged || b.commercialValueInr - a.commercialValueInr,
+    (a, b) => b.disciplineScore - a.disciplineScore || b.callsLogged - a.callsLogged,
   );
 }
 

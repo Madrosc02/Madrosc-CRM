@@ -10,14 +10,15 @@ import {
   Copy,
   Download,
   ExternalLink,
-  FileSpreadsheet,
   MessageSquare,
-  PhoneCall,
   RefreshCw,
   Send,
   Settings2,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
+  TrendingDown,
+  TrendingUp,
   UserCheck,
   Utensils,
   X,
@@ -29,18 +30,25 @@ import { useLeads } from '../contexts/LeadsContext';
 import { useToast } from '../contexts/ToastContext';
 import { insertCrmNotification } from '../services/smartTasksApi';
 import {
+  addCoachingLog,
   DEFAULT_ACTIVITY_SETTINGS,
   fetchActivitySettings,
+  fetchCoachingLogs,
+  fetchExecActivityOverrides,
   formatDurationShort,
   formatIstTime,
   getIstDateKey,
   getIstDayBoundsUtc,
   mapActivityEvent,
   saveActivitySettings,
+  saveExecActivityOverride,
   type ActivityActionType,
+  type ActivityCoachingEntry,
   type ActivitySettings,
   type ActivityWorkspace,
   type CrmActivityEvent,
+  type ExecutiveActivityOverride,
+  type ExecutiveDayStatus,
 } from '../services/activityLogger';
 import {
   buildHourlyHeatmap,
@@ -58,7 +66,7 @@ import { formatINR } from '../lib/currencyFormat';
 import MarkdownRenderer from '../components/ui/MarkdownRenderer';
 
 type DatePreset = 'today' | 'yesterday' | '7d' | 'custom';
-type SortKey = 'calls' | 'connect' | 'value' | 'idle';
+type SortKey = 'score' | 'calls' | 'connect' | 'value' | 'idle';
 
 const ACTION_BADGE_MAP: Record<ActivityActionType, { label: string; cls: string }> = {
   call_logged: {
@@ -148,12 +156,26 @@ export const ActivityCommandCenterPage: React.FC = () => {
   const [selectedHour, setSelectedHour] = useState<number | null>(null);
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>('all');
   const [timelineOrder, setTimelineOrder] = useState<'newest' | 'oldest'>('newest');
-  const [sortKey, setSortKey] = useState<SortKey>('calls');
+  const [sortKey, setSortKey] = useState<SortKey>('score');
 
   const [settings, setSettings] = useState<ActivitySettings>(DEFAULT_ACTIVITY_SETTINGS);
   const [settingsDraft, setSettingsDraft] = useState<ActivitySettings>(DEFAULT_ACTIVITY_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+
+  // Phase 10B: Per-executive overrides, Coaching log & Weekly Trend
+  const [overrides, setOverrides] = useState<ExecutiveActivityOverride[]>([]);
+  const [coachingLogs, setCoachingLogs] = useState<ActivityCoachingEntry[]>([]);
+  const [weeklyTrend, setWeeklyTrend] = useState<{
+    curCalls: number;
+    prevCalls: number;
+    deltaPct: number | null;
+  } | null>(null);
+  const [overrideTargetRow, setOverrideTargetRow] = useState<ExecutiveScoreboardRow | null>(null);
+  const [overrideDraftStatus, setOverrideDraftStatus] = useState<ExecutiveDayStatus>('active');
+  const [overrideDraftTarget, setOverrideDraftTarget] = useState<string>('');
+  const [overrideDraftNote, setOverrideDraftNote] = useState<string>('');
+  const [savingOverride, setSavingOverride] = useState(false);
 
   const [rawEvents, setRawEvents] = useState<CrmActivityEvent[]>([]);
   const [loading, setLoading] = useState(true);
@@ -165,10 +187,13 @@ export const ActivityCommandCenterPage: React.FC = () => {
   const [briefMarkdown, setBriefMarkdown] = useState('');
   const [briefSource, setBriefSource] = useState<'ai' | 'local'>('ai');
 
-  // Inline Nudge / Coach popover
+  // Inline Nudge / Mark Coached popovers
   const [nudgeEventId, setNudgeEventId] = useState<string | null>(null);
   const [nudgeText, setNudgeText] = useState('');
   const [sendingNudge, setSendingNudge] = useState(false);
+  const [coachEventId, setCoachEventId] = useState<string | null>(null);
+  const [coachText, setCoachText] = useState('');
+  const [savingCoach, setSavingCoach] = useState(false);
 
   const { startDateKey, endDateKey, displayDateLabel } = useMemo(() => {
     if (datePreset === 'today') return { startDateKey: todayKey, endDateKey: todayKey, displayDateLabel: `Today (${todayKey})` };
@@ -186,10 +211,42 @@ export const ActivityCommandCenterPage: React.FC = () => {
   const isViewingToday = datePreset === 'today';
 
   const loadSettings = useCallback(async () => {
-    const s = await fetchActivitySettings();
+    const [s, ov, cl] = await Promise.all([
+      fetchActivitySettings(),
+      fetchExecActivityOverrides(),
+      fetchCoachingLogs(),
+    ]);
     setSettings(s);
     setSettingsDraft(s);
+    setOverrides(ov);
+    setCoachingLogs(cl);
   }, []);
+
+  const loadWeeklyTrend = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
+    try {
+      const curStart = getIstDayBoundsUtc(offsetIstDate(6)).startIso;
+      const curEnd = getIstDayBoundsUtc(todayKey).endIso;
+      const prevStart = getIstDayBoundsUtc(offsetIstDate(13)).startIso;
+      const prevEnd = getIstDayBoundsUtc(offsetIstDate(7)).endIso;
+      const [cRem, cLead, pRem, pLead] = await Promise.allSettled([
+        supabase.from('remarks').select('id', { count: 'exact', head: true }).gte('timestamp', curStart).lte('timestamp', curEnd),
+        supabase.from('lead_activities').select('id', { count: 'exact', head: true }).gte('created_at', curStart).lte('created_at', curEnd),
+        supabase.from('remarks').select('id', { count: 'exact', head: true }).gte('timestamp', prevStart).lte('timestamp', prevEnd),
+        supabase.from('lead_activities').select('id', { count: 'exact', head: true }).gte('created_at', prevStart).lte('created_at', prevEnd),
+      ]);
+      const curCalls =
+        (cRem.status === 'fulfilled' ? cRem.value.count || 0 : 0) +
+        (cLead.status === 'fulfilled' ? cLead.value.count || 0 : 0);
+      const prevCalls =
+        (pRem.status === 'fulfilled' ? pRem.value.count || 0 : 0) +
+        (pLead.status === 'fulfilled' ? pLead.value.count || 0 : 0);
+      const deltaPct = prevCalls > 0 ? Math.round(((curCalls - prevCalls) / prevCalls) * 100) : null;
+      setWeeklyTrend({ curCalls, prevCalls, deltaPct });
+    } catch {
+      // Non-blocking
+    }
+  }, [todayKey]);
 
   const loadHybridEvents = useCallback(async () => {
     if (!isSupabaseConfigured) {
@@ -359,7 +416,8 @@ export const ActivityCommandCenterPage: React.FC = () => {
 
   useEffect(() => {
     void loadSettings();
-  }, [loadSettings]);
+    void loadWeeklyTrend();
+  }, [loadSettings, loadWeeklyTrend]);
 
   useEffect(() => {
     void loadHybridEvents();
@@ -392,15 +450,35 @@ export const ActivityCommandCenterPage: React.FC = () => {
     return rawEvents.filter((e) => e.workspace === workspaceFilter);
   }, [rawEvents, workspaceFilter]);
 
+  const activeOverrideDateKey = useMemo(
+    () => (datePreset === '7d' ? undefined : datePreset === 'custom' ? customDate : startDateKey),
+    [datePreset, customDate, startDateKey],
+  );
+
   const scoreboardRows = useMemo(() => {
-    const base = computeExecutiveScoreboard(workspaceFilteredEvents, settings, isViewingToday);
+    const base = computeExecutiveScoreboard(
+      workspaceFilteredEvents,
+      settings,
+      isViewingToday,
+      overrides,
+      activeOverrideDateKey,
+    );
     return [...base].sort((a, b) => {
+      if (sortKey === 'score') return b.disciplineScore - a.disciplineScore || b.callsLogged - a.callsLogged;
       if (sortKey === 'connect') return b.connectPct - a.connectPct;
       if (sortKey === 'value') return b.commercialValueInr - a.commercialValueInr;
       if (sortKey === 'idle') return b.longestIdleGapMins - a.longestIdleGapMins;
       return b.callsLogged - a.callsLogged;
     });
-  }, [workspaceFilteredEvents, settings, isViewingToday, sortKey]);
+  }, [workspaceFilteredEvents, settings, isViewingToday, overrides, activeOverrideDateKey, sortKey]);
+
+  const latestCoachingByEventId = useMemo(() => {
+    const map = new Map<string, ActivityCoachingEntry>();
+    for (const c of coachingLogs) {
+      if (!map.has(c.eventId)) map.set(c.eventId, c);
+    }
+    return map;
+  }, [coachingLogs]);
 
   const heatmapRows = useMemo(() => buildHourlyHeatmap(scoreboardRows), [scoreboardRows]);
 
@@ -413,7 +491,9 @@ export const ActivityCommandCenterPage: React.FC = () => {
     const totalVal = scoreboardRows.reduce((s, r) => s + r.commercialValueInr, 0);
     const totalQuotes = scoreboardRows.reduce((s, r) => s + r.proformaCount + r.orderCount, 0);
     const schedCleared = scoreboardRows.reduce((s, r) => s + r.scheduledCleared, 0);
-    const alertReps = scoreboardRows.filter((r) => !r.integrityFlags.includes('Clean')).length;
+    const alertReps = scoreboardRows.filter(
+      (r) => !r.integrityFlags.every((f) => f === 'Clean' || f === 'On Leave' || f === 'Field Visit'),
+    ).length;
     return {
       totalCalls,
       totalConn,
@@ -476,12 +556,17 @@ export const ActivityCommandCenterPage: React.FC = () => {
     setBriefMarkdown('');
 
     const anomalies = scoreboardRows
-      .filter((r) => !r.integrityFlags.includes('Clean'))
+      .filter((r) => !r.integrityFlags.every((f) => f === 'Clean' || f === 'On Leave' || f === 'Field Visit'))
       .map((r) => `${r.userName}: ${r.integrityFlags.join(', ')} (Max idle: ${r.longestIdleGapMins}m)`);
 
     const executivesSummary = scoreboardRows.map((r) => ({
       name: r.userName,
+      disciplineScore: r.disciplineScore,
+      scoreBreakdown: r.scoreBreakdown,
+      dayStatus: r.dayStatus,
       calls: r.callsLogged,
+      uniqueAccountsTouched: r.uniqueAccountsTouched,
+      repeatDialCount: r.repeatDialCount,
       target: r.targetCalls,
       connected: r.connectedCalls,
       connectPct: r.connectPct,
@@ -561,14 +646,72 @@ export const ActivityCommandCenterPage: React.FC = () => {
     }
   };
 
+  const openOverrideModal = (row: ExecutiveScoreboardRow) => {
+    const dateMatch = activeOverrideDateKey
+      ? overrides.find((o) => o.userKey === row.key && o.dateIst === activeOverrideDateKey)
+      : undefined;
+    const defMatch = overrides.find((o) => o.userKey === row.key && !o.dateIst);
+    setOverrideTargetRow(row);
+    setOverrideDraftStatus(dateMatch?.dayStatus || 'active');
+    setOverrideDraftTarget(
+      dateMatch?.customCallTarget
+        ? String(dateMatch.customCallTarget)
+        : defMatch?.customCallTarget
+          ? String(defMatch.customCallTarget)
+          : '',
+    );
+    setOverrideDraftNote(dateMatch?.note || defMatch?.note || '');
+  };
+
+  const handleSaveOverride = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!overrideTargetRow) return;
+    setSavingOverride(true);
+    const parsedTarget = overrideDraftTarget.trim() ? Math.max(5, Math.min(300, Number(overrideDraftTarget) || 50)) : null;
+    const saved = await saveExecActivityOverride({
+      userKey: overrideTargetRow.key,
+      userName: overrideTargetRow.userName,
+      dateIst: activeOverrideDateKey || null,
+      customCallTarget: parsedTarget,
+      dayStatus: activeOverrideDateKey ? overrideDraftStatus : 'active',
+      note: overrideDraftNote.trim() || null,
+    });
+    setOverrides((prev) => [saved, ...prev.filter((x) => x.id !== saved.id)]);
+    setSavingOverride(false);
+    setOverrideTargetRow(null);
+    addToast(`Saved status & target for ${overrideTargetRow.userName}.`, 'success');
+  };
+
+  const handleMarkCoached = async (ev: CrmActivityEvent) => {
+    if (!coachText.trim()) return;
+    setSavingCoach(true);
+    const saved = await addCoachingLog({
+      eventId: ev.id,
+      executiveUserId: ev.userId,
+      executiveName: ev.userName,
+      coachedById: user?.id || null,
+      coachedByName: userDisplayName || 'Management',
+      note: coachText.trim(),
+    });
+    setCoachingLogs((prev) => [saved, ...prev.filter((x) => x.id !== saved.id)]);
+    setSavingCoach(false);
+    setCoachEventId(null);
+    setCoachText('');
+    addToast(`Marked coached for ${ev.userName}.`, 'success');
+  };
+
   const handleExportCsv = () => {
     if (!isSuperAdmin || scoreboardRows.length === 0) return;
     const headers = [
       'Executive',
+      'Discipline Score',
+      'Day Status',
       'First Action (IST)',
       'Last Action (IST)',
       'Max Idle Gap (min)',
       'Calls Logged',
+      'Unique Accounts',
+      'Repeat Dials',
       'Target',
       'Connected',
       'Connect %',
@@ -582,10 +725,14 @@ export const ActivityCommandCenterPage: React.FC = () => {
     const lines = scoreboardRows.map((r) =>
       [
         `"${r.userName.replace(/"/g, '""')}"`,
+        r.disciplineScore,
+        r.dayStatus,
         `"${r.firstActionIso ? formatIstTime(r.firstActionIso) : ''}"`,
         `"${r.lastActionIso ? formatIstTime(r.lastActionIso) : ''}"`,
         r.longestIdleGapMins,
         r.callsLogged,
+        r.uniqueAccountsTouched,
+        r.repeatDialCount,
         r.targetCalls,
         r.connectedCalls,
         r.connectPct,
@@ -618,15 +765,32 @@ export const ActivityCommandCenterPage: React.FC = () => {
     }
     return (
       <div className="flex flex-wrap gap-1">
-        {flags.map((f) => (
-          <span
-            key={f}
-            className="inline-flex items-center gap-1 rounded-full border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300 whitespace-nowrap"
-          >
-            <AlertTriangle className="size-2.5" />
-            {f}
-          </span>
-        ))}
+        {flags.map((f) => {
+          if (f === 'On Leave' || f === 'Field Visit') {
+            return (
+              <span
+                key={f}
+                className="inline-flex items-center gap-1 rounded-full border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300 whitespace-nowrap"
+              >
+                {f}
+              </span>
+            );
+          }
+          const isRepeat = f === 'Repeat Dial';
+          return (
+            <span
+              key={f}
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${
+                isRepeat
+                  ? 'border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300'
+                  : 'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+              }`}
+            >
+              <AlertTriangle className="size-2.5" />
+              {f}
+            </span>
+          );
+        })}
       </div>
     );
   };
@@ -764,9 +928,28 @@ export const ActivityCommandCenterPage: React.FC = () => {
       {/* 5 Soft-Tinted Executive KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 tabular-nums">
         <div className="rounded-xl border border-blue-200/70 dark:border-blue-900/50 bg-[#F3F7FF] dark:bg-blue-950/20 p-3.5">
-          <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Team Calls vs Target
-          </p>
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Team Calls vs Target
+            </p>
+            {weeklyTrend && weeklyTrend.deltaPct !== null && (
+              <span
+                title={`7d vs prior 7d: ${weeklyTrend.curCalls} vs ${weeklyTrend.prevCalls} calls`}
+                className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9.5px] font-bold ${
+                  weeklyTrend.deltaPct >= 0
+                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                }`}
+              >
+                {weeklyTrend.deltaPct >= 0 ? (
+                  <TrendingUp className="size-2.5" />
+                ) : (
+                  <TrendingDown className="size-2.5" />
+                )}
+                {weeklyTrend.deltaPct >= 0 ? `+${weeklyTrend.deltaPct}%` : `${weeklyTrend.deltaPct}%`} WoW
+              </span>
+            )}
+          </div>
           <p className="mt-1 text-xl font-bold text-[#0B1E3D] dark:text-white">
             {teamKpis.totalCalls}{' '}
             <span className="text-xs font-medium text-slate-500">/ {teamKpis.totalTarget}</span>
@@ -840,6 +1023,7 @@ export const ActivityCommandCenterPage: React.FC = () => {
             <ArrowUpDown className="size-3 text-slate-400" />
             {(
               [
+                { id: 'score', label: 'Score' },
                 { id: 'calls', label: 'Calls' },
                 { id: 'connect', label: 'Connect %' },
                 { id: 'value', label: 'Value ₹' },
@@ -866,9 +1050,12 @@ export const ActivityCommandCenterPage: React.FC = () => {
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 z-10 bg-[#EBF2FC] dark:bg-slate-800/95 text-[#1E3A5F] dark:text-slate-200 border-b border-[#C7D9F2] dark:border-slate-700 text-[10.5px] font-semibold uppercase tracking-wider">
               <tr>
-                <th className="py-2.5 px-3.5 min-w-[175px]">Executive &amp; Status</th>
-                <th className="py-2.5 px-3 min-w-[170px]">Work Window &amp; Idle</th>
-                <th className="py-2.5 px-3 min-w-[180px]">Call Effort (Target {settings.dailyCallTarget})</th>
+                <th className="py-2.5 px-3.5 min-w-[180px]">Executive &amp; Status</th>
+                <th className="py-2.5 px-2.5 min-w-[76px] text-center" title="40% Calls/Connect · 25% Commercial Output · 20% Follow-Ups · 15% Punctuality/Remarks">
+                  Score
+                </th>
+                <th className="py-2.5 px-3 min-w-[165px]">Work Window &amp; Idle</th>
+                <th className="py-2.5 px-3 min-w-[190px]">Call Effort (Target {settings.dailyCallTarget})</th>
                 <th className="py-2.5 px-3 min-w-[175px]">Commercial Output</th>
                 <th className="py-2.5 px-3 min-w-[130px]">Pipeline Hygiene</th>
                 <th className="py-2.5 px-3 min-w-[155px]">Integrity Flag</th>
@@ -877,7 +1064,7 @@ export const ActivityCommandCenterPage: React.FC = () => {
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {scoreboardRows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-slate-500 dark:text-slate-400">
+                  <td colSpan={7} className="py-12 text-center text-slate-500 dark:text-slate-400">
                     {loading
                       ? 'Loading live activity records...'
                       : `No sales activity recorded for ${displayDateLabel}.`}
@@ -887,6 +1074,14 @@ export const ActivityCommandCenterPage: React.FC = () => {
                 scoreboardRows.map((row) => {
                   const pct = Math.min(100, Math.round((row.callsLogged / Math.max(1, row.targetCalls)) * 100));
                   const focused = selectedExecKey === row.key;
+                  const scoreTone =
+                    row.dayStatus === 'leave' || row.dayStatus === 'field_visit'
+                      ? 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800'
+                      : row.disciplineScore >= 80
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                        : row.disciplineScore >= 55
+                          ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800'
+                          : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800';
                   return (
                     <tr
                       key={row.key}
@@ -901,27 +1096,55 @@ export const ActivityCommandCenterPage: React.FC = () => {
                       }`}
                     >
                       <td className="py-2.5 px-3.5">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`size-2 rounded-full shrink-0 ${
-                              row.liveStatus === 'Active'
-                                ? 'bg-emerald-500'
-                                : row.liveStatus === 'Idle'
-                                  ? 'bg-amber-500'
-                                  : 'bg-slate-400'
-                            }`}
-                          />
-                          <div className="min-w-0">
-                            <p className="font-bold text-slate-900 dark:text-white truncate">{row.userName}</p>
-                            <p className="text-[10.5px] text-slate-500 truncate">
-                              {row.liveStatus === 'Active' && row.minutesSinceLastAction !== null
-                                ? `Active ${row.minutesSinceLastAction}m ago`
-                                : row.liveStatus === 'Idle' && row.minutesSinceLastAction !== null
-                                  ? `Idle ${row.minutesSinceLastAction}m`
-                                  : row.workspaces.map((w) => (w === 'leads_acquisition' ? 'Growth' : 'Partner')).join(' · ')}
-                            </p>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`size-2 rounded-full shrink-0 ${
+                                row.dayStatus === 'leave'
+                                  ? 'bg-sky-400'
+                                  : row.liveStatus === 'Active'
+                                    ? 'bg-emerald-500'
+                                    : row.liveStatus === 'Idle'
+                                      ? 'bg-amber-500'
+                                      : 'bg-slate-400'
+                              }`}
+                            />
+                            <div className="min-w-0">
+                              <p className="font-bold text-slate-900 dark:text-white truncate">{row.userName}</p>
+                              <p className="text-[10.5px] text-slate-500 truncate">
+                                {row.dayStatus === 'leave'
+                                  ? `On Leave${row.overrideNote ? ` · ${row.overrideNote}` : ''}`
+                                  : row.dayStatus === 'field_visit'
+                                    ? `Field Visit${row.overrideNote ? ` · ${row.overrideNote}` : ''}`
+                                    : row.liveStatus === 'Active' && row.minutesSinceLastAction !== null
+                                      ? `Active ${row.minutesSinceLastAction}m ago`
+                                      : row.liveStatus === 'Idle' && row.minutesSinceLastAction !== null
+                                        ? `Idle ${row.minutesSinceLastAction}m`
+                                        : row.workspaces.map((w) => (w === 'leads_acquisition' ? 'Growth' : 'Partner')).join(' · ')}
+                              </p>
+                            </div>
                           </div>
+                          <button
+                            type="button"
+                            title="Set Status / Custom Target"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openOverrideModal(row);
+                            }}
+                            className="shrink-0 rounded-md p-1 text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-700 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                          >
+                            <SlidersHorizontal className="size-3.5" />
+                          </button>
                         </div>
+                      </td>
+
+                      <td className="py-2.5 px-2.5 text-center tabular-nums">
+                        <span
+                          title={row.scoreBreakdown}
+                          className={`inline-flex items-center justify-center rounded-lg border px-2 py-0.5 text-xs font-bold ${scoreTone}`}
+                        >
+                          {row.dayStatus === 'leave' ? 'L' : row.dayStatus === 'field_visit' ? 'FV' : row.disciplineScore}
+                        </span>
                       </td>
 
                       <td className="py-2.5 px-3 tabular-nums">
@@ -934,7 +1157,7 @@ export const ActivityCommandCenterPage: React.FC = () => {
                             {row.lastActionIso ? formatIstTime(row.lastActionIso) : '—'}
                           </span>
                         </div>
-                        <p className={`text-[10.5px] mt-0.5 ${row.longestIdleGapMins > settings.idleGapMinutes ? 'text-amber-700 dark:text-amber-300 font-bold' : 'text-slate-500'}`}>
+                        <p className={`text-[10.5px] mt-0.5 ${row.longestIdleGapMins > settings.idleGapMinutes && row.dayStatus === 'active' ? 'text-amber-700 dark:text-amber-300 font-bold' : 'text-slate-500'}`}>
                           Max idle: {row.longestIdleGapMins}m
                         </p>
                       </td>
@@ -942,7 +1165,8 @@ export const ActivityCommandCenterPage: React.FC = () => {
                       <td className="py-2.5 px-3 tabular-nums">
                         <div className="flex items-center justify-between text-[11px] font-semibold">
                           <span className="text-slate-900 dark:text-white">
-                            {row.callsLogged} / {row.targetCalls}
+                            {row.callsLogged} / {row.targetCalls}{' '}
+                            <span className="font-normal text-slate-500">· Unique: {row.uniqueAccountsTouched}</span>
                           </span>
                           <span className="text-emerald-700 dark:text-emerald-400">
                             {row.connectPct}% conn
@@ -956,6 +1180,9 @@ export const ActivityCommandCenterPage: React.FC = () => {
                         </div>
                         <p className="text-[10px] text-slate-500 mt-0.5">
                           {row.connectedCalls} connected · {row.unansweredCalls} unanswered
+                          {row.repeatDialCount > 0 ? (
+                            <span className="text-rose-600 dark:text-rose-400 font-semibold"> · {row.repeatDialCount} repeat burst</span>
+                          ) : null}
                         </p>
                       </td>
 
@@ -1178,10 +1405,33 @@ export const ActivityCommandCenterPage: React.FC = () => {
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                      {latestCoachingByEventId.has(ev.id) ? (
+                        <span
+                          title={`Coached by ${latestCoachingByEventId.get(ev.id)!.coachedByName}: ${latestCoachingByEventId.get(ev.id)!.note}`}
+                          className="inline-flex items-center gap-1 rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-1 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300"
+                        >
+                          <CheckCircle2 className="size-3" />
+                          Coached
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCoachEventId((prev) => (prev === ev.id ? null : ev.id));
+                            setNudgeEventId(null);
+                            setCoachText('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-emerald-50 hover:text-emerald-700 cursor-pointer"
+                        >
+                          <CheckCircle2 className="size-3" />
+                          Mark Coached
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
                           setNudgeEventId((prev) => (prev === ev.id ? null : ev.id));
+                          setCoachEventId(null);
                           setNudgeText('');
                         }}
                         className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer"
@@ -1244,6 +1494,26 @@ export const ActivityCommandCenterPage: React.FC = () => {
                     )}
                   </div>
 
+                  {coachEventId === ev.id && (
+                    <div className="sm:pl-14 pt-1 flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={coachText}
+                        onChange={(e) => setCoachText(e.target.value)}
+                        placeholder={`Log coaching takeaway for ${ev.userName}...`}
+                        className="flex-1 min-w-[220px] rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={savingCoach || !coachText.trim()}
+                        onClick={() => void handleMarkCoached(ev)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#0F6B54] hover:bg-[#0D5B47] disabled:opacity-50 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
+                      >
+                        <CheckCircle2 className="size-3" /> Save Coached
+                      </button>
+                    </div>
+                  )}
+
                   {nudgeEventId === ev.id && (
                     <div className="sm:pl-14 pt-1 flex flex-wrap items-center gap-2">
                       <input
@@ -1269,6 +1539,107 @@ export const ActivityCommandCenterPage: React.FC = () => {
           )}
         </div>
       </section>
+
+      {/* Per-Executive Status & Custom Target Modal */}
+      {overrideTargetRow && (
+        <div
+          className="fixed inset-0 z-[95] flex items-center justify-center bg-black/60 p-4"
+          onClick={() => setOverrideTargetRow(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-border bg-card p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-foreground">{overrideTargetRow.userName}</h3>
+                <p className="text-[11px] text-muted-foreground">
+                  {activeOverrideDateKey ? `Status for ${activeOverrideDateKey}` : 'Standing Default Call Target'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOverrideTargetRow(null)}
+                className="rounded p-1 hover:bg-muted cursor-pointer"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveOverride} className="space-y-3 text-xs">
+              {activeOverrideDateKey && (
+                <div>
+                  <label className="font-semibold text-muted-foreground block mb-1.5">Day Status</label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'active', label: 'Active' },
+                        { id: 'leave', label: 'On Leave' },
+                        { id: 'field_visit', label: 'Field Visit' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setOverrideDraftStatus(opt.id)}
+                        className={`rounded-lg border px-2 py-1.5 font-semibold cursor-pointer ${
+                          overrideDraftStatus === opt.id
+                            ? 'border-[#1E3A5F] bg-[#1E3A5F] text-white dark:border-blue-600 dark:bg-blue-600'
+                            : 'border-border bg-background text-foreground hover:bg-muted'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-1 text-[10.5px] text-muted-foreground">
+                    Leave &amp; Field Visit excuse Late Start and Idle &gt;{settings.idleGapMinutes}m alerts cleanly.
+                  </p>
+                </div>
+              )}
+              <div>
+                <label className="font-semibold text-muted-foreground block mb-1">
+                  Custom Daily Call Target (optional)
+                </label>
+                <input
+                  type="number"
+                  min={5}
+                  max={300}
+                  placeholder={`Default (${settings.dailyCallTarget})`}
+                  value={overrideDraftTarget}
+                  onChange={(e) => setOverrideDraftTarget(e.target.value)}
+                  className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 font-mono"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-muted-foreground block mb-1">Note (optional)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Territory visit in Jaipur / Half-day leave"
+                  value={overrideDraftNote}
+                  onChange={(e) => setOverrideDraftNote(e.target.value)}
+                  className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-border">
+                <button
+                  type="button"
+                  onClick={() => setOverrideTargetRow(null)}
+                  className="rounded-lg border border-border px-3 py-1.5 font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingOverride}
+                  className="rounded-lg bg-[#0F6B54] hover:bg-[#0D5B47] px-4 py-1.5 font-bold text-white cursor-pointer"
+                >
+                  {savingOverride ? 'Saving...' : 'Save Override'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Benchmarks Settings Modal */}
       {settingsOpen && (
