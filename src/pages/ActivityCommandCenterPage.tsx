@@ -12,8 +12,10 @@ import {
   ExternalLink,
   MessageSquare,
   RefreshCw,
+  Search,
   Send,
   Settings2,
+  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -21,6 +23,7 @@ import {
   TrendingUp,
   UserCheck,
   Utensils,
+  Wallet,
   X,
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
@@ -63,10 +66,45 @@ import {
   type TimelineFilter,
 } from '../lib/activityAnalytics';
 import { formatINR } from '../lib/currencyFormat';
+import {
+  formatCleanLocation,
+  formatOwnerShortName,
+  formatPartnerDisplayName,
+  getPartnerMonogram,
+} from '../lib/partnerDisplay';
 import MarkdownRenderer from '../components/ui/MarkdownRenderer';
 
 type DatePreset = 'today' | 'yesterday' | '7d' | 'custom';
 type SortKey = 'score' | 'calls' | 'connect' | 'value' | 'idle';
+type TimelineSignal = 'payment' | 'quality' | 'order' | null;
+
+function detectTimelineSignal(ev: CrmActivityEvent): TimelineSignal {
+  const txt = `${ev.summaryText || ''} ${ev.outcome || ''}`.toLowerCase();
+  if (/(wrong batch|batch|damaged|leak|short expiry|near expiry|expired|complaint|return|breakage)/.test(txt)) {
+    return 'quality';
+  }
+  if (
+    ev.actionType === 'payment_committed' ||
+    /(payment|neft|utr|rtgs|cheque|upi|will pay|make.*pay|clear.*bal|dues|till monday|till \d+)/.test(txt)
+  ) {
+    return 'payment';
+  }
+  if (
+    ev.actionType === 'order_booked' ||
+    ev.actionType === 'proforma_generated' ||
+    /(repeat order|proforma|dispatch|stock|rate list|price list|quote)/.test(txt)
+  ) {
+    return 'order';
+  }
+  return null;
+}
+
+function cleanDistrictState(raw?: string | null): string {
+  if (!raw) return '';
+  const parts = raw.split(',').map((p) => p.trim()).filter(Boolean);
+  if (parts.length >= 2) return formatCleanLocation(parts[0], parts[0], parts[1]);
+  return formatCleanLocation(parts[0], parts[0], '');
+}
 
 const ACTION_BADGE_MAP: Record<ActivityActionType, { label: string; cls: string }> = {
   call_logged: {
@@ -155,6 +193,10 @@ export const ActivityCommandCenterPage: React.FC = () => {
   const [selectedExecKey, setSelectedExecKey] = useState<string>('all');
   const [selectedHour, setSelectedHour] = useState<number | null>(null);
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>('all');
+  const [signalFilter, setSignalFilter] = useState<'all' | 'payment' | 'quality' | 'order'>('all');
+  const [timelineSearch, setTimelineSearch] = useState('');
+  const [heatmapMode, setHeatmapMode] = useState<'calls' | 'all'>('calls');
+  const [alertsOnly, setAlertsOnly] = useState(false);
   const [timelineOrder, setTimelineOrder] = useState<'newest' | 'oldest'>('newest');
   const [sortKey, setSortKey] = useState<SortKey>('score');
 
@@ -480,7 +522,27 @@ export const ActivityCommandCenterPage: React.FC = () => {
     return map;
   }, [coachingLogs]);
 
-  const heatmapRows = useMemo(() => buildHourlyHeatmap(scoreboardRows), [scoreboardRows]);
+  const heatmapRows = useMemo(
+    () => buildHourlyHeatmap(scoreboardRows, heatmapMode),
+    [scoreboardRows, heatmapMode],
+  );
+
+  const heatmapColTotals = useMemo(() => {
+    const totals: Record<number, number> = {};
+    let grand = 0;
+    for (const h of HEATMAP_HOURS) {
+      totals[h] = heatmapRows.reduce((s, r) => s + (r.countsByHour[h] || 0), 0);
+      grand += totals[h];
+    }
+    return { totals, grand };
+  }, [heatmapRows]);
+
+  const displayedScoreboardRows = useMemo(() => {
+    if (!alertsOnly) return scoreboardRows;
+    return scoreboardRows.filter(
+      (r) => !r.integrityFlags.every((f) => f === 'Clean' || f === 'On Leave' || f === 'Field Visit'),
+    );
+  }, [scoreboardRows, alertsOnly]);
 
   // Team KPI Aggregates
   const teamKpis = useMemo(() => {
@@ -530,9 +592,33 @@ export const ActivityCommandCenterPage: React.FC = () => {
       });
     }
     evs = evs.filter((ev) => matchesTimelineFilter(ev, timelineFilter));
+    if (signalFilter !== 'all') {
+      evs = evs.filter((ev) => detectTimelineSignal(ev) === signalFilter);
+    }
+    const q = timelineSearch.trim().toLowerCase();
+    if (q) {
+      evs = evs.filter((ev) =>
+        `${ev.entityName || ''} ${ev.districtState || ''} ${ev.userName} ${ev.summaryText || ''} ${ev.outcome || ''}`
+          .toLowerCase()
+          .includes(q),
+      );
+    }
     const showGaps = selectedExecKey !== 'all' && datePreset !== '7d';
     return buildTimelineWithGaps(evs, settings, timelineOrder, showGaps);
-  }, [workspaceFilteredEvents, selectedExecKey, scoreboardRows, selectedHour, timelineFilter, settings, timelineOrder, datePreset]);
+  }, [workspaceFilteredEvents, selectedExecKey, scoreboardRows, selectedHour, timelineFilter, signalFilter, timelineSearch, settings, timelineOrder, datePreset]);
+
+  const timelineSignalCounts = useMemo(() => {
+    let payment = 0;
+    let quality = 0;
+    let order = 0;
+    for (const ev of workspaceFilteredEvents) {
+      const sig = detectTimelineSignal(ev);
+      if (sig === 'payment') payment += 1;
+      else if (sig === 'quality') quality += 1;
+      else if (sig === 'order') order += 1;
+    }
+    return { payment, quality, order };
+  }, [workspaceFilteredEvents]);
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -801,9 +887,9 @@ export const ActivityCommandCenterPage: React.FC = () => {
       : null;
 
   return (
-    <div className="w-full max-w-full min-w-0 space-y-4">
+    <div className="w-full max-w-full min-w-0 space-y-4 pb-20">
       {/* Top Sticky 48px Executive Command Ribbon */}
-      <div className="sticky top-0 z-30 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs px-3.5 py-2 shadow-xs flex flex-wrap items-center justify-between gap-2.5">
+      <div className="sticky top-0 z-30 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 py-2 shadow-xs flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5 pr-2 border-r border-slate-200 dark:border-slate-700">
             <Activity className="size-4 text-[#0F6B54] dark:text-emerald-400" />
@@ -878,7 +964,7 @@ export const ActivityCommandCenterPage: React.FC = () => {
             <option value="all">All Executives ({scoreboardRows.length})</option>
             {scoreboardRows.map((r) => (
               <option key={r.key} value={r.key}>
-                {r.userName} ({r.callsLogged})
+                {formatOwnerShortName(r.userName)} ({r.callsLogged})
               </option>
             ))}
           </select>
@@ -925,9 +1011,17 @@ export const ActivityCommandCenterPage: React.FC = () => {
         </div>
       </div>
 
-      {/* 5 Soft-Tinted Executive KPI Cards */}
+      {/* Calm 5-Card Executive KPI Strip (Neutral Hairlines + 2px Top Accents) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 tabular-nums">
-        <div className="rounded-xl border border-blue-200/70 dark:border-blue-900/50 bg-[#F3F7FF] dark:bg-blue-950/20 p-3.5">
+        <button
+          type="button"
+          onClick={() => {
+            setAlertsOnly(false);
+            setSelectedExecKey('all');
+          }}
+          className="relative overflow-hidden text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-3.5 shadow-xs hover:border-slate-300 dark:hover:border-slate-700 transition-all cursor-pointer"
+        >
+          <div className="absolute inset-x-0 top-0 h-[2px] bg-[#0F1E3D] dark:bg-blue-500" />
           <div className="flex items-center justify-between gap-1">
             <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Team Calls vs Target
@@ -937,8 +1031,8 @@ export const ActivityCommandCenterPage: React.FC = () => {
                 title={`7d vs prior 7d: ${weeklyTrend.curCalls} vs ${weeklyTrend.prevCalls} calls`}
                 className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9.5px] font-bold ${
                   weeklyTrend.deltaPct >= 0
-                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                    : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
                 }`}
               >
                 {weeklyTrend.deltaPct >= 0 ? (
@@ -950,64 +1044,86 @@ export const ActivityCommandCenterPage: React.FC = () => {
               </span>
             )}
           </div>
-          <p className="mt-1 text-xl font-bold text-[#0B1E3D] dark:text-white">
+          <p className="mt-1 text-xl font-bold text-slate-900 dark:text-white leading-tight">
             {teamKpis.totalCalls}{' '}
-            <span className="text-xs font-medium text-slate-500">/ {teamKpis.totalTarget}</span>
+            <span className="text-xs font-medium text-slate-400">/ {teamKpis.totalTarget}</span>
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
             {teamKpis.targetPct}% · {teamKpis.totalConn} conn / {teamKpis.totalUnans} unans
           </p>
-        </div>
+        </button>
 
-        <div className="rounded-xl border border-emerald-200/70 dark:border-emerald-900/50 bg-[#F2FBF7] dark:bg-emerald-950/20 p-3.5">
+        <div className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-3.5 shadow-xs">
+          <div className="absolute inset-x-0 top-0 h-[2px] bg-emerald-600 dark:bg-emerald-500" />
           <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Avg Connect Rate
           </p>
-          <p className="mt-1 text-xl font-bold text-emerald-700 dark:text-emerald-400">
+          <p className="mt-1 text-xl font-bold text-emerald-700 dark:text-emerald-400 leading-tight">
             {teamKpis.connectPct}%
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">
-            Benchmark: {settings.workStartIst}–{settings.workEndIst} IST
+          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+            Window: {settings.workStartIst}–{settings.workEndIst} IST
           </p>
         </div>
 
-        <div className="rounded-xl border border-indigo-200/70 dark:border-indigo-900/50 bg-[#F5F4FF] dark:bg-indigo-950/20 p-3.5">
+        <button
+          type="button"
+          onClick={() => setTimelineFilter('orders')}
+          className="relative overflow-hidden text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-3.5 shadow-xs hover:border-slate-300 dark:hover:border-slate-700 transition-all cursor-pointer"
+        >
+          <div className="absolute inset-x-0 top-0 h-[2px] bg-indigo-600 dark:bg-indigo-400" />
           <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Commercial Output
           </p>
-          <p className="mt-1 text-xl font-bold text-indigo-800 dark:text-indigo-300">
+          <p className="mt-1 text-xl font-bold text-slate-900 dark:text-white leading-tight">
             {formatINR(teamKpis.totalVal)}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">
-            {teamKpis.totalQuotes} quotes / proformas / orders
+          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+            {teamKpis.totalQuotes} quotes / orders · {timelineSignalCounts.payment} pay promises
           </p>
-        </div>
+        </button>
 
-        <div className="rounded-xl border border-sky-200/70 dark:border-sky-900/50 bg-[#F1F9FD] dark:bg-sky-950/20 p-3.5">
+        <button
+          type="button"
+          onClick={() => setTimelineFilter('tasks')}
+          className="relative overflow-hidden text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-3.5 shadow-xs hover:border-slate-300 dark:hover:border-slate-700 transition-all cursor-pointer"
+        >
+          <div className="absolute inset-x-0 top-0 h-[2px] bg-sky-600 dark:bg-sky-400" />
           <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Scheduled Cleared
           </p>
-          <p className="mt-1 text-xl font-bold text-sky-800 dark:text-sky-300">
+          <p className="mt-1 text-xl font-bold text-slate-900 dark:text-white leading-tight">
             {teamKpis.schedCleared}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
             Callbacks &amp; tasks completed
           </p>
-        </div>
+        </button>
 
-        <div className="rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-[#FFF9ED] dark:bg-amber-950/20 p-3.5">
-          <p className="text-[10.5px] font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+        <button
+          type="button"
+          onClick={() => setAlertsOnly((v) => !v)}
+          className={`relative overflow-hidden text-left rounded-xl border p-3.5 shadow-xs transition-all cursor-pointer ${
+            alertsOnly
+              ? 'border-amber-400 dark:border-amber-600 bg-amber-50/50 dark:bg-amber-950/25 ring-1 ring-amber-400/40'
+              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] hover:border-amber-300'
+          }`}
+        >
+          <div className={`absolute inset-x-0 top-0 h-[2px] ${teamKpis.alertReps > 0 ? 'bg-amber-500' : 'bg-emerald-500'}`} />
+          <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Integrity &amp; Idle Alerts
           </p>
-          <p className={`mt-1 text-xl font-bold ${teamKpis.alertReps > 0 ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-400'}`}>
+          <p className={`mt-1 text-xl font-bold leading-tight ${teamKpis.alertReps > 0 ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-400'}`}>
             {teamKpis.alertReps}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
             {teamKpis.alertReps === 0
               ? 'All executives clean'
-              : `>${settings.idleGapMinutes}m gap / late / burst`}
+              : alertsOnly
+                ? 'Showing flagged only · click reset'
+                : `>${settings.idleGapMinutes}m gap / late / burst`}
           </p>
-        </div>
+        </button>
       </div>
 
       {/* ZONE A: Executive Scoreboard Matrix */}
@@ -1048,7 +1164,7 @@ export const ActivityCommandCenterPage: React.FC = () => {
 
         <div className="overflow-auto max-h-[340px] custom-scrollbar">
           <table className="w-full text-left border-collapse text-xs">
-            <thead className="sticky top-0 z-10 bg-[#EBF2FC] dark:bg-slate-800/95 text-[#1E3A5F] dark:text-slate-200 border-b border-[#C7D9F2] dark:border-slate-700 text-[10.5px] font-semibold uppercase tracking-wider">
+            <thead className="sticky top-0 z-10 bg-[#EBF2FC] dark:bg-slate-800 text-[#1E3A5F] dark:text-slate-200 border-b border-[#C7D9F2] dark:border-slate-700 text-[10.5px] font-semibold uppercase tracking-wider">
               <tr>
                 <th className="py-2.5 px-3.5 min-w-[180px]">Executive &amp; Status</th>
                 <th className="py-2.5 px-2.5 min-w-[76px] text-center" title="40% Calls/Connect · 25% Commercial Output · 20% Follow-Ups · 15% Punctuality/Remarks">
@@ -1062,16 +1178,22 @@ export const ActivityCommandCenterPage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {scoreboardRows.length === 0 ? (
+              {displayedScoreboardRows.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-slate-500 dark:text-slate-400">
                     {loading
                       ? 'Loading live activity records...'
-                      : `No sales activity recorded for ${displayDateLabel}.`}
+                      : alertsOnly
+                        ? 'No executives flagged with integrity/idle alerts.'
+                        : `No sales activity recorded for ${displayDateLabel}.`}
                   </td>
                 </tr>
               ) : (
-                scoreboardRows.map((row) => {
+                displayedScoreboardRows.map((row) => {
+                  const shortExec = formatOwnerShortName(row.userName);
+                  const wsLabels = Array.from(
+                    new Set(row.workspaces.map((w) => (w === 'leads_acquisition' ? 'Growth' : 'Partner'))),
+                  ).join(' · ');
                   const pct = Math.min(100, Math.round((row.callsLogged / Math.max(1, row.targetCalls)) * 100));
                   const focused = selectedExecKey === row.key;
                   const scoreTone =
@@ -1098,19 +1220,24 @@ export const ActivityCommandCenterPage: React.FC = () => {
                       <td className="py-2.5 px-3.5">
                         <div className="flex items-center justify-between gap-1.5">
                           <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`size-2 rounded-full shrink-0 ${
-                                row.dayStatus === 'leave'
-                                  ? 'bg-sky-400'
-                                  : row.liveStatus === 'Active'
-                                    ? 'bg-emerald-500'
-                                    : row.liveStatus === 'Idle'
-                                      ? 'bg-amber-500'
-                                      : 'bg-slate-400'
-                              }`}
-                            />
+                            <div className="relative flex size-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-slate-100 text-[10px] font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                              {getPartnerMonogram(shortExec)}
+                              <span
+                                className={`absolute -bottom-0.5 -right-0.5 size-2 rounded-full ring-2 ring-white dark:ring-slate-900 ${
+                                  row.dayStatus === 'leave'
+                                    ? 'bg-sky-400'
+                                    : row.liveStatus === 'Active'
+                                      ? 'bg-emerald-500'
+                                      : row.liveStatus === 'Idle'
+                                        ? 'bg-amber-500'
+                                        : 'bg-slate-400'
+                                }`}
+                              />
+                            </div>
                             <div className="min-w-0">
-                              <p className="font-bold text-slate-900 dark:text-white truncate">{row.userName}</p>
+                              <p className="font-bold text-slate-900 dark:text-white truncate" title={row.userName}>
+                                {shortExec}
+                              </p>
                               <p className="text-[10.5px] text-slate-500 truncate">
                                 {row.dayStatus === 'leave'
                                   ? `On Leave${row.overrideNote ? ` · ${row.overrideNote}` : ''}`
@@ -1120,7 +1247,7 @@ export const ActivityCommandCenterPage: React.FC = () => {
                                       ? `Active ${row.minutesSinceLastAction}m ago`
                                       : row.liveStatus === 'Idle' && row.minutesSinceLastAction !== null
                                         ? `Idle ${row.minutesSinceLastAction}m`
-                                        : row.workspaces.map((w) => (w === 'leads_acquisition' ? 'Growth' : 'Partner')).join(' · ')}
+                                        : wsLabels}
                               </p>
                             </div>
                           </div>
@@ -1223,20 +1350,46 @@ export const ActivityCommandCenterPage: React.FC = () => {
               Zone B · Hourly Work-Rhythm Heatmap (IST)
             </h2>
           </div>
-          {(selectedExecKey !== 'all' || selectedHour !== null) && (
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedExecKey('all');
-                setSelectedHour(null);
-              }}
-              className="inline-flex items-center gap-1 rounded-full bg-blue-100 dark:bg-blue-950/60 px-2.5 py-0.5 text-[10.5px] font-bold text-blue-800 dark:text-blue-200 cursor-pointer"
-            >
-              Showing: {focusedExecName || 'All'}
-              {selectedHour !== null ? ` @ ${selectedHour > 12 ? `${selectedHour - 12} PM` : `${selectedHour} ${selectedHour === 12 ? 'PM' : 'AM'}`}` : ''} · Reset
-              <X className="size-3" />
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5 text-[10.5px] font-semibold">
+              <button
+                type="button"
+                onClick={() => setHeatmapMode('calls')}
+                className={`rounded-md px-2 py-0.5 cursor-pointer ${
+                  heatmapMode === 'calls'
+                    ? 'bg-[#0F1E3D] text-white dark:bg-blue-600'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                }`}
+              >
+                Calls Only
+              </button>
+              <button
+                type="button"
+                onClick={() => setHeatmapMode('all')}
+                className={`rounded-md px-2 py-0.5 cursor-pointer ${
+                  heatmapMode === 'all'
+                    ? 'bg-[#0F1E3D] text-white dark:bg-blue-600'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                }`}
+              >
+                All Actions
+              </button>
+            </div>
+            {(selectedExecKey !== 'all' || selectedHour !== null) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedExecKey('all');
+                  setSelectedHour(null);
+                }}
+                className="inline-flex items-center gap-1 rounded-full bg-blue-100 dark:bg-blue-950/60 px-2.5 py-0.5 text-[10.5px] font-bold text-blue-800 dark:text-blue-200 cursor-pointer"
+              >
+                Showing: {formatOwnerShortName(focusedExecName || 'All')}
+                {selectedHour !== null ? ` @ ${selectedHour > 12 ? `${selectedHour - 12} PM` : `${selectedHour} ${selectedHour === 12 ? 'PM' : 'AM'}`}` : ''} · Reset
+                <X className="size-3" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="p-4 overflow-x-auto custom-scrollbar">
@@ -1263,8 +1416,8 @@ export const ActivityCommandCenterPage: React.FC = () => {
               <tbody>
                 {heatmapRows.map((row) => (
                   <tr key={row.key}>
-                    <td className="font-semibold text-slate-800 dark:text-slate-200 pr-2 truncate max-w-[140px]">
-                      {row.userName}
+                    <td className="font-semibold text-slate-800 dark:text-slate-200 pr-2 truncate max-w-[140px]" title={row.userName}>
+                      {formatOwnerShortName(row.userName)}
                     </td>
                     {HEATMAP_HOURS.map((hr) => {
                       const count = row.countsByHour[hr] || 0;
@@ -1278,7 +1431,7 @@ export const ActivityCommandCenterPage: React.FC = () => {
                               setSelectedHour((prev) => (selectedExecKey === row.key && prev === hr ? null : hr));
                             }}
                             className={`w-full h-8 rounded-md border font-mono text-[11px] font-bold transition-all cursor-pointer tabular-nums ${heatCellClass(count, hr === 13)} ${isActive ? 'ring-2 ring-blue-600 ring-offset-1' : 'hover:opacity-90'}`}
-                            title={`${row.userName} · ${hr}:00 IST · ${count} actions`}
+                            title={`${formatOwnerShortName(row.userName)} · ${hr}:00 IST · ${count} ${heatmapMode === 'calls' ? 'call(s)' : 'action(s)'}`}
                           >
                             {count > 0 ? count : '·'}
                           </button>
@@ -1291,6 +1444,24 @@ export const ActivityCommandCenterPage: React.FC = () => {
                   </tr>
                 ))}
               </tbody>
+              <tfoot>
+                <tr>
+                  <td className="pt-2 pr-2 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                    Team Total
+                  </td>
+                  {HEATMAP_HOURS.map((hr) => (
+                    <td
+                      key={hr}
+                      className="pt-2 text-center font-mono text-[10.5px] font-bold text-slate-600 dark:text-slate-300 tabular-nums"
+                    >
+                      {heatmapColTotals.totals[hr] > 0 ? heatmapColTotals.totals[hr] : '—'}
+                    </td>
+                  ))}
+                  <td className="pt-2 text-right font-mono text-[11px] font-extrabold text-slate-900 dark:text-white pl-2 tabular-nums">
+                    {heatmapColTotals.grand}
+                  </td>
+                </tr>
+              </tfoot>
             </table>
           )}
         </div>
@@ -1298,43 +1469,122 @@ export const ActivityCommandCenterPage: React.FC = () => {
 
       {/* ZONE C: Minute-by-Minute Audit Timeline & 1-Click Coaching */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200 mr-2">
-              Zone C · Audit Timeline
-            </h2>
-            {(
-              [
-                { id: 'all', label: 'All' },
-                { id: 'calls', label: 'Calls' },
-                { id: 'whatsapp', label: 'WhatsApp' },
-                { id: 'quotes', label: 'Quotes & Proformas' },
-                { id: 'orders', label: 'Orders & Payments' },
-                { id: 'tasks', label: 'Tasks' },
-                { id: 'stages', label: 'Stage Moves' },
-              ] as const
-            ).map((pill) => (
+        <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200 mr-2">
+                Zone C · Audit Timeline
+              </h2>
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'calls', label: 'Calls' },
+                  { id: 'whatsapp', label: 'WhatsApp' },
+                  { id: 'quotes', label: 'Quotes' },
+                  { id: 'orders', label: 'Orders & Pay' },
+                  { id: 'tasks', label: 'Tasks' },
+                  { id: 'stages', label: 'Stage Moves' },
+                ] as const
+              ).map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setTimelineFilter(pill.id)}
+                  className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold cursor-pointer ${
+                    timelineFilter === pill.id
+                      ? 'border-[#0F1E3D] bg-[#0F1E3D] text-white dark:border-blue-600 dark:bg-blue-600'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 size-3 text-slate-400" />
+                <input
+                  type="text"
+                  value={timelineSearch}
+                  onChange={(e) => setTimelineSearch(e.target.value)}
+                  placeholder="Search remarks, firm..."
+                  className="h-7 w-44 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 pl-7 pr-6 text-[11px]"
+                />
+                {timelineSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setTimelineSearch('')}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <X className="size-3" />
+                  </button>
+                )}
+              </div>
               <button
-                key={pill.id}
                 type="button"
-                onClick={() => setTimelineFilter(pill.id)}
-                className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold cursor-pointer ${
-                  timelineFilter === pill.id
-                    ? 'border-[#1E3A5F] bg-[#1E3A5F] text-white dark:border-blue-600 dark:bg-blue-600'
-                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
-                }`}
+                onClick={() => setTimelineOrder((o) => (o === 'newest' ? 'oldest' : 'newest'))}
+                className="text-[10.5px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer whitespace-nowrap"
               >
-                {pill.label}
+                {timelineOrder === 'newest' ? 'Newest ↓' : 'Oldest ↑'}
               </button>
-            ))}
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setTimelineOrder((o) => (o === 'newest' ? 'oldest' : 'newest'))}
-            className="text-[10.5px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-          >
-            {timelineOrder === 'newest' ? 'Newest First ↓' : 'Morning → Evening ↑'}
-          </button>
+
+          {(timelineSignalCounts.payment > 0 || timelineSignalCounts.quality > 0 || timelineSignalCounts.order > 0) && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+              <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+                Smart Signals:
+              </span>
+              {timelineSignalCounts.payment > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSignalFilter((v) => (v === 'payment' ? 'all' : 'payment'))}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-semibold cursor-pointer tabular-nums ${
+                    signalFilter === 'payment'
+                      ? 'bg-emerald-600 border-emerald-600 text-white'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/60 dark:bg-emerald-950/35 dark:text-emerald-300'
+                  }`}
+                >
+                  <Wallet className="size-3" /> Payment Promises ({timelineSignalCounts.payment})
+                </button>
+              )}
+              {timelineSignalCounts.quality > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSignalFilter((v) => (v === 'quality' ? 'all' : 'quality'))}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-semibold cursor-pointer tabular-nums ${
+                    signalFilter === 'quality'
+                      ? 'bg-rose-600 border-rose-600 text-white'
+                      : 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/35 dark:text-rose-300'
+                  }`}
+                >
+                  <ShieldAlert className="size-3" /> Quality Alerts ({timelineSignalCounts.quality})
+                </button>
+              )}
+              {timelineSignalCounts.order > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSignalFilter((v) => (v === 'order' ? 'all' : 'order'))}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-semibold cursor-pointer tabular-nums ${
+                    signalFilter === 'order'
+                      ? 'bg-indigo-600 border-indigo-600 text-white'
+                      : 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800/60 dark:bg-indigo-950/35 dark:text-indigo-300'
+                  }`}
+                >
+                  <Sparkles className="size-3" /> Order / Quote ({timelineSignalCounts.order})
+                </button>
+              )}
+              {signalFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setSignalFilter('all')}
+                  className="text-blue-600 dark:text-blue-400 hover:underline px-1 cursor-pointer font-semibold"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[540px] overflow-y-auto custom-scrollbar">
@@ -1368,6 +1618,9 @@ export const ActivityCommandCenterPage: React.FC = () => {
 
               const ev = item.event;
               const badge = ACTION_BADGE_MAP[ev.actionType] || ACTION_BADGE_MAP.remark_added;
+              const signal = detectTimelineSignal(ev);
+              const cleanEntity = formatPartnerDisplayName(ev.entityName || 'Account');
+              const cleanLoc = cleanDistrictState(ev.districtState);
               const dwell = Number(ev.metadata?.dwell_seconds);
               const amt = Number(ev.metadata?.amount_inr);
               const isFastLog = Number.isFinite(dwell) && dwell > 0 && dwell < 10;
@@ -1377,9 +1630,17 @@ export const ActivityCommandCenterPage: React.FC = () => {
                   : ev.entityType === 'lead' && ev.entityId
                     ? `/leads/call-mode?leadId=${ev.entityId}`
                     : null;
+              const rowBorder =
+                signal === 'payment'
+                  ? 'border-l-[3px] border-l-emerald-500'
+                  : signal === 'quality'
+                    ? 'border-l-[3px] border-l-rose-500'
+                    : signal === 'order'
+                      ? 'border-l-[3px] border-l-indigo-500'
+                      : 'border-l-[3px] border-l-transparent';
 
               return (
-                <div key={item.id} className="px-4 py-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 space-y-1.5">
+                <div key={item.id} className={`${rowBorder} px-4 py-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 space-y-1.5`}>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <span className="font-mono text-[11px] font-bold text-slate-900 dark:text-white tabular-nums">
@@ -1394,14 +1655,24 @@ export const ActivityCommandCenterPage: React.FC = () => {
                         {badge.label}
                       </span>
                       <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                        {ev.entityName || 'Account'}
+                        {cleanEntity}
                       </span>
-                      {ev.districtState && (
-                        <span className="text-[11px] text-slate-500">· {ev.districtState}</span>
+                      {cleanLoc && cleanLoc !== 'Location unset' && (
+                        <span className="text-[11px] text-slate-500">· {cleanLoc}</span>
                       )}
                       <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-600 dark:text-slate-300">
-                        {ev.workspace === 'leads_acquisition' ? 'Growth' : 'Partner'} · {ev.userName}
+                        {ev.workspace === 'leads_acquisition' ? 'Growth' : 'Partner'} · {formatOwnerShortName(ev.userName)}
                       </span>
+                      {signal === 'payment' && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-700 dark:border-emerald-800/60 dark:bg-emerald-950/50 dark:text-emerald-300">
+                          <Wallet className="size-2.5" /> Payment Promise
+                        </span>
+                      )}
+                      {signal === 'quality' && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[9.5px] font-bold text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/50 dark:text-rose-300">
+                          <ShieldAlert className="size-2.5" /> Quality Alert
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -1471,13 +1742,14 @@ export const ActivityCommandCenterPage: React.FC = () => {
                     )}
                     {Number.isFinite(dwell) && dwell > 0 && (
                       <span
+                        title="Time spent on account screen before saving log (not phone talk time)"
                         className={`rounded px-1.5 py-0.5 font-mono font-semibold ${
                           isFastLog
                             ? 'bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
                             : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                         }`}
                       >
-                        {isFastLog ? '⚡ ' : '⏱ '}
+                        {isFastLog ? '⚡ ' : 'Screen '}
                         {formatDurationShort(dwell)}
                         {isFastLog ? ' fast-log' : ''}
                       </span>

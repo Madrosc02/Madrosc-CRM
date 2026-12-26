@@ -113,7 +113,10 @@ export function matchesTimelineFilter(ev: CrmActivityEvent, filter: TimelineFilt
 
 /**
  * Merge immutable `crm_activity_events` with historical rows from `remarks`,
- * `lead_activities`, and `tasks`, deduplicating within ±5s on entity + user + category.
+ * `lead_activities`, and `tasks`:
+ * - Authoritative ledger events deduplicate legacy rows on `entityId + category` within ±15s
+ *   EVEN if legacy `userName` differs (e.g., "info" vs "mirmehrajahmad31" — prevents 2× inflation!).
+ * - Legacy-vs-legacy duplicates still require matching `entityId + userName + category` within ±5s.
  */
 export function mergeHybridActivityEvents(
   ledgerEvents: CrmActivityEvent[],
@@ -121,27 +124,42 @@ export function mergeHybridActivityEvents(
 ): CrmActivityEvent[] {
   const result = [...ledgerEvents];
   const indexByKey = new Map<string, number[]>();
+  const ledgerByEntityCat = new Map<string, number[]>();
 
-  const register = (ev: CrmActivityEvent) => {
-    const k = `${(ev.entityId || '').toLowerCase()}|${(ev.userName || '').toLowerCase()}|${actionCategory(ev.actionType)}`;
+  const registerLegacyOrAll = (ev: CrmActivityEvent, isLedger: boolean) => {
+    const ent = (ev.entityId || '').toLowerCase();
+    const cat = actionCategory(ev.actionType);
     const ts = new Date(ev.createdAt).getTime();
     if (Number.isNaN(ts)) return;
+    const k = `${ent}|${(ev.userName || '').toLowerCase()}|${cat}`;
     const arr = indexByKey.get(k) || [];
     arr.push(ts);
     indexByKey.set(k, arr);
+
+    if (isLedger && ent) {
+      const ecKey = `${ent}|${cat}`;
+      const ecArr = ledgerByEntityCat.get(ecKey) || [];
+      ecArr.push(ts);
+      ledgerByEntityCat.set(ecKey, ecArr);
+    }
   };
 
-  ledgerEvents.forEach(register);
+  ledgerEvents.forEach((ev) => registerLegacyOrAll(ev, true));
 
   for (const leg of legacyEvents) {
-    const k = `${(leg.entityId || '').toLowerCase()}|${(leg.userName || '').toLowerCase()}|${actionCategory(leg.actionType)}`;
+    const ent = (leg.entityId || '').toLowerCase();
+    const cat = actionCategory(leg.actionType);
+    const k = `${ent}|${(leg.userName || '').toLowerCase()}|${cat}`;
     const ts = new Date(leg.createdAt).getTime();
     if (Number.isNaN(ts)) continue;
-    const existing = indexByKey.get(k) || [];
-    const isDup = existing.some((ets) => Math.abs(ets - ts) <= 5_000);
+    const existingExact = indexByKey.get(k) || [];
+    const existingLedgerAnyUser = ent ? ledgerByEntityCat.get(`${ent}|${cat}`) || [] : [];
+    const isDup =
+      existingExact.some((ets) => Math.abs(ets - ts) <= 5_000) ||
+      existingLedgerAnyUser.some((ets) => Math.abs(ets - ts) <= 15_000);
     if (!isDup) {
       result.push(leg);
-      register(leg);
+      registerLegacyOrAll(leg, false);
     }
   }
 
@@ -475,12 +493,18 @@ export function computeExecutiveScoreboard(
 
 export const HEATMAP_HOURS = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18] as const;
 
-export function buildHourlyHeatmap(rows: ExecutiveScoreboardRow[]): HourlyRhythmRow[] {
+export function buildHourlyHeatmap(
+  rows: ExecutiveScoreboardRow[],
+  mode: 'calls' | 'all' = 'all',
+): HourlyRhythmRow[] {
   return rows.map((row) => {
     const countsByHour: Record<number, number> = {};
     for (const h of HEATMAP_HOURS) countsByHour[h] = 0;
     let total = 0;
     for (const ev of row.events) {
+      if (mode === 'calls' && ev.actionType !== 'call_logged' && ev.actionType !== 'remark_added') {
+        continue;
+      }
       const h = getIstHourOfDay(ev.createdAt);
       if (h in countsByHour) {
         countsByHour[h] += 1;
