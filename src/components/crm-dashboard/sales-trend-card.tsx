@@ -115,6 +115,7 @@ interface SalesTrendCardProps {
   executives: ExecutivePerformance[]
   partners: FranchisePartner[]
   territories: TerritoryPerformance[]
+  embedded?: boolean
   onSelectEntity: (selection: DashboardSelection | null) => void
   onViewFullRecord: () => void
   onCustomDateChange?: (start: string, end: string) => void
@@ -130,6 +131,7 @@ export function SalesTrendCard({
   executives,
   partners,
   territories,
+  embedded = false,
   onSelectEntity,
   onViewFullRecord,
   onCustomDateChange,
@@ -209,115 +211,115 @@ export function SalesTrendCard({
     svgH,
   )
 
-  return (
-    <Panel
-      id="sales-trend"
-      title="Sales Trend"
-      subtitle={series.subtitle}
-      headerClassName="rounded-t-lg border-b border-blue-200 bg-blue-50/85 pb-3.5 dark:border-blue-800/45 dark:bg-blue-950/35"
-      action={
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            role="group"
-            aria-label="Chart type"
-            className="flex items-center gap-0.5 rounded-md border border-border bg-muted/60 p-0.5 text-xs"
-          >
+  const toolbarControls = (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <div
+        role="group"
+        aria-label="Chart type"
+        className="flex items-center gap-0.5 rounded-md border border-border bg-muted/60 p-0.5 text-[11px]"
+      >
+        <button
+          type="button"
+          aria-pressed={chartType === 'bar'}
+          onClick={() => setChartType('bar')}
+          className={cn(
+            'inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
+            chartType === 'bar'
+              ? 'bg-card text-foreground shadow-xs'
+              : 'text-muted-foreground hover:text-foreground',
+          )}
+        >
+          <BarChart3 className="size-3" aria-hidden="true" />
+          Bar
+        </button>
+        <button
+          type="button"
+          aria-pressed={chartType === 'line'}
+          onClick={() => setChartType('line')}
+          className={cn(
+            'inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
+            chartType === 'line'
+              ? 'bg-card text-foreground shadow-xs'
+              : 'text-muted-foreground hover:text-foreground',
+          )}
+        >
+          <TrendingUp className="size-3" aria-hidden="true" />
+          Line
+        </button>
+      </div>
+
+      <button
+        type="button"
+        role="switch"
+        aria-checked={showCollections}
+        onClick={() => setShowCollections((prev) => !prev)}
+        className={cn(
+          'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+          showCollections
+            ? 'border-emerald-600/50 bg-emerald-500/12 text-emerald-700 dark:border-emerald-400/50 dark:text-emerald-300'
+            : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground',
+        )}
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            'flex size-3 items-center justify-center rounded-full border transition-colors',
+            showCollections
+              ? 'border-emerald-600 bg-emerald-600 text-white dark:border-emerald-400 dark:bg-emerald-500'
+              : 'border-muted-foreground/40 bg-transparent',
+          )}
+        >
+          {showCollections && <Check className="size-2 stroke-[3]" />}
+        </span>
+        Collections
+      </button>
+
+      <SearchableScopeCombobox
+        activeSelection={activeSelection}
+        executives={executives}
+        partners={partners}
+        territories={territories}
+        onSelect={onSelectEntity}
+      />
+
+      <div
+        role="tablist"
+        aria-label="Trend range"
+        className="flex max-w-full gap-0.5 overflow-x-auto rounded-md border border-border bg-muted/60 p-0.5"
+      >
+        {RANGE_TABS.map((tab) => {
+          const isActive = tab.value === range
+          return (
             <button
+              key={tab.value}
               type="button"
-              aria-pressed={chartType === 'bar'}
-              onClick={() => setChartType('bar')}
+              role="tab"
+              aria-selected={isActive}
+              aria-controls="sales-trend-chart"
+              onClick={() => onRangeChange(tab.value)}
               className={cn(
-                'inline-flex items-center gap-1 rounded px-2 py-1 font-medium transition-colors cursor-pointer',
-                chartType === 'bar'
-                  ? 'bg-card text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
+                'shrink-0 rounded px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
+                isActive ? 'bg-[#1E3A8A] text-white shadow-xs dark:bg-blue-600' : 'text-foreground/80 hover:bg-card',
               )}
             >
-              <BarChart3 className="size-3" aria-hidden="true" />
-              Bar
+              {tab.value === 'custom' ? 'Custom' : tab.value.toUpperCase()}
             </button>
-            <button
-              type="button"
-              aria-pressed={chartType === 'line'}
-              onClick={() => setChartType('line')}
-              className={cn(
-                'inline-flex items-center gap-1 rounded px-2 py-1 font-medium transition-colors cursor-pointer',
-                chartType === 'line'
-                  ? 'bg-card text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <TrendingUp className="size-3" aria-hidden="true" />
-              Line
-            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+
+  const chartBody = (
+      <div className={cn('flex flex-col', embedded ? 'gap-2.5 h-full min-h-0' : 'gap-4')}>
+        {embedded && (
+          <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+            {toolbarControls}
           </div>
-
-          <button
-            type="button"
-            role="switch"
-            aria-checked={showCollections}
-            onClick={() => setShowCollections((prev) => !prev)}
-            className={cn(
-              'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
-              showCollections
-                ? 'border-emerald-600/50 bg-emerald-500/12 text-emerald-700 dark:border-emerald-400/50 dark:text-emerald-300'
-                : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground',
-            )}
-          >
-            <span
-              aria-hidden="true"
-              className={cn(
-                'flex size-3.5 items-center justify-center rounded-full border transition-colors',
-                showCollections
-                  ? 'border-emerald-600 bg-emerald-600 text-white dark:border-emerald-400 dark:bg-emerald-500'
-                  : 'border-muted-foreground/40 bg-transparent',
-              )}
-            >
-              {showCollections && <Check className="size-2.5 stroke-[3]" />}
-            </span>
-            Collections line
-          </button>
-
-          <SearchableScopeCombobox
-            activeSelection={activeSelection}
-            executives={executives}
-            partners={partners}
-            territories={territories}
-            onSelect={onSelectEntity}
-          />
-
-          <div
-            role="tablist"
-            aria-label="Trend range"
-            className="flex max-w-full gap-0.5 overflow-x-auto rounded-md border border-border bg-muted/60 p-0.5"
-          >
-            {RANGE_TABS.map((tab) => {
-              const isActive = tab.value === range
-              return (
-                <button
-                  key={tab.value}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  aria-controls="sales-trend-chart"
-                  onClick={() => onRangeChange(tab.value)}
-                  className={cn(
-                    'shrink-0 rounded px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
-                    isActive ? 'bg-primary text-primary-foreground shadow-xs' : 'text-foreground/80 hover:bg-card',
-                  )}
-                >
-                  {tab.label}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      }
-    >
-      <div className="flex flex-col gap-4">
+        )}
         {/* Same-day MTD vs Previous Month Same-Day Summary + Persistent Scope Indicator Pill */}
         {comp && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-muted/40 px-3.5 py-2.5 text-xs">
+          <div className={cn('flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 text-[11px]', embedded ? 'py-1.5 shrink-0' : 'py-2.5 text-xs gap-3')}>
             <div className="flex flex-wrap items-center gap-3">
               {activeSelection === null ? (
                 <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-card px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
@@ -447,19 +449,19 @@ export function SalesTrendCard({
           </ul>
         </div>
 
-        <figure id="sales-trend-chart" role="tabpanel" className="flex flex-col">
+        <figure id="sales-trend-chart" role="tabpanel" className={cn('flex flex-col', embedded && 'flex-1 min-h-0 justify-end')}>
           <figcaption className="sr-only">
             {`${series.subtitle}. ${series.points.map((p) => `${p.label}: ${formatLakh(p.value)}`).join(', ')}.`}
           </figcaption>
           <div aria-hidden="true" className="flex gap-2">
-            <div className="flex h-56 w-10 shrink-0 flex-col justify-between text-right text-[10px] text-muted-foreground md:h-64">
+            <div className={cn('flex w-10 shrink-0 flex-col justify-between text-right text-[10px] text-muted-foreground tabular-nums', embedded ? 'h-48' : 'h-56 md:h-64')}>
               {gridValues.map((value, idx) => (
                 <span key={`${idx}-${value}`} className="-translate-y-1/2 leading-none first:translate-y-0 last:-translate-y-full">
                   {formatLakhAxis(value)}
                 </span>
               ))}
             </div>
-            <div className="relative h-56 flex-1 md:h-64">
+            <div className={cn('relative flex-1', embedded ? 'h-48' : 'h-56 md:h-64')}>
               <div className="absolute inset-0 flex flex-col justify-between">
                 {gridValues.map((value, idx) => (
                   <div key={`${idx}-${value}`} className="border-t border-dashed border-border first:border-solid last:border-solid" />
@@ -471,7 +473,12 @@ export function SalesTrendCard({
                   className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-dashed border-slate-500/75 dark:border-slate-400/70"
                   style={{ bottom: `${targetBottomPct}%` }}
                 >
-                  <span className="absolute right-1.5 -translate-y-1/2 rounded bg-card/95 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 shadow-xs ring-1 ring-border dark:text-slate-200 tabular-nums">
+                  <span
+                    className={cn(
+                      'absolute left-1.5 rounded bg-card/95 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 shadow-xs ring-1 ring-border dark:text-slate-200 tabular-nums',
+                      targetBottomPct > 86 ? 'top-1' : '-translate-y-full -mt-0.5',
+                    )}
+                  >
                     Target {formatLakh(series.monthlyTarget)}
                   </span>
                 </div>
@@ -621,7 +628,7 @@ export function SalesTrendCard({
           </div>
         </figure>
 
-        {(series.footnote || series.partialNote) && (
+        {(series.footnote || series.partialNote) && !embedded && (
           <div className="flex flex-col justify-between gap-1 text-xs text-muted-foreground sm:flex-row">
             <span>
               {series.footnote}
@@ -631,6 +638,19 @@ export function SalesTrendCard({
           </div>
         )}
       </div>
+  )
+
+  if (embedded) return chartBody
+
+  return (
+    <Panel
+      id="sales-trend"
+      title="Sales Trend"
+      subtitle={series.subtitle}
+      headerClassName="rounded-t-lg border-b border-blue-200 bg-blue-50/85 pb-3.5 dark:border-blue-800/45 dark:bg-blue-950/35"
+      action={toolbarControls}
+    >
+      {chartBody}
     </Panel>
   )
 }

@@ -25,6 +25,7 @@ const ROUTE_TITLES: Record<string, string> = {
 export function Header() {
   const { user, signOut, userRole } = useAuth();
   const { openAddCustomerModal, openCommandPalette, tasks, openDetailModal, customers, isDemoMode, toggleDemoMode } = useApp();
+  const canToggleDemo = isDemoMode || user?.email?.toLowerCase() === 'mirmehrajahmad31@gmail.com';
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -70,19 +71,21 @@ export function Header() {
 
       {/* Right Actions */}
       <div className="flex items-center gap-3 shrink-0">
-        {/* Demo Mode Toggle */}
-        <button
-          onClick={toggleDemoMode}
-          title={isDemoMode ? 'Exit Demo Data Mode and return to live Supabase records' : 'Load isolated dummy pharma data to test all features safely'}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
-            isDemoMode
-              ? 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25'
-              : 'bg-slate-100/90 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-primary/40 hover:text-primary dark:hover:text-blue-400'
-          }`}
-        >
-          <FlaskConical className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">{isDemoMode ? 'Demo Mode ON' : 'Demo Data'}</span>
-        </button>
+        {/* Demo Mode Toggle (Super Admin only unless currently active) */}
+        {canToggleDemo && (
+          <button
+            onClick={toggleDemoMode}
+            title={isDemoMode ? 'Exit Demo Data Mode and return to live Supabase records' : 'Load isolated dummy pharma data to test all features safely'}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+              isDemoMode
+                ? 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25'
+                : 'bg-slate-100/90 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-primary/40 hover:text-primary dark:hover:text-blue-400'
+            }`}
+          >
+            <FlaskConical className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">{isDemoMode ? 'Demo Mode ON' : 'Demo Data'}</span>
+          </button>
+        )}
 
         {/* Notifications */}
         <DropdownMenu>

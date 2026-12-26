@@ -43,6 +43,9 @@ interface ReceivablesAgingCardProps {
   totalOutstanding: number
   overdue31Plus: number
   scopeLabel: string
+  embedded?: boolean
+  activeBucketKey?: ReceivablesAgingBucket['key'] | null
+  onBucketClick?: (bucketKey: ReceivablesAgingBucket['key']) => void
 }
 
 export function ReceivablesAgingCard({
@@ -50,32 +53,31 @@ export function ReceivablesAgingCard({
   totalOutstanding,
   overdue31Plus,
   scopeLabel,
+  embedded = false,
+  activeBucketKey = null,
+  onBucketClick,
 }: ReceivablesAgingCardProps) {
   const [hoveredKey, setHoveredKey] = useState<ReceivablesAgingBucket['key'] | null>(null)
   const overduePct = totalOutstanding > 0 ? Math.round((overdue31Plus / totalOutstanding) * 100) : 0
   const hoveredBucket = hoveredKey ? buckets.find((b) => b.key === hoveredKey) ?? null : null
 
-  return (
-    <Panel
-      id="receivables-aging"
-      title="Receivables Aging Breakdown"
-      subtitle={`Open balance by invoice age · ${scopeLabel}`}
-      className="lg:max-h-[268px]"
-      headerClassName="rounded-t-lg border-b border-teal-200 bg-teal-50/90 pb-3.5 dark:border-teal-800/45 dark:bg-teal-950/35"
-      bodyClassName="pt-2.5 pb-3 md:pb-4 justify-between"
-      action={
-        <div className="flex items-center gap-2">
-          <span className="text-sm font-bold text-foreground tabular-nums">
-            {formatLakh(totalOutstanding)}
-          </span>
-          <StatusPill tone={overduePct >= 40 ? 'critical' : overduePct > 0 ? 'warning' : 'info'}>
-            {overdue31Plus > 0 ? `${overduePct}% overdue` : 'All current'}
-          </StatusPill>
-        </div>
-      }
-    >
-      <div className="flex flex-1 flex-col justify-between gap-3">
-        <div className="relative flex flex-col gap-1.5">
+  const content = (
+      <div className="flex flex-1 flex-col justify-between gap-4">
+        {embedded && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-foreground">Open Balance by Invoice Age · {scopeLabel}</p>
+              <p className="text-[11px] text-muted-foreground">Click any aging bucket below to filter the Action Queue ledger</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-base font-bold text-foreground tabular-nums">{formatLakh(totalOutstanding)}</span>
+              <StatusPill tone={overduePct >= 40 ? 'critical' : overduePct > 0 ? 'warning' : 'info'}>
+                {overdue31Plus > 0 ? `${overduePct}% overdue` : 'All current'}
+              </StatusPill>
+            </div>
+          </div>
+        )}
+        <div className="relative flex flex-col gap-2">
           {hoveredBucket && (
             <div className="pointer-events-none absolute -top-7 right-0 z-10 rounded-md border border-border bg-popover px-2 py-0.5 text-[11px] font-medium text-popover-foreground shadow-sm tabular-nums">
               {hoveredBucket.label} ({hoveredBucket.sublabel}):{' '}
@@ -102,21 +104,24 @@ export function ReceivablesAgingCard({
                 const isHovered = hoveredKey === bucket.key
                 const isDimmed = hoveredKey !== null && hoveredKey !== bucket.key
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={bucket.key}
+                    onClick={() => onBucketClick?.(bucket.key)}
                     onMouseEnter={() => setHoveredKey(bucket.key)}
                     onMouseLeave={() => setHoveredKey(null)}
-                    title={`${bucket.label} (${bucket.sublabel}): ${formatLakh(bucket.amount)} · ${bucket.sharePct}% · ${bucket.accountCount} acct${bucket.accountCount === 1 ? '' : 's'}`}
+                    title={`${bucket.label} (${bucket.sublabel}): ${formatLakh(bucket.amount)} · ${bucket.sharePct}% · ${bucket.accountCount} acct${bucket.accountCount === 1 ? '' : 's'}${onBucketClick ? ' — Click to filter Action Queue' : ''}`}
                     className={cn(
-                      'flex h-full items-center justify-center rounded-[5px] text-[11px] font-semibold text-white transition-all duration-300 cursor-default select-none',
+                      'flex h-full items-center justify-center rounded-[5px] text-[11px] font-semibold text-white transition-all duration-300 select-none',
+                      onBucketClick ? 'cursor-pointer' : 'cursor-default',
                       style.barClass,
-                      isHovered && 'brightness-110 ring-2 ring-foreground/25',
+                      (isHovered || activeBucketKey === bucket.key) && 'brightness-110 ring-2 ring-foreground/30',
                       isDimmed && 'opacity-45',
                     )}
                     style={{ width: `${Math.max(widthPct, 2.5)}%` }}
                   >
                     {widthPct >= 11 ? `${bucket.sharePct}%` : null}
-                  </div>
+                  </button>
                 )
               })
             )}
@@ -132,40 +137,68 @@ export function ReceivablesAgingCard({
             const style = BUCKET_STYLES[bucket.key]
             const isHovered = hoveredKey === bucket.key
             const isDimmed = hoveredKey !== null && hoveredKey !== bucket.key
+            const isSelected = activeBucketKey === bucket.key
             return (
-              <div
+              <button
+                type="button"
                 key={bucket.key}
+                onClick={() => onBucketClick?.(bucket.key)}
                 onMouseEnter={() => setHoveredKey(bucket.key)}
                 onMouseLeave={() => setHoveredKey(null)}
                 className={cn(
-                  'flex flex-col justify-between gap-1 rounded-md border px-2.5 py-2 transition-all cursor-default',
+                  'flex flex-col justify-between gap-2 rounded-lg border px-3 py-3 text-left transition-all',
+                  onBucketClick ? 'cursor-pointer hover:shadow-sm' : 'cursor-default',
                   style.tileClass,
-                  isHovered && 'ring-1 ring-primary/35 shadow-xs',
+                  (isHovered || isSelected) && 'ring-2 ring-primary/40 shadow-xs',
                   isDimmed && 'opacity-55',
                 )}
               >
-                <div className="flex items-center justify-between gap-1">
+                <div className="flex items-center justify-between gap-1 w-full">
                   <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
                     <span className={cn('size-2 rounded-full', style.dotClass)} aria-hidden="true" />
                     {bucket.label}
                   </span>
-                  <span className={cn('rounded px-1 py-0.5 text-[10px] font-semibold tabular-nums', style.pillBg, style.textClass)}>
+                  <span className={cn('rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums', style.pillBg, style.textClass)}>
                     {bucket.sharePct}%
                   </span>
                 </div>
                 <div className="flex flex-col">
-                  <span className="text-sm font-bold tracking-tight text-foreground tabular-nums">
+                  <span className="text-lg font-bold tracking-tight text-foreground tabular-nums">
                     {formatLakh(bucket.amount)}
                   </span>
-                  <span className="text-[10px] text-muted-foreground tabular-nums">
+                  <span className="text-[11px] text-muted-foreground tabular-nums">
                     {bucket.sublabel} · {bucket.accountCount} {bucket.accountCount === 1 ? 'acct' : 'accts'}
                   </span>
                 </div>
-              </div>
+              </button>
             )
           })}
         </div>
       </div>
+  )
+
+  if (embedded) return content
+
+  return (
+    <Panel
+      id="receivables-aging"
+      title="Receivables Aging Breakdown"
+      subtitle={`Open balance by invoice age · ${scopeLabel}`}
+      className="lg:max-h-[268px]"
+      headerClassName="rounded-t-lg border-b border-teal-200 bg-teal-50/90 pb-3.5 dark:border-teal-800/45 dark:bg-teal-950/35"
+      bodyClassName="pt-2.5 pb-3 md:pb-4 justify-between"
+      action={
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-bold text-foreground tabular-nums">
+            {formatLakh(totalOutstanding)}
+          </span>
+          <StatusPill tone={overduePct >= 40 ? 'critical' : overduePct > 0 ? 'warning' : 'info'}>
+            {overdue31Plus > 0 ? `${overduePct}% overdue` : 'All current'}
+          </StatusPill>
+        </div>
+      }
+    >
+      {content}
     </Panel>
   )
 }

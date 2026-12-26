@@ -205,6 +205,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
             breadcrumbs={['Workspace', pageTitle]}
             searchQuery={searchQuery}
             isDemo={isDemoMode}
+            canToggleDemo={user?.email?.toLowerCase() === 'mirmehrajahmad31@gmail.com'}
             canSwitchWorkspace={workspaceAccess === 'both'}
             currentWorkspace="partner_crm"
             onSwitchWorkspace={() => {

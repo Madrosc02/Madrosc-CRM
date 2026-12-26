@@ -32,6 +32,7 @@ export interface WorklistCounts {
   unassigned: number
   'past-due': number
   cooling: number
+  'zero-billed': number
   all: number
 }
 
@@ -43,6 +44,9 @@ interface FranchiseTableProps {
   searchQuery: string
   footnote?: string
   isRouting?: boolean
+  embedded?: boolean
+  assignableOwners?: string[]
+  onBulkAssignOwner?: (partnerIds: string[], ownerName: string) => Promise<void>
   onTabChange: (tab: WorklistTab) => void
   onRowClick: (partner: FranchisePartner) => void
   onAction: (partner: FranchisePartner, action: PartnerActionType) => void
@@ -59,6 +63,9 @@ export function FranchiseTable({
   searchQuery,
   footnote,
   isRouting = false,
+  embedded = false,
+  assignableOwners = [],
+  onBulkAssignOwner,
   onTabChange,
   onRowClick,
   onAction,
@@ -67,7 +74,36 @@ export function FranchiseTable({
   onClearFilters,
 }: FranchiseTableProps) {
   const [showAll, setShowAll] = useState(false)
-  const visibleRows = showAll ? partners : partners.slice(0, 12)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [bulkOwner, setBulkOwner] = useState<string>('')
+  const [isBulkApplying, setIsBulkApplying] = useState(false)
+  const visibleRows = showAll || embedded ? partners : partners.slice(0, 12)
+  const allVisibleSelected =
+    visibleRows.length > 0 && visibleRows.every((r) => selectedIds.includes(r.id))
+
+  const toggleSelectAll = () => {
+    if (allVisibleSelected) {
+      setSelectedIds([])
+    } else {
+      setSelectedIds(visibleRows.map((r) => r.id))
+    }
+  }
+
+  const toggleRowSelect = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
+
+  const handleBulkApply = async () => {
+    if (!onBulkAssignOwner || !bulkOwner || selectedIds.length === 0) return
+    setIsBulkApplying(true)
+    try {
+      await onBulkAssignOwner(selectedIds, bulkOwner)
+      setSelectedIds([])
+      setBulkOwner('')
+    } finally {
+      setIsBulkApplying(false)
+    }
+  }
 
   const tabs: { value: WorklistTab; label: string; count: number }[] = [
     { value: 'needs-action', label: 'Needs action', count: counts['needs-action'] },
@@ -75,111 +111,168 @@ export function FranchiseTable({
     { value: 'unassigned', label: 'Unassigned', count: counts.unassigned },
     { value: 'past-due', label: 'Past due', count: counts['past-due'] },
     { value: 'cooling', label: 'Silent churn', count: counts.cooling },
+    { value: 'zero-billed', label: 'Zero-billed MTD', count: counts['zero-billed'] },
     { value: 'all', label: 'All accounts', count: counts.all },
   ]
 
-  return (
-    <Panel
-      id="franchise-follow-ups"
-      title="Action Queue"
-      subtitle={subtitle ?? 'Prioritized by overdue collectibles & commercial blockers'}
-      headerClassName="rounded-t-lg border-b border-amber-200 bg-amber-50/80 pb-3.5 dark:border-amber-800/45 dark:bg-amber-950/35"
-      bodyClassName="px-0 pb-0 pt-3 md:px-0 md:pb-0"
-      action={
-        <div className="flex flex-wrap items-center gap-2">
-          {onAutoRouteUnassigned && counts.unassigned > 0 && activeTab === 'unassigned' && (
-            <button
-              type="button"
-              disabled={isRouting}
-              onClick={onAutoRouteUnassigned}
-              className="inline-flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-60 cursor-pointer"
-            >
-              <Sparkles className="size-3.5" aria-hidden="true" />
-              {isRouting ? 'Routing…' : `Auto-route (${counts.unassigned})`}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onExportCsv}
-            disabled={partners.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-          >
-            <Download className="size-3.5" aria-hidden="true" />
-            Export CSV
-          </button>
-        </div>
-      }
-    >
-      <div
-        role="tablist"
-        aria-label="Filter action queue"
-        className="flex gap-1.5 overflow-x-auto px-4 pb-3 md:px-5"
-      >
-        {tabs.map((tab) => {
-          const isActive = tab.value === activeTab
-          return (
-            <button
-              key={tab.value}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => {
-                setShowAll(false)
-                onTabChange(tab.value)
-              }}
-              className={cn(
-                'inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
-                isActive ? 'bg-foreground text-card' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-              )}
-            >
-              <span>{tab.label}</span>
-              <span
+  const bodyContent = (
+    <>
+      <div className={cn('flex flex-wrap items-center justify-between gap-2 px-4 pb-2.5 pt-2.5 md:px-5', embedded && 'border-b border-border/70')}>
+        <div
+          role="tablist"
+          aria-label="Filter action queue"
+          className="flex gap-1 overflow-x-auto"
+        >
+          {tabs.map((tab) => {
+            const isActive = tab.value === activeTab
+            return (
+              <button
+                key={tab.value}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => {
+                  setShowAll(false)
+                  setSelectedIds([])
+                  onTabChange(tab.value)
+                }}
                 className={cn(
-                  'rounded px-1.5 py-0.2 text-[10px] font-semibold tabular-nums',
-                  isActive ? 'bg-card/20 text-card' : 'bg-muted text-muted-foreground',
+                  'inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer',
+                  isActive
+                    ? 'bg-[#1E3A8A] text-white dark:bg-blue-600'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-muted hover:text-foreground',
                 )}
               >
-                {tab.count}
-              </span>
-            </button>
-          )
-        })}
+                <span>{tab.label}</span>
+                <span
+                  className={cn(
+                    'rounded px-1 py-0.2 text-[10px] font-semibold tabular-nums',
+                    isActive ? 'bg-white/20 text-white' : 'bg-muted text-muted-foreground',
+                  )}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+
+        {onAutoRouteUnassigned && counts.unassigned > 0 && activeTab === 'unassigned' && (
+          <button
+            type="button"
+            disabled={isRouting}
+            onClick={onAutoRouteUnassigned}
+            className="inline-flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-60 cursor-pointer"
+          >
+            <Sparkles className="size-3" aria-hidden="true" />
+            {isRouting ? 'Routing…' : `Auto-route (${counts.unassigned})`}
+          </button>
+        )}
       </div>
+
+      {/* Bulk Assign Floating Clinical-Navy Action Bar */}
+      {selectedIds.length > 0 && onBulkAssignOwner && (
+        <div className="mx-4 my-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#0F1E3D] px-3.5 py-2 text-xs text-white shadow-md md:mx-5">
+          <div className="flex items-center gap-2 font-semibold tabular-nums">
+            <span className="inline-flex size-5 items-center justify-center rounded-full bg-emerald-500 text-[11px] font-bold text-slate-950">
+              {selectedIds.length}
+            </span>
+            <span>{selectedIds.length === 1 ? 'partner' : 'partners'} selected</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="bulk-assign-select" className="sr-only">
+              Select executive to assign
+            </label>
+            <select
+              id="bulk-assign-select"
+              value={bulkOwner}
+              onChange={(e) => setBulkOwner(e.target.value)}
+              className="h-7 rounded-md border border-white/25 bg-white/10 px-2 text-xs font-medium text-white focus:outline-none focus:ring-1 focus:ring-emerald-400"
+            >
+              <option value="" className="text-slate-900">Select Executive…</option>
+              {assignableOwners.map((owner) => (
+                <option key={owner} value={owner} className="text-slate-900">
+                  {owner}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={!bulkOwner || isBulkApplying}
+              onClick={() => void handleBulkApply()}
+              className="h-7 rounded-md bg-emerald-500 px-3 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+            >
+              {isBulkApplying ? 'Applying…' : 'Apply'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="h-7 rounded-md border border-white/25 px-2 text-[11px] font-medium text-white/85 hover:bg-white/10 cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
 
       {partners.length === 0 ? (
         <EmptyState searchQuery={searchQuery} activeTab={activeTab} onClearFilters={onClearFilters} />
       ) : (
         <>
-          <div className="hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[920px] text-left text-sm">
-              <thead className="border-y border-border bg-muted/60 text-xs font-medium text-muted-foreground">
+          <div className={cn('hidden overflow-auto md:block', embedded && 'max-h-[460px]')}>
+            <table className="w-full min-w-[960px] text-left text-[13px]">
+              <thead className="sticky top-0 z-10 border-y border-[#C7D9F2] bg-[#EBF2FC] text-[11px] font-semibold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200">
                 <tr>
-                  <th scope="col" className="px-5 py-2.5 font-medium">Franchise partner</th>
-                  <th scope="col" className="px-3 py-2.5 font-medium">Territory</th>
-                  <th scope="col" className="px-3 py-2.5 font-medium">3M Trajectory</th>
-                  <th scope="col" className="px-3 py-2.5 text-right font-medium">Overdue now</th>
-                  <th scope="col" className="px-3 py-2.5 font-medium">Oldest overdue</th>
-                  <th scope="col" className="px-3 py-2.5 text-right font-medium">Total outstanding</th>
-                  <th scope="col" className="px-3 py-2.5 font-medium">Owner</th>
-                  <th scope="col" className="px-3 py-2.5 font-medium">Follow-up due</th>
-                  <th scope="col" className="px-3 py-2.5 font-medium">Status</th>
-                  <th scope="col" className="px-5 py-2.5 font-medium">Next action</th>
+                  {onBulkAssignOwner && (
+                    <th scope="col" className="w-10 pl-4 pr-2 py-2.5">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={toggleSelectAll}
+                        aria-label="Select all visible partners"
+                        className="size-3.5 rounded border-slate-400 text-primary focus:ring-primary cursor-pointer"
+                      />
+                    </th>
+                  )}
+                  <th scope="col" className="px-4 py-2.5">Franchise partner</th>
+                  <th scope="col" className="px-3 py-2.5">Territory</th>
+                  <th scope="col" className="px-3 py-2.5">3M Trajectory</th>
+                  <th scope="col" className="px-3 py-2.5 text-right">Overdue now</th>
+                  <th scope="col" className="px-3 py-2.5">Oldest overdue</th>
+                  <th scope="col" className="px-3 py-2.5 text-right">Outstanding</th>
+                  <th scope="col" className="px-3 py-2.5">Owner</th>
+                  <th scope="col" className="px-3 py-2.5">Follow-up due</th>
+                  <th scope="col" className="px-3 py-2.5">Status</th>
+                  <th scope="col" className="px-4 py-2.5">Next action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {visibleRows.map((partner) => {
                   const followUpOverdueDays = getOverdueFollowUpDays(partner.nextDueDate)
                   const isFollowUpBreached = followUpOverdueDays > 0
+                  const isChecked = selectedIds.includes(partner.id)
                   return (
                   <tr
                     key={partner.id}
                     onClick={() => onRowClick(partner)}
                     className={cn(
-                      'cursor-pointer transition-colors hover:bg-muted/50',
+                      'cursor-pointer transition-colors hover:bg-blue-50/40 dark:hover:bg-slate-800/40 h-[44px]',
+                      isChecked && 'bg-blue-50/75 dark:bg-blue-950/35',
                       getRowAccentClass(partner, isFollowUpBreached),
                     )}
                   >
-                    <td className="px-5 py-3">
+                    {onBulkAssignOwner && (
+                      <td className="pl-4 pr-2 py-2" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleRowSelect(partner.id)}
+                          aria-label={`Select ${partner.name}`}
+                          className="size-3.5 rounded border-slate-300 text-primary focus:ring-primary cursor-pointer"
+                        />
+                      </td>
+                    )}
+                    <td className="px-4 py-2">
                       <button
                         type="button"
                         onClick={(event) => {
@@ -188,7 +281,7 @@ export function FranchiseTable({
                         }}
                         className="flex flex-col text-left focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
                       >
-                        <span className="font-semibold text-foreground">{partner.name}</span>
+                        <span className="font-semibold text-foreground leading-tight">{partner.name}</span>
                         <PartnerMetaLine partner={partner} />
                       </button>
                     </td>
@@ -331,7 +424,7 @@ export function FranchiseTable({
             })}
           </ul>
 
-          {partners.length > 12 && (
+          {!embedded && partners.length > 12 && (
             <div className="flex items-center justify-between border-t border-border px-4 py-2.5 md:px-5">
               <span className="text-xs text-muted-foreground">
                 Showing {visibleRows.length} of {partners.length} matching partners
@@ -348,9 +441,36 @@ export function FranchiseTable({
         </>
       )}
 
-      {footnote && (
+      {footnote && !embedded && (
         <p className="border-t border-border px-4 py-3 text-xs text-muted-foreground md:px-5">{footnote}</p>
       )}
+    </>
+  )
+
+  if (embedded) return bodyContent
+
+  return (
+    <Panel
+      id="franchise-follow-ups"
+      title="Action Queue"
+      subtitle={subtitle ?? 'Prioritized by overdue collectibles & commercial blockers'}
+      headerClassName="rounded-t-lg border-b border-amber-200 bg-amber-50/80 pb-3.5 dark:border-amber-800/45 dark:bg-amber-950/35"
+      bodyClassName="px-0 pb-0 pt-3 md:px-0 md:pb-0"
+      action={
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onExportCsv}
+            disabled={partners.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+          >
+            <Download className="size-3.5" aria-hidden="true" />
+            Export CSV
+          </button>
+        </div>
+      }
+    >
+      {bodyContent}
     </Panel>
   )
 }

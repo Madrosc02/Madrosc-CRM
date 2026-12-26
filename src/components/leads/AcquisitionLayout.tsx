@@ -483,16 +483,17 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
-              ) : (
+              ) : user?.email?.toLowerCase() === 'mirmehrajahmad31@gmail.com' ? (
                 <button
                   type="button"
                   onClick={toggleDemoMode}
+                  title="Preview with isolated sample data (Super Admin only)"
                   className="hidden shrink-0 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground md:inline-flex cursor-pointer whitespace-nowrap"
                 >
                   <FlaskConical className="size-3.5" />
                   <span>Demo Data</span>
                 </button>
-              )}
+              ) : null}
 
               <div className="flex items-center gap-2">
                 <NotificationBellDropdown />

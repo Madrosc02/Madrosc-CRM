@@ -13,6 +13,7 @@ import {
   UserCheck,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { filterActiveMatrixRows } from '@/lib/commercialCockpitHelpers'
 import type { PartnerCohort } from '@/lib/partnerTrajectory'
 import type { ExecutiveRole } from '@/lib/workspace'
 import { ExecutiveMatrixView } from './executive-card'
@@ -54,6 +55,7 @@ interface TerritoryCardProps {
   isRouting?: boolean
   allocationNote?: string
   isSyncingTiers?: boolean
+  embedded?: boolean
   onViewModeChange?: (mode: MatrixViewMode) => void
   onSelectEntity?: (selection: DashboardSelection | null) => void
   onViewFullRecord?: (selection: DashboardSelection) => void
@@ -82,6 +84,7 @@ export function TerritoryCard({
   isRouting = false,
   allocationNote,
   isSyncingTiers = false,
+  embedded = false,
   onViewModeChange,
   onSelectEntity,
   onViewFullRecord,
@@ -105,8 +108,9 @@ export function TerritoryCard({
   const [showMethod, setShowMethod] = useState(false)
   const [cohortFilter, setCohortFilter] = useState<CohortFilter>('all')
   const [selectedCompareIds, setSelectedCompareIds] = useState<string[]>([])
+  const [hideZeroRows, setHideZeroRows] = useState<boolean>(true)
 
-  const sortedTerritories = useMemo(() => {
+  const territoryFilterResult = useMemo(() => {
     const copy = [...territories]
     copy.sort((a, b) => {
       if (sortBy === 'gap') {
@@ -120,8 +124,13 @@ export function TerritoryCard({
       }
       return b.billed - a.billed
     })
-    return copy
-  }, [territories, sortBy])
+    return filterActiveMatrixRows(
+      copy,
+      (t) => t.billed > 0 || (t.allocatedTarget !== null && t.allocatedTarget > 0) || t.overdueReceivables > 0,
+      hideZeroRows,
+    )
+  }, [territories, sortBy, hideZeroRows])
+  const sortedTerritories = territoryFilterResult.visible
 
   const cohortCounts = useMemo(() => {
     const counts: Record<CohortFilter, number> = {
@@ -137,11 +146,24 @@ export function TerritoryCard({
     return counts
   }, [partners])
 
-  const filteredPartners = useMemo(() => {
+  const partnerFilterResult = useMemo(() => {
     const list =
       cohortFilter === 'all' ? partners : partners.filter((p) => p.cohort === cohortFilter)
-    return [...list].sort((a, b) => b.rolling90dRevenue - a.rolling90dRevenue || b.billedThisMonth - a.billedThisMonth)
-  }, [partners, cohortFilter])
+    const sorted = [...list].sort((a, b) => b.rolling90dRevenue - a.rolling90dRevenue || b.billedThisMonth - a.billedThisMonth)
+    return filterActiveMatrixRows(
+      sorted,
+      (p) => p.billedThisMonth > 0 || p.rolling90dRevenue > 0 || p.overdueAmount > 0 || p.avg6MoSales > 0,
+      hideZeroRows,
+    )
+  }, [partners, cohortFilter, hideZeroRows])
+  const filteredPartners = partnerFilterResult.visible
+
+  const activeHiddenCount =
+    viewMode === 'territory'
+      ? territoryFilterResult.hiddenCount
+      : viewMode === 'partner'
+        ? partnerFilterResult.hiddenCount
+        : 0
 
   const tierMismatchCount = useMemo(
     () => partners.filter((p) => p.tierDelta !== 'match').length,
@@ -157,38 +179,25 @@ export function TerritoryCard({
     })
   }
 
-  return (
-    <Panel
-      id="territory-performance"
-      title="Territory & Party Trajectory Matrix"
-      subtitle={
-        viewMode === 'territory'
-          ? 'Ranked by gap against allocated baseline estimate (not a committed quota)'
-          : viewMode === 'partner'
-            ? '6-month rolling order trajectory, RFM behavioral cohorts & 90-day dynamic tier governance'
-            : 'In-depth executive scorecard: quota pacing, collections vs. overdue, activity telemetry, AOV & 6M trend'
-      }
-      headerClassName="rounded-t-lg border-b border-emerald-200 bg-emerald-50/75 pb-3.5 dark:border-emerald-800/45 dark:bg-emerald-950/35"
-      bodyClassName="px-0 pb-0 pt-3 md:px-0 md:pb-0"
-      action={
-        <div className="flex flex-wrap items-center gap-2">
+  const controlsBar = (
+        <div className="flex flex-wrap items-center gap-1.5">
           <div
             role="group"
             aria-label="Display mode"
-            className="flex items-center gap-0.5 rounded-md border border-border bg-muted/60 p-0.5 text-xs"
+            className="flex items-center gap-0.5 rounded-md border border-border bg-muted/60 p-0.5 text-[11px]"
           >
             <button
               type="button"
               aria-pressed={displayMode === 'table'}
               onClick={() => setDisplayMode('table')}
               className={cn(
-                'inline-flex items-center gap-1 rounded px-2 py-1 font-medium transition-colors cursor-pointer',
+                'inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
                 displayMode === 'table'
                   ? 'bg-card text-foreground shadow-xs'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              <Table2 className="size-3.5" aria-hidden="true" />
+              <Table2 className="size-3" aria-hidden="true" />
               Table
             </button>
             <button
@@ -196,21 +205,21 @@ export function TerritoryCard({
               aria-pressed={displayMode === 'chart'}
               onClick={() => setDisplayMode('chart')}
               className={cn(
-                'inline-flex items-center gap-1 rounded px-2 py-1 font-medium transition-colors cursor-pointer',
+                'inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
                 displayMode === 'chart'
                   ? 'bg-card text-foreground shadow-xs'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              <BarChart3 className="size-3.5" aria-hidden="true" />
-              Bar Chart
+              <BarChart3 className="size-3" aria-hidden="true" />
+              Chart
             </button>
           </div>
 
           <div
             role="tablist"
             aria-label="Matrix view mode"
-            className="flex items-center gap-0.5 rounded-md border border-border bg-muted/60 p-0.5 text-xs"
+            className="flex items-center gap-0.5 rounded-md border border-border bg-muted/60 p-0.5 text-[11px]"
           >
             {(
               [
@@ -226,8 +235,10 @@ export function TerritoryCard({
                 aria-selected={viewMode === tab.key}
                 onClick={() => setViewMode(tab.key)}
                 className={cn(
-                  'rounded px-2.5 py-1 font-medium transition-colors cursor-pointer',
-                  viewMode === tab.key ? 'bg-primary text-primary-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
+                  'rounded px-2 py-0.5 font-semibold transition-colors cursor-pointer',
+                  viewMode === tab.key
+                    ? 'bg-[#1E3A8A] text-white shadow-xs dark:bg-blue-600'
+                    : 'text-muted-foreground hover:text-foreground',
                 )}
               >
                 {tab.label}
@@ -235,17 +246,39 @@ export function TerritoryCard({
             ))}
           </div>
 
+          {(viewMode === 'territory' || viewMode === 'partner') && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={hideZeroRows}
+              onClick={() => setHideZeroRows((v) => !v)}
+              className={cn(
+                'inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap',
+                hideZeroRows
+                  ? 'border-emerald-600/40 bg-emerald-500/10 text-emerald-800 dark:border-emerald-500/40 dark:text-emerald-300'
+                  : 'border-border bg-card text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <span>{hideZeroRows ? 'Hide ₹0 & No-Target' : 'Showing all rows'}</span>
+              {activeHiddenCount > 0 && hideZeroRows && (
+                <span className="rounded bg-emerald-600/15 px-1 text-[10px] tabular-nums">
+                  +{activeHiddenCount} hidden
+                </span>
+              )}
+            </button>
+          )}
+
           {viewMode === 'territory' && (
             <>
               <button
                 type="button"
                 onClick={() => setShowMethod((prev) => !prev)}
-                className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-card px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
               >
                 <Info className="size-3" aria-hidden="true" />
-                {showMethod ? 'Hide method' : 'Allocation method'}
+                Method
               </button>
-              <div className="flex items-center gap-1 rounded-md border border-border bg-muted/60 p-0.5 text-xs">
+              <div className="flex items-center gap-0.5 rounded-md border border-border bg-muted/60 p-0.5 text-[11px]">
                 {(
                   [
                     { key: 'gap', label: 'Largest gap' },
@@ -258,7 +291,7 @@ export function TerritoryCard({
                     type="button"
                     onClick={() => setSortBy(opt.key)}
                     className={cn(
-                      'rounded px-2.5 py-1 font-medium transition-colors cursor-pointer',
+                      'rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
                       sortBy === opt.key ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
                     )}
                   >
@@ -276,7 +309,7 @@ export function TerritoryCard({
                   type="button"
                   disabled={isSyncingTiers}
                   onClick={onSyncSuggestedTiers}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-60 cursor-pointer"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-card px-2 text-[11px] font-semibold text-foreground hover:bg-muted disabled:opacity-60 cursor-pointer"
                 >
                   <RefreshCw className={cn('size-3', isSyncingTiers && 'animate-spin')} aria-hidden="true" />
                   Sync {tierMismatchCount} tier{tierMismatchCount === 1 ? '' : 's'}
@@ -287,9 +320,9 @@ export function TerritoryCard({
                   type="button"
                   disabled={selectedCompareIds.length < 2}
                   onClick={() => onOpenCompare(selectedCompareIds)}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                  className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-2 text-[11px] font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  <GitCompareArrows className="size-3.5" aria-hidden="true" />
+                  <GitCompareArrows className="size-3" aria-hidden="true" />
                   Compare ({selectedCompareIds.length}/4)
                 </button>
               )}
@@ -301,23 +334,36 @@ export function TerritoryCard({
                 type="button"
                 disabled={isRouting}
                 onClick={onAutoRouteUnassigned}
-                className="inline-flex items-center gap-1.5 rounded-md bg-destructive px-2.5 py-1 text-xs font-semibold text-white shadow-xs hover:bg-destructive/90 disabled:opacity-60 cursor-pointer"
+                className="inline-flex h-7 items-center gap-1 rounded-md bg-destructive px-2 text-[11px] font-semibold text-white shadow-xs hover:bg-destructive/90 disabled:opacity-60 cursor-pointer"
               >
-                <Sparkles className="size-3.5" aria-hidden="true" />
+                <Sparkles className="size-3" aria-hidden="true" />
                 {isRouting
                   ? 'Routing…'
                   : `Auto-route ${unassignedCount} unassigned${unassignedOverdue > 0 ? ` (${formatLakh(unassignedOverdue)} overdue)` : ''}`}
               </button>
             ) : (
-              <span className="inline-flex items-center gap-1 rounded-md bg-info-soft px-2.5 py-1 text-xs font-medium text-primary">
-                <UserCheck className="size-3.5" aria-hidden="true" />
-                100% accounts owned
+              <span className="inline-flex h-7 items-center gap-1 rounded-md bg-info-soft px-2 text-[11px] font-medium text-primary">
+                <UserCheck className="size-3" aria-hidden="true" />
+                100% owned
               </span>
             )
           )}
         </div>
-      }
-    >
+  )
+
+  const matrixBody = (
+    <>
+      {embedded && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-4 py-2.5 md:px-5">
+          {controlsBar}
+          {(viewMode === 'territory' || viewMode === 'partner') && (
+            <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+              Showing {viewMode === 'territory' ? sortedTerritories.length : filteredPartners.length} active
+              {activeHiddenCount > 0 ? ` · +${activeHiddenCount} zero-activity hidden` : ''}
+            </span>
+          )}
+        </div>
+      )}
       {/* VIEW 1: TERRITORY */}
       {viewMode === 'territory' && (
         <>
@@ -364,17 +410,17 @@ export function TerritoryCard({
               })}
             />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[700px] text-left text-sm">
-                <thead className="border-y border-border bg-muted/60 text-xs font-medium text-muted-foreground">
+            <div className={cn('overflow-auto', embedded && 'max-h-[460px]')}>
+              <table className="w-full min-w-[700px] text-left text-[13px]">
+                <thead className="sticky top-0 z-10 border-y border-[#C7D9F2] bg-[#EBF2FC] text-[11px] font-semibold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200">
                   <tr>
-                    <th scope="col" className="px-5 py-2.5 font-medium">Territory</th>
-                    <th scope="col" className="px-3 py-2.5 text-right font-medium">Billed sales</th>
-                    <th scope="col" className="px-3 py-2.5 text-right font-medium">Allocated target</th>
-                    <th scope="col" className="px-3 py-2.5 text-right font-medium">% of target</th>
-                    <th scope="col" className="px-3 py-2.5 text-right font-medium">Gap to target</th>
-                    <th scope="col" className="px-3 py-2.5 text-right font-medium">Overdue receivables</th>
-                    <th scope="col" className="px-5 py-2.5 text-right font-medium">Accounts</th>
+                    <th scope="col" className="px-5 py-2.5">Territory</th>
+                    <th scope="col" className="px-3 py-2.5 text-right">Billed sales</th>
+                    <th scope="col" className="px-3 py-2.5 text-right">Allocated target</th>
+                    <th scope="col" className="px-3 py-2.5 text-right">% of target</th>
+                    <th scope="col" className="px-3 py-2.5 text-right">Gap to target</th>
+                    <th scope="col" className="px-3 py-2.5 text-right">Overdue receivables</th>
+                    <th scope="col" className="px-5 py-2.5 text-right">Accounts</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -590,19 +636,19 @@ export function TerritoryCard({
               })}
             />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[920px] text-left text-sm">
-                <thead className="border-y border-border bg-muted/60 text-xs font-medium text-muted-foreground">
+            <div className={cn('overflow-auto', embedded && 'max-h-[460px]')}>
+              <table className="w-full min-w-[920px] text-left text-[13px]">
+                <thead className="sticky top-0 z-10 border-y border-[#C7D9F2] bg-[#EBF2FC] text-[11px] font-semibold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200">
                   <tr>
                     <th scope="col" className="w-10 pl-5 pr-2 py-2.5">
                       <span className="sr-only">Compare</span>
                     </th>
-                    <th scope="col" className="px-3 py-2.5 font-medium">Franchise partner</th>
-                    <th scope="col" className="px-3 py-2.5 font-medium">6M order trend</th>
-                    <th scope="col" className="px-3 py-2.5 font-medium">Cohort &amp; cycle</th>
-                    <th scope="col" className="px-3 py-2.5 text-right font-medium">MTD vs. 3M avg</th>
-                    <th scope="col" className="px-3 py-2.5 text-right font-medium">90D realized</th>
-                    <th scope="col" className="px-5 py-2.5 font-medium">Tier governance</th>
+                    <th scope="col" className="px-3 py-2.5">Franchise partner</th>
+                    <th scope="col" className="px-3 py-2.5">6M order trend</th>
+                    <th scope="col" className="px-3 py-2.5">Cohort &amp; cycle</th>
+                    <th scope="col" className="px-3 py-2.5 text-right">MTD vs. 3M avg</th>
+                    <th scope="col" className="px-3 py-2.5 text-right">90D realized</th>
+                    <th scope="col" className="px-5 py-2.5">Tier governance</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -814,6 +860,27 @@ export function TerritoryCard({
             onSelectPartner={(partnerId) => onSelectPartner?.(partnerId)}
           />
         ))}
+    </>
+  )
+
+  if (embedded) return matrixBody
+
+  return (
+    <Panel
+      id="territory-performance"
+      title="Territory & Party Trajectory Matrix"
+      subtitle={
+        viewMode === 'territory'
+          ? 'Ranked by gap against allocated baseline estimate (not a committed quota)'
+          : viewMode === 'partner'
+            ? '6-month rolling order trajectory, RFM behavioral cohorts & 90-day dynamic tier governance'
+            : 'In-depth executive scorecard: quota pacing, collections vs. overdue, activity telemetry, AOV & 6M trend'
+      }
+      headerClassName="rounded-t-lg border-b border-emerald-200 bg-emerald-50/75 pb-3.5 dark:border-emerald-800/45 dark:bg-emerald-950/35"
+      bodyClassName="px-0 pb-0 pt-3 md:px-0 md:pb-0"
+      action={controlsBar}
+    >
+      {matrixBody}
     </Panel>
   )
 }

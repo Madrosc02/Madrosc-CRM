@@ -148,7 +148,14 @@ export interface AttentionItem {
 
 export type PartnerTier = 'Platinum' | 'Gold' | 'Silver' | 'Bronze' | 'Dead'
 export type PartnerStatus = 'overdue' | 'reactivation' | 'upsell'
-export type WorklistTab = 'needs-action' | 'my-work' | 'unassigned' | 'past-due' | 'cooling' | 'all'
+export type WorklistTab =
+  | 'needs-action'
+  | 'my-work'
+  | 'unassigned'
+  | 'past-due'
+  | 'cooling'
+  | 'zero-billed'
+  | 'all'
 export type PartnerActionType = 'open-overdue-invoices' | 'schedule-follow-up' | 'assign-owner'
 
 export interface PartnerMonthlyPoint {
@@ -260,6 +267,7 @@ export interface ExecutivePerformance {
 
 export interface TerritoryPerformance {
   state: string
+  rawTerritories?: string[]
   billed: number
   allocatedTarget: number | null
   targetPct: number | null

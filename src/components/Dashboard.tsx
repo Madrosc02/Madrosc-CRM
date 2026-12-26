@@ -1,6 +1,22 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FlaskConical } from 'lucide-react';
+import {
+  ArrowRight,
+  Calendar,
+  ChevronDown,
+  Download,
+  Filter,
+  FlaskConical,
+  Lock,
+  MapPin,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Users,
+  X,
+} from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -8,27 +24,29 @@ import { buildStateFilterOptions, indianStatesAndDistricts, resolveMasterStateNa
 import type { Customer, Invoice, Payment, Sale, Task } from '../types';
 import { ActionQueueDrawer } from './crm-dashboard/action-queue-drawer';
 import { AddClientDialog } from './crm-dashboard/add-client-dialog';
-import { ResumeCallSessionBanner } from './call-mode/ResumeCallSessionBanner';
 import { useCallModeSession } from '../hooks/useCallModeSession';
-import { SilentPartnerChurnRadarCard } from './dashboard/SilentPartnerChurnRadarCard';
-import { AttentionCard } from './crm-dashboard/attention-card';
 import { DashboardSkeleton } from './crm-dashboard/dashboard-skeleton';
-import { DivisionRevenueCard } from './crm-dashboard/division-revenue-card';
 import { EntityRecordDrawer, type FullRecordTarget } from './crm-dashboard/entity-record-drawer';
+import { ExecutivePulseKpis } from './crm-dashboard/executive-pulse-kpis';
 import { downloadPartnersCsv } from './crm-dashboard/export-csv';
 import { formatINR, formatLakh } from './crm-dashboard/format';
 import { FranchiseTable, type WorklistCounts } from './crm-dashboard/franchise-table';
-import { KpiGrid } from './crm-dashboard/kpi-grid';
 import { OverlayDialog } from './crm-dashboard/overlay-dialog';
-import { PageHeader } from './crm-dashboard/page-header';
 import { StatusPill } from './crm-dashboard/panel';
 import { PartnerComparisonDrawer } from './crm-dashboard/partner-comparison-drawer';
 import { PartnerDrawer, type DrawerSection } from './crm-dashboard/partner-drawer';
+import { PriorityActionRadar } from './crm-dashboard/priority-action-radar';
 import { ReceivablesAgingCard } from './crm-dashboard/receivables-aging-card';
-import { SalesTargetCard } from './crm-dashboard/sales-target-card';
 import { SalesTrendCard } from './crm-dashboard/sales-trend-card';
 import { type MatrixViewMode, TerritoryCard } from './crm-dashboard/territory-card';
-import { TerritoryCommandSummaryCard } from './territory/TerritoryCommandSummaryCard';
+import {
+  aggregateNormalizedTerritories,
+  computeEomRunRate,
+} from '../lib/commercialCockpitHelpers';
+import {
+  computeTerritoryCommandData,
+  exportVacantDistrictsMetaAdsCsv,
+} from '../lib/territoryIntelligence';
 import {
   computeBilledSalesSparkline,
   computeDivisionRevenueMix,
@@ -71,6 +89,7 @@ import type {
   PartnerActionType,
   PartnerMonthlyPoint,
   PartnerStatus,
+  ReceivablesAgingBucket,
   SalesTrendPoint,
   SalesTrendSeries,
   TerritoryPerformance,
@@ -474,9 +493,15 @@ const Dashboard: React.FC = () => {
   const [drilldownKpi, setDrilldownKpi] = useState<KpiMetric['id'] | null>(null);
   const [isAddClientOpen, setIsAddClientOpen] = useState(false);
   const [isActionQueueOpen, setIsActionQueueOpen] = useState(false);
+  const [isFilterPopoverOpen, setIsFilterPopoverOpen] = useState(false);
+  const [intelligenceTab, setIntelligenceTab] = useState<'trajectory' | 'aging' | 'mix'>('trajectory');
+  const [ledgerTab, setLedgerTab] = useState<'queue' | 'matrix'>('queue');
+  const [activeAgingBucket, setActiveAgingBucket] = useState<ReceivablesAgingBucket['key'] | null>(null);
   const [resolvedAttentionMap, setResolvedAttentionMap] = useState<Record<string, string>>(() =>
     loadResolvedAttentionMap(),
   );
+
+  const isOwnerSuperAdmin = user?.email?.toLowerCase() === 'mirmehrajahmad31@gmail.com';
 
   // Single consistent dated cutoff used across KPIs, Trend chart, and Target pacing
   const now = new Date();
@@ -959,6 +984,7 @@ const Dashboard: React.FC = () => {
       unassigned: searched.filter((p) => !p.owner).length,
       'past-due': searched.filter((p) => p.isPastDue).length,
       cooling: searched.filter((p) => p.isSilentChurnRisk).length,
+      'zero-billed': searched.filter((p) => p.billedThisMonth <= 0).length,
       all: searched.length,
     };
   }, [allPartners, searchQuery, currentUserName]);
@@ -967,15 +993,24 @@ const Dashboard: React.FC = () => {
     const q = searchQuery.trim().toLowerCase();
     return allPartners.filter((p) => {
       if (!matchesSearch(p, q)) return false;
+      if (activeAgingBucket) {
+        if (p.outstanding <= 0) return false;
+        const age = p.oldestOverdueDays ?? p.daysSinceLastOrder ?? 0;
+        if (activeAgingBucket === '0-30d' && age > 30) return false;
+        if (activeAgingBucket === '31-60d' && (age < 31 || age > 60)) return false;
+        if (activeAgingBucket === '61-90d' && (age < 61 || age > 90)) return false;
+        if (activeAgingBucket === '90d+' && age <= 90) return false;
+      }
       if (worklistTab === 'needs-action') return p.needsAction;
       if (worklistTab === 'my-work')
         return Boolean(p.owner && currentUserName && p.owner.toLowerCase().includes(currentUserName));
       if (worklistTab === 'unassigned') return !p.owner;
       if (worklistTab === 'past-due') return p.isPastDue;
       if (worklistTab === 'cooling') return p.isSilentChurnRisk;
+      if (worklistTab === 'zero-billed') return p.billedThisMonth <= 0;
       return true;
     });
-  }, [allPartners, worklistTab, searchQuery, currentUserName]);
+  }, [allPartners, worklistTab, searchQuery, currentUserName, activeAgingBucket]);
 
   const attentionItems: AttentionItem[] = useMemo(() => {
     const customerById = new Map<string, Customer>();
@@ -1496,43 +1531,25 @@ const Dashboard: React.FC = () => {
     remainingDaysAfterToday,
   ]);
 
-  const territories: TerritoryPerformance[] = useMemo(() => {
-    const byState = new Map<
-      string,
-      { billed: number; baseline: number; overdue: number; count: number }
-    >();
+  const territories: TerritoryPerformance[] = useMemo(
+    () => aggregateNormalizedTerritories(allPartners, scopedMonthlyTarget),
+    [allPartners, scopedMonthlyTarget],
+  );
 
-    allPartners.forEach((p) => {
-      const entry = byState.get(p.territory) || { billed: 0, baseline: 0, overdue: 0, count: 0 };
-      entry.billed += p.billedThisMonth;
-      entry.baseline += p.avg6MoSales;
-      entry.overdue += p.overdueAmount;
-      entry.count += 1;
-      byState.set(p.territory, entry);
-    });
+  const territoryCommandSummary = useMemo(
+    () => computeTerritoryCommandData({ customers: scopedCustomers, scopeMode: 'all36' }),
+    [scopedCustomers],
+  );
 
-    const totalStateBaseline = Array.from(byState.values()).reduce((s, e) => s + e.baseline, 0);
+  const mtdSameDayComp = useMemo(
+    () => buildMtdComparison(scopedSales, currentMtdBilled, cutoffEnd),
+    [scopedSales, currentMtdBilled, dayOfMonth],
+  );
 
-    return Array.from(byState.entries()).map(([state, e]) => {
-      // Do not fabricate targets when a territory has 0 historical baseline; mark target as missing (null)
-      const hasTargetBasis = totalStateBaseline > 0 && e.baseline > 0;
-      const allocatedTarget = hasTargetBasis
-        ? Math.round(scopedMonthlyTarget * (e.baseline / totalStateBaseline))
-        : null;
-      const targetPct = allocatedTarget && allocatedTarget > 0 ? (e.billed / allocatedTarget) * 100 : null;
-      const gap = allocatedTarget !== null ? e.billed - allocatedTarget : null;
-
-      return {
-        state,
-        billed: e.billed,
-        allocatedTarget,
-        targetPct,
-        gap,
-        overdueReceivables: e.overdue,
-        accountCount: e.count,
-      };
-    });
-  }, [allPartners, scopedMonthlyTarget]);
+  const eomRunRate = useMemo(
+    () => computeEomRunRate(currentMtdBilled, dayOfMonth, daysInMonth),
+    [currentMtdBilled, dayOfMonth, daysInMonth],
+  );
 
   const buildSelectionTrendSeries = (
     selection: DashboardSelection | null,
@@ -1571,8 +1588,9 @@ const Dashboard: React.FC = () => {
           : partnerObj.avg6MoSales
         : 0;
     } else {
-      entityCustomers = scopedCustomers.filter((c) => c.state === selection.id);
       const terrObj = territories.find((t) => t.state === selection.id);
+      const rawSet = new Set(terrObj?.rawTerritories ?? [selection.id]);
+      entityCustomers = scopedCustomers.filter((c) => rawSet.has(c.state || 'Unknown') || rawSet.has(c.state || ''));
       entityTarget = terrObj?.allocatedTarget ?? 0;
     }
 
@@ -1662,13 +1680,12 @@ const Dashboard: React.FC = () => {
     [tasks, selectedPartnerId],
   );
 
-  const selectedTerritoryPartners = useMemo(
-    () =>
-      selectedTerritoryState
-        ? allPartners.filter((p) => p.territory === selectedTerritoryState)
-        : [],
-    [allPartners, selectedTerritoryState],
-  );
+  const selectedTerritoryPartners = useMemo(() => {
+    if (!selectedTerritoryState) return [];
+    const terrObj = territories.find((t) => t.state === selectedTerritoryState);
+    const rawSet = new Set(terrObj?.rawTerritories ?? [selectedTerritoryState]);
+    return allPartners.filter((p) => rawSet.has(p.territory) || p.territory === selectedTerritoryState);
+  }, [allPartners, selectedTerritoryState, territories]);
 
   const openPartnerSidePanel = (partnerId: string, section: DrawerSection = 'overview') => {
     setDrawerSection(section);
@@ -1719,6 +1736,22 @@ const Dashboard: React.FC = () => {
       addToast(ownerName ? `Assigned ${ownerName} to ${customer.firmName}` : 'Cleared owner assignment', 'success');
     } catch (err: any) {
       addToast(err?.message || 'Failed to assign owner', 'error');
+      throw err;
+    }
+  };
+
+  const handleBulkAssignOwner = async (partnerIds: string[], ownerName: string) => {
+    if (partnerIds.length === 0 || !ownerName) return;
+    try {
+      for (const id of partnerIds) {
+        const customer = customers.find((c) => c.id === id);
+        if (!customer) continue;
+        const baseTags = (customer.tags || []).filter((t) => !t.toLowerCase().startsWith('owner:'));
+        await updateCustomerTags(id, [...baseTags, `Owner:${ownerName}`]);
+      }
+      addToast(`Assigned ${ownerName} to ${partnerIds.length} partner${partnerIds.length === 1 ? '' : 's'}`, 'success');
+    } catch (err: any) {
+      addToast(err?.message || 'Failed to bulk assign partners', 'error');
       throw err;
     }
   };
@@ -1950,8 +1983,30 @@ const Dashboard: React.FC = () => {
     return d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
   }, [lastSyncedAt]);
 
+  const scrollToLedger = () => {
+    const el = document.getElementById('cockpit-ledger');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleAgingBucketClick = (bucketKey: ReceivablesAgingBucket['key']) => {
+    setActiveAgingBucket((prev) => (prev === bucketKey ? null : bucketKey));
+    setLedgerTab('queue');
+    setWorklistTab('all');
+    scrollToLedger();
+  };
+
+  const activeFilterCount =
+    (filters.territory !== 'all' ? 1 : 0) +
+    (filters.division !== 'all' ? 1 : 0) +
+    (filters.owner !== 'all' ? 1 : 0);
+
+  const prevMonthShort = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth() - 1, 1).toLocaleDateString('en-US', { month: 'short' });
+  const activePartnersCount = scopedCustomers.filter((c) => (c.salesThisMonth || 0) > 0).length;
+  const overduePartnersCount = allPartners.filter((p) => p.overdueAmount > 0).length;
+  const receivablesPartnersCount = allPartners.filter((p) => p.outstanding > 0).length;
+
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-3.5 rounded-2xl bg-[#F3F6FA] dark:bg-[#070D19] p-1 md:p-2 -mx-1 md:-mx-2">
       {authError && (
         <div className="rounded-lg border border-destructive/40 bg-destructive-soft p-4 text-destructive">
           <h3 className="font-semibold text-sm mb-1">Authentication Database Error</h3>
@@ -1973,14 +2028,16 @@ const Dashboard: React.FC = () => {
             >
               Refresh Session &amp; Retry
             </button>
-            <button
-              type="button"
-              onClick={enterDemoMode}
-              className="inline-flex items-center gap-1.5 rounded-md border border-warning-border bg-card px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
-            >
-              <FlaskConical className="size-3.5" />
-              Load Demo Data
-            </button>
+            {isOwnerSuperAdmin && (
+              <button
+                type="button"
+                onClick={enterDemoMode}
+                className="inline-flex items-center gap-1.5 rounded-md border border-warning-border bg-card px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
+              >
+                <FlaskConical className="size-3.5" />
+                Load Demo Data
+              </button>
+            )}
             <button
               type="button"
               onClick={signOut}
@@ -2007,14 +2064,16 @@ const Dashboard: React.FC = () => {
             >
               Refresh Session &amp; Retry
             </button>
-            <button
-              type="button"
-              onClick={enterDemoMode}
-              className="inline-flex items-center gap-1.5 rounded-md border border-warning-border bg-warning-soft px-3 py-1.5 text-xs font-semibold text-warning hover:opacity-90 cursor-pointer"
-            >
-              <FlaskConical className="size-3.5" />
-              Load Demo Data (Test Features)
-            </button>
+            {isOwnerSuperAdmin && (
+              <button
+                type="button"
+                onClick={enterDemoMode}
+                className="inline-flex items-center gap-1.5 rounded-md border border-warning-border bg-warning-soft px-3 py-1.5 text-xs font-semibold text-warning hover:opacity-90 cursor-pointer"
+              >
+                <FlaskConical className="size-3.5" />
+                Load Demo Data (Test Features)
+              </button>
+            )}
             <button
               type="button"
               onClick={signOut}
@@ -2026,81 +2085,473 @@ const Dashboard: React.FC = () => {
         </div>
       )}
 
-      <PageHeader
-        title="Commercial Overview"
-        subtitle="Reconciled sales pacing, executive accountability, PCD blockers & trajectory intelligence."
-        filters={filters}
-        filterOptions={{
-          periods: [
-            { value: 'this-month', label: `This month (${periodMonthLabel})` },
-            { value: 'last-30d', label: 'Last 30 days' },
-            { value: 'last-90d', label: 'Last 90 days' },
-            { value: 'all', label: 'All recorded sales' },
-          ],
-          territories: territoryOptions,
-          divisions: divisionOptions,
-          owners: ownerOptions,
-        }}
-        dataSourceNote={
-          isDemoMode
-            ? `Demo dataset · ${scopedCustomers.length} sample accounts`
-            : `Live Supabase · ${scopedCustomers.length} accounts`
-        }
-        lastRefreshedLabel={lastRefreshedLabel}
-        onRefresh={retryLoadData}
-        onFilterChange={setFilters}
-        onCreateNew={() => setIsAddClientOpen(true)}
-      />
+      {/* ZONE 1: Single-Row Sticky Command Ribbon (56px) */}
+      <header className="sticky top-0 z-20 flex min-h-[56px] items-center justify-between gap-2.5 rounded-xl border border-[#E2E8F0] dark:border-[#1E293B] bg-white/95 dark:bg-[#0F172A]/95 px-3.5 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.04)] backdrop-blur-md">
+        {/* Left: Title + Live Status + Refresh */}
+        <div className="flex min-w-0 items-center gap-2.5 shrink-0">
+          <div className="min-w-0">
+            <h1 className="text-[17px] font-bold tracking-tight text-slate-900 dark:text-white leading-tight truncate">
+              Commercial Overview
+            </h1>
+            <p className="flex items-center gap-1.5 text-[10.5px] font-medium text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+              <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              <span>
+                {isDemoMode ? 'Demo' : 'Live'} · {scopedCustomers.length} accts
+                {lastRefreshedLabel ? ` · ${lastRefreshedLabel}` : ''}
+              </span>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={retryLoadData}
+            title="Refresh live data"
+            aria-label="Refresh live data"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+          >
+            <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
 
-      <ResumeCallSessionBanner
-        session={callModeSession}
-        isFromPreviousDay={callSessionPrevDay}
-        entityLabel="Client"
-        onResume={() => navigate('/call-mode')}
-        onStartFromFirst={() => {
-          restartCallSession();
-          navigate('/call-mode?start=1');
-        }}
-      />
+        {/* Center: Compact Single-Row Filters (collapses cleanly below xl) */}
+        <div className="hidden xl:flex items-center gap-1.5 min-w-0">
+          <div className="relative">
+            <Calendar className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-slate-500" />
+            <select
+              aria-label="Period"
+              value={filters.period}
+              onChange={(e) => setFilters({ ...filters, period: e.target.value })}
+              className="h-[34px] appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 pl-8 pr-7 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:border-[#1E3A8A] focus:outline-none"
+            >
+              <option value="this-month">This month ({shortMonthName})</option>
+              <option value="last-30d">Last 30 days</option>
+              <option value="last-90d">Last 90 days</option>
+              <option value="all">All recorded</option>
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 size-3 text-slate-400" />
+          </div>
+
+          <div className="relative">
+            <select
+              aria-label="Territory"
+              value={filters.territory}
+              onChange={(e) => setFilters({ ...filters, territory: e.target.value })}
+              className="h-[34px] max-w-[155px] appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 pl-2.5 pr-7 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:border-[#1E3A8A] focus:outline-none"
+            >
+              {territoryOptions.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 size-3 text-slate-400" />
+          </div>
+
+          <div className="relative">
+            <select
+              aria-label="Division"
+              value={filters.division}
+              onChange={(e) => setFilters({ ...filters, division: e.target.value })}
+              className="h-[34px] appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 pl-2.5 pr-7 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:border-[#1E3A8A] focus:outline-none"
+            >
+              {divisionOptions.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 size-3 text-slate-400" />
+          </div>
+
+          <div className="relative">
+            <select
+              aria-label="Sales Executive"
+              value={filters.owner}
+              onChange={(e) => setFilters({ ...filters, owner: e.target.value })}
+              className="h-[34px] max-w-[140px] appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 pl-2.5 pr-7 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:border-[#1E3A8A] focus:outline-none"
+            >
+              {ownerOptions.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 size-3 text-slate-400" />
+          </div>
+        </div>
+
+        {/* Right: Compact Filters Popover (<xl) + Resume Call Pill + Add Client */}
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="relative xl:hidden">
+            <button
+              type="button"
+              onClick={() => setIsFilterPopoverOpen((v) => !v)}
+              className="inline-flex h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
+            >
+              <Filter className="size-3.5" />
+              <span>Filters</span>
+              {activeFilterCount > 0 && (
+                <span className="rounded-full bg-[#1E3A8A] px-1.5 text-[10px] font-bold text-white tabular-nums">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+            {isFilterPopoverOpen && (
+              <div className="absolute right-0 top-10 z-40 w-64 space-y-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 shadow-xl text-xs">
+                <div className="flex items-center justify-between border-b border-border pb-1.5">
+                  <span className="font-bold text-foreground">Filter Dashboard</span>
+                  <button type="button" onClick={() => setIsFilterPopoverOpen(false)} className="cursor-pointer">
+                    <X className="size-3.5 text-muted-foreground" />
+                  </button>
+                </div>
+                <select
+                  value={filters.period}
+                  onChange={(e) => setFilters({ ...filters, period: e.target.value })}
+                  className="h-8 w-full rounded-md border border-border bg-background px-2"
+                >
+                  <option value="this-month">This month ({periodMonthLabel})</option>
+                  <option value="last-30d">Last 30 days</option>
+                  <option value="last-90d">Last 90 days</option>
+                  <option value="all">All recorded sales</option>
+                </select>
+                <select
+                  value={filters.territory}
+                  onChange={(e) => setFilters({ ...filters, territory: e.target.value })}
+                  className="h-8 w-full rounded-md border border-border bg-background px-2"
+                >
+                  {territoryOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+                <select
+                  value={filters.division}
+                  onChange={(e) => setFilters({ ...filters, division: e.target.value })}
+                  className="h-8 w-full rounded-md border border-border bg-background px-2"
+                >
+                  {divisionOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+                <select
+                  value={filters.owner}
+                  onChange={(e) => setFilters({ ...filters, owner: e.target.value })}
+                  className="h-8 w-full rounded-md border border-border bg-background px-2"
+                >
+                  {ownerOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </div>
+            )}
+          </div>
+
+          {callModeSession && (
+            <div className="inline-flex h-[34px] items-center rounded-full bg-emerald-600 text-white shadow-xs overflow-hidden">
+              <button
+                type="button"
+                onClick={() => navigate('/call-mode')}
+                title={`Resume Call Mode${callSessionPrevDay ? ' (previous session)' : ''}: ${callModeSession.entityName}`}
+                className="inline-flex h-full items-center gap-1.5 pl-2.5 pr-2 text-xs font-bold hover:bg-emerald-700 cursor-pointer whitespace-nowrap"
+              >
+                <Play className="size-3 fill-current" />
+                <span className="max-w-[120px] truncate">
+                  Resume: {callModeSession.entityName}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  restartCallSession();
+                  navigate('/call-mode?start=1');
+                }}
+                title="Restart from #1"
+                aria-label="Restart Call Mode from #1"
+                className="inline-flex h-full items-center justify-center border-l border-white/25 px-2 hover:bg-emerald-700 cursor-pointer"
+              >
+                <RotateCcw className="size-3" />
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setIsAddClientOpen(true)}
+            className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-lg bg-[#0F1E3D] hover:bg-[#1E3A8A] dark:bg-blue-600 dark:hover:bg-blue-500 px-3 text-xs font-semibold text-white shadow-xs cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="size-3.5" />
+            <span className="hidden sm:inline">Add Client</span>
+          </button>
+        </div>
+      </header>
 
       {loading ? (
         <DashboardSkeleton />
       ) : (
         <>
-          <KpiGrid metrics={kpis} onMetricClick={(metric) => setDrilldownKpi(metric.id)} />
+          {/* ZONE 2: Executive Pulse KPI Strip (4 Compact Hero Cards, 1 Row) */}
+          <ExecutivePulseKpis
+            billedMtd={authoritativeSales}
+            invoiceCount={scopedSales.length}
+            eomRunRate={eomRunRate}
+            mtdDeltaPct={mtdSameDayComp.deltaPct}
+            prevMonthLabel={`${prevMonthShort} pace`}
+            sparkline={billedSparkline}
+            target={{
+              periodLabel: `${periodMonthLabel} (${scopeLabel})`,
+              cutoffLabel: `Through ${shortMonthName} ${dayOfMonth} (Day ${dayOfMonth} of ${daysInMonth})`,
+              remainingLabel,
+              badgeLabel: isDemoMode ? 'Demo goal' : 'Monthly goal',
+              billed: currentMtdBilled,
+              target: scopedMonthlyTarget,
+              targetToDate,
+              linearTargetToDate: seasonalPacing.linearTargetToDate,
+              seasonalSharePct: seasonalPacing.seasonalSharePct,
+              pacingModeLabel: seasonalPacing.pacingModeLabel,
+              dayOfMonth,
+              daysInMonth,
+              remainingDaysAfterToday,
+              requiredDailyRunRate,
+              source: 'Target from Settings',
+              note: seasonalPacing.note,
+            }}
+            totalReceivables={totalOutstandingAmount}
+            totalOverdue={totalOverdueAmount}
+            overdueCount={overduePartnersCount}
+            receivablesCount={receivablesPartnersCount}
+            agingSegments={receivablesAging.kpiSegments}
+            activePartners={activePartnersCount}
+            totalPartners={scopedCustomers.length}
+            onInspectSales={() => setDrilldownKpi('billed-sales')}
+            onInspectTarget={() => setDrilldownKpi('target-attainment')}
+            onInspectReceivables={() => setIntelligenceTab('aging')}
+            onInspectActivation={() => setDrilldownKpi('active-partners')}
+            onClickZeroBilled={() => {
+              setActiveAgingBucket(null);
+              setLedgerTab('queue');
+              setWorklistTab('zero-billed');
+              scrollToLedger();
+            }}
+          />
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
-            <div className="lg:col-span-3">
-              <SalesTargetCard
-                target={{
-                  periodLabel: `${periodMonthLabel} (${scopeLabel})`,
-                  cutoffLabel: `Through ${shortMonthName} ${dayOfMonth} (Day ${dayOfMonth} of ${daysInMonth})`,
-                  remainingLabel,
-                  badgeLabel: isDemoMode ? 'Demo goal' : 'Monthly goal',
-                  billed: currentMtdBilled,
-                  target: scopedMonthlyTarget,
-                  targetToDate,
-                  linearTargetToDate: seasonalPacing.linearTargetToDate,
-                  seasonalSharePct: seasonalPacing.seasonalSharePct,
-                  pacingModeLabel: seasonalPacing.pacingModeLabel,
-                  dayOfMonth,
-                  daysInMonth,
-                  remainingDaysAfterToday,
-                  requiredDailyRunRate,
-                  source: 'Target from Settings',
-                  note: seasonalPacing.note,
-                }}
-              />
+          {/* ZONE 3: Asymmetric Command Stage (65% Left / 35% Right — Equal 440px Height on Desktop) */}
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 items-stretch">
+            {/* Left Canvas (8 cols): Unified 3-Tab Intelligence Canvas */}
+            <div className="xl:col-span-8 flex flex-col rounded-xl border border-[#E2E8F0] dark:border-[#1E293B] bg-white dark:bg-[#0F172A] shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden xl:h-[440px]">
+              {/* Single-Row Header with Segmented Tabs */}
+              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 px-4 py-2.5">
+                <div role="tablist" aria-label="Intelligence Canvas" className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5 text-[11px] font-semibold">
+                  {(
+                    [
+                      { id: 'trajectory' as const, label: 'Sales Trajectory' },
+                      { id: 'aging' as const, label: 'Receivables & Aging' },
+                      { id: 'mix' as const, label: 'Division & Territory Mix' },
+                    ]
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={intelligenceTab === t.id}
+                      onClick={() => setIntelligenceTab(t.id)}
+                      className={`rounded-md px-2.5 py-1 transition-colors cursor-pointer whitespace-nowrap ${
+                        intelligenceTab === t.id
+                          ? 'bg-[#0F1E3D] text-white dark:bg-blue-600'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+
+                {activeSelection && intelligenceTab === 'trajectory' && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveSelection(null)}
+                    className="inline-flex items-center gap-1 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 px-2.5 py-0.5 text-[11px] font-semibold text-[#1E3A8A] dark:text-blue-300 hover:bg-blue-100 cursor-pointer"
+                  >
+                    <X className="size-3" />
+                    Reset to Overall Company
+                  </button>
+                )}
+              </div>
+
+              {/* Tab Body */}
+              <div className="flex-1 min-h-0 overflow-y-auto p-4">
+                {intelligenceTab === 'trajectory' && (
+                  <SalesTrendCard
+                    embedded
+                    range={trendRange}
+                    series={activeTrendSeries}
+                    customStartDate={customStartDate}
+                    customEndDate={customEndDate}
+                    activeSelection={activeSelection}
+                    executives={executives}
+                    partners={allPartners}
+                    territories={territories}
+                    onSelectEntity={handleSelectEntityFromTrend}
+                    onViewFullRecord={() => handleOpenFullRecord(activeSelection)}
+                    onCustomDateChange={(start, end) => {
+                      setCustomStartDate(start);
+                      setCustomEndDate(end);
+                    }}
+                    onRangeChange={setTrendRange}
+                  />
+                )}
+
+                {intelligenceTab === 'aging' && (
+                  <ReceivablesAgingCard
+                    embedded
+                    buckets={receivablesAging.buckets}
+                    totalOutstanding={receivablesAging.totalOutstanding}
+                    overdue31Plus={receivablesAging.overdue31Plus}
+                    scopeLabel={scopeLabel}
+                    activeBucketKey={activeAgingBucket}
+                    onBucketClick={handleAgingBucketClick}
+                  />
+                )}
+
+                {intelligenceTab === 'mix' && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5 h-full">
+                    {/* Left Half: Horizontal Ranked Bar List (Division Revenue) */}
+                    <div className="flex flex-col gap-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-[13px] font-semibold text-slate-900 dark:text-white">
+                            Division Revenue
+                          </h3>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {periodBadgeLabel} · Ranked share
+                          </p>
+                        </div>
+                        <span className="text-xs font-bold text-slate-900 dark:text-white tabular-nums">
+                          {formatLakh(authoritativeSales)}
+                        </span>
+                      </div>
+
+                      {divisionRevenueMix.length === 0 || authoritativeSales <= 0 ? (
+                        <div className="rounded-lg border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+                          No billed division revenue in this scope.
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-2.5">
+                          {divisionRevenueMix.map((slice, idx) => (
+                            <div key={slice.division} className="space-y-1">
+                              <div className="flex items-center justify-between text-xs tabular-nums">
+                                <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
+                                  {slice.division}
+                                </span>
+                                <span className="text-slate-600 dark:text-slate-300 shrink-0 ml-2">
+                                  <strong className="text-slate-900 dark:text-white">{formatLakh(slice.amount)}</strong> · {slice.sharePct}%
+                                </span>
+                              </div>
+                              <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    idx === 0
+                                      ? 'bg-[#1E3A8A] dark:bg-blue-500'
+                                      : idx === 1
+                                        ? 'bg-emerald-600 dark:bg-emerald-500'
+                                        : 'bg-indigo-500 dark:bg-indigo-400'
+                                  }`}
+                                  style={{ width: `${Math.max(3, slice.sharePct)}%` }}
+                                />
+                              </div>
+                            </div>
+                          ))}
+                          {divisionRevenueMix.length === 1 && /other/i.test(divisionRevenueMix[0].division) && (
+                            <button
+                              type="button"
+                              onClick={() => navigate('/products')}
+                              className="mt-1 inline-flex items-center justify-center rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300 hover:bg-amber-100 cursor-pointer"
+                            >
+                              Tag products to divisions in /products to unlock split →
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Right Half: Territory Coverage Command */}
+                    <div className="flex flex-col justify-between gap-3 md:border-l md:border-slate-200 dark:md:border-slate-800 md:pl-5">
+                      <div>
+                        <h3 className="text-[13px] font-semibold text-slate-900 dark:text-white">
+                          Territory Coverage Command
+                        </h3>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          36 States &amp; UTs · {territoryCommandSummary.totalDistricts} Total Districts
+                        </p>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between rounded-lg border border-purple-200/70 dark:border-purple-900/50 bg-purple-50/50 dark:bg-purple-950/20 px-3 py-2.5">
+                          <div>
+                            <span className="inline-flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-purple-700 dark:text-purple-300">
+                              <Lock className="size-3" /> Monopoly Districts
+                            </span>
+                            <p className="text-lg font-bold text-slate-900 dark:text-white tabular-nums">
+                              {territoryCommandSummary.monopolyDistrictCount}
+                            </p>
+                          </div>
+                          <span className="text-xs font-bold text-purple-700 dark:text-purple-300 tabular-nums">
+                            {formatLakh(territoryCommandSummary.monopolyBusinessTotal)}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between rounded-lg border border-teal-200/70 dark:border-teal-900/50 bg-teal-50/50 dark:bg-teal-950/20 px-3 py-2.5">
+                          <div>
+                            <span className="inline-flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
+                              <Users className="size-3" /> Non-Monopoly
+                            </span>
+                            <p className="text-lg font-bold text-slate-900 dark:text-white tabular-nums">
+                              {territoryCommandSummary.nonMonopolyDistrictCount}{' '}
+                              <span className="text-[11px] font-medium text-slate-500">
+                                ({territoryCommandSummary.nonMonopolyPartnerCount} pts)
+                              </span>
+                            </p>
+                          </div>
+                          <span className="text-xs font-bold text-teal-700 dark:text-teal-300 tabular-nums">
+                            {formatLakh(territoryCommandSummary.nonMonopolyBusinessTotal)}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/40 px-3 py-2.5">
+                          <div>
+                            <span className="inline-flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                              <MapPin className="size-3" /> Vacant Districts
+                            </span>
+                            <p className="text-lg font-bold text-slate-900 dark:text-white tabular-nums">
+                              {territoryCommandSummary.vacantDistrictCount}
+                            </p>
+                          </div>
+                          <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 tabular-nums">
+                            of {territoryCommandSummary.totalDistricts} total
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            exportVacantDistrictsMetaAdsCsv(territoryCommandSummary, 'all36');
+                            addToast(`Exported ${territoryCommandSummary.vacantDistrictCount} vacant districts for Meta Ads.`, 'success');
+                          }}
+                          className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-[11px] font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                        >
+                          <Download className="size-3.5" />
+                          Export Vacant CSV
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => navigate('/analytics?tab=territory')}
+                          className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-[#0F1E3D] hover:bg-[#1E3A8A] dark:bg-blue-600 px-2.5 text-[11px] font-semibold text-white cursor-pointer whitespace-nowrap"
+                        >
+                          Open Command Block
+                          <ArrowRight className="size-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
-            <div className="lg:col-span-2 lg:relative">
-              <AttentionCard
+
+            {/* Right Rail (4 cols): Unified Priority Action Radar */}
+            <div className="xl:col-span-4 xl:h-[440px]">
+              <PriorityActionRadar
                 items={attentionItems}
-                totalAlertCount={attentionItems.length}
+                partners={allPartners}
                 assignableOwners={assignableOwners}
                 onViewAll={() => setIsActionQueueOpen(true)}
-                onSelectItem={(item) => {
-                  if (item.partnerId) openPartnerSidePanel(item.partnerId, 'overview');
-                }}
+                onSelectPartner={(partnerId) => openPartnerSidePanel(partnerId, 'overview')}
                 onItemAction={handleAttentionAction}
                 onAssignOwner={handleAssignOwner}
                 onLaunchCallMode={handleLaunchCallMode}
@@ -2108,91 +2559,142 @@ const Dashboard: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <DivisionRevenueCard
-              slices={divisionRevenueMix}
-              totalRevenue={authoritativeSales}
-              periodLabel={periodBadgeLabel}
-              scopeLabel={scopeLabel}
-            />
-            <ReceivablesAgingCard
-              buckets={receivablesAging.buckets}
-              totalOutstanding={receivablesAging.totalOutstanding}
-              overdue31Plus={receivablesAging.overdue31Plus}
-              scopeLabel={scopeLabel}
-            />
-          </div>
+          {/* ZONE 4: Boxed Executive Command Ledger (1 Boxed Container, 2 Power Tabs) */}
+          <section
+            id="cockpit-ledger"
+            className="rounded-xl border border-[#E2E8F0] dark:border-[#1E293B] bg-white dark:bg-[#0F172A] shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden"
+          >
+            {/* Single Clean Control Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 px-4 py-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <div role="tablist" aria-label="Executive Ledger Tabs" className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5 text-xs font-semibold">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={ledgerTab === 'queue'}
+                    onClick={() => setLedgerTab('queue')}
+                    className={`rounded-md px-3 py-1 transition-colors cursor-pointer tabular-nums ${
+                      ledgerTab === 'queue'
+                        ? 'bg-[#0F1E3D] text-white dark:bg-blue-600'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Action Queue ({worklistCounts.all})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={ledgerTab === 'matrix'}
+                    onClick={() => setLedgerTab('matrix')}
+                    className={`rounded-md px-3 py-1 transition-colors cursor-pointer ${
+                      ledgerTab === 'matrix'
+                        ? 'bg-[#0F1E3D] text-white dark:bg-blue-600'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Territory &amp; Party Trajectory Matrix
+                  </button>
+                </div>
 
-          <FranchiseTable
-            partners={visiblePartners}
-            counts={worklistCounts}
-            activeTab={worklistTab}
-            subtitle={`${visiblePartners.length} accounts in view · Sorted by collectible overdue`}
-            searchQuery={searchQuery}
-            footnote="All actions resolve in the side panel so you stay on your current worklist."
-            isRouting={isRoutingUnassigned}
-            onTabChange={setWorklistTab}
-            onRowClick={(partner) => openPartnerSidePanel(partner.id, 'overview')}
-            onAction={handlePartnerAction}
-            onAutoRouteUnassigned={handleAutoRouteUnassigned}
-            onExportCsv={() => downloadPartnersCsv(visiblePartners)}
-            onClearFilters={() => {
-              setSearchQuery('');
-              setWorklistTab('all');
-              setFilters({ ...filters, territory: 'all', division: 'all', owner: 'all' });
-            }}
-          />
+                {activeAgingBucket && ledgerTab === 'queue' && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveAgingBucket(null)}
+                    className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300 cursor-pointer"
+                  >
+                    Aging: {activeAgingBucket}
+                    <X className="size-3" />
+                  </button>
+                )}
+              </div>
 
-          <SalesTrendCard
-            range={trendRange}
-            series={activeTrendSeries}
-            customStartDate={customStartDate}
-            customEndDate={customEndDate}
-            activeSelection={activeSelection}
-            executives={executives}
-            partners={allPartners}
-            territories={territories}
-            onSelectEntity={handleSelectEntityFromTrend}
-            onViewFullRecord={() => handleOpenFullRecord(activeSelection)}
-            onCustomDateChange={(start, end) => {
-              setCustomStartDate(start);
-              setCustomEndDate(end);
-            }}
-            onRangeChange={setTrendRange}
-          />
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-slate-400" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search partner, territory, owner..."
+                    className="h-8 w-52 sm:w-64 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 pl-8 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-[#1E3A8A] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => downloadPartnersCsv(visiblePartners)}
+                  disabled={visiblePartners.length === 0}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-50 cursor-pointer"
+                >
+                  <Download className="size-3.5" />
+                  Export CSV
+                </button>
+              </div>
+            </div>
 
-          <TerritoryCommandSummaryCard customers={scopedCustomers} />
-
-          <TerritoryCard
-            territories={territories}
-            partners={allPartners}
-            executivePartners={territoryDivisionPartners}
-            executives={executives}
-            selectedOwner={filters.owner}
-            viewMode={matrixViewMode}
-            activeSelection={activeSelection}
-            getEntityTrendSeries={(sel) => buildSelectionTrendSeries(sel, '1y')}
-            dayOfMonth={dayOfMonth}
-            unassignedCount={unassignedCount}
-            unassignedOverdue={unassignedOverdue}
-            isRouting={isRoutingUnassigned}
-            isSyncingTiers={isSyncingTiers}
-            allocationNote={`Planning estimate only: ${formatLakh(scopedMonthlyTarget)} monthly target split proportionally across territories by 6-month baseline sales share. Territories with ₹0 baseline show "No target" and rank below targeted territories.`}
-            onViewModeChange={setMatrixViewMode}
-            onSelectEntity={setActiveSelection}
-            onViewFullRecord={handleOpenFullRecord}
-            onSelectTerritory={(stateName) => setSelectedTerritoryState(stateName)}
-            onSelectPartner={(partnerId) => setFullRecordTarget({ type: 'partner', id: partnerId })}
-            onOpenCompare={(ids) => setCompareDrawerPartnerIds(ids)}
-            onSyncSuggestedTiers={handleSyncSuggestedTiers}
-            onSelectOwner={(owner) => {
-              setFilters((prev) => ({ ...prev, owner }));
-              if (owner === 'unassigned') setWorklistTab('unassigned');
-            }}
-            onAutoRouteUnassigned={handleAutoRouteUnassigned}
-            onUpdateQuota={handleUpdateExecutiveQuota}
-            onUpdateRole={handleUpdateExecutiveRole}
-          />
+            {ledgerTab === 'queue' ? (
+              <FranchiseTable
+                embedded
+                partners={visiblePartners}
+                counts={worklistCounts}
+                activeTab={worklistTab}
+                searchQuery={searchQuery}
+                isRouting={isRoutingUnassigned}
+                assignableOwners={assignableOwners}
+                onBulkAssignOwner={handleBulkAssignOwner}
+                onTabChange={setWorklistTab}
+                onRowClick={(partner) => openPartnerSidePanel(partner.id, 'overview')}
+                onAction={handlePartnerAction}
+                onAutoRouteUnassigned={handleAutoRouteUnassigned}
+                onExportCsv={() => downloadPartnersCsv(visiblePartners)}
+                onClearFilters={() => {
+                  setSearchQuery('');
+                  setActiveAgingBucket(null);
+                  setWorklistTab('all');
+                  setFilters({ ...filters, territory: 'all', division: 'all', owner: 'all' });
+                }}
+              />
+            ) : (
+              <TerritoryCard
+                embedded
+                territories={territories}
+                partners={allPartners}
+                executivePartners={territoryDivisionPartners}
+                executives={executives}
+                selectedOwner={filters.owner}
+                viewMode={matrixViewMode}
+                activeSelection={activeSelection}
+                getEntityTrendSeries={(sel) => buildSelectionTrendSeries(sel, '1y')}
+                dayOfMonth={dayOfMonth}
+                unassignedCount={unassignedCount}
+                unassignedOverdue={unassignedOverdue}
+                isRouting={isRoutingUnassigned}
+                isSyncingTiers={isSyncingTiers}
+                allocationNote={`Planning estimate only: ${formatLakh(scopedMonthlyTarget)} monthly target split proportionally across normalized territories by 6-month baseline sales share. Territories with ₹0 baseline show "No target".`}
+                onViewModeChange={setMatrixViewMode}
+                onSelectEntity={(sel) => {
+                  setActiveSelection(sel);
+                  if (sel) {
+                    setIntelligenceTab('trajectory');
+                  }
+                }}
+                onViewFullRecord={handleOpenFullRecord}
+                onSelectTerritory={(stateName) => setSelectedTerritoryState(stateName)}
+                onSelectPartner={(partnerId) => setFullRecordTarget({ type: 'partner', id: partnerId })}
+                onOpenCompare={(ids) => setCompareDrawerPartnerIds(ids)}
+                onSyncSuggestedTiers={handleSyncSuggestedTiers}
+                onSelectOwner={(owner) => {
+                  setFilters((prev) => ({ ...prev, owner }));
+                  if (owner === 'unassigned') {
+                    setLedgerTab('queue');
+                    setWorklistTab('unassigned');
+                  }
+                }}
+                onAutoRouteUnassigned={handleAutoRouteUnassigned}
+                onUpdateQuota={handleUpdateExecutiveQuota}
+                onUpdateRole={handleUpdateExecutiveRole}
+              />
+            )}
+          </section>
         </>
       )}
 
@@ -2387,8 +2889,6 @@ const Dashboard: React.FC = () => {
           )}
         </div>
       </OverlayDialog>
-
-      <SilentPartnerChurnRadarCard />
 
       <PartnerComparisonDrawer
         open={compareDrawerPartnerIds.length >= 2}

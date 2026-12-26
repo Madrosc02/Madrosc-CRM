@@ -22,6 +22,7 @@ interface TopBarProps {
   breadcrumbs: string[]
   searchQuery: string
   isDemo: boolean
+  canToggleDemo?: boolean
   user: CurrentUser
   pendingTasks: Task[]
   overdueCount: number
@@ -43,6 +44,7 @@ export function TopBar({
   breadcrumbs,
   searchQuery,
   isDemo,
+  canToggleDemo = false,
   user,
   pendingTasks,
   overdueCount,
@@ -180,18 +182,18 @@ export function TopBar({
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-          ) : (
+          ) : canToggleDemo ? (
             <button
               type="button"
               onClick={onToggleDemo}
-              title="Preview with isolated sample pharma data"
+              title="Preview with isolated sample pharma data (Super Admin only)"
               className="hidden shrink-0 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground md:inline-flex cursor-pointer whitespace-nowrap"
             >
               <FlaskConical className="size-3.5" aria-hidden="true" />
               <span className="hidden xl:inline">Demo Data</span>
               <span className="xl:hidden">Demo</span>
             </button>
-          )}
+          ) : null}
 
           <NotificationBellDropdown />
 
