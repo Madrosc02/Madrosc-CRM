@@ -17,6 +17,10 @@ export type KpiFilterType =
   | 'upsell'
   | 'platinum'
   | 'dl-expiring'
+  | 'dl-missing'
+  | 'never-ordered'
+  | 'unassigned'
+  | 'credit-hold'
   | 'zero-dues'
   | null;
 

@@ -278,8 +278,8 @@ export function getSanctionedCreditLimit(customer: Customer): number {
 }
 
 export interface CustomerDlStatusInfo {
-  status: 'valid' | 'expiring' | 'hold'
-  label: 'DL 20B/21B Valid' | 'DL Expiring <60d' | 'DL Hold'
+  status: 'valid' | 'expiring' | 'hold' | 'missing'
+  label: 'DL Verified' | 'DL Expiring <60d' | 'DL Hold' | 'DL Missing'
   daysRemaining: number | null
 }
 
@@ -310,10 +310,11 @@ export function getCustomerDlStatus(customer: Customer, now: Date = new Date()):
   if (hasExpiringTag || (minDays !== null && minDays < 60)) {
     return { status: 'expiring', label: 'DL Expiring <60d', daysRemaining: minDays }
   }
-  if (minDays !== null || (meta.agreementStatus === 'Signed' && customer.flag !== 'Red')) {
-    return { status: 'valid', label: 'DL 20B/21B Valid', daysRemaining: minDays }
+  // Honest statutory check: only show green "DL Verified" when an actual expiry date is on file
+  if (minDays !== null) {
+    return { status: 'valid', label: 'DL Verified', daysRemaining: minDays }
   }
-  return { status: 'hold', label: 'DL Hold', daysRemaining: null }
+  return { status: 'missing', label: 'DL Missing', daysRemaining: null }
 }
 
 export function upsertStructuredTag(

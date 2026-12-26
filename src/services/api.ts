@@ -27,7 +27,7 @@ const mapCustomer = (data: any): Customer => ({
     email: data.email,
     contact: data.contact,
     alternateContact: data.alternate_contact,
-    avatar: data.avatar || `https://i.pravatar.cc/150?u=${data.id}`,
+    avatar: data.avatar && !/pravatar\.cc/i.test(data.avatar) ? data.avatar : '',
     tier: data.tier,
     monopolyStatus: data.monopoly_status === 'Monopoly' ? 'Monopoly' : 'Non-Monopoly',
     state: data.state,
@@ -256,7 +256,7 @@ export const addCustomer = async (formData: CustomerFormData): Promise<Customer>
         state: formData.state,
         district: formData.district,
         tags: formData.tags || [],
-        avatar: `https://i.pravatar.cc/150?u=${Date.now()}`, // Temporary avatar logic
+        avatar: '',
         last_updated: new Date().toISOString()
     };
 
@@ -391,7 +391,7 @@ export const bulkAddCustomers = async (newCustomersData: Omit<Customer, 'id' | '
         days_since_last_order: parseNullableDays(c.daysSinceLastOrder),
         tags: c.tags || [],
         last_updated: new Date().toISOString(),
-        avatar: `https://i.pravatar.cc/150?u=${Math.random()}`
+        avatar: ''
     }));
 
     const extendedDbData = newCustomersData.map((c, idx) => ({

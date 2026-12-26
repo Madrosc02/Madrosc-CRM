@@ -413,7 +413,7 @@ export const useCrmData = () => {
         email: formData.email,
         contact: formData.contact,
         alternateContact: formData.alternateContact,
-        avatar: `https://i.pravatar.cc/150?u=${Date.now()}`,
+        avatar: '',
         tier: formData.tier,
         monopolyStatus: formData.monopolyStatus,
         state: formData.state,
@@ -615,7 +615,7 @@ export const useCrmData = () => {
         const added: Customer[] = newCustomersData.map((c, idx) => ({
           ...c,
           id: `demo-bulk-c-${baseTs}-${idx}`,
-          avatar: `https://i.pravatar.cc/150?u=${baseTs}-${idx}`,
+          avatar: '',
           lastUpdated: new Date().toISOString(),
         }));
         setCustomers(prev => [...added, ...prev]);
