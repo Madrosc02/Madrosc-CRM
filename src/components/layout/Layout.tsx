@@ -181,7 +181,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   );
 
   return (
-    <div className={isOverflowContainedRoute ? 'flex min-h-dvh w-full max-w-full overflow-x-clip bg-background text-foreground font-sans' : 'flex min-h-dvh bg-background text-foreground font-sans'}>
+    <div className="flex h-dvh w-full max-w-full overflow-hidden bg-background text-foreground font-sans">
       <AppSidebar
         workspace={{
           appName: branding.appName,
@@ -199,8 +199,8 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         onMobileClose={() => setIsMobileSidebarOpen(false)}
       />
 
-      <div className={isOverflowContainedRoute ? 'flex min-w-0 w-full max-w-full flex-1 flex-col app-canvas overflow-x-clip' : 'flex min-w-0 flex-1 flex-col app-canvas'}>
-        <div className={isOverflowContainedRoute ? 'sticky top-0 z-50 w-full max-w-full min-w-0 bg-card' : undefined}>
+      <div className="flex min-w-0 min-h-0 flex-1 flex-col app-canvas overflow-hidden">
+        <div className="shrink-0 z-30 w-full max-w-full min-w-0 bg-card">
           <TopBar
             breadcrumbs={['Workspace', pageTitle]}
             searchQuery={searchQuery}
@@ -234,15 +234,17 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           />
         </div>
 
-        <main
-          className={
-            isOverflowContainedRoute
-              ? 'mx-auto flex w-full max-w-7xl min-w-0 flex-1 flex-col gap-5 px-4 py-5 md:px-6 md:py-6 overflow-x-clip'
-              : 'mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5 px-4 py-5 md:px-6 md:py-6'
-          }
-        >
-          {children}
-        </main>
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-clip">
+          <main
+            className={
+              isOverflowContainedRoute
+                ? 'mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-5 px-4 pt-4 pb-8 md:px-6 md:pt-5 overflow-x-clip'
+                : 'mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4 px-4 pt-4 pb-8 md:px-6 md:pt-5'
+            }
+          >
+            {children}
+          </main>
+        </div>
       </div>
 
       <AIChatAssistant />

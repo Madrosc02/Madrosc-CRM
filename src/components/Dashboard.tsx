@@ -2135,7 +2135,7 @@ const Dashboard: React.FC = () => {
               aria-label="Territory"
               value={filters.territory}
               onChange={(e) => setFilters({ ...filters, territory: e.target.value })}
-              className="h-[34px] max-w-[155px] appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 pl-2.5 pr-7 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:border-[#1E3A8A] focus:outline-none"
+              className="h-[34px] max-w-[132px] appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 pl-2 pr-6 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:border-[#1E3A8A] focus:outline-none"
             >
               {territoryOptions.map((o) => (
                 <option key={o.value} value={o.value}>{o.label}</option>
@@ -2163,7 +2163,7 @@ const Dashboard: React.FC = () => {
               aria-label="Sales Executive"
               value={filters.owner}
               onChange={(e) => setFilters({ ...filters, owner: e.target.value })}
-              className="h-[34px] max-w-[140px] appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 pl-2.5 pr-7 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:border-[#1E3A8A] focus:outline-none"
+              className="h-[34px] max-w-[122px] appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 pl-2 pr-6 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:border-[#1E3A8A] focus:outline-none"
             >
               {ownerOptions.map((o) => (
                 <option key={o.value} value={o.value}>{o.label}</option>
@@ -2240,8 +2240,8 @@ const Dashboard: React.FC = () => {
                 title={`Resume Call Mode${callSessionPrevDay ? ' (previous session)' : ''}: ${callModeSession.entityName}`}
                 className="inline-flex h-full items-center gap-1.5 pl-2.5 pr-2 text-xs font-bold hover:bg-emerald-700 cursor-pointer whitespace-nowrap"
               >
-                <Play className="size-3 fill-current" />
-                <span className="max-w-[120px] truncate">
+                <Play className="size-3 fill-current shrink-0" />
+                <span className="max-w-[210px] truncate">
                   Resume: {callModeSession.entityName}
                 </span>
               </button>
@@ -2447,13 +2447,61 @@ const Dashboard: React.FC = () => {
                             </div>
                           ))}
                           {divisionRevenueMix.length === 1 && /other/i.test(divisionRevenueMix[0].division) && (
-                            <button
-                              type="button"
-                              onClick={() => navigate('/products')}
-                              className="mt-1 inline-flex items-center justify-center rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300 hover:bg-amber-100 cursor-pointer"
-                            >
-                              Tag products to divisions in /products to unlock split →
-                            </button>
+                            <div className="mt-1 space-y-3">
+                              <button
+                                type="button"
+                                onClick={() => navigate('/products')}
+                                className="w-full inline-flex items-center justify-center rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300 hover:bg-amber-100 cursor-pointer"
+                              >
+                                Tag products to divisions in /products to unlock split →
+                              </button>
+
+                              {/* Concise Executive Billing Summary so Left Half Stays Balanced */}
+                              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/35 p-3 space-y-2.5">
+                                <div className="flex items-center justify-between text-[11px]">
+                                  <span className="font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                    Top Billing Territories (MTD)
+                                  </span>
+                                  <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+                                    {activePartnersCount} active · {Math.max(0, scopedCustomers.length - activePartnersCount)} zero-billed
+                                  </span>
+                                </div>
+                                <div className="space-y-1.5">
+                                  {territories
+                                    .filter((t) => t.billed > 0)
+                                    .sort((a, b) => b.billed - a.billed)
+                                    .slice(0, 3)
+                                    .map((t) => {
+                                      const share = authoritativeSales > 0 ? Math.round((t.billed / authoritativeSales) * 100) : 0;
+                                      return (
+                                        <div key={t.state} className="flex items-center justify-between gap-2 text-xs tabular-nums">
+                                          <span className="truncate font-medium text-slate-800 dark:text-slate-200">
+                                            {t.state}
+                                          </span>
+                                          <div className="flex items-center gap-2 shrink-0">
+                                            <div className="hidden sm:block h-1.5 w-16 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                                              <div
+                                                className="h-full rounded-full bg-[#1E3A8A] dark:bg-blue-500"
+                                                style={{ width: `${Math.max(6, share)}%` }}
+                                              />
+                                            </div>
+                                            <span className="font-semibold text-slate-900 dark:text-white w-14 text-right">
+                                              {formatLakh(t.billed)}
+                                            </span>
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  {territories.every((t) => t.billed <= 0) && (
+                                    <p className="text-[11px] text-slate-500">No territory billing recorded yet.</p>
+                                  )}
+                                </div>
+                                <div className="flex items-center justify-between border-t border-slate-200/70 dark:border-slate-700/70 pt-2 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+                                  <span>Catalog SKUs: <strong className="text-foreground">{products.length}</strong></span>
+                                  <span>Active Accounts: <strong className="text-emerald-700 dark:text-emerald-400">{activePartnersCount}/{scopedCustomers.length}</strong></span>
+                                </div>
+                              </div>
+                            </div>
                           )}
                         </div>
                       )}

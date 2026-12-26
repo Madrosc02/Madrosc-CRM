@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { AlertTriangle, ChevronRight, Download, SearchX, Sparkles, TrendingDown, TrendingUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { normalizeTerritoryName } from '@/lib/commercialCockpitHelpers'
 import { getOverdueFollowUpDays } from '@/lib/workspace'
 import { formatDisplayDate, formatINR, formatLakh } from './format'
 import { Panel, StatusPill, type StatusTone } from './panel'
@@ -219,12 +220,12 @@ export function FranchiseTable({
         <EmptyState searchQuery={searchQuery} activeTab={activeTab} onClearFilters={onClearFilters} />
       ) : (
         <>
-          <div className={cn('hidden overflow-auto md:block', embedded && 'max-h-[460px]')}>
-            <table className="w-full min-w-[960px] text-left text-[13px]">
-              <thead className="sticky top-0 z-10 border-y border-[#C7D9F2] bg-[#EBF2FC] text-[11px] font-semibold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200">
+          <div className={cn('hidden overflow-x-auto overflow-y-auto md:block', embedded && 'max-h-[460px]')}>
+            <table className="w-full min-w-[820px] xl:min-w-0 text-left text-[12.5px]">
+              <thead className="sticky top-0 z-10 border-y border-[#C7D9F2] bg-[#EBF2FC] text-[10px] font-semibold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200">
                 <tr>
                   {onBulkAssignOwner && (
-                    <th scope="col" className="w-10 pl-4 pr-2 py-2.5">
+                    <th scope="col" className="w-8 pl-3 pr-1.5 py-2.5">
                       <input
                         type="checkbox"
                         checked={allVisibleSelected}
@@ -234,16 +235,15 @@ export function FranchiseTable({
                       />
                     </th>
                   )}
-                  <th scope="col" className="px-4 py-2.5">Franchise partner</th>
-                  <th scope="col" className="px-3 py-2.5">Territory</th>
-                  <th scope="col" className="px-3 py-2.5">3M Trajectory</th>
-                  <th scope="col" className="px-3 py-2.5 text-right">Overdue now</th>
-                  <th scope="col" className="px-3 py-2.5">Oldest overdue</th>
-                  <th scope="col" className="px-3 py-2.5 text-right">Outstanding</th>
-                  <th scope="col" className="px-3 py-2.5">Owner</th>
-                  <th scope="col" className="px-3 py-2.5">Follow-up due</th>
-                  <th scope="col" className="px-3 py-2.5">Status</th>
-                  <th scope="col" className="px-4 py-2.5">Next action</th>
+                  <th scope="col" className="px-2.5 py-2.5">Franchise partner</th>
+                  <th scope="col" className="px-2 py-2.5">Territory</th>
+                  <th scope="col" className="px-2 py-2.5">3M Trend</th>
+                  <th scope="col" className="px-2 py-2.5 text-right">Overdue</th>
+                  <th scope="col" className="px-2 py-2.5 text-right">Outstanding</th>
+                  <th scope="col" className="px-2 py-2.5">Owner</th>
+                  <th scope="col" className="px-2 py-2.5">Follow-up</th>
+                  <th scope="col" className="px-2 py-2.5">Status</th>
+                  <th scope="col" className="pl-2 pr-3 py-2.5 text-right">Next action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -251,18 +251,19 @@ export function FranchiseTable({
                   const followUpOverdueDays = getOverdueFollowUpDays(partner.nextDueDate)
                   const isFollowUpBreached = followUpOverdueDays > 0
                   const isChecked = selectedIds.includes(partner.id)
+                  const cleanTerritory = normalizeTerritoryName(partner.territory)
                   return (
                   <tr
                     key={partner.id}
                     onClick={() => onRowClick(partner)}
                     className={cn(
-                      'cursor-pointer transition-colors hover:bg-blue-50/40 dark:hover:bg-slate-800/40 h-[44px]',
+                      'cursor-pointer transition-colors hover:bg-blue-50/40 dark:hover:bg-slate-800/40',
                       isChecked && 'bg-blue-50/75 dark:bg-blue-950/35',
                       getRowAccentClass(partner, isFollowUpBreached),
                     )}
                   >
                     {onBulkAssignOwner && (
-                      <td className="pl-4 pr-2 py-2" onClick={(e) => e.stopPropagation()}>
+                      <td className="w-8 pl-3 pr-1.5 py-2" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
                           checked={isChecked}
@@ -272,71 +273,69 @@ export function FranchiseTable({
                         />
                       </td>
                     )}
-                    <td className="px-4 py-2">
+                    <td className="max-w-[175px] px-2.5 py-2">
                       <button
                         type="button"
                         onClick={(event) => {
                           event.stopPropagation()
                           onRowClick(partner)
                         }}
-                        className="flex flex-col text-left focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
+                        title={`${partner.name}${partner.contactName ? ` · ${partner.contactName}` : ''}`}
+                        className="flex w-full min-w-0 flex-col text-left focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
                       >
-                        <span className="font-semibold text-foreground leading-tight">{partner.name}</span>
+                        <span className="truncate font-semibold text-foreground leading-tight">{partner.name}</span>
                         <PartnerMetaLine partner={partner} />
                       </button>
                     </td>
-                    <td className="px-3 py-3 text-foreground/80">
-                      <div className="flex flex-col">
-                        <span>{partner.territory}</span>
-                        <span className="text-[11px] text-muted-foreground">{partner.daysSinceLastOrder}d since order</span>
+                    <td className="max-w-[130px] px-2 py-2 text-foreground/80">
+                      <div className="flex min-w-0 flex-col leading-tight">
+                        <span className="truncate" title={cleanTerritory}>{cleanTerritory}</span>
+                        <span className="text-[10.5px] text-muted-foreground tabular-nums">{partner.daysSinceLastOrder}d ago</span>
                       </div>
                     </td>
-                    <td className="px-3 py-3">
+                    <td className="px-2 py-2">
                       <TrajectorySparkline partner={partner} />
                     </td>
-                    <td className="px-3 py-3 text-right tabular-nums">
+                    <td className="px-2 py-2 text-right tabular-nums whitespace-nowrap">
                       {partner.overdueAmount > 0 ? (
-                        <span className="inline-flex items-center rounded-md bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-200/70 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-800/50">
-                          {formatINR(partner.overdueAmount)}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      )}
-                    </td>
-                    <td className="px-3 py-3 text-xs text-foreground/80 tabular-nums">
-                      {partner.oldestOverdueInvoiceNo ? (
-                        <div className="flex flex-col">
-                          <span className="font-medium text-foreground">{partner.oldestOverdueInvoiceNo}</span>
-                          <span className="text-[11px] text-destructive">{partner.oldestOverdueDays ?? 0}d overdue</span>
+                        <div className="flex flex-col items-end gap-0.5 leading-tight">
+                          <span className="inline-flex items-center rounded bg-rose-50 px-1.5 py-0.5 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-200/70 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-800/50">
+                            {formatINR(partner.overdueAmount)}
+                          </span>
+                          <span className="text-[10px] text-destructive">
+                            {partner.oldestOverdueInvoiceNo
+                              ? `${partner.oldestOverdueInvoiceNo} · ${partner.oldestOverdueDays ?? 0}d`
+                              : '>30d'}
+                          </span>
                         </div>
-                      ) : partner.overdueAmount > 0 ? (
-                        <span className="text-muted-foreground">Balance &gt;30d</span>
                       ) : (
                         <span className="text-muted-foreground">—</span>
                       )}
                     </td>
-                    <td className="px-3 py-3 text-right font-medium tabular-nums text-foreground">
+                    <td className="px-2 py-2 text-right font-medium tabular-nums text-foreground whitespace-nowrap">
                       {formatINR(partner.outstanding)}
                     </td>
-                    <td className="px-3 py-3 text-xs">
+                    <td className="max-w-[100px] px-2 py-2 text-xs">
                       {partner.owner ? (
-                        <span className="font-medium text-foreground">{partner.owner}</span>
+                        <span className="block truncate font-medium text-foreground" title={partner.owner}>
+                          {partner.owner}
+                        </span>
                       ) : (
-                        <span className="rounded bg-destructive-soft px-1.5 py-0.5 text-[11px] font-semibold text-destructive">
+                        <span className="inline-block rounded bg-destructive-soft px-1.5 py-0.5 text-[10.5px] font-semibold text-destructive whitespace-nowrap">
                           Unassigned
                         </span>
                       )}
                     </td>
-                    <td className="px-3 py-3 text-xs tabular-nums">
+                    <td className="px-2 py-2 text-[11.5px] tabular-nums whitespace-nowrap">
                       {partner.nextDueDate ? (
                         isFollowUpBreached ? (
-                          <div className="flex flex-col gap-0.5">
+                          <div className="flex flex-col gap-0.5 leading-tight">
                             <span className="inline-flex items-center gap-1 font-semibold text-destructive">
                               <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
                               {formatDisplayDate(partner.nextDueDate.slice(0, 10))}
                             </span>
-                            <span className="text-[10px] font-bold uppercase tracking-wide text-destructive">
-                              {followUpOverdueDays}d SLA breach
+                            <span className="text-[9.5px] font-bold uppercase tracking-wide text-destructive">
+                              {followUpOverdueDays}d late
                             </span>
                           </div>
                         ) : (
@@ -348,10 +347,10 @@ export function FranchiseTable({
                         <span className="text-muted-foreground">—</span>
                       )}
                     </td>
-                    <td className="px-3 py-3">
+                    <td className="px-2 py-2 whitespace-nowrap">
                       <StatusPill tone={STATUS_META[partner.status].tone}>{STATUS_META[partner.status].label}</StatusPill>
                     </td>
-                    <td className="px-5 py-3">
+                    <td className="pl-2 pr-3 py-2 text-right whitespace-nowrap">
                       <ActionLink partner={partner} onAction={onAction} />
                     </td>
                   </tr>
@@ -535,12 +534,12 @@ function TrajectorySparkline({ partner }: { partner: FranchisePartner }) {
 function PartnerMetaLine({ partner }: { partner: FranchisePartner }) {
   const contact = partner.contactName || 'Primary'
   return (
-    <span className="mt-0.5 inline-flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-      <span>{contact}</span>
+    <span className="mt-0.5 inline-flex max-w-full items-center gap-1 text-[11px] text-muted-foreground">
+      <span className="truncate">{contact}</span>
       {partner.tier && (
         <span
           className={cn(
-            'inline-flex items-center rounded px-1.5 py-0.2 text-[10px] font-semibold leading-4',
+            'inline-flex shrink-0 items-center rounded px-1 py-0 text-[9.5px] font-semibold leading-4',
             TIER_PILL_CLASSES[partner.tier] ?? 'bg-muted text-muted-foreground',
           )}
         >
@@ -558,16 +557,23 @@ function ActionLink({
   partner: FranchisePartner
   onAction: (partner: FranchisePartner, action: PartnerActionType) => void
 }) {
+  const compactLabel =
+    partner.nextAction.type === 'open-overdue-invoices'
+      ? 'Invoices'
+      : partner.nextAction.type === 'assign-owner'
+        ? 'Assign'
+        : 'Follow-up'
   return (
     <button
       type="button"
+      title={partner.nextAction.label}
       onClick={(event) => {
         event.stopPropagation()
         onAction(partner, partner.nextAction.type)
       }}
-      className="inline-flex items-center gap-1 self-start text-sm font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary cursor-pointer whitespace-nowrap"
+      className="inline-flex items-center gap-0.5 text-xs font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary cursor-pointer whitespace-nowrap"
     >
-      {partner.nextAction.label}
+      {compactLabel}
       <ChevronRight className="size-3.5" aria-hidden="true" />
       <span className="sr-only">for {partner.name}</span>
     </button>

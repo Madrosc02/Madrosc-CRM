@@ -2,12 +2,31 @@ import type { FranchisePartner, TerritoryPerformance } from '../components/crm-d
 
 const SMALL_WORDS = new Set(['and', 'of', 'the']);
 const UPPER_ACRONYMS = new Set(['UP', 'MP', 'HP', 'AP', 'JK', 'UK', 'UT', 'NCT', 'DL', 'TN', 'WB', 'MH', 'RJ', 'GJ', 'KA', 'KL', 'HR', 'PB', 'BR', 'JH', 'OD', 'CG', 'GA', 'AS', 'TR', 'ML', 'MN', 'MZ', 'NL', 'AR', 'SK']);
+const STATE_ABBR_LOWER = new Set(['up', 'mp', 'hp', 'ap', 'jk', 'uk', 'ut', 'nct', 'wb', 'mh', 'rj', 'gj', 'ka', 'kl', 'hr', 'pb', 'br', 'jh', 'od', 'cg', 'ga', 'as', 'tr', 'ml', 'mn', 'mz', 'nl', 'ar', 'sk']);
+
+function capitalizeWordPart(part: string, isFirstWord: boolean): string {
+  if (!part) return '';
+  const bare = part.replace(/[()]/g, '');
+  const lower = bare.toLowerCase();
+  const upper = bare.toUpperCase();
+  if (!isFirstWord && SMALL_WORDS.has(lower)) {
+    return part.toLowerCase();
+  }
+  if (bare.length === 2 && (STATE_ABBR_LOWER.has(lower) || (UPPER_ACRONYMS.has(upper) && part === part.toUpperCase()))) {
+    return part.toUpperCase();
+  }
+  return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+}
 
 /**
  * Cleanly normalizes raw territory/state strings without mutating raw DB records.
  * Examples:
  *  - "Telangana." + "telangana " -> "Telangana"
- *  - "kolkata" -> "Kolkata"
+ *  - "patna" -> "Patna"
+ *  - "ujjain" -> "Ujjain"
+ *  - "kota/jhalawar" -> "Kota/Jhalawar"
+ *  - "Deoria up" -> "Deoria UP"
+ *  - "baripura kolkata" -> "Baripura Kolkata"
  *  - "jammu  and kashmir," -> "Jammu and Kashmir"
  *  - "" / null -> "Unspecified"
  */
@@ -25,21 +44,19 @@ export function normalizeTerritoryName(raw: string | null | undefined): string {
   return cleaned
     .split(' ')
     .map((word, idx) => {
-      const bare = word.replace(/[()]/g, '');
-      const upper = bare.toUpperCase();
-      if (idx > 0 && SMALL_WORDS.has(bare.toLowerCase())) {
-        return word.toLowerCase();
-      }
-      if (bare.length === 2 && UPPER_ACRONYMS.has(upper) && word === word.toUpperCase()) {
-        return word;
+      if (word.includes('/')) {
+        return word
+          .split('/')
+          .map((part, pIdx) => capitalizeWordPart(part, idx === 0 && pIdx === 0))
+          .join('/');
       }
       if (word.includes('&')) {
         return word
           .split('&')
-          .map((part) => (part ? part.charAt(0).toUpperCase() + part.slice(1).toLowerCase() : ''))
+          .map((part, pIdx) => capitalizeWordPart(part, idx === 0 && pIdx === 0))
           .join('&');
       }
-      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+      return capitalizeWordPart(word, idx === 0);
     })
     .join(' ');
 }

@@ -87,7 +87,7 @@ export function AppSidebar({
         aria-label="Main navigation"
         className={cn(
           'fixed inset-y-0 left-0 z-50 flex w-64 flex-col bg-sidebar text-sidebar-foreground transition-all duration-200',
-          'lg:sticky lg:top-0 lg:z-auto lg:h-dvh lg:translate-x-0 shrink-0',
+          'lg:relative lg:inset-auto lg:z-auto lg:h-full lg:translate-x-0 shrink-0',
           isCollapsed ? 'lg:w-16' : 'lg:w-60',
           isMobileOpen ? 'translate-x-0' : '-translate-x-full',
         )}
