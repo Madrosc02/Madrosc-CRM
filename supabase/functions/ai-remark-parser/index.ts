@@ -402,6 +402,19 @@ Deno.serve(async (req: Request) => {
     // Phase 10: AI Daily Audit Brief for /activity Command Center (Admin/Manager only)
     // Strictly grounded in passed sales KPIs — NEVER receives Purchase/Vendor data.
     if (body?.action === 'activity_eod_brief') {
+      // Server-side authorization gate: only active approved Admin/Manager or owner
+      const { data: isAllowedAdmin, error: roleCheckErr } = await supabase.rpc(
+        'is_activity_monitor_admin',
+      )
+      if (roleCheckErr || !isAllowedAdmin) {
+        return new Response(
+          JSON.stringify({
+            error: 'Forbidden: Activity Audit Brief is restricted to Admin and Manager roles.',
+          }),
+          { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        )
+      }
+
       if (!geminiKey) {
         return new Response(
           JSON.stringify({

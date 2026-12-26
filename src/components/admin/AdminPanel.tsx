@@ -2,10 +2,15 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeftRight,
+  Check,
   ClipboardCheck,
+  Copy,
   DatabaseBackup,
+  Eye,
+  EyeOff,
   FolderKanban,
   History,
+  KeyRound,
   Lock,
   Megaphone,
   RefreshCw,
@@ -37,7 +42,6 @@ import {
   fetchAuditLogs,
   fetchApprovalQueue,
   fetchRolePermissionMatrix,
-  getAdminSessionCredentialMap,
   getLastBackupTimestamp,
   getPharmaRoleMeta,
   getPortalAccessMeta,
@@ -48,7 +52,6 @@ import {
   provisionExtendedUserFields,
   resolveApprovalRequest,
   type RolePermissionMatrix,
-  saveAdminSessionCredential,
   saveRolePermissionMatrix,
   type SessionCredentialEntry,
   type UpdateAdminUserPayload,
@@ -138,7 +141,20 @@ const AdminPanel: React.FC = () => {
   const [offboardTargetUser, setOffboardTargetUser] = useState<AdminUserRecord | null>(null);
   const [sessionCredentials, setSessionCredentials] = useState<
     Record<string, SessionCredentialEntry>
-  >(() => getAdminSessionCredentialMap());
+  >({});
+  // One-time in-memory password copy modal (never written to sessionStorage/localStorage)
+  const [oneTimePwdModal, setOneTimePwdModal] = useState<{
+    title: string;
+    email: string;
+    password: string;
+  } | null>(null);
+  const [oneTimePwdVisible, setOneTimePwdVisible] = useState(false);
+  const [oneTimePwdCopied, setOneTimePwdCopied] = useState(false);
+
+  // Purge any legacy plaintext credentials stored by older versions
+  useEffect(() => {
+    clearAdminSessionCredentials();
+  }, []);
 
   const [matrix, setMatrix] = useState<RolePermissionMatrix>(DEFAULT_ROLE_PERMISSION_MATRIX);
   const [approvals, setApprovals] = useState<ApprovalRequestItem[]>([]);
@@ -375,8 +391,13 @@ const AdminPanel: React.FC = () => {
     }
 
     if (target.email) {
-      saveAdminSessionCredential(target.email, newPassword);
-      setSessionCredentials(getAdminSessionCredentialMap());
+      setOneTimePwdVisible(false);
+      setOneTimePwdCopied(false);
+      setOneTimePwdModal({
+        title: 'Temporary Password Updated',
+        email: target.email,
+        password: newPassword,
+      });
     }
 
     await recordAudit({
@@ -438,8 +459,13 @@ const AdminPanel: React.FC = () => {
       severity: 'info',
     });
 
-    saveAdminSessionCredential(payload.email, payload.password);
-    setSessionCredentials(getAdminSessionCredentialMap());
+    setOneTimePwdVisible(false);
+    setOneTimePwdCopied(false);
+    setOneTimePwdModal({
+      title: `Account Created: ${payload.name}`,
+      email: payload.email,
+      password: payload.password,
+    });
     const refreshed = await fetchAdminUsers(currentUser?.id);
     setUsers(refreshed);
     addToast(`${payload.name} added to Madrosc CRM`, 'success');
@@ -584,8 +610,6 @@ const AdminPanel: React.FC = () => {
   const handleChangePassword = async (newPassword: string) => {
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     if (error) throw error;
-    saveAdminSessionCredential(actorEmail, newPassword);
-    setSessionCredentials(getAdminSessionCredentialMap());
     await recordAudit({
       category: 'Security',
       actionTitle: 'Admin Password Changed',
@@ -1009,6 +1033,100 @@ const AdminPanel: React.FC = () => {
           onDownloadCsvBackup={handleDownloadCsvBackup}
           onDeleteAllClients={handleDeleteAllClients}
         />
+      )}
+
+      {/* One-Time Temporary Password Modal (Strict In-Memory Only — Cleared on Close) */}
+      {oneTimePwdModal && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="one-time-pwd-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-amber-300 dark:border-amber-700/70 bg-card shadow-2xl overflow-hidden">
+            <div className="flex items-center gap-2.5 border-b border-border bg-amber-50/80 dark:bg-amber-950/35 px-5 py-4">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                <KeyRound className="size-4" />
+              </span>
+              <div className="min-w-0">
+                <h3 id="one-time-pwd-title" className="text-sm font-bold text-foreground truncate">
+                  {oneTimePwdModal.title}
+                </h3>
+                <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                  Shown once only — copy now
+                </p>
+              </div>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs">
+              <p className="text-muted-foreground leading-relaxed">
+                For security, Madrosc CRM never saves plaintext passwords in browser storage. Copy this
+                password before closing — it will be cleared from memory immediately.
+              </p>
+
+              <div className="rounded-lg border border-border bg-muted/40 p-3 space-y-2">
+                <div>
+                  <span className="block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Account Email
+                  </span>
+                  <span className="font-mono font-semibold text-foreground select-all">
+                    {oneTimePwdModal.email}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-border">
+                  <div className="min-w-0">
+                    <span className="block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Password
+                    </span>
+                    <span className="font-mono text-sm font-bold text-foreground select-all break-all">
+                      {oneTimePwdVisible ? oneTimePwdModal.password : '••••••••••••'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setOneTimePwdVisible((v) => !v)}
+                      title={oneTimePwdVisible ? 'Hide password' : 'Show password'}
+                      className="rounded-md border border-border bg-background p-1.5 text-muted-foreground hover:text-foreground cursor-pointer"
+                    >
+                      {oneTimePwdVisible ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard
+                          .writeText(oneTimePwdModal.password)
+                          .then(() => {
+                            setOneTimePwdCopied(true);
+                            addToast('Password copied to clipboard.', 'success');
+                          })
+                          .catch(() => addToast('Unable to copy automatically — reveal & copy manually.', 'error'));
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1.5 text-[11px] font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer"
+                    >
+                      {oneTimePwdCopied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                      {oneTimePwdCopied ? 'Copied' : 'Copy Password'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end border-t border-border bg-muted/30 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setOneTimePwdModal(null);
+                  setOneTimePwdVisible(false);
+                  setOneTimePwdCopied(false);
+                }}
+                className="rounded-lg bg-foreground px-4 py-2 text-xs font-semibold text-background hover:opacity-90 cursor-pointer"
+              >
+                I Have Copied It — Close
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Subtle Footer Compliance Bar */}

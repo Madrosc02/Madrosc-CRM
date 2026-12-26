@@ -1332,9 +1332,9 @@ export async function downloadWorkspaceClientsCsv(payload: {
 }
 
 // ============================================================================
-// Admin Session Provisioned Credentials Vault (sessionStorage-only)
-// Supabase Auth stores passwords via one-way bcrypt; only credentials created
-// or updated by Admin during this browser session can be displayed here.
+// Admin One-Time Credential Types (NEVER persisted to sessionStorage/localStorage)
+// Supabase Auth stores passwords via one-way bcrypt; temporary passwords live
+// strictly in React memory inside a One-Time Copy Modal and are wiped on close.
 // ============================================================================
 
 const ADMIN_CREDENTIAL_VAULT_KEY = 'madrosc_admin_session_credentials_v1';
@@ -1345,34 +1345,21 @@ export interface SessionCredentialEntry {
 }
 
 export function getAdminSessionCredentialMap(): Record<string, SessionCredentialEntry> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = sessionStorage.getItem(ADMIN_CREDENTIAL_VAULT_KEY);
-    if (!raw) return {};
-    return JSON.parse(raw) as Record<string, SessionCredentialEntry>;
-  } catch {
-    return {};
-  }
+  // Purge any legacy plaintext cache from prior sessions
+  clearAdminSessionCredentials();
+  return {};
 }
 
-export function saveAdminSessionCredential(email: string, password: string): void {
-  if (typeof window === 'undefined' || !email || !password) return;
-  try {
-    const map = getAdminSessionCredentialMap();
-    map[email.trim().toLowerCase()] = {
-      password,
-      updatedAt: new Date().toISOString(),
-    };
-    sessionStorage.setItem(ADMIN_CREDENTIAL_VAULT_KEY, JSON.stringify(map));
-  } catch {
-    // Ignore storage errors
-  }
+export function saveAdminSessionCredential(_email: string, _password: string): void {
+  // Intentionally a no-op: plaintext passwords must never be written to browser storage.
+  clearAdminSessionCredentials();
 }
 
 export function clearAdminSessionCredentials(): void {
   if (typeof window === 'undefined') return;
   try {
     sessionStorage.removeItem(ADMIN_CREDENTIAL_VAULT_KEY);
+    localStorage.removeItem(ADMIN_CREDENTIAL_VAULT_KEY);
   } catch {
     // Ignore
   }

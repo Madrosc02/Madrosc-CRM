@@ -1521,8 +1521,8 @@ const mapProduct = (data: any): Product => ({
     id: data.id,
     brandName: data.brand_name,
     composition: data.composition,
-    mrp: Number(data.mrp),
-    purchaseRate: Number(data.purchase_rate),
+    mrp: Number(data.mrp) || 0,
+    purchaseRate: data.purchase_rate !== null && data.purchase_rate !== undefined ? Number(data.purchase_rate) : 0,
     packing: data.packing,
     segment: data.segment,
     hsnCode: data.hsn_code,
@@ -1544,15 +1544,48 @@ const mapProduct = (data: any): Product => ({
     updatedAt: data.updated_at
 });
 
+const PRIMARY_OWNER_EMAIL = 'mirmehrajahmad31@gmail.com';
+const SAFE_PRODUCT_COLUMNS =
+    'id, brand_name, composition, mrp, packing, segment, hsn_code, gst_percentage, indication_summary, search_keywords, clinical_uses, lifecycle_tag, peak_season_months, status, created_at, updated_at';
+
 export const fetchProducts = async (): Promise<Product[]> => {
     await ensureAuthenticatedSession();
-    const { data, error } = await supabase
-        .from('products')
-        .select('*')
-        .order('brand_name', { ascending: true });
 
-    if (error) throw error;
-    return (data || []).map(mapProduct);
+    const { data: userRes } = await supabase.auth.getUser();
+    const callerEmail = (userRes?.user?.email || '').trim().toLowerCase();
+
+    // Super Admin Owner receives full catalog (UI cost toggle still defaults to Hidden on load)
+    if (callerEmail === PRIMARY_OWNER_EMAIL) {
+        const rows = await fetchAllPaginated('products', '*', 'brand_name', true);
+        return rows.map(mapProduct);
+    }
+
+    // Non-owner users: strictly route through server-side trade-secret firewall RPC (paginated)
+    try {
+        const all: any[] = [];
+        const chunkSize = 1000;
+        for (let i = 0; i < 50; i += 1) {
+            const from = i * chunkSize;
+            const to = from + chunkSize - 1;
+            const { data, error } = await supabase
+                .rpc('fetch_crm_products_safe')
+                .range(from, to);
+            if (error) throw error;
+            const batch = data || [];
+            all.push(...batch);
+            if (batch.length < chunkSize) break;
+        }
+        return all.map(mapProduct);
+    } catch (rpcErr: any) {
+        const msg = String(rpcErr?.message || '');
+        const isMissingRpc =
+            rpcErr?.code === 'PGRST202' || /function .*fetch_crm_products_safe|schema cache/i.test(msg);
+        if (!isMissingRpc) throw rpcErr;
+
+        // Pre-migration safe fallback: explicit non-sensitive column projection only (NEVER SELECT *)
+        const rows = await fetchAllPaginated('products', SAFE_PRODUCT_COLUMNS, 'brand_name', true);
+        return rows.map(mapProduct);
+    }
 };
 
 export const addProduct = async (formData: ProductFormData): Promise<Product> => {

@@ -90,6 +90,38 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    // Protect primary Super Admin owner account from password resets by secondary admins
+    if (callerEmail !== PRIMARY_OWNER_EMAIL) {
+      const { data: targetUserRes, error: targetLookupErr } =
+        await adminClient.auth.admin.getUserById(targetUserId);
+      const resolvedTargetEmail = (
+        targetUserRes?.user?.email ||
+        targetEmail ||
+        ''
+      )
+        .trim()
+        .toLowerCase();
+
+      if (targetLookupErr) {
+        return new Response(
+          JSON.stringify({ error: 'Unable to verify target user identity.' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (
+        resolvedTargetEmail === PRIMARY_OWNER_EMAIL ||
+        targetEmail.trim().toLowerCase() === PRIMARY_OWNER_EMAIL
+      ) {
+        return new Response(
+          JSON.stringify({
+            error: 'Forbidden: Only the primary Super Admin owner may change their own password.',
+          }),
+          { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+    }
+
     if (newPassword.length < 8) {
       return new Response(
         JSON.stringify({ error: 'Password must be at least 8 characters long.' }),

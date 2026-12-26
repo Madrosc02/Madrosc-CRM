@@ -9,7 +9,41 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-hub-signature-256',
 };
 
-const EXECUTIVES = ['Sneha M.', 'Arjun V.', 'Rajesh K.'];
+function timingSafeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length || a.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function verifyMetaHmacSignature(
+  rawBody: string,
+  signatureHeader: string | null,
+  appSecret: string,
+): Promise<boolean> {
+  if (!signatureHeader || !appSecret) return false;
+  const trimmed = signatureHeader.trim();
+  if (!trimmed.toLowerCase().startsWith('sha256=')) return false;
+  const providedHex = trimmed.slice(7).trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(providedHex)) return false;
+
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(appSecret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sigBuf = await crypto.subtle.sign('HMAC', key, encoder.encode(rawBody));
+  const computedHex = Array.from(new Uint8Array(sigBuf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+
+  return timingSafeEqualHex(computedHex, providedHex);
+}
 
 function normalizeIndianPhone(raw?: string | null): string {
   const digits = String(raw || '').replace(/\D/g, '');
@@ -44,15 +78,23 @@ Deno.serve(async (req: Request) => {
     return new Response('ok', { headers: corsHeaders });
   }
 
-  // 1. Meta Lead Ads Webhook Verification Challenge (GET)
+  // 1. Meta Lead Ads Webhook Verification Challenge (GET) — Fail Closed
   if (req.method === 'GET') {
     const url = new URL(req.url);
     const mode = url.searchParams.get('hub.mode');
     const token = url.searchParams.get('hub.verify_token');
     const challenge = url.searchParams.get('hub.challenge');
-    const expectedToken = Deno.env.get('META_WEBHOOK_VERIFY_TOKEN') || 'madrosc_meta_verify_2026';
+    const expectedToken =
+      Deno.env.get('META_VERIFY_TOKEN') || Deno.env.get('META_WEBHOOK_VERIFY_TOKEN') || '';
 
-    if (mode === 'subscribe' && token === expectedToken && challenge) {
+    if (!expectedToken) {
+      return new Response(
+        JSON.stringify({ error: 'Server misconfiguration: META_VERIFY_TOKEN is not set.' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (mode === 'subscribe' && token && timingSafeEqualHex(token, expectedToken) && challenge) {
       return new Response(challenge, {
         status: 200,
         headers: { ...corsHeaders, 'Content-Type': 'text/plain' },
@@ -81,8 +123,29 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    const appSecret = Deno.env.get('META_APP_SECRET') || '';
+    if (!appSecret) {
+      return new Response(
+        JSON.stringify({ error: 'Server misconfiguration: META_APP_SECRET is not set.' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
+    const rawBody = await req.text();
+    const sigValid = await verifyMetaHmacSignature(
+      rawBody,
+      req.headers.get('x-hub-signature-256'),
+      appSecret,
+    );
+    if (!sigValid) {
+      return new Response(
+        JSON.stringify({ error: 'Unauthorized: Invalid or missing x-hub-signature-256 signature.' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
     const supabase = createClient(supabaseUrl, serviceRoleKey);
-    const body = await req.json();
+    const body = JSON.parse(rawBody);
 
     // Parse Meta Lead Ads envelope OR direct JSON webhook payload
     let normalizedPayload: Record<string, any> = body;
@@ -135,17 +198,45 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // 3. Round-Robin Executive Assignment
-    const { data: lastLead } = await supabase
-      .from('leads')
-      .select('assigned_to')
-      .eq('is_demo', isDemo)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    // 3. Round-Robin Executive Assignment from live active/approved Acquisition team
+    const { data: teamRows } = await supabase
+      .from('user_roles')
+      .select('display_name, name, email, role, enterprise_role, workspace_access, status, is_active')
+      .eq('status', 'approved');
 
-    const lastIdx = lastLead?.assigned_to ? EXECUTIVES.indexOf(lastLead.assigned_to) : -1;
-    const nextExecutive = EXECUTIVES[(lastIdx + 1) % EXECUTIVES.length];
+    const activeExecPool = (teamRows || [])
+      .filter((r: any) => {
+        if (r.is_active === false) return false;
+        const ws = String(r.workspace_access || '');
+        const ent = String(r.enterprise_role || '').toLowerCase();
+        const email = String(r.email || '').toLowerCase();
+        if (email === 'mirmehrajahmad31@gmail.com') return false;
+        return (
+          ws === 'leads_acquisition' ||
+          ws === 'both' ||
+          ent === 'acquisition_exec' ||
+          ent === 'sales_executive' ||
+          ent === 'sales_manager'
+        );
+      })
+      .map((r: any) => String(r.display_name || r.name || (r.email ? r.email.split('@')[0] : '')).trim())
+      .filter((n: string) => Boolean(n));
+
+    const uniqueExecPool = Array.from(new Set(activeExecPool)).sort();
+    let nextExecutive = 'Unassigned';
+
+    if (uniqueExecPool.length > 0) {
+      const { data: lastLead } = await supabase
+        .from('leads')
+        .select('assigned_to')
+        .eq('is_demo', isDemo)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      const lastIdx = lastLead?.assigned_to ? uniqueExecPool.indexOf(lastLead.assigned_to) : -1;
+      nextExecutive = uniqueExecPool[(lastIdx + 1) % uniqueExecPool.length];
+    }
 
     // 4. Canonicalize State/District against master_districts
     const rawState = String(normalizedPayload.state || 'Haryana').trim();

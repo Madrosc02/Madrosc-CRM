@@ -137,11 +137,8 @@ const EXEC_ROLE_STORAGE_KEY = 'madrosc_exec_roles'
 const ENTERPRISE_SETTINGS_STORAGE_KEY = 'madrosc_enterprise_settings_v1'
 export const WORKSPACE_UPDATED_EVENT = 'madrosc:workspace-updated'
 
-const DEFAULT_EXEC_ROLES: Record<string, ExecutiveRole> = {
-  'Rajesh K.': 'Senior Exec',
-  'Sneha M.': 'Senior Exec',
-  'Arjun V.': 'Acquisition Exec',
-}
+// Never seed hardcoded fake executive names in live defaults
+const DEFAULT_EXEC_ROLES: Record<string, ExecutiveRole> = {}
 
 export const DEFAULT_WORKSPACE_BRANDING: WorkspaceBranding = {
   appName: 'Madrosc CRM',
@@ -170,34 +167,30 @@ export const DEFAULT_ENTERPRISE_SETTINGS: EnterpriseSettings = {
   company: {
     legalCompanyName: 'Madrosc Pharma',
     editionLabel: 'Enterprise',
-    officeAddress: 'Plot 142, Industrial Area Phase II, Chandigarh - 160002',
-    officialPhone: '+91 172 400 8899',
-    officialEmail: 'care@madroscpharma.in',
-    gstin: '04AABCM1234K1Z5',
-    dl20bNumber: 'CHD-20B-2024-1182',
-    dl20bExpiry: '2028-03-31',
-    dl21bNumber: 'CHD-21B-2024-1183',
-    dl21bExpiry: '2028-03-31',
-    fssaiNumber: '10824005000319',
-    bankName: 'HDFC Bank Ltd.',
-    bankAccountNumber: '50200048192011',
-    bankIfsc: 'HDFC0000104',
-    upiId: 'madroscpharma@hdfcbank',
+    officeAddress: '',
+    officialPhone: '',
+    officialEmail: '',
+    gstin: '',
+    dl20bNumber: '',
+    dl20bExpiry: '',
+    dl21bNumber: '',
+    dl21bExpiry: '',
+    fssaiNumber: '',
+    bankName: '',
+    bankAccountNumber: '',
+    bankIfsc: '',
+    upiId: '',
     logoDataUrl: '',
   },
   targets: {
-    monthlyRevenueTarget: 4000000,
-    fyQuotas: buildDefaultFyQuotas(4000000),
+    monthlyRevenueTarget: 0,
+    fyQuotas: buildDefaultFyQuotas(0),
     seasonalWeights: {
       days1to10Pct: 40,
       days11to20Pct: 22,
       days21toEndPct: 38,
     },
-    executiveMatrix: [
-      { owner: 'Sneha M.', role: 'Senior Exec', monthlyTarget: 1500000, dailyCallGoal: 28, dailyQuoteGoal: 7 },
-      { owner: 'Arjun V.', role: 'Acquisition Exec', monthlyTarget: 1100000, dailyCallGoal: 32, dailyQuoteGoal: 8 },
-      { owner: 'Rajesh K.', role: 'Senior Exec', monthlyTarget: 1400000, dailyCallGoal: 25, dailyQuoteGoal: 6 },
-    ],
+    executiveMatrix: [],
   },
   guardrails: {
     repAutoApprovedMarginPct: 30,
@@ -243,7 +236,7 @@ export const DEFAULT_ENTERPRISE_SETTINGS: EnterpriseSettings = {
       batchCol: 'Batch No',
       expiryCol: 'Exp Date',
       mrpCol: 'MRP',
-      ptrCol: 'Rate / PTR',
+      ptrCol: 'Rate',
       stockBoxesCol: 'Closing Stock',
       hsnCol: 'HSN Code',
     },

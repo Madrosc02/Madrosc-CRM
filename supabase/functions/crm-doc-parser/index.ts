@@ -244,19 +244,29 @@ async function callGemini(
     })
   }
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts }],
-        generationConfig: { responseMimeType: 'application/json' },
-      }),
-    },
-  )
+  const models = ['gemini-2.5-flash', 'gemini-flash-latest']
+  let res: Response | null = null
 
-  if (!res.ok) return null
+  for (const model of models) {
+    const attempt = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: { responseMimeType: 'application/json' },
+        }),
+      },
+    )
+    res = attempt
+    if (attempt.status !== 404) break
+  }
+
+  if (!res || !res.ok) return null
   const json = await res.json()
   const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text
   if (!rawText) return null

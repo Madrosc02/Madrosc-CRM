@@ -689,10 +689,24 @@ const ProformaGeneratorPage: React.FC = () => {
     }
   };
 
+  const missingStatutoryFields = useMemo(() => {
+    const missing: string[] = [];
+    if (!company.gstin?.trim()) missing.push('GSTIN');
+    if (!company.dl20bNumber?.trim() || !company.dl21bNumber?.trim()) missing.push('DL 20B/21B');
+    if (!company.bankAccountNumber?.trim() || !company.bankIfsc?.trim()) missing.push('Bank A/C & IFSC');
+    return missing;
+  }, [company]);
+
   const handlePrintOrPdf = () => {
     if (items.length === 0) {
       addToast('Add at least one SKU before exporting PDF.', 'info');
       return;
+    }
+    if (!isDemoMode && missingStatutoryFields.length > 0) {
+      addToast(
+        `Configure company ${missingStatutoryFields.join(', ')} in Settings before sharing live Proformas.`,
+        'info',
+      );
     }
     const payload = buildProformaPayload();
     const ok = openProformaPrintWindow({
@@ -725,6 +739,29 @@ const ProformaGeneratorPage: React.FC = () => {
 
   return (
     <div className="space-y-4 pb-8">
+      {/* Live Statutory/Bank Completeness Warning (Non-Blocking) */}
+      {!isDemoMode && missingStatutoryFields.length > 0 && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/35 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>
+              <strong>Configure company GSTIN / Bank details in Settings</strong> before sharing live Proformas (missing:{' '}
+              {missingStatutoryFields.join(', ')}).
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/settings')}
+            className="shrink-0 rounded-lg border border-amber-400 dark:border-amber-600 bg-white dark:bg-slate-900 px-3 py-1 text-[11px] font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-950/60 cursor-pointer"
+          >
+            Open Settings →
+          </button>
+        </div>
+      )}
+
       {/* Top Action Bar */}
       <div className="card-base p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
