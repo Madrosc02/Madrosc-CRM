@@ -197,7 +197,7 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
   return (
     <div
       className={cn(
-        'relative flex min-h-dvh w-full max-w-full overflow-x-clip bg-background text-foreground font-sans',
+        'relative flex h-dvh w-full max-w-full overflow-hidden bg-background text-foreground font-sans',
         dlpShieldActive && 'select-none print:hidden',
       )}
     >
@@ -216,7 +216,7 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
         aria-label="Growth & Acquisition navigation"
         className={cn(
           'fixed inset-y-0 left-0 z-50 flex w-64 flex-col bg-sidebar text-sidebar-foreground transition-all duration-200',
-          'lg:sticky lg:top-0 lg:z-auto lg:h-dvh lg:translate-x-0 shrink-0',
+          'lg:relative lg:inset-auto lg:z-auto lg:h-full lg:translate-x-0 shrink-0',
           isRailCollapsed ? 'lg:w-16' : 'lg:w-56 xl:w-60',
           isMobileOpen ? 'translate-x-0' : '-translate-x-full',
         )}
@@ -382,9 +382,9 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
         </div>
       </aside>
 
-      {/* Main Content */}
-      <div className="flex min-w-0 w-full max-w-full flex-1 flex-col app-canvas overflow-x-clip">
-        <header className="sticky top-0 z-40 w-full max-w-full overflow-x-hidden border-b border-border bg-card/95 backdrop-blur">
+      {/* Main Content — Unified Viewport-Locked Scroll Architecture */}
+      <div className="flex min-w-0 min-h-0 h-full flex-1 flex-col app-canvas overflow-hidden">
+        <header className="shrink-0 z-30 w-full max-w-full overflow-x-hidden border-b border-border bg-card/95 backdrop-blur">
           <div className="flex h-14 w-full max-w-full min-w-0 items-center justify-between gap-3 px-4 md:px-5">
             <div className="flex items-center gap-2 min-w-0 shrink">
               <button
@@ -513,16 +513,18 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
           </div>
         </header>
 
-        <main
-          className={cn(
-            'mx-auto flex w-full min-w-0 flex-1 flex-col gap-4 overflow-x-clip',
-            isCallModeRoute
-              ? 'max-w-[1680px] px-3 py-2.5 md:px-5 md:py-3'
-              : 'max-w-7xl px-4 py-5 md:px-6 md:py-6 gap-5',
-          )}
-        >
-          {children}
-        </main>
+        <div className="relative flex-1 min-h-0 overflow-y-auto overflow-x-clip">
+          <main
+            className={cn(
+              'mx-auto flex w-full min-w-0 flex-col gap-4',
+              isCallModeRoute
+                ? 'max-w-[1680px] px-3 py-2.5 md:px-5 md:py-3'
+                : 'max-w-7xl px-4 py-5 md:px-6 md:py-6 gap-5',
+            )}
+          >
+            {children}
+          </main>
+        </div>
       </div>
       <GrowthCommandBar isOpen={cmdOpen} onOpenChange={setCmdOpen} />
     </div>

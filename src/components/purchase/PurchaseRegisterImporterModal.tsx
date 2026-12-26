@@ -621,20 +621,20 @@ export const PurchaseRegisterImporterModal: React.FC<PurchaseRegisterImporterMod
             )}
 
             {/* Preview Table */}
-            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-border">
-              <table className="w-full min-w-[1000px] text-left text-[11px]">
-                <thead className="bg-slate-100 dark:bg-muted text-[10px] font-bold uppercase text-slate-600">
+            <div className="relative overflow-x-auto rounded-xl border border-slate-200 dark:border-border">
+              <table className="w-full text-left text-[11px]">
+                <thead className="sticky top-0 z-10 border-b border-[#C7D9F2] bg-[#EBF2FC] text-[10px] font-semibold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200">
                   <tr>
-                    <th className="px-2.5 py-2">PO Ref #</th>
+                    <th className="px-2 py-2">PO Ref</th>
                     <th className="px-2 py-2">Date</th>
-                    <th className="px-2 py-2">Brand &amp; Composition</th>
+                    <th className="px-2 py-2">Brand &amp; Comp.</th>
                     <th className="px-2 py-2">Manufacturer</th>
                     <th className="px-2 py-2">Stage</th>
-                    <th className="px-2 py-2 text-right">Qty</th>
-                    <th className="px-2 py-2 text-right">Rate (₹)</th>
-                    <th className="px-2 py-2 text-right">Total (₹)</th>
+                    <th className="px-2 py-2 text-right tabular-nums">Qty</th>
+                    <th className="px-2 py-2 text-right tabular-nums">Rate</th>
+                    <th className="px-2 py-2 text-right tabular-nums">Total</th>
                     <th className="px-2 py-2">Payment</th>
-                    <th className="px-2 py-2">Notes / Flags</th>
+                    <th className="px-2 py-2">Flags</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-border">

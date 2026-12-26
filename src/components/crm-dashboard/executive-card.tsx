@@ -147,16 +147,16 @@ export function ExecutiveMatrixView({
           No executive data matches the current filters.
         </p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[980px] text-left text-sm">
-            <thead className="border-y border-border bg-muted/60 text-xs font-medium text-muted-foreground">
+        <div className="relative overflow-x-auto">
+          <table className="w-full min-w-0 text-left text-[13px]">
+            <thead className="sticky top-0 z-10 border-y border-[#C7D9F2] bg-[#EBF2FC] text-[10.5px] font-semibold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200">
               <tr>
-                <th scope="col" className="px-5 py-2.5 font-medium">Executive &amp; 6M trend</th>
-                <th scope="col" className="px-3 py-2.5 font-medium">Target vs. billed MTD</th>
-                <th scope="col" className="px-3 py-2.5 font-medium">Collections vs. overdue</th>
-                <th scope="col" className="px-3 py-2.5 font-medium">Activity telemetry (MTD)</th>
-                <th scope="col" className="px-3 py-2.5 font-medium">Conversion &amp; AOV</th>
-                <th scope="col" className="px-5 py-2.5 text-right font-medium">SLA &amp; coach</th>
+                <th scope="col" className="px-3 py-2.5">Executive &amp; 6M trend</th>
+                <th scope="col" className="px-2.5 py-2.5">Target vs. billed MTD</th>
+                <th scope="col" className="px-2.5 py-2.5">Collections vs. overdue</th>
+                <th scope="col" className="px-2.5 py-2.5">Activity telemetry</th>
+                <th scope="col" className="px-2.5 py-2.5">Conversion &amp; AOV</th>
+                <th scope="col" className="px-3 py-2.5 text-right">SLA &amp; coach</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">

@@ -1334,7 +1334,7 @@ export const AcquisitionCallModePage: React.FC = () => {
       ) : (
         <>
           {/* 2. STICKY CORPORATE SLATE-NAVY LEAD COMMAND BANNER (Fixed Balanced Height — Zero Scroll Blink) */}
-          <div className="sticky top-14 z-30 -mx-3 px-3 md:-mx-5 md:px-5 pt-0.5 pb-0 bg-background/95 backdrop-blur-sm space-y-1.5">
+          <div className="sticky top-0 z-30 -mx-3 px-3 md:-mx-5 md:px-5 pt-0.5 pb-0 bg-background/95 backdrop-blur-sm space-y-1.5">
           <section
             aria-label="Active lead command console"
             className="rounded-2xl border border-[#2C476B] bg-gradient-to-r from-[#162338] via-[#1B2F4A] to-[#1E3A5F] text-white shadow-md overflow-hidden"

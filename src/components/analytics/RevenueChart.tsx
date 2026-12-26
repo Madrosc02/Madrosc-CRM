@@ -186,7 +186,9 @@ const RevenueChart: React.FC<RevenueChartProps> = ({ data, filteredCustomers }) 
                     color: '#fff',
                   }}
                   formatter={(value: any, name: any) => [
-                    formatINR(Number(value) || 0),
+                    value === null || value === undefined
+                      ? 'No prior target'
+                      : formatINR(Number(value) || 0),
                     name === 'actual' ? actualLabel : targetLabel,
                   ]}
                 />
@@ -203,6 +205,7 @@ const RevenueChart: React.FC<RevenueChartProps> = ({ data, filteredCustomers }) 
                   dataKey="target"
                   stroke="#94a3b8"
                   dot={false}
+                  connectNulls={false}
                   strokeDasharray="5 5"
                   strokeWidth={2}
                 />
@@ -237,7 +240,9 @@ const RevenueChart: React.FC<RevenueChartProps> = ({ data, filteredCustomers }) 
                   }}
                   cursor={{ fill: '#f1f5f9' }}
                   formatter={(value: any, name: any) => [
-                    formatINR(Number(value) || 0),
+                    value === null || value === undefined
+                      ? 'No prior target'
+                      : formatINR(Number(value) || 0),
                     name === 'actual' ? actualLabel : targetLabel,
                   ]}
                 />

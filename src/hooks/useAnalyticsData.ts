@@ -13,7 +13,8 @@ import { formatINR } from '../lib/currencyFormat';
 export interface RevenueData {
   month: string;
   actual: number;
-  target: number;
+  target: number | null;
+  priorActual: number | null;
 }
 
 export interface InsightItem {
@@ -43,8 +44,6 @@ export interface HealthScoreData {
   concerns: string[];
   actions: HealthAction[];
 }
-
-const toLocalDummy = 0; // removed duplicate parseLocalDate
 
 export const useAnalyticsData = (filteredCustomers?: Customer[]) => {
   const {
@@ -134,6 +133,8 @@ export const useAnalyticsData = (filteredCustomers?: Customer[]) => {
     }
 
     const baseTarget = unifiedMetrics.monthlyTarget;
+    const fyQuotas = userSettings?.enterpriseSettings?.targets?.fyQuotas;
+    const monthKeys = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'] as const;
 
     // Generate month objects between startD and endD
     let currentD = new Date(startD);
@@ -141,26 +142,38 @@ export const useAnalyticsData = (filteredCustomers?: Customer[]) => {
       const key = `${currentD.getFullYear()}-${currentD.getMonth()}`;
       const actual = monthlySales[key] || 0;
 
-      // Use authoritative monthly target for current month; prior months track 10% growth or base target
       const isCurrentMonth =
         currentD.getFullYear() === now.getFullYear() && currentD.getMonth() === now.getMonth();
       const prev = new Date(currentD.getFullYear(), currentD.getMonth() - 1, 1);
-      const prevMonthActual = monthlySales[`${prev.getFullYear()}-${prev.getMonth()}`] || 0;
-      const target = isCurrentMonth
-        ? baseTarget
-        : Math.max(prevMonthActual > 0 ? Math.round(prevMonthActual * 1.1) : baseTarget, baseTarget);
+      const prevKey = `${prev.getFullYear()}-${prev.getMonth()}`;
+      const prevActual = Object.prototype.hasOwnProperty.call(monthlySales, prevKey)
+        ? monthlySales[prevKey]
+        : null;
+
+      // Never synthesize fake prior-month targets (no prevMonthActual * 1.1 fabrication):
+      // Current month uses authoritative monthly target; prior months use stored FY quota only if configured (>0), else null.
+      let target: number | null = null;
+      if (isCurrentMonth) {
+        target = baseTarget > 0 ? baseTarget : null;
+      } else if (fyQuotas) {
+        const stored = Number(fyQuotas[monthKeys[currentD.getMonth()]]);
+        if (Number.isFinite(stored) && stored > 0) {
+          target = stored;
+        }
+      }
 
       data.push({
         month: currentD.toLocaleString('default', { month: 'short' }) + (startD.getFullYear() !== endD.getFullYear() ? ` '${currentD.getFullYear().toString().slice(2)}` : ''),
         actual,
         target,
+        priorActual: prevActual,
       });
 
       currentD = new Date(currentD.getFullYear(), currentD.getMonth() + 1, 1);
     }
 
     return data;
-  }, [allSales, invoices, customers, filteredCustomers, allowedCustomerIds, analyticsFilters.dateRange, unifiedMetrics.monthlyTarget]);
+  }, [allSales, invoices, customers, filteredCustomers, allowedCustomerIds, analyticsFilters.dateRange, unifiedMetrics.monthlyTarget, userSettings?.enterpriseSettings?.targets?.fyQuotas]);
 
   const unifiedRisks = useMemo(
     () => analyzeUnifiedClientRisks({ customers, invoices, payments: allPayments }),

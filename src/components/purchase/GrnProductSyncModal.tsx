@@ -513,23 +513,23 @@ export const GrnProductSyncModal: React.FC<GrnProductSyncModalProps> = ({
             </div>
 
             {/* Editable Catalog Review Table */}
-            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-border">
-              <table className="w-full min-w-[1100px] text-left text-[11px]">
-                <thead className="bg-slate-100 dark:bg-muted text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-muted-foreground">
+            <div className="relative overflow-x-auto rounded-xl border border-slate-200 dark:border-border">
+              <table className="w-full text-left text-[11px]">
+                <thead className="sticky top-0 z-10 border-b border-[#C7D9F2] bg-[#EBF2FC] text-[10px] font-semibold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200">
                   <tr>
-                    <th className="px-2.5 py-2.5 w-8">Sync</th>
-                    <th className="px-2.5 py-2.5 w-36">Action</th>
-                    <th className="px-2.5 py-2.5 w-44">Brand Name *</th>
-                    <th className="px-2.5 py-2.5 w-48">Composition / Salt *</th>
-                    <th className="px-2.5 py-2.5 w-28">Segment</th>
-                    <th className="px-2.5 py-2.5 w-24">Packing</th>
-                    <th className="px-2.5 py-2.5 w-20">HSN / GST%</th>
-                    <th className="px-2.5 py-2.5 w-24">Batch No.</th>
-                    <th className="px-2.5 py-2.5 w-28">Mfg / Exp</th>
-                    <th className="px-2.5 py-2.5 w-20 text-right">MRP (₹)</th>
-                    <th className="px-2.5 py-2.5 w-20 text-right">Recd Qty</th>
-                    <th className="px-2.5 py-2.5 w-28 text-right">Franchise Rate (₹)</th>
-                    <th className="px-2.5 py-2.5 w-20 text-center">Stock?</th>
+                    <th className="px-2 py-2 w-8">Sync</th>
+                    <th className="px-2 py-2">Action</th>
+                    <th className="px-2 py-2">Brand *</th>
+                    <th className="px-2 py-2">Composition *</th>
+                    <th className="px-2 py-2">Segment</th>
+                    <th className="px-2 py-2">Pack</th>
+                    <th className="px-2 py-2">HSN/GST</th>
+                    <th className="px-2 py-2">Batch</th>
+                    <th className="px-2 py-2">Mfg/Exp</th>
+                    <th className="px-2 py-2 text-right tabular-nums">MRP</th>
+                    <th className="px-2 py-2 text-right tabular-nums">Qty</th>
+                    <th className="px-2 py-2 text-right tabular-nums">Rate (₹)</th>
+                    <th className="px-2 py-2 text-center">Stock?</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-border bg-white dark:bg-card">

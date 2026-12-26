@@ -725,7 +725,7 @@ export const AcquisitionDashboardPage: React.FC = () => {
   return (
     <div className="space-y-5">
       {/* TOP STICKY CONTROL HEADER */}
-      <div className="sticky top-14 z-30 -mx-4 px-4 py-3 md:-mx-6 md:px-6 border-b border-border bg-card/95 backdrop-blur flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+      <div className="sticky top-0 z-30 -mx-4 px-4 py-3 md:-mx-6 md:px-6 border-b border-border bg-card/95 backdrop-blur flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">

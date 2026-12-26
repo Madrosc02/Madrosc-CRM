@@ -37,7 +37,9 @@ export default function RevenueVsTarget() {
           <Tooltip
             contentStyle={{ backgroundColor: 'var(--card)', border: '1px solid var(--border)', borderRadius: '6px' }}
             formatter={(value: any, name: any) => [
-              formatINR(Number(value) || 0),
+              value === null || value === undefined
+                ? 'No prior target'
+                : formatINR(Number(value) || 0),
               name === 'actual' ? 'Actual' : 'Target',
             ]}
           />
@@ -57,6 +59,7 @@ export default function RevenueVsTarget() {
             strokeWidth={2}
             strokeDasharray="5 5"
             name="Target"
+            connectNulls={false}
             dot={{ fill: 'var(--muted-foreground)', r: 4 }}
           />
         </AreaChart>
@@ -65,7 +68,9 @@ export default function RevenueVsTarget() {
       {latest && (
         <div className="mt-6 bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
           <p className="text-sm text-blue-900 dark:text-blue-100 tabular-nums">
-            <strong>{latest.month} Data:</strong> Target: {formatLakhs(latest.target)} | Actual: {formatLakhs(latest.actual)}
+            <strong>{latest.month} Data:</strong> Target:{' '}
+            {latest.target !== null && latest.target > 0 ? formatLakhs(latest.target) : 'No target recorded'} | Actual:{' '}
+            {formatLakhs(latest.actual)}
           </p>
         </div>
       )}

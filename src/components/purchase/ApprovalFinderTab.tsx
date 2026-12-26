@@ -698,16 +698,16 @@ export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
 
       {/* Results Table (Boxed Scrollable With Soft Steel-Blue Sticky Header + Sticky Pagination Footer) */}
       <div className="rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card shadow-sm overflow-hidden flex flex-col">
-        <div className="po-sheet-scrollbar max-h-[60vh] min-h-[380px] overflow-auto">
-          <table className="w-full min-w-[980px] border-separate border-spacing-0 text-left text-xs">
-            <thead className="sticky top-0 z-20 bg-[#EBF2FC] text-[#1E3A5F] text-[11px] font-semibold uppercase tracking-wider dark:bg-slate-800/95 dark:text-slate-200">
+        <div className="relative po-sheet-scrollbar max-h-[60vh] min-h-[380px] overflow-auto">
+          <table className="w-full border-separate border-spacing-0 text-left text-xs">
+            <thead className="sticky top-0 z-20 bg-[#EBF2FC] text-[#1E3A5F] text-[10.5px] font-semibold uppercase tracking-wider dark:bg-slate-800/95 dark:text-slate-200">
               <tr>
-                <th className="border-b border-[#C7D9F2] px-3.5 py-2.5 dark:border-slate-700 w-[32%]">Approved Composition</th>
-                <th className="border-b border-[#C7D9F2] px-3.5 py-2.5 dark:border-slate-700 w-[14%]">Segment &amp; Packing</th>
-                <th className="border-b border-[#C7D9F2] px-3.5 py-2.5 dark:border-slate-700 w-[23%]">Manufacturer</th>
-                <th className="border-b border-[#C7D9F2] px-3.5 py-2.5 dark:border-slate-700 w-[9%]">Approval</th>
-                <th className="border-b border-[#C7D9F2] px-3.5 py-2.5 text-right dark:border-slate-700 w-[10%]">MOQ &amp; Rate</th>
-                <th className="border-b border-[#C7D9F2] px-3.5 py-2.5 text-right dark:border-slate-700 w-[12%]">Actions</th>
+                <th className="border-b border-[#C7D9F2] px-2.5 py-2.5 dark:border-slate-700 w-[30%]">Approved Composition</th>
+                <th className="border-b border-[#C7D9F2] px-2.5 py-2.5 dark:border-slate-700 w-[14%]">Segment &amp; Pack</th>
+                <th className="border-b border-[#C7D9F2] px-2.5 py-2.5 dark:border-slate-700 w-[22%]">Manufacturer</th>
+                <th className="border-b border-[#C7D9F2] px-2 py-2.5 dark:border-slate-700 w-[10%]">Approval</th>
+                <th className="border-b border-[#C7D9F2] px-2.5 py-2.5 text-right dark:border-slate-700 w-[11%]">MOQ &amp; Rate</th>
+                <th className="border-b border-[#C7D9F2] px-2.5 py-2.5 text-right dark:border-slate-700 w-[13%]">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-border">
