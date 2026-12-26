@@ -1,0 +1,15 @@
+# Declarative Supabase Edge Function gateway JWT configuration
+# Project: uxstrrdgyqdrcrpqtkwq (Madrosc Pharma Enterprise CRM)
+
+[functions.ai-remark-parser]
+verify_jwt = true
+
+[functions.crm-doc-parser]
+verify_jwt = true
+
+[functions.admin-set-password]
+verify_jwt = true
+
+[functions.meta-lead-webhook]
+# Externally invoked by Meta Lead Ads; secured internally by HMAC-SHA256 x-hub-signature-256
+verify_jwt = false

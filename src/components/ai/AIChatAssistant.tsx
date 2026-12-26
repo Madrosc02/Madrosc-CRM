@@ -15,6 +15,7 @@ import { useLeads } from '../../contexts/LeadsContext';
 import { useNotifications } from '../notifications/GlobalNotificationCenter';
 import { supabase } from '../../lib/supabase';
 import { formatCallbackIst } from '../common/FollowUpDateTimePicker';
+import { compareRecency, formatOrderRecency } from '../../lib/orderRecency';
 import MarkdownRenderer from '../ui/MarkdownRenderer';
 
 export const AI_ASSISTANT_TOGGLE_EVENT = 'madrosc:toggle-ai-assistant';
@@ -161,12 +162,12 @@ const AIChatAssistant: React.FC = () => {
       .sort(
         (a, b) =>
           (b.outstandingBalance || 0) - (a.outstandingBalance || 0) ||
-          (b.daysSinceLastOrder || 0) - (a.daysSinceLastOrder || 0),
+          compareRecency(a.daysSinceLastOrder, b.daysSinceLastOrder, 'desc'),
       )
       .slice(0, 15)
       .map(
         (c) =>
-          `${c.firmName || c.name} (${c.tier}, ${c.district || c.state || ''}) · Sales/mo: ₹${Number(c.salesThisMonth || 0).toLocaleString('en-IN')} · Due: ₹${Number(c.outstandingBalance || 0).toLocaleString('en-IN')} · Silent: ${c.daysSinceLastOrder || 0}d`,
+          `${c.firmName || c.name} (${c.tier}, ${c.district || c.state || ''}) · Sales/mo: ₹${Number(c.salesThisMonth || 0).toLocaleString('en-IN')} · Due: ₹${Number(c.outstandingBalance || 0).toLocaleString('en-IN')} · Last order: ${formatOrderRecency(c.daysSinceLastOrder)}`,
       );
     return { ...base, partnerHighlights };
   };

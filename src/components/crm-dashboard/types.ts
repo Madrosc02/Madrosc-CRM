@@ -141,7 +141,7 @@ export interface AttentionItem {
   filterCategories?: AttentionFilterCategory[]
   taskIds?: string[]
   overdueAmount?: number
-  daysSinceLastOrder?: number
+  daysSinceLastOrder?: number | null
   priorityScore?: number
   alertSignature?: string
 }
@@ -174,7 +174,7 @@ export interface FranchisePartner {
   division: string
   billedThisMonth: number
   avg6MoSales: number
-  daysSinceLastOrder: number
+  daysSinceLastOrder: number | null
   overdueAmount: number
   oldestOverdueInvoiceNo?: string
   oldestOverdueDays?: number

@@ -82,15 +82,15 @@ export const SalesTrend: React.FC<SalesTrendProps> = ({ customer, invoices }) =>
         },
         {
             label: 'Last Order',
-            value: customer.daysSinceLastOrder === 0
-                ? 'Today'
-                : customer.daysSinceLastOrder != null
-                    ? `${customer.daysSinceLastOrder} Days`
-                    : 'Never',
+            value: customer.daysSinceLastOrder === null || customer.daysSinceLastOrder === undefined
+                ? 'Never ordered'
+                : customer.daysSinceLastOrder === 0
+                    ? 'Ordered today'
+                    : `${customer.daysSinceLastOrder} Days`,
             icon: '📦',
-            bgColor: (customer.daysSinceLastOrder ?? 0) > 30 ? 'from-amber-50 to-orange-100' : 'from-green-50 to-emerald-100',
-            borderColor: (customer.daysSinceLastOrder ?? 0) > 30 ? 'border-amber-200' : 'border-green-200',
-            textColor: (customer.daysSinceLastOrder ?? 0) > 30 ? 'text-amber-700' : 'text-green-700',
+            bgColor: customer.daysSinceLastOrder === null || customer.daysSinceLastOrder > 30 ? 'from-amber-50 to-orange-100' : 'from-green-50 to-emerald-100',
+            borderColor: customer.daysSinceLastOrder === null || customer.daysSinceLastOrder > 30 ? 'border-amber-200' : 'border-green-200',
+            textColor: customer.daysSinceLastOrder === null || customer.daysSinceLastOrder > 30 ? 'text-amber-700' : 'text-green-700',
         },
         {
             label: 'Customer Tier',

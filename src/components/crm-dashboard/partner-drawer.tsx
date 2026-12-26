@@ -2,6 +2,7 @@ import { CalendarPlus, CheckCircle2, ExternalLink, FileWarning, Mail, MessageCir
 import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { formatActivityRemark, type ActivityChannel, type ActivityOutcome } from '@/lib/activityTelemetry'
+import { formatOrderRecency } from '@/lib/orderRecency'
 import { getOverdueFollowUpDays } from '@/lib/workspace'
 import { buildWhatsAppUrl } from '../../utils'
 import { getInvoicePdfUrl } from '../../services/api'
@@ -336,7 +337,9 @@ function PartnerDetails({
             <div className="flex flex-col gap-0.5">
               <dt className="text-xs text-muted-foreground">Total outstanding</dt>
               <dd className="text-lg font-bold text-foreground tabular-nums">{formatINR(partner.outstanding)}</dd>
-              <span className="text-[11px] text-muted-foreground">Last order {partner.daysSinceLastOrder}d ago</span>
+              <span className="text-[11px] text-muted-foreground">
+                {partner.daysSinceLastOrder === null ? 'Never ordered' : `Last order ${formatOrderRecency(partner.daysSinceLastOrder)}`}
+              </span>
             </div>
             <div className="col-span-2 flex items-center justify-between border-t border-border pt-2.5 text-xs">
               <div>

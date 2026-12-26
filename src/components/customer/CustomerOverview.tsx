@@ -1,3 +1,4 @@
+import { formatOrderRecency } from '../../lib/orderRecency';
 import React, { useState, useEffect, useCallback } from 'react';
 import { Customer, Sale, Remark, CustomerFormData, CustomerTerritory } from '../../types';
 import { generateAIPerformanceReview, suggestBestContactTime, calculateWinProbability } from '../../services/geminiService';
@@ -173,7 +174,7 @@ export const CustomerOverview: React.FC<{ customer: Customer, sales: Sale[], rem
                             <DetailCard title="Territory Status" value={customer.monopolyStatus} />
                             <DetailCard title="Sales This Month" value={`₹${(customer.salesThisMonth ?? 0).toLocaleString('en-IN')}`} />
                             <DetailCard title="Outstanding" value={`₹${(customer.outstandingBalance ?? 0).toLocaleString('en-IN')}`} className="text-red-600 dark:text-red-400" />
-                            <DetailCard title="Last Order" value={`${customer.daysSinceLastOrder ?? 0} days ago`} />
+                            <DetailCard title="Last Order" value={formatOrderRecency(customer.daysSinceLastOrder)} />
                         </div>
                     </div>
 

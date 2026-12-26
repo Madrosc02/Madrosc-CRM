@@ -327,7 +327,7 @@ const AnalyticsPage: React.FC = () => {
             c.salesThisMonth || 0,
             c.avg6MoSales || 0,
             c.outstandingBalance || 0,
-            c.daysSinceLastOrder ?? 0
+            c.daysSinceLastOrder ?? ''
         ].join(','));
         const csv = [headers.join(','), ...rows].join('\n');
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });

@@ -29,6 +29,7 @@ import { DashboardSkeleton } from './crm-dashboard/dashboard-skeleton';
 import { EntityRecordDrawer, type FullRecordTarget } from './crm-dashboard/entity-record-drawer';
 import { ExecutivePulseKpis } from './crm-dashboard/executive-pulse-kpis';
 import { downloadPartnersCsv } from './crm-dashboard/export-csv';
+import { formatOrderRecency } from '../lib/orderRecency';
 import { formatINR, formatLakh } from './crm-dashboard/format';
 import { FranchiseTable, type WorklistCounts } from './crm-dashboard/franchise-table';
 import { OverlayDialog } from './crm-dashboard/overlay-dialog';
@@ -147,14 +148,14 @@ function classifyCustomerAccount(
       actionLabel: 'Open overdue invoices',
     };
   }
-  if (!owner && (c.outstandingBalance > 0 || c.daysSinceLastOrder >= 20)) {
+  if (!owner && (c.outstandingBalance > 0 || (c.daysSinceLastOrder !== null && c.daysSinceLastOrder >= 20))) {
     return {
       status: 'reactivation',
       actionType: 'assign-owner',
       actionLabel: 'Assign owner',
     };
   }
-  if (c.salesThisMonth === 0 && c.daysSinceLastOrder >= 30) {
+  if (c.salesThisMonth === 0 && c.daysSinceLastOrder !== null && c.daysSinceLastOrder >= 30) {
     return {
       status: 'reactivation',
       actionType: 'schedule-follow-up',
@@ -761,7 +762,7 @@ const Dashboard: React.FC = () => {
             ? 0
             : agedInvoiceSum > 0
               ? Math.min(outstanding, agedInvoiceSum)
-              : c.daysSinceLastOrder >= 30 || c.flag === 'Red'
+              : (c.daysSinceLastOrder !== null && c.daysSinceLastOrder >= 30) || c.flag === 'Red'
                 ? outstanding
                 : 0;
 
@@ -788,7 +789,7 @@ const Dashboard: React.FC = () => {
           Boolean(taskInfo) ||
           !owner ||
           isSilentChurnRisk ||
-          (c.salesThisMonth === 0 && c.daysSinceLastOrder >= 30);
+          (c.salesThisMonth === 0 && c.daysSinceLastOrder !== null && c.daysSinceLastOrder >= 30);
 
         const cls = classifyCustomerAccount(c, overdueAmount, owner);
 
@@ -802,7 +803,7 @@ const Dashboard: React.FC = () => {
           division: c.monopolyStatus || 'Non-Monopoly',
           billedThisMonth,
           avg6MoSales,
-          daysSinceLastOrder: c.daysSinceLastOrder || 0,
+          daysSinceLastOrder: c.daysSinceLastOrder ?? null,
           overdueAmount,
           oldestOverdueInvoiceNo,
           oldestOverdueDays,
@@ -1090,20 +1091,21 @@ const Dashboard: React.FC = () => {
         filterSet.add('dl-expiry');
       }
 
-      // 3. Inactive Partners
+      // 3. Inactive Partners (distinguish never-ordered null from inactive >= 30d)
+      const daysIdle = partner.daysSinceLastOrder;
       const isInactive =
         partner.isSilentChurnRisk ||
-        (partner.billedThisMonth === 0 && partner.daysSinceLastOrder >= 30) ||
-        partner.daysSinceLastOrder >= 45;
+        (partner.billedThisMonth === 0 && daysIdle !== null && daysIdle >= 30) ||
+        (daysIdle !== null && daysIdle >= 45);
       if (isInactive) {
         const inactiveLabel =
-          partner.daysSinceLastOrder >= 30
-            ? `Inactive ${partner.daysSinceLastOrder}d`
+          daysIdle !== null && daysIdle >= 30
+            ? `Inactive ${daysIdle}d`
             : partner.cohort === 'At-Risk' || partner.cohort === 'Slipping'
               ? partner.cohort
               : 'Inactive';
         const inactiveTone: AttentionTone =
-          partner.daysSinceLastOrder >= 60 || partner.cohort === 'At-Risk' ? 'critical' : 'warning';
+          (daysIdle !== null && daysIdle >= 60) || partner.cohort === 'At-Risk' ? 'critical' : 'warning';
         pushBadge(inactiveLabel, inactiveTone);
         filterSet.add('inactive');
       }
@@ -1112,7 +1114,7 @@ const Dashboard: React.FC = () => {
       const hasRenewalTask = parsedTasks.some(
         (pt) => pt.meta.taskType === 'Monopoly Target Review' || /(renewal|agreement|monopoly)/i.test(pt.raw.task),
       );
-      if (hasRenewalTask || (partner.division === 'Monopoly' && partner.daysSinceLastOrder >= 30)) {
+      if (hasRenewalTask || (partner.division === 'Monopoly' && daysIdle !== null && daysIdle >= 30)) {
         pushBadge('Renewal Due', 'warning');
       }
 
@@ -1172,8 +1174,8 @@ const Dashboard: React.FC = () => {
       } else if (dlExpiringSoon && minDlDays !== null) {
         detailParts.push(`DL 20B/21B expires in ${minDlDays}d`);
       }
-      if (isInactive && partner.daysSinceLastOrder >= 30) {
-        detailParts.push(`${partner.daysSinceLastOrder}d since last order`);
+      if (isInactive && partner.daysSinceLastOrder !== null && partner.daysSinceLastOrder >= 30) {
+        detailParts.push(formatOrderRecency(partner.daysSinceLastOrder, 'long'));
       } else if (partner.isSilentChurnRisk && partner.momDeltaPct !== null) {
         detailParts.push(`${partner.momDeltaPct}% MoM · 3M avg ${formatLakh(partner.rolling3mAvg)}/mo`);
       }
@@ -1224,7 +1226,7 @@ const Dashboard: React.FC = () => {
         (hasPaymentTask ? 180 : 0) +
         (dlExpired ? 420 : hasDlAlert ? 260 : 0) +
         (hasHighPriorityTask ? 160 : partnerOpenTasks.length > 0 ? 90 : 0) +
-        (isInactive ? 140 + Math.min(80, partner.daysSinceLastOrder) : 0) +
+        (isInactive ? 140 + Math.min(80, partner.daysSinceLastOrder ?? 0) : 0) +
         (isUnassigned ? 45 : 0);
 
       const effectiveOwner =
@@ -1417,7 +1419,7 @@ const Dashboard: React.FC = () => {
           ? 0
           : agedSum > 0
             ? Math.min(outstanding, agedSum)
-            : c.daysSinceLastOrder >= 30 || c.flag === 'Red'
+            : (c.daysSinceLastOrder !== null && c.daysSinceLastOrder >= 30) || c.flag === 'Red'
               ? outstanding
               : 0;
 

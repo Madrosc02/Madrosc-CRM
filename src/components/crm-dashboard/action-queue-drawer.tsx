@@ -317,9 +317,11 @@ export function ActionQueueDrawer({
                           {item.overdueAmount && item.overdueAmount > 0
                             ? ` · ${formatLakh(item.overdueAmount)} overdue`
                             : ''}
-                          {typeof item.daysSinceLastOrder === 'number' && item.daysSinceLastOrder >= 30
-                            ? ` · ${item.daysSinceLastOrder}d since last order`
-                            : ''}
+                          {item.daysSinceLastOrder === null
+                            ? ' · Never ordered'
+                            : typeof item.daysSinceLastOrder === 'number' && item.daysSinceLastOrder >= 30
+                              ? ` · ${item.daysSinceLastOrder}d since last order`
+                              : ''}
                         </p>
                       </div>
 

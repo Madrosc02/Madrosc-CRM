@@ -478,7 +478,7 @@ export function analyzeUnifiedClientRisks(params: {
       const aging90Plus = aging.buckets[3]?.amount ?? 0;
       const overdue31Plus = aging31_60 + aging61_90 + aging90Plus;
 
-      const daysSinceLastOrder = Number.isFinite(c.daysSinceLastOrder)
+      const daysSinceLastOrder = typeof c.daysSinceLastOrder === 'number' && Number.isFinite(c.daysSinceLastOrder)
         ? Math.max(0, Math.min(36500, c.daysSinceLastOrder))
         : 0;
       const avgMonthlyBilling = Math.max(0, Number(c.avg6MoSales) || 0);

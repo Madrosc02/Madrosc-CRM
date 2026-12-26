@@ -3,6 +3,7 @@ import React, { useMemo, useState } from 'react';
 import { useApp } from '../../contexts/AppContext';
 import { Customer } from '../../types';
 import { formatINR } from '../../lib/currencyFormat';
+import { compareRecency, formatOrderRecency } from '../../lib/orderRecency';
 
 const DrillDownTable: React.FC = () => {
     const { customers, openDetailModal } = useApp();
@@ -14,6 +15,9 @@ const DrillDownTable: React.FC = () => {
             const valA = a[sortKey];
             const valB = b[sortKey];
             let comparison = 0;
+            if (sortKey === 'daysSinceLastOrder') {
+                return compareRecency(valA as number | null, valB as number | null, sortOrder);
+            }
             if (typeof valA === 'number' && typeof valB === 'number') {
                 comparison = valA - valB;
             } else if (typeof valA === 'string' && typeof valB === 'string') {
@@ -62,7 +66,7 @@ const DrillDownTable: React.FC = () => {
                                     <p className="text-xs text-gray-500">{customer.district}</p>
                                 </td>
                                 <td className="p-3 font-mono text-red-500">{formatINR(customer.outstandingBalance)}</td>
-                                <td className="p-3 text-center">{customer.daysSinceLastOrder}</td>
+                                <td className="p-3 text-center tabular-nums">{formatOrderRecency(customer.daysSinceLastOrder)}</td>
                                 <td className="p-3 font-mono">{formatINR(customer.avg6MoSales)}</td>
                              </tr>
                         ))}

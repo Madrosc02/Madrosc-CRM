@@ -38,7 +38,7 @@ export function downloadPartnersCsv(partners: FranchisePartner[], fileName = 'fr
     p.overdueAmount,
     p.oldestOverdueInvoiceNo ? `${p.oldestOverdueInvoiceNo} (${p.oldestOverdueDays ?? 0}d)` : '',
     p.outstanding,
-    p.daysSinceLastOrder,
+    p.daysSinceLastOrder ?? '',
     p.status,
     p.owner ?? 'Unassigned',
     p.nextDueDate ? p.nextDueDate.slice(0, 10) : '',

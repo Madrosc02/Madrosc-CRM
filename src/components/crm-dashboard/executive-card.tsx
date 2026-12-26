@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { formatOrderRecency } from '@/lib/orderRecency'
 import type { ExecutiveRole } from '@/lib/workspace'
 import { formatINR, formatLakh } from './format'
 import { InlineEntityAccordion } from './inline-entity-accordion'
@@ -543,7 +544,7 @@ export function ExecutiveMatrixView({
                     <div className="min-w-0">
                       <p className="font-semibold text-foreground truncate">{p.name}</p>
                       <p className="text-[11px] text-muted-foreground">
-                        {p.territory} · {p.daysSinceLastOrder}d since order
+                        {p.territory} · {formatOrderRecency(p.daysSinceLastOrder, 'long')}
                       </p>
                     </div>
                     <div className="text-right shrink-0 tabular-nums">

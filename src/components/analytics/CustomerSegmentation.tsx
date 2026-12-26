@@ -3,6 +3,7 @@ import { useApp } from '../../contexts/AppContext';
 import { Sale } from '../../types';
 import { segmentCustomers, CustomerSegment } from '../../utils/segmentation';
 import { formatINR } from '../../lib/currencyFormat';
+import { formatOrderRecency } from '../../lib/orderRecency';
 
 interface CustomerSegmentationProps {
     sales: Sale[];
@@ -114,8 +115,8 @@ const CustomerSegmentation: React.FC<CustomerSegmentationProps> = ({ sales, load
                                         <td className="p-2 text-right text-blue-900 dark:text-blue-100">
                                             {formatINR(customer.salesThisMonth)}
                                         </td>
-                                        <td className="p-2 text-right text-blue-900 dark:text-blue-100">
-                                            {customer.daysSinceLastOrder}d ago
+                                        <td className="p-2 text-right text-blue-900 dark:text-blue-100 tabular-nums">
+                                            {formatOrderRecency(customer.daysSinceLastOrder)}
                                         </td>
                                         <td className="p-2 text-center">
                                             <span className={`px-2 py-1 rounded text-xs font-medium ${

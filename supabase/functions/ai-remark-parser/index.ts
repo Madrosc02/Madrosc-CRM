@@ -10,7 +10,14 @@ const corsHeaders = {
 }
 
 interface ParseRequest {
-  action?: 'extract' | 'polish_remark' | 'crm_chat' | 'activity_eod_brief'
+  action?: 'extract' | 'polish_remark' | 'crm_chat' | 'activity_eod_brief' | 'gemini_generate'
+  tier?: 'fast' | 'strategic'
+  prompt?: string
+  systemInstruction?: string
+  responseMimeType?: 'application/json' | 'text/plain'
+  responseSchema?: Record<string, unknown>
+  temperature?: number
+  maxOutputTokens?: number
   customerId?: string
   customerName?: string
   remarkId?: string | null
@@ -131,11 +138,55 @@ function fallbackPolishRemark(rawText: string, currentDateIst: string): PolishRe
   }
 }
 
+const FAST_GEMINI_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-flash-lite-latest',
+  'gemini-flash-latest',
+] as const
+
+const STRATEGIC_GEMINI_MODELS = [
+  'gemini-helium',
+  'gemini-3.5-flash-lite',
+  'gemini-flash-latest',
+] as const
+
+const FORBIDDEN_SECRET_KEYS = new Set([
+  'purchase_rate',
+  'purchaserate',
+  'cost_price',
+  'costprice',
+  'landing_cost',
+  'landingcost',
+  'net_margin',
+  'netmargin',
+  'manufacturer',
+  'manufacturer_name',
+  'manufacturername',
+  'vendor_name',
+  'vendorname',
+  'margin_pct',
+])
+
+function scrubTradeSecrets(value: unknown, depth = 0): unknown {
+  if (depth > 5 || value === null || value === undefined) return value
+  if (Array.isArray(value)) return value.map((item) => scrubTradeSecrets(item, depth + 1))
+  if (typeof value === 'object') {
+    const clean: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (FORBIDDEN_SECRET_KEYS.has(k.toLowerCase())) continue
+      clean[k] = scrubTradeSecrets(v, depth + 1)
+    }
+    return clean
+  }
+  return value
+}
+
 async function callGeminiGenerateContent(
   apiKey: string,
   payload: Record<string, unknown>,
+  tier: 'fast' | 'strategic' = 'fast',
 ): Promise<Response> {
-  const models = ['gemini-2.5-flash', 'gemini-flash-latest']
+  const models = tier === 'strategic' ? STRATEGIC_GEMINI_MODELS : FAST_GEMINI_MODELS
   let lastRes: Response | null = null
 
   for (const model of models) {
@@ -150,8 +201,16 @@ async function callGeminiGenerateContent(
         body: JSON.stringify(payload),
       },
     )
-    if (res.status !== 404) return res
+
+    if (res.ok) return res
     lastRes = res
+
+    if (res.status === 404) continue
+    if (res.status === 400) {
+      const errPreview = await res.clone().text().catch(() => '')
+      if (/model|not found|not supported|unknown/i.test(errPreview)) continue
+    }
+    return res
   }
 
   return lastRes!
@@ -195,7 +254,7 @@ Return ONLY valid JSON matching:
       responseMimeType: 'application/json',
       temperature: 0.15,
     },
-  })
+  }, 'fast')
 
   if (!res.ok) return null
   const json = await res.json()
@@ -352,7 +411,7 @@ Return ONLY valid JSON matching this schema.`
   const res = await callGeminiGenerateContent(apiKey, {
     contents: [{ parts: [{ text: prompt }] }],
     generationConfig: { responseMimeType: 'application/json' },
-  })
+  }, 'fast')
 
   if (!res.ok) return null
   const json = await res.json()
@@ -399,6 +458,73 @@ Deno.serve(async (req: Request) => {
 
     const body = (await req.json()) as ParseRequest
 
+    // Wave 2: Unified authenticated server-side Gemini proxy for all CRM AI actions
+    // Routes fast tasks -> gemini-3.5-flash-lite, strategic tasks -> gemini-helium
+    if (body?.action === 'gemini_generate') {
+      const promptText = String(body.prompt ?? '').trim()
+      if (!promptText) {
+        return new Response(JSON.stringify({ error: 'prompt is required' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        })
+      }
+      if (!geminiKey) {
+        return new Response(
+          JSON.stringify({
+            error: 'GEMINI_API_KEY secret is not configured in Supabase Edge Functions.',
+            code: 'MISSING_GEMINI_KEY',
+          }),
+          { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        )
+      }
+
+      const routeTier: 'fast' | 'strategic' = body.tier === 'strategic' ? 'strategic' : 'fast'
+      const firewallRule =
+        'SECURITY & PRICING POLICY: Never expose, mention, or invent manufacturer names, vendor names, factory costs, purchase rates, or internal net margins. Refer strictly to Rate and MRP only.'
+      const sysText = body.systemInstruction
+        ? `${firewallRule}\n\n${String(body.systemInstruction).slice(0, 4000)}`
+        : firewallRule
+
+      const generationConfig: Record<string, unknown> = {}
+      if (body.responseMimeType) generationConfig.responseMimeType = body.responseMimeType
+      if (body.responseSchema) generationConfig.responseSchema = scrubTradeSecrets(body.responseSchema)
+      if (typeof body.temperature === 'number' && Number.isFinite(body.temperature)) {
+        generationConfig.temperature = Math.min(2, Math.max(0, body.temperature))
+      }
+      if (typeof body.maxOutputTokens === 'number' && Number.isFinite(body.maxOutputTokens)) {
+        generationConfig.maxOutputTokens = Math.min(4096, Math.max(64, Math.round(body.maxOutputTokens)))
+      }
+
+      const geminiRes = await callGeminiGenerateContent(
+        geminiKey,
+        {
+          systemInstruction: { parts: [{ text: sysText }] },
+          contents: [{ parts: [{ text: promptText.slice(0, 32000) }] }],
+          ...(Object.keys(generationConfig).length > 0 ? { generationConfig } : {}),
+        },
+        routeTier,
+      )
+
+      if (!geminiRes.ok) {
+        const errBody = await geminiRes.text().catch(() => '')
+        return new Response(
+          JSON.stringify({
+            error: `Gemini API returned HTTP ${geminiRes.status}`,
+            detail: errBody.slice(0, 300),
+          }),
+          { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        )
+      }
+
+      const geminiJson = await geminiRes.json()
+      const text = geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text ?? ''
+
+      return new Response(JSON.stringify({ text, tier: routeTier, source: 'ai' }), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
+
     // Phase 10: AI Daily Audit Brief for /activity Command Center (Admin/Manager only)
     // Strictly grounded in passed sales KPIs — NEVER receives Purchase/Vendor data.
     if (body?.action === 'activity_eod_brief') {
@@ -438,18 +564,18 @@ STRICT ZERO-HALLUCINATION RULES:
 ### 4. Tomorrow 9:30 AM Huddle Action Items
 
 BENCHMARKS:
-${JSON.stringify(body.benchmarks || {})}
+${JSON.stringify(scrubTradeSecrets(body.benchmarks || {}))}
 
 EXECUTIVES SUMMARY:
-${JSON.stringify(body.executivesSummary || [])}
+${JSON.stringify(scrubTradeSecrets(body.executivesSummary || []))}
 
 DETECTED ANOMALIES:
-${JSON.stringify(body.anomalies || [])}`
+${JSON.stringify(scrubTradeSecrets(body.anomalies || []))}`
 
       const geminiRes = await callGeminiGenerateContent(geminiKey, {
         contents: [{ parts: [{ text: briefPrompt }] }],
         generationConfig: { temperature: 0.25, maxOutputTokens: 1024 },
-      })
+      }, 'strategic')
 
       if (!geminiRes.ok) {
         const errBody = await geminiRes.text().catch(() => '')
@@ -497,7 +623,7 @@ ${JSON.stringify(body.anomalies || [])}`
         )
       }
 
-      const ctx = body.context || {}
+      const ctx = (scrubTradeSecrets(body.context || {}) || {}) as NonNullable<ParseRequest['context']>
       const sysInstruction = `You are Madrosc Pharma's Enterprise CRM Assistant.
 You help authenticated sales executives and management with:
 - Summarizing overdue tasks, pending actions, and upcoming scheduled calls
@@ -535,7 +661,7 @@ ${ctx.leadHighlights && ctx.leadHighlights.length > 0 ? `- Lead Highlights (top 
         systemInstruction: { parts: [{ text: sysInstruction }] },
         contents,
         generationConfig: { temperature: 0.35, maxOutputTokens: 1024 },
-      })
+      }, 'strategic')
 
       if (!geminiRes.ok) {
         const errBody = await geminiRes.text().catch(() => '')

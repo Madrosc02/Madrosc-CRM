@@ -1,3 +1,4 @@
+import { formatOrderRecency } from '../lib/orderRecency';
 import { useMemo } from 'react';
 import { Customer } from '../types';
 import { useApp } from '../contexts/AppContext';
@@ -254,7 +255,7 @@ export const useAnalyticsData = (filteredCustomers?: Customer[]) => {
             id: c.id,
             name: c.firmName,
             location: `${c.district}, ${c.state}`,
-            metric: `Last Order: ${c.daysSinceLastOrder} days ago`,
+            metric: `Last Order: ${formatOrderRecency(c.daysSinceLastOrder)}`,
             customer: c
         }))
       },
@@ -267,7 +268,7 @@ export const useAnalyticsData = (filteredCustomers?: Customer[]) => {
             id: c.id,
             name: c.firmName,
             location: `${c.district}, ${c.state}`,
-            metric: `Inactive ${c.daysSinceLastOrder}d · Bal ${formatINR(c.outstandingBalance || 0)}`,
+            metric: `${c.daysSinceLastOrder === null ? 'Never ordered' : `Inactive ${c.daysSinceLastOrder}d`} · Bal ${formatINR(c.outstandingBalance || 0)}`,
             customer: c
         }))
       }

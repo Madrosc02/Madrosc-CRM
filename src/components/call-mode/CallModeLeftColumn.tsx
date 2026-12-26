@@ -380,11 +380,13 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                           ? 'Current Dues'
                           : 'Clean';
             const orderLabel =
-                dbHealth.daysSinceLastOrder > 45
-                    ? `${dbHealth.daysSinceLastOrder}d Idle`
-                    : dbHealth.daysSinceLastOrder > 25
-                      ? 'Due Soon'
-                      : 'Active';
+                dbHealth.daysSinceLastOrder === null
+                    ? 'No orders yet'
+                    : dbHealth.daysSinceLastOrder > 45
+                      ? `${dbHealth.daysSinceLastOrder}d Idle`
+                      : dbHealth.daysSinceLastOrder > 25
+                        ? 'Due Soon'
+                        : 'Active';
             const engagementLabel =
                 dbHealth.engagementScore >= 85
                     ? 'High'

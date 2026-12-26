@@ -494,16 +494,19 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                           (r) =>
                               r.isDeclining ||
                               r.deltaPct <= -25 ||
-                              r.daysSinceLastOrder >= earlyCycleThreshold,
+                              (r.daysSinceLastOrder !== null && r.daysSinceLastOrder >= earlyCycleThreshold),
                       )
                       .map((row) => {
                           const prod =
                               productByName.get(row.productKey) ||
                               synthesizeFallbackProduct(row.brandName, row.ptrRate, row.packing || undefined);
                           const econ = getPcdUnitEconomics(prod, 0, overrides);
+                          const rowDays = row.daysSinceLastOrder ?? 0;
                           const dropPct =
                               Math.abs(Math.min(0, Math.round(row.deltaPct))) ||
-                              Math.min(100, Math.max(25, Math.round((row.daysSinceLastOrder / 90) * 100)));
+                              (row.daysSinceLastOrder !== null
+                                  ? Math.min(100, Math.max(25, Math.round((rowDays / 90) * 100)))
+                                  : 0);
                           const statusLabel: UnifiedSkuRow['statusLabel'] =
                               dropPct >= 60 ? 'Dropped' : dropPct >= 30 ? 'Slowing' : 'Overdue';
                           const slab = deriveSchemeSlab(prod, econ.schemeLabel);
@@ -520,14 +523,16 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                               displaySchemeTag: econ.schemeLabel || slab,
                               clinicalUses: econ.clinicalUses,
                               pitchNotes: [
-                                  `Down ${dropPct}% · Last billed ${row.daysSinceLastOrder}d ago`,
+                                  row.daysSinceLastOrder === null
+                                      ? `Down ${dropPct}% · Never billed`
+                                      : `Down ${dropPct}% · Last billed ${rowDays}d ago`,
                                   `Prior 90D volume ${formatLakh(row.revenuePrior90d || row.totalRevenue)}`,
                               ],
                               units: row.units90d || row.totalUnits,
                               revenue: row.revenue90d || row.totalRevenue,
                               sharePct: 0,
                               dropPct,
-                              daysSinceLast: row.daysSinceLastOrder,
+                              daysSinceLast: rowDays,
                               priorRevenue: row.revenuePrior90d || row.totalRevenue,
                               statusLabel,
                               buyerCount: 0,

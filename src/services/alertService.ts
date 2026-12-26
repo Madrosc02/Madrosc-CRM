@@ -22,8 +22,8 @@ export function generateSmartAlerts(
     const alerts: SmartAlert[] = [];
     const now = new Date();
 
-    // 1. Critical: High Churn Risk (Inactive > 75 days)
-    const inactiveCustomers = customers.filter(c => c.daysSinceLastOrder > 75);
+    // 1. Critical: High Churn Risk (Inactive > 75 days — excludes never-ordered null accounts)
+    const inactiveCustomers = customers.filter(c => c.daysSinceLastOrder !== null && c.daysSinceLastOrder > 75);
     if (inactiveCustomers.length > 0) {
         alerts.push({
             id: 'churn-risk-critical',
@@ -69,7 +69,7 @@ export function generateSmartAlerts(
 
     // 4. Warning: High Outstanding Balance
     const highOutstandingCustomers = customers.filter(c =>
-        c.outstandingBalance > 50000 && c.daysSinceLastOrder > 45
+        c.outstandingBalance > 50000 && c.daysSinceLastOrder !== null && c.daysSinceLastOrder > 45
     );
     if (highOutstandingCustomers.length > 0) {
         alerts.push({

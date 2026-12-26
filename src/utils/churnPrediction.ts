@@ -21,7 +21,7 @@ export function calculateCustomerChurnRisk(
 ): ChurnRiskData {
     let score = 0;
     const factors: string[] = [];
-    const daysSinceLastOrder = Number.isFinite(customer.daysSinceLastOrder)
+    const daysSinceLastOrder = typeof customer.daysSinceLastOrder === 'number' && Number.isFinite(customer.daysSinceLastOrder)
         ? Math.max(0, Math.min(36500, customer.daysSinceLastOrder))
         : 0;
 

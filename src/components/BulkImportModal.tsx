@@ -413,7 +413,9 @@ const BulkImportModal: React.FC = () => {
                         salesThisMonth,
                         avg6MoSales,
                         outstandingBalance: parseCurrencyNumber(rowMap.outstandingbalance),
-                        daysSinceLastOrder: parseCurrencyNumber(rowMap.dayssincelastorder),
+                        daysSinceLastOrder: rowMap.dayssincelastorder !== undefined && String(rowMap.dayssincelastorder).trim() !== ''
+                            ? parseCurrencyNumber(rowMap.dayssincelastorder)
+                            : null,
                         tags,
                     },
                     fySales,

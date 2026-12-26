@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { AlertTriangle, ChevronRight, Download, SearchX, Sparkles, TrendingDown, TrendingUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { normalizeTerritoryName } from '@/lib/commercialCockpitHelpers'
+import { formatOrderRecency } from '@/lib/orderRecency'
 import { getOverdueFollowUpDays } from '@/lib/workspace'
 import { formatDisplayDate, formatINR, formatLakh } from './format'
 import { Panel, StatusPill, type StatusTone } from './panel'
@@ -290,7 +291,9 @@ export function FranchiseTable({
                     <td className="max-w-[130px] px-2 py-2 text-foreground/80">
                       <div className="flex min-w-0 flex-col leading-tight">
                         <span className="truncate" title={cleanTerritory}>{cleanTerritory}</span>
-                        <span className="text-[10.5px] text-muted-foreground tabular-nums">{partner.daysSinceLastOrder}d ago</span>
+                        <span className={cn('text-[10.5px] tabular-nums', partner.daysSinceLastOrder === null ? 'text-slate-400 dark:text-slate-500 italic' : 'text-muted-foreground')}>
+                          {formatOrderRecency(partner.daysSinceLastOrder)}
+                        </span>
                       </div>
                     </td>
                     <td className="px-2 py-2">

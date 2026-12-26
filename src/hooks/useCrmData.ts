@@ -1,6 +1,7 @@
 // hooks/useCrmData.ts
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { isRecentlyActiveByOrder } from '../lib/orderRecency';
 import * as api from '../services/api';
 import { createDemoDataset } from '../data/mockData';
 import { DEFAULT_MESSAGE_TEMPLATES, extractRemarkIntentLocally } from '../lib/templateEngine';
@@ -439,7 +440,7 @@ export const useCrmData = () => {
         salesThisMonth: 0,
         avg6MoSales: 0,
         outstandingBalance: 0,
-        daysSinceLastOrder: 0,
+        daysSinceLastOrder: null,
         lastUpdated: new Date().toISOString(),
         tags: formData.tags || [],
       };
@@ -1748,7 +1749,7 @@ export const useCrmData = () => {
 
   const createSnapshot = useCallback(async () => {
     if (isDemoMode) {
-      const activeCustomers = customers.filter(c => c.salesThisMonth > 0 || c.daysSinceLastOrder <= 30).length;
+      const activeCustomers = customers.filter(c => c.salesThisMonth > 0 || isRecentlyActiveByOrder(c.daysSinceLastOrder, 30)).length;
       const pendingOrders = tasks.filter(t => !t.completed).length;
       const totalOutstanding = customers.reduce((sum, c) => sum + (c.outstandingBalance || 0), 0);
       const totalSalesThisMonth = customers.reduce((sum, c) => sum + (c.salesThisMonth || 0), 0);
@@ -1765,7 +1766,7 @@ export const useCrmData = () => {
       return snap;
     }
     try {
-      const activeCustomers = customers.filter(c => c.salesThisMonth > 0 || c.daysSinceLastOrder <= 30).length;
+      const activeCustomers = customers.filter(c => c.salesThisMonth > 0 || isRecentlyActiveByOrder(c.daysSinceLastOrder, 30)).length;
       const pendingOrders = tasks.filter(t => !t.completed).length; // Approximating pending orders from tasks for now
       const totalOutstanding = customers.reduce((sum, c) => sum + (c.outstandingBalance || 0), 0);
       const totalSalesThisMonth = customers.reduce((sum, c) => sum + (c.salesThisMonth || 0), 0);

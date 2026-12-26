@@ -14,6 +14,7 @@ import {
 } from '../lib/portfolioWeaponsEngine';
 import type { EnterpriseSettings } from '../lib/workspace';
 import { analyzeRemarkSentiment } from './geminiService';
+import { computeDaysSinceOrderDate, parseNullableDays } from '../lib/orderRecency';
 
 // --- HELPERS ---
 
@@ -54,7 +55,13 @@ const mapCustomer = (data: any): Customer => ({
     salesThisMonth: Number(data.sales_this_month) || 0,
     avg6MoSales: Number(data.avg_6_mo_sales) || 0,
     outstandingBalance: Number(data.outstanding_balance) || 0,
-    daysSinceLastOrder: Number(data.days_since_last_order) || 0,
+    daysSinceLastOrder: data.last_order_date
+        ? (computeDaysSinceOrderDate(data.last_order_date) ?? parseNullableDays(data.days_since_last_order))
+        : (Number(data.sales_this_month) > 0 || Number(data.avg_6_mo_sales) > 0
+            ? parseNullableDays(data.days_since_last_order)
+            : (data.days_since_last_order !== null && data.days_since_last_order !== undefined && Number(data.days_since_last_order) > 0
+                ? parseNullableDays(data.days_since_last_order)
+                : null)),
     lastUpdated: data.last_updated,
     nextFollowUpAt: data.next_follow_up_at || null,
     nextFollowUpOwnerId: data.next_follow_up_owner_id || null,
@@ -381,7 +388,7 @@ export const bulkAddCustomers = async (newCustomersData: Omit<Customer, 'id' | '
         sales_this_month: Number(c.salesThisMonth) || 0,
         avg_6_mo_sales: Number(c.avg6MoSales) || 0,
         outstanding_balance: Number(c.outstandingBalance) || 0,
-        days_since_last_order: Number(c.daysSinceLastOrder) || 0,
+        days_since_last_order: parseNullableDays(c.daysSinceLastOrder),
         tags: c.tags || [],
         last_updated: new Date().toISOString(),
         avatar: `https://i.pravatar.cc/150?u=${Math.random()}`
@@ -1714,7 +1721,7 @@ const mapHealthSummary = (r: any): CustomerHealthSummary => ({
     oldestOverdueDays: r.oldest_overdue_days !== null && r.oldest_overdue_days !== undefined ? Number(r.oldest_overdue_days) : null,
     avgPaymentDelayDays: r.avg_payment_delay_days !== null && r.avg_payment_delay_days !== undefined ? Number(r.avg_payment_delay_days) : null,
     orderCount90d: Number(r.order_count_90d) || 0,
-    daysSinceLastOrder: Number(r.days_since_last_order) || 0,
+    daysSinceLastOrder: parseNullableDays(r.days_since_last_order),
     daysSinceLastRemark: Number(r.days_since_last_remark) || 999,
     hasCreditHold: Boolean(r.has_credit_hold),
     dlRenewalDue: Boolean(r.dl_renewal_due),
@@ -2138,7 +2145,7 @@ export const fetchClientProductIntelligence = async (
         totalUnits: Number(row.total_units) || 0,
         totalRevenue: Number(row.total_revenue) || 0,
         lastOrderDate: row.last_order_date ?? null,
-        daysSinceLastOrder: Number(row.days_since_last_order) || 0,
+        daysSinceLastOrder: parseNullableDays(row.days_since_last_order),
         deltaPct: Number(row.delta_pct) || 0,
         isDeclining: Boolean(row.is_declining),
     }));

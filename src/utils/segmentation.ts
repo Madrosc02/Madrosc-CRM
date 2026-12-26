@@ -24,10 +24,11 @@ interface RFMScores {
 export function calculateRFMScores(customer: Customer, sales: Sale[]): RFMScores {
     const customerSales = sales.filter(s => s.customerId === customer.id);
 
-    // Recency: Days since last order (lower is better)
+    // Recency: Days since last order (lower is better; null = never ordered => lowest recency score 1)
     const recencyDays = customer.daysSinceLastOrder;
     let recencyScore = 5;
-    if (recencyDays > 180) recencyScore = 1;
+    if (recencyDays === null || recencyDays === undefined) recencyScore = 1;
+    else if (recencyDays > 180) recencyScore = 1;
     else if (recencyDays > 120) recencyScore = 2;
     else if (recencyDays > 60) recencyScore = 3;
     else if (recencyDays > 30) recencyScore = 4;

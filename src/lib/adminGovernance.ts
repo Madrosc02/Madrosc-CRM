@@ -1309,7 +1309,7 @@ export async function downloadWorkspaceClientsCsv(payload: {
     c.salesThisMonth ?? 0,
     c.avg6MoSales ?? 0,
     c.outstandingBalance ?? 0,
-    c.daysSinceLastOrder ?? 0,
+    c.daysSinceLastOrder ?? '',
   ]);
 
   const csvContent =

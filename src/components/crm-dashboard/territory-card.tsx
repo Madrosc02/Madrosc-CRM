@@ -13,6 +13,7 @@ import {
   UserCheck,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { formatOrderRecency } from '@/lib/orderRecency'
 import { filterActiveMatrixRows } from '@/lib/commercialCockpitHelpers'
 import type { PartnerCohort } from '@/lib/partnerTrajectory'
 import type { ExecutiveRole } from '@/lib/workspace'
@@ -740,7 +741,7 @@ export function TerritoryCard({
                           <div className="flex flex-col items-start gap-0.5">
                             <StatusPill tone={COHORT_TONE[p.cohort]}>{p.cohort}</StatusPill>
                             <span className="text-[11px] tabular-nums text-muted-foreground">
-                              {p.daysSinceLastOrder}d idle · {p.avgReorderCycleDays}d cycle ({p.reorderCycleRatio}×)
+                              {p.daysSinceLastOrder === null ? 'Never ordered' : `${p.daysSinceLastOrder}d idle`} · {p.avgReorderCycleDays}d cycle ({p.reorderCycleRatio}×)
                             </span>
                           </div>
                         </td>

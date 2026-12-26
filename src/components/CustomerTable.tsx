@@ -14,6 +14,7 @@ import {
     resolveMasterStateName,
 } from '../data/indianStatesAndDistricts';
 import { formatINR } from '../lib/currencyFormat';
+import { compareRecency, formatOrderRecency } from '../lib/orderRecency';
 import {
     extractPartnerMeta,
     getAvailableExecutives,
@@ -225,7 +226,7 @@ const CustomerRow: React.FC<{
                 </div>
             </td>
             <td className="p-3.5 text-center text-xs text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
-                {customer.daysSinceLastOrder ?? 0} days
+                {formatOrderRecency(customer.daysSinceLastOrder, 'plain')}
             </td>
             <td className="p-3.5 text-right" onClick={(e) => e.stopPropagation()}>
                 <div className="flex flex-col items-end gap-1.5">
@@ -457,6 +458,9 @@ const CustomerTable: React.FC = () => {
         return [...kpiFilteredCustomers].sort((a, b) => {
             const { key, direction } = sortConfig;
             let cmp = 0;
+            if (key === 'daysSinceLastOrder') {
+                return compareRecency(a.daysSinceLastOrder, b.daysSinceLastOrder, direction);
+            }
             if (key === 'tier') {
                 cmp = (TIER_RANK[a.tier] || 0) - (TIER_RANK[b.tier] || 0);
             } else if (key === 'firmName') {
@@ -546,7 +550,7 @@ const CustomerTable: React.FC = () => {
                     c.avg6MoSales,
                     c.outstandingBalance,
                     creditLimit,
-                    c.daysSinceLastOrder,
+                    c.daysSinceLastOrder ?? '',
                 ].join(',');
             }),
         ].join('\n');

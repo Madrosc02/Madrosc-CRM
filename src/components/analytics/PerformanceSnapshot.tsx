@@ -1,4 +1,5 @@
 import React from 'react';
+import { isRecentlyActiveByOrder } from '../../lib/orderRecency';
 import { BarChart3 } from 'lucide-react';
 
 import { Customer } from '../../types';
@@ -47,8 +48,8 @@ const PerformanceSnapshot: React.FC<PerformanceSnapshotProps> = ({ customers = [
     const cleanBalanceCount = customers.filter(c => c.outstandingBalance === 0).length;
     const balanceHealth = Math.round((cleanBalanceCount / customers.length) * 100);
 
-    // Customer Retention = % of customers active in last 90 days
-    const retainedCount = customers.filter(c => c.daysSinceLastOrder <= 90).length;
+    // Customer Retention = % of customers with a verified order in last 90 days (never-ordered excluded)
+    const retainedCount = customers.filter(c => isRecentlyActiveByOrder(c.daysSinceLastOrder, 90)).length;
     const retention = Math.round((retainedCount / customers.length) * 100);
 
     return [

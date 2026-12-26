@@ -53,7 +53,7 @@ export interface Customer {
   phone?: string; // Added for Call Mode
   segment?: string; // Added for Call Mode
   outstandingBalance: number;
-  daysSinceLastOrder: number;
+  daysSinceLastOrder: number | null;
   lastUpdated: string; // ISO string
   nextFollowUpAt?: string | null;
   nextFollowUpOwnerId?: string | null;
@@ -395,7 +395,7 @@ export interface CustomerHealthSummary {
   oldestOverdueDays?: number | null;
   avgPaymentDelayDays?: number | null;
   orderCount90d: number;
-  daysSinceLastOrder: number;
+  daysSinceLastOrder: number | null;
   daysSinceLastRemark: number;
   hasCreditHold: boolean;
   dlRenewalDue: boolean;
@@ -488,7 +488,7 @@ export interface ClientProductIntelligenceRow {
   totalUnits: number;
   totalRevenue: number;
   lastOrderDate?: string | null;
-  daysSinceLastOrder: number;
+  daysSinceLastOrder: number | null;
   deltaPct: number;
   isDeclining: boolean;
 }

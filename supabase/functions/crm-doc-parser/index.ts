@@ -244,7 +244,7 @@ async function callGemini(
     })
   }
 
-  const models = ['gemini-2.5-flash', 'gemini-flash-latest']
+  const models = ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-flash-latest']
   let res: Response | null = null
 
   for (const model of models) {
@@ -263,7 +263,13 @@ async function callGemini(
       },
     )
     res = attempt
-    if (attempt.status !== 404) break
+    if (attempt.ok) break
+    if (attempt.status === 404) continue
+    if (attempt.status === 400) {
+      const errPreview = await attempt.clone().text().catch(() => '')
+      if (/model|not found|not supported|unknown/i.test(errPreview)) continue
+    }
+    break
   }
 
   if (!res || !res.ok) return null
