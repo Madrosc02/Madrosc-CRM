@@ -5,7 +5,9 @@ import { Customer, Sale } from '../../types';
 import {
     analyzeUnifiedClientRisks,
     buildPartnerCallContext,
+    buildReconciledOrders,
 } from '../../lib/analyticsHubEngine';
+import { computeTrueLastBilled } from '../../lib/analyticsV2Helpers';
 import { formatINR, formatLakhs } from '../../lib/currencyFormat';
 
 interface ChurnRiskDashboardProps {
@@ -51,6 +53,20 @@ const ChurnRiskDashboard: React.FC<ChurnRiskDashboardProps> = ({ sales, filtered
         }
         return map;
     }, [highRiskCustomers, invoices, allPayments, products]);
+
+    const reconciledOrders = useMemo(
+        () => buildReconciledOrders(sales, invoices, new Set(activeCustomers.map(c => c.id))),
+        [sales, invoices, activeCustomers],
+    );
+
+    const lastBilledById = useMemo(() => {
+        const map = new Map<string, ReturnType<typeof computeTrueLastBilled>>();
+        const now = new Date();
+        for (const r of highRiskCustomers) {
+            map.set(r.customerId, computeTrueLastBilled(r.customerId, reconciledOrders, now));
+        }
+        return map;
+    }, [highRiskCustomers, reconciledOrders]);
 
     if (loading) {
         return <div className="h-48 rounded-xl bg-slate-100 dark:bg-slate-800/50 animate-pulse" />;
@@ -156,7 +172,7 @@ const ChurnRiskDashboard: React.FC<ChurnRiskDashboardProps> = ({ sales, filtered
                                 <div className="text-right hidden sm:block mr-1">
                                     <div className="text-[11px] text-slate-500 dark:text-slate-400">Avg Monthly · Last Order</div>
                                     <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                                        {formatINR(risk.avgMonthlyBilling)} · {risk.daysSinceLastOrder}d ago
+                                        {formatINR(risk.avgMonthlyBilling)} · {lastBilledById.get(risk.customerId)?.label ?? 'No billed orders'}
                                     </div>
                                 </div>
                                 <button

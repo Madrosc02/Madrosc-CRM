@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Customer } from '../../types';
 import { useApp } from '../../contexts/AppContext';
 import { computeStateDivisionMatrix } from '../../lib/analyticsHubEngine';
+import { normalizeTerritoryName } from '../../lib/commercialCockpitHelpers';
 import { formatINR } from '../../lib/currencyFormat';
 import { useAnalyticsDrilldown } from './AnalyticsDrilldownContext';
 
@@ -41,6 +42,7 @@ const TerritoryMatrix: React.FC<TerritoryMatrixProps> = ({ customers }) => {
     const drilldown = useAnalyticsDrilldown();
     const { invoices, allPayments, products, userSettings } = useApp();
     const [showAll36, setShowAll36] = useState(false);
+    const [hideInactive, setHideInactive] = useState(true);
 
     const stateData = useMemo(() => {
         const result = computeStateDivisionMatrix({
@@ -51,11 +53,17 @@ const TerritoryMatrix: React.FC<TerritoryMatrixProps> = ({ customers }) => {
             monthlyTarget: userSettings?.monthlyRevenueTarget,
             includeAllIndianStates: showAll36,
         });
-        return result.states;
-    }, [customers, invoices, allPayments, products, userSettings?.monthlyRevenueTarget, showAll36]);
+        const list = result.states.map(s => ({
+            ...s,
+            displayState: normalizeTerritoryName(s.state),
+        }));
+        if (!hideInactive) return { visible: list, hiddenCount: 0 };
+        const visible = list.filter(s => s.revenue > 0 || s.customersCount > 0);
+        return { visible, hiddenCount: list.length - visible.length };
+    }, [customers, invoices, allPayments, products, userSettings?.monthlyRevenueTarget, showAll36, hideInactive]);
 
     return (
-        <div className="bg-white dark:bg-[#0e1525] rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col h-[500px]">
+        <div className="bg-white dark:bg-[#0F172A] rounded-xl border border-[#E2E8F0] dark:border-[#1E293B] shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col max-h-[460px] overflow-hidden">
             <div className="p-5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap justify-between items-center gap-3">
                 <div>
                     <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
@@ -92,10 +100,22 @@ const TerritoryMatrix: React.FC<TerritoryMatrixProps> = ({ customers }) => {
                     </div>
                     <button
                         type="button"
+                        onClick={() => setHideInactive(v => !v)}
+                        className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                            hideInactive
+                                ? 'border-emerald-600/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                        }`}
+                    >
+                        {hideInactive ? 'Hide ₹0 / Inactive' : 'Showing all'}
+                        {hideInactive && stateData.hiddenCount > 0 ? ` (+${stateData.hiddenCount})` : ''}
+                    </button>
+                    <button
+                        type="button"
                         onClick={() => {
                             const headers = ['Territory', 'Revenue MTD', 'Target %', 'Partners', 'Avg Partner Value'];
-                            const rows = stateData.map(r => [
-                                `"${r.state.replace(/"/g, '""')}"`,
+                            const rows = stateData.visible.map(r => [
+                                `"${r.displayState.replace(/"/g, '""')}"`,
                                 Math.round(r.revenue),
                                 r.achievementPct.toFixed(1),
                                 r.customersCount,
@@ -114,19 +134,19 @@ const TerritoryMatrix: React.FC<TerritoryMatrixProps> = ({ customers }) => {
                 </div>
             </div>
             <div className="overflow-y-auto flex-grow relative">
-                <table className="w-full text-sm">
-                    <thead className="text-xs uppercase bg-gray-50/80 dark:bg-slate-800/80 sticky top-0 backdrop-blur-sm z-10">
+                <table className="w-full text-[13px] tabular-nums">
+                    <thead className="sticky top-0 z-10 border-b border-[#C7D9F2] bg-[#EBF2FC] text-[10.5px] font-semibold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200">
                         <tr>
-                            <th className="p-4 text-left font-semibold text-slate-500 dark:text-slate-400">Territory (State)</th>
-                            <th className="p-4 text-right font-semibold text-slate-500 dark:text-slate-400">Revenue (MTD)</th>
-                            <th className="p-4 text-right font-semibold text-slate-500 dark:text-slate-400">Target %</th>
-                            <th className="p-4 text-center font-semibold text-slate-500 dark:text-slate-400">Partners</th>
-                            <th className="p-4 text-right font-semibold text-slate-500 dark:text-slate-400">Avg Value</th>
-                            <th className="p-4 text-center font-semibold text-slate-500 dark:text-slate-400">6mo Trend</th>
+                            <th className="px-4 py-2.5 text-left">Territory (State)</th>
+                            <th className="px-3 py-2.5 text-right">Revenue (MTD)</th>
+                            <th className="px-3 py-2.5 text-right">Target %</th>
+                            <th className="px-3 py-2.5 text-center">Partners</th>
+                            <th className="px-3 py-2.5 text-right">Avg Value</th>
+                            <th className="px-4 py-2.5 text-center">6mo Trend</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {stateData.length > 0 ? stateData.map((row) => (
+                        {stateData.visible.length > 0 ? stateData.visible.map((row) => (
                             <tr
                                 key={row.state}
                                 onClick={() =>
@@ -136,15 +156,15 @@ const TerritoryMatrix: React.FC<TerritoryMatrixProps> = ({ customers }) => {
                                         customers: row.customers,
                                     })
                                 }
-                                className="border-b border-gray-100 dark:border-gray-800 hover:bg-blue-50/40 dark:hover:bg-[#141e33] transition-colors cursor-pointer"
+                                className="border-b border-slate-100 dark:border-slate-800 hover:bg-blue-50/40 dark:hover:bg-[#141e33] transition-colors cursor-pointer"
                             >
-                                <td className="p-4 font-semibold text-slate-800 dark:text-slate-200">
-                                    {row.state}
+                                <td className="px-4 py-2.5 font-semibold text-slate-800 dark:text-slate-200">
+                                    {row.displayState}
                                 </td>
-                                <td className="p-4 text-right font-mono font-medium text-slate-700 dark:text-slate-300">
+                                <td className="px-3 py-2.5 text-right font-medium text-slate-700 dark:text-slate-300">
                                     {formatINR(row.revenue)}
                                 </td>
-                                <td className="p-4 text-right">
+                                <td className="px-3 py-2.5 text-right">
                                     <div className="flex items-center justify-end gap-2">
                                         <div className="w-16 h-1.5 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden">
                                             <div
@@ -152,18 +172,18 @@ const TerritoryMatrix: React.FC<TerritoryMatrixProps> = ({ customers }) => {
                                                 style={{ width: `${Math.min(100, row.achievementPct)}%` }}
                                             />
                                         </div>
-                                        <span className={`font-mono text-xs ${row.achievementPct >= 100 ? 'text-emerald-600' : 'text-slate-600 dark:text-slate-400'}`}>
+                                        <span className={`text-xs font-semibold ${row.achievementPct >= 100 ? 'text-emerald-600' : 'text-slate-600 dark:text-slate-400'}`}>
                                             {row.achievementPct.toFixed(0)}%
                                         </span>
                                     </div>
                                 </td>
-                                <td className="p-4 text-center text-slate-600 dark:text-slate-400 font-medium">
+                                <td className="px-3 py-2.5 text-center text-slate-600 dark:text-slate-400 font-medium">
                                     {row.customersCount}
                                 </td>
-                                <td className="p-4 text-right font-mono text-slate-600 dark:text-slate-400">
+                                <td className="px-3 py-2.5 text-right text-slate-600 dark:text-slate-400">
                                     {formatINR(row.aov)}
                                 </td>
-                                <td className="p-4 text-center">
+                                <td className="px-4 py-2.5 text-center">
                                     <TrendSparkline data={row.history} />
                                 </td>
                             </tr>
