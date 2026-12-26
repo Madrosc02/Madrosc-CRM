@@ -34,7 +34,7 @@ export const DEFAULT_MESSAGE_TEMPLATES: MessageTemplate[] = [
     category: 'Rate Card',
     subjectTemplate: 'Updated Madrosc Pharma Rate Card — {{partner_name}}',
     bodyTemplate:
-      'Hi {{contact_person}}, sharing the updated Madrosc Pharma PTR & MRP Rate Card for {{partner_name}} ({{territory}}). Reply with SKU quantities and we will dispatch same-day from our central depot.',
+      'Hi {{contact_person}}, sharing the updated Madrosc Pharma Rate & MRP Card for {{partner_name}} ({{territory}}). Reply with SKU quantities and we will dispatch same-day from our central depot.',
     outcomeTag: 'QuoteSent',
     isActive: true,
   },
@@ -80,9 +80,9 @@ export const DEFAULT_MESSAGE_TEMPLATES: MessageTemplate[] = [
     name: 'Price List Sharing',
     channel: 'Both',
     category: 'Rate Card',
-    subjectTemplate: 'Updated Madrosc Pharma PTR/MRP Price List — {{Partner_Name}}',
+    subjectTemplate: 'Updated Madrosc Pharma Rate & MRP Price List — {{Partner_Name}}',
     bodyTemplate:
-      'Hi {{contact_person}}, attached/shared is the updated Madrosc Pharma PTR & MRP Price List for {{Partner_Name}} ({{territory}}) with active {{Scheme_Offer}} slabs. Let us know your priority SKUs for dispatch!',
+      'Hi {{contact_person}}, attached/shared is the updated Madrosc Pharma Rate & MRP Price List for {{Partner_Name}} ({{territory}}) with active {{Scheme_Offer}} slabs. Let us know your priority SKUs for dispatch!',
     outcomeTag: 'QuoteSent',
     isActive: true,
   },

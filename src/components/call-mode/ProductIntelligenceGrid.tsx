@@ -267,7 +267,7 @@ const FloatingUsesButton: React.FC<FloatingUsesButtonProps> = ({
                                 </p>
                                 <p className="text-slate-300 leading-snug">{composition}</p>
                                 <p className="font-mono text-[11px] text-white">
-                                    PTR {formatINR(ptr)} · Net {formatINR(netRate)} · Scheme {schemeLabel}
+                                    Rate {formatINR(ptr)} · Net {formatINR(netRate)} · Scheme {schemeLabel}
                                 </p>
                                 {pitchNotes.slice(0, 2).map((note, idx) => (
                                     <p key={idx} className="text-amber-200 leading-snug">
@@ -1067,9 +1067,9 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
 
                                 {/* Right Details: PTR / Net Rate, Active Scheme, Client Order Volume, (i) Uses, + Quote */}
                                 <div className="flex flex-wrap items-center gap-3 shrink-0">
-                                    {/* PTR & Net Rate */}
+                                    {/* Rate & Net Rate */}
                                     <div className="rounded-lg border border-border bg-muted/40 px-2.5 py-1.5 text-xs font-mono tabular-nums">
-                                        <span className="text-muted-foreground">PTR </span>
+                                        <span className="text-muted-foreground">Rate </span>
                                         <strong className="text-foreground">{formatINR(row.ptr)}</strong>
                                         <span className="mx-1.5 text-border">|</span>
                                         <span className="text-muted-foreground">Net </span>

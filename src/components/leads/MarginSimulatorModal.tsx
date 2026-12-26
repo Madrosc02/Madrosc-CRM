@@ -38,7 +38,7 @@ export const MarginSimulatorModal: React.FC<MarginSimulatorModalProps> = ({
   const handleInsert = () => {
     const text = [
       `*💰 Monthly Distributor Profit Projection (${sim.segmentMixLabel}):*`,
-      `• Opening Order (PTS): *${formatINR(sim.orderValue)}* | Scheme: *${sim.schemeLabel}*`,
+      `• Opening Order (Rate): *${formatINR(sim.orderValue)}* | Scheme: *${sim.schemeLabel}*`,
       `• Stockist Trade Margin (${sim.stockistMarginPct}%): *${formatINR(sim.stockistTradeMargin)}*`,
       `• Free-Goods Scheme Bonus Value: *+${formatINR(sim.bonusGoodsValue)}*`,
       `• Est. Total Monthly Distributor Profit: *${formatINR(sim.totalDistributorProfit)} (${sim.effectiveRoiPct}% ROI)*`,
@@ -85,7 +85,7 @@ export const MarginSimulatorModal: React.FC<MarginSimulatorModalProps> = ({
           <div className="space-y-4">
             <div>
               <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                Target Monthly Order Value (PTS)
+                Target Monthly Order Value (Rate)
               </label>
               <div className="flex flex-wrap items-center gap-2">
                 {ORDER_PRESETS.map((preset) => (
@@ -148,7 +148,7 @@ export const MarginSimulatorModal: React.FC<MarginSimulatorModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="rounded-xl border border-border bg-muted/30 p-3.5">
               <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                Stockist Margin (PTS → PTR)
+                Stockist Margin (Rate → Resale)
               </p>
               <p className="mt-1 text-lg font-bold font-mono text-foreground tabular-nums">
                 {formatINR(sim.stockistTradeMargin)}
@@ -160,7 +160,7 @@ export const MarginSimulatorModal: React.FC<MarginSimulatorModalProps> = ({
 
             <div className="rounded-xl border border-border bg-muted/30 p-3.5">
               <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                Retailer Margin (PTR → MRP)
+                Retailer Margin (Resale → MRP)
               </p>
               <p className="mt-1 text-lg font-bold font-mono text-foreground tabular-nums">
                 {formatINR(sim.retailerMarginAmount)}
@@ -187,8 +187,8 @@ export const MarginSimulatorModal: React.FC<MarginSimulatorModalProps> = ({
           <div className="rounded-lg border border-sky-300/60 bg-sky-50/70 px-3.5 py-2.5 text-xs text-sky-900 dark:border-sky-800/60 dark:bg-sky-950/30 dark:text-sky-200 flex items-center gap-2">
             <Sparkles className="size-4 shrink-0 text-sky-600 dark:text-sky-400" />
             <span>
-              Total PTR billing potential of <strong>{formatINR(sim.ptrSaleValue)}</strong> against{' '}
-              <strong>{formatINR(sim.orderValue)}</strong> PTS investment ({sim.schemeLabel}).
+              Total resale billing potential of <strong>{formatINR(sim.ptrSaleValue)}</strong> against{' '}
+              <strong>{formatINR(sim.orderValue)}</strong> Rate investment ({sim.schemeLabel}).
             </span>
           </div>
         </div>

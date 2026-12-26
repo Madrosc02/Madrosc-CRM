@@ -806,13 +806,14 @@ export function simulateDistributorMargin(params: {
   const retailerMarginPct = params.segmentMix === 'cardio_derma_specialty' ? 30 : 28.6;
 
   const schemeBonusPct =
-    params.scheme === '10+2' ? 16.7 : params.scheme === '20+3' ? 13.0 : 9.1;
+    params.scheme === '10+2' ? 20.0 : params.scheme === '20+3' ? 15.0 : 10.0;
+  // Paid-basis free goods multiplier: 10+2 => 2 free per 10 paid (20%), 20+3 => 3/20 (15%), 10+1 => 1/10 (10%)
   const freeMultiplier =
-    params.scheme === '10+2' ? 2 / 12 : params.scheme === '20+3' ? 3 / 23 : 1 / 11;
+    params.scheme === '10+2' ? 2 / 10 : params.scheme === '20+3' ? 3 / 20 : 1 / 10;
 
-  // Distributor pays orderValue at PTS; PTR resale value on paid stock + free scheme goods
+  // Distributor pays orderValue at Rate; resale value on paid stock + free scheme goods
   const ptrOnPaid = Math.round(orderValue / (1 - stockistMarginPct / 100));
-  const bonusGoodsPtrValue = Math.round(ptrOnPaid * freeMultiplier * 1.1);
+  const bonusGoodsPtrValue = Math.round(ptrOnPaid * freeMultiplier);
   const totalPtrSaleValue = ptrOnPaid + bonusGoodsPtrValue;
   const mrpRetailValue = Math.round(totalPtrSaleValue / (1 - retailerMarginPct / 100));
 

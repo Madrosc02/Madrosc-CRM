@@ -814,11 +814,8 @@ export async function fetchApprovalQueue(
   customers: Customer[],
   quotes: Quote[],
 ): Promise<ApprovalRequestItem[]> {
-  let localApprovals = readLocalJson<ApprovalRequestItem[] | null>(STORAGE_KEYS.approvals, null);
-  if (!localApprovals || localApprovals.length === 0) {
-    localApprovals = buildStarterApprovals(customers);
-    writeLocalJson(STORAGE_KEYS.approvals, localApprovals);
-  }
+  // Never seed fake starter approvals into the live production queue.
+  const localApprovals = readLocalJson<ApprovalRequestItem[] | null>(STORAGE_KEYS.approvals, null) || [];
 
   let dbApprovals: ApprovalRequestItem[] = [];
   try {
@@ -902,7 +899,7 @@ export async function resolveApprovalRequest(
   };
 
   if (item.source === 'supabase') {
-    await supabase
+    const { error } = await supabase
       .from('admin_approvals')
       .update({
         status: decision,
@@ -911,6 +908,9 @@ export async function resolveApprovalRequest(
         reviewed_at: updated.reviewedAt,
       })
       .eq('id', item.id);
+    if (error) {
+      throw new Error(error.message || 'Failed to persist approval decision.');
+    }
   } else if (item.source === 'local') {
     const existing = readLocalJson<ApprovalRequestItem[]>(STORAGE_KEYS.approvals, []);
     const next = existing.map((a) => (a.id === item.id ? updated : a));

@@ -420,7 +420,8 @@ export async function executeGrnReceiveAndProductSync(
         // Fallback minimal update
         const safeUpdates: Record<string, any> = { mrp: row.mrp || existing?.mrp || 0 };
         if (row.packing.trim()) safeUpdates.packing = row.packing.trim();
-        await supabase.from('products').update(safeUpdates).eq('id', row.matchedProductId);
+        const { error: safeErr } = await supabase.from('products').update(safeUpdates).eq('id', row.matchedProductId);
+        if (safeErr) throw safeErr;
       } else if (updErr) {
         throw updErr;
       }
@@ -437,7 +438,7 @@ export async function executeGrnReceiveAndProductSync(
 
       // Optional nearest_expiry_date update & product_batches upsert
       if (row.batchNo.trim() && row.expiryDate) {
-        await supabase
+        const { error: batchErr } = await supabase
           .from('product_batches')
           .upsert(
             {
@@ -449,13 +450,17 @@ export async function executeGrnReceiveAndProductSync(
               last_synced_at: new Date().toISOString(),
             },
             { onConflict: 'product_id,batch_no' },
-          )
-          .then(() => {});
-        await supabase
+          );
+        if (batchErr) {
+          console.warn('product_batches upsert failed:', batchErr.message);
+        }
+        const { error: expErr } = await supabase
           .from('products')
           .update({ nearest_expiry_date: row.expiryDate })
-          .eq('id', row.matchedProductId)
-          .then(() => {});
+          .eq('id', row.matchedProductId);
+        if (expErr) {
+          console.warn('products nearest_expiry_date update failed:', expErr.message);
+        }
       }
 
       updatedBrands.push(cleanBrand);
@@ -491,7 +496,7 @@ export async function executeGrnReceiveAndProductSync(
           if (!stockErr) anyStockUpdated = true;
         }
         if (row.batchNo.trim() && row.expiryDate) {
-          await supabase
+          const { error: batchErr } = await supabase
             .from('product_batches')
             .upsert(
               {
@@ -503,13 +508,17 @@ export async function executeGrnReceiveAndProductSync(
                 last_synced_at: new Date().toISOString(),
               },
               { onConflict: 'product_id,batch_no' },
-            )
-            .then(() => {});
-          await supabase
+            );
+          if (batchErr) {
+            console.warn('product_batches upsert failed:', batchErr.message);
+          }
+          const { error: expErr } = await supabase
             .from('products')
             .update({ nearest_expiry_date: row.expiryDate })
-            .eq('id', inserted.id)
-            .then(() => {});
+            .eq('id', inserted.id);
+          if (expErr) {
+            console.warn('products nearest_expiry_date update failed:', expErr.message);
+          }
         }
       }
 
@@ -518,11 +527,13 @@ export async function executeGrnReceiveAndProductSync(
 
     // Phase 7F: Persist actual received_qty on purchase_order_items for yield variance reconciliation
     if (row.poItemId && Number.isFinite(row.receivedQty)) {
-      await supabase
+      const { error: poItemErr } = await supabase
         .from('purchase_order_items')
         .update({ received_qty: Math.max(0, row.receivedQty) })
-        .eq('id', row.poItemId)
-        .then(() => {});
+        .eq('id', row.poItemId);
+      if (poItemErr) {
+        console.warn('purchase_order_items received_qty update failed:', poItemErr.message);
+      }
     }
   }
 

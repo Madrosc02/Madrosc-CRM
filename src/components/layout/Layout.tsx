@@ -164,7 +164,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       ...(canViewModule('settings')
         ? [{ id: 'settings', label: 'Settings', icon: 'settings' as const, href: '/settings' }]
         : []),
-      ...(isSuperAdmin || canViewModule('admin_panel')
+      ...(isSuperAdmin || userRole === 'admin'
         ? [{ id: 'admin', label: 'Admin Panel', icon: 'admin' as const, href: '/admin' }]
         : []),
     ];
@@ -172,7 +172,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       { id: 'core', label: 'Workspace', items: coreItems },
       { id: 'operations', label: 'Operations', items: opsItems },
     ];
-  }, [canViewModule, hasAuthority, hasPurchaseAccess, isSuperAdmin, myPendingBadgeCount]);
+  }, [canViewModule, hasAuthority, hasPurchaseAccess, isSuperAdmin, userRole, myPendingBadgeCount]);
 
   const pendingTasks = useMemo(() => tasks.filter((t) => !t.completed).slice(0, 5), [tasks]);
   const overdueCount = useMemo(

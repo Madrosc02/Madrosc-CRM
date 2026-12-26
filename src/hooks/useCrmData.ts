@@ -218,8 +218,6 @@ export const useCrmData = () => {
       setCrmError(null);
 
       try {
-        console.log('📊 Loading CRM data for user:', user?.email);
-
         // Load critical UI data first, with retry logic
         const [customersData, tasksData, productsData, territoriesData] = await Promise.all([
           withRetry(() => api.fetchCustomers(), 3, 500),
@@ -242,8 +240,6 @@ export const useCrmData = () => {
         });
 
         if (requestIdRef.current !== requestId) return;
-
-        console.log(`✅ Loaded: ${customersData.length} customers, ${tasksData.length} tasks, ${productsData.length} products`);
 
         let settingsData = null;
         try {
@@ -279,8 +275,6 @@ export const useCrmData = () => {
           setMargReconciliations(margRecData.filter((r) => !r.isDemo));
 
           if (requestIdRef.current !== requestId) return;
-
-          console.log(`✅ Analytics loaded: ${remarksData.length} remarks, ${salesData.length} sales`);
 
           let snapshotsData: HistoricalSnapshot[] = [];
           try {

@@ -142,7 +142,7 @@ export const InCallQuoteDrawer: React.FC<InCallQuoteDrawerProps> = ({
                                                     {line.product.brandName}
                                                 </h4>
                                                 <p className="text-[11px] text-muted-foreground">
-                                                    {line.product.packing || '10x10'} · PTR{' '}
+                                                    {line.product.packing || '10x10'} · Rate{' '}
                                                     <strong className="text-foreground">₹{ptr}</strong> · GST{' '}
                                                     {gstPct}%
                                                 </p>
@@ -207,7 +207,7 @@ export const InCallQuoteDrawer: React.FC<InCallQuoteDrawerProps> = ({
                                                 >
                                                     <option value="10+1">10+1 Free</option>
                                                     <option value="10+2">10+2 Free</option>
-                                                    <option value="Std PTR">Std PTR (0 Free)</option>
+                                                    <option value="Std PTR">Std Rate (0 Free)</option>
                                                 </select>
                                                 {free > 0 && (
                                                     <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
@@ -298,7 +298,7 @@ export const InCallQuoteDrawer: React.FC<InCallQuoteDrawerProps> = ({
                             </span>
                         </div>
                         <div>
-                            <span className="text-[10px] text-muted-foreground block">PTR + GST</span>
+                            <span className="text-[10px] text-muted-foreground block">Rate + GST</span>
                             <span className="font-semibold text-foreground">
                                 {formatINR(Math.round(totals.subtotal))} + {formatINR(Math.round(totals.gst))}
                             </span>

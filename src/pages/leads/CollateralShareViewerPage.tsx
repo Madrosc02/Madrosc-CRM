@@ -9,7 +9,7 @@ import Spinner from '../../components/ui/Spinner';
 
 export const CollateralShareViewerPage: React.FC = () => {
   const { token } = useParams<{ token: string }>();
-  const { collaterals, collateralShareEvents, leads, recordDemoCollateralView } = useLeads();
+  const { collaterals, collateralShareEvents, leads, isDemoMode, recordDemoCollateralView } = useLeads();
 
   const [payload, setPayload] = useState<PublicCollateralViewPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -39,10 +39,19 @@ export const CollateralShareViewerPage: React.FC = () => {
           return;
         }
 
-        // 2. Fallback to Demo / session events
+        // 2. Fallback to Demo / session events (only in Demo Mode or active in-session shares)
         const events =
-          collateralShareEvents.length > 0 ? collateralShareEvents : createDefaultShareEvents();
-        const cols = collaterals.length > 0 ? collaterals : createDefaultCollaterals(true);
+          collateralShareEvents.length > 0
+            ? collateralShareEvents
+            : isDemoMode
+              ? createDefaultShareEvents()
+              : [];
+        const cols =
+          collaterals.length > 0
+            ? collaterals
+            : isDemoMode
+              ? createDefaultCollaterals(true)
+              : [];
         const ev = events.find((e) => e.shareToken === tok);
         if (ev) {
           const col = cols.find((c) => c.id === ev.collateralId);

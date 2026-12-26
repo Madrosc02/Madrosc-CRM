@@ -773,18 +773,20 @@ const AddProductDrawer: React.FC = () => {
                   <option value="Inactive">Inactive</option>
                 </select>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Manufacturer Short Tag
-                </label>
-                <input
-                  type="text"
-                  value={formData.manufacturer}
-                  onChange={e => setFormData({ ...formData, manufacturer: e.target.value })}
-                  className={inputCls}
-                  placeholder="e.g. SJS Pharma"
-                />
-              </div>
+              {isSuperAdmin && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Manufacturer Short Tag
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.manufacturer}
+                    onChange={e => setFormData({ ...formData, manufacturer: e.target.value })}
+                    className={inputCls}
+                    placeholder="e.g. SJS Pharma"
+                  />
+                </div>
+              )}
             </div>
           </form>
         </div>

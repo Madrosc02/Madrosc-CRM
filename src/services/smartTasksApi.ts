@@ -125,15 +125,26 @@ export async function fetchActiveTeamMembersForTasks(): Promise<TeamMember[]> {
 
 export async function fetchAllSmartTasks(): Promise<SmartTask[]> {
   if (!isSupabaseConfigured) return [];
-  const { data, error } = await supabase
-    .from('tasks')
-    .select('*')
-    .order('due_date', { ascending: true });
-  if (error) {
-    if (isMissingSchemaError(error)) return [];
-    throw error;
+  const all: any[] = [];
+  const chunkSize = 1000;
+  for (let i = 0; i < 25; i += 1) {
+    const from = i * chunkSize;
+    const to = from + chunkSize - 1;
+    const { data, error } = await supabase
+      .from('tasks')
+      .select('*')
+      .order('due_date', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to);
+    if (error) {
+      if (isMissingSchemaError(error)) return [];
+      throw error;
+    }
+    const batch = data || [];
+    all.push(...batch);
+    if (batch.length < chunkSize) break;
   }
-  return (data || []).map(mapSmartTask);
+  return all.map(mapSmartTask);
 }
 
 export async function insertCrmNotification(input: {

@@ -291,7 +291,7 @@ const ReportsPage: React.FC = () => {
       category: 'sales-territory',
       title: 'Pharma Product Catalog & Pricing Master',
       description:
-        'Full SKU catalog with salt composition, packing, MRP, PTR, HSN codes, and GST percentages.',
+        'Full SKU catalog with salt composition, packing, MRP, Rate, HSN codes, and GST percentages.',
       badge: `${products.length} SKUs`,
       highlightMetric: `${products.filter((p) => p.status !== 'Inactive').length} active`,
       icon: Package,
@@ -353,7 +353,7 @@ const ReportsPage: React.FC = () => {
     } else if (reportId === 'products-master') {
       downloadExcelCsv(
         'products_catalog',
-        ['Brand Name', 'Composition', 'Segment', 'Packing', 'MRP', 'PTR', 'HSN', 'GST %', 'Status'],
+        ['Brand Name', 'Composition', 'Segment', 'Packing', 'MRP', 'Rate', 'HSN', 'GST %', 'Status'],
         products.map((p) => [p.brandName, p.composition, p.segment || '', p.packing, p.mrp, p.purchaseRate, p.hsnCode || '', p.gstPercentage ?? '', p.status]),
       );
     }

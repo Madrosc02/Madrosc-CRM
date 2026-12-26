@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, CheckCircle2, Database, FlaskConical, RefreshCw, ShieldCheck } from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
 import { isValidGstin } from '../../lib/partnerMetadata';
 import { loadPcdProductOverrides } from '../../lib/pcdUnitEconomics';
 import type { EnterpriseSettings } from '../../lib/workspace';
@@ -28,6 +29,8 @@ export const WorkspaceSandboxTab: React.FC<WorkspaceSandboxTabProps> = ({
   onResetDemoData,
   onJumpToTab,
 }) => {
+  const { user } = useAuth();
+  const isOwnerSuperAdmin = user?.email?.toLowerCase() === 'mirmehrajahmad31@gmail.com';
   const overrides = loadPcdProductOverrides();
 
   const companyStatutoryReady =
@@ -88,8 +91,8 @@ export const WorkspaceSandboxTab: React.FC<WorkspaceSandboxTabProps> = ({
       detail: isDemoMode
         ? 'Currently previewing Demo Sandbox dataset — switch back to Live Data for production'
         : `Connected to live Supabase · ${customers.length} partners, ${invoices.length} invoices, ${payments.length} receipts`,
-      actionLabel: isDemoMode ? 'Switch to Live' : undefined,
-      onAction: isDemoMode ? onToggleDemoMode : undefined,
+      actionLabel: isDemoMode && isOwnerSuperAdmin ? 'Switch to Live' : undefined,
+      onAction: isDemoMode && isOwnerSuperAdmin ? onToggleDemoMode : undefined,
     },
   ];
 
@@ -97,7 +100,8 @@ export const WorkspaceSandboxTab: React.FC<WorkspaceSandboxTabProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Preserved Demo Showcase Workspace Card */}
+      {/* Preserved Demo Showcase Workspace Card — Super Admin Owner Only */}
+      {isOwnerSuperAdmin && (
       <section className="rounded-xl border border-border bg-card shadow-2xs overflow-hidden">
         <div className="border-b border-border bg-muted/40 px-5 py-4 flex items-center gap-2.5">
           <FlaskConical className="h-5 w-5 text-amber-500" />
@@ -154,6 +158,7 @@ export const WorkspaceSandboxTab: React.FC<WorkspaceSandboxTabProps> = ({
           </div>
         </div>
       </section>
+      )}
 
       {/* Live Production Readiness Checklist */}
       <section className="rounded-xl border border-border bg-card shadow-2xs overflow-hidden">

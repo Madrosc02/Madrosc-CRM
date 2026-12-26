@@ -46,7 +46,7 @@ export const SmartCrossSellPitchPanel: React.FC<SmartCrossSellPitchPanelProps> =
       `Hi ${customer.personName || customer.firmName},`,
       `Sharing ${rec.product.brandName} (${rec.product.composition}) for your ${rec.segment} basket:`,
       `• Uses: ${rec.clinicalUses.slice(0, 2).join('; ')}`,
-      `• Pack: ${rec.product.packing} | PTR: ${formatINR(rec.ptr)} | Net Rate: ${formatINR(rec.netRate)}`,
+      `• Pack: ${rec.product.packing} | Rate: ${formatINR(rec.ptr)} | Net Rate: ${formatINR(rec.netRate)}`,
       ...(!readOnly
         ? [`• Opening Trial Allocation: ${rec.confidentialTrialScheme}`]
         : []),
@@ -117,7 +117,7 @@ export const SmartCrossSellPitchPanel: React.FC<SmartCrossSellPitchPanelProps> =
 
                   <div className="text-right shrink-0 font-mono text-[11px]">
                     <p className="font-bold text-slate-900 dark:text-white">{formatINR(rec.netRate)}</p>
-                    <p className="text-[10px] text-slate-500 dark:text-slate-400">PTR {formatINR(rec.ptr)}</p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">Rate {formatINR(rec.ptr)}</p>
                   </div>
                 </div>
 

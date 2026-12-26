@@ -389,8 +389,12 @@ export const PurchaseRegisterImporterModal: React.FC<PurchaseRegisterImporterMod
           }
           if (updErr) throw updErr;
 
-          // Replace items cleanly without duplicating
-          await supabase.from('purchase_order_items').delete().eq('purchase_order_id', poId);
+          // Replace items cleanly without duplicating — abort if delete fails
+          const { error: delItemsErr } = await supabase
+            .from('purchase_order_items')
+            .delete()
+            .eq('purchase_order_id', poId);
+          if (delItemsErr) throw delItemsErr;
         } else {
           let { data: inserted, error: insErr } = await supabase
             .from('purchase_orders')
@@ -520,7 +524,7 @@ export const PurchaseRegisterImporterModal: React.FC<PurchaseRegisterImporterMod
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-3">
-                  <div className="flex size-14 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
+                  <div className="flex size-14 items-center justify-center rounded-2xl bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">
                     <FileUp className="size-7" />
                   </div>
                   <div>
@@ -545,27 +549,27 @@ export const PurchaseRegisterImporterModal: React.FC<PurchaseRegisterImporterMod
           <div className="max-h-[78vh] overflow-y-auto p-5 space-y-4">
             {/* Summary Cards */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
-                <div className="text-[11px] font-semibold text-emerald-800">New POs Ready</div>
-                <div className="mt-1 text-2xl font-extrabold text-emerald-700 tabular-nums">
+              <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/35 p-3">
+                <div className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">New POs Ready</div>
+                <div className="mt-1 text-2xl font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
                   {stats.newPos}
                 </div>
               </div>
-              <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3">
-                <div className="text-[11px] font-semibold text-blue-800">Existing POs to Update</div>
-                <div className="mt-1 text-2xl font-extrabold text-blue-700 tabular-nums">
+              <div className="rounded-xl border border-blue-200 dark:border-blue-800/60 bg-blue-50/70 dark:bg-blue-950/35 p-3">
+                <div className="text-[11px] font-semibold text-blue-800 dark:text-blue-300">Existing POs to Update</div>
+                <div className="mt-1 text-2xl font-extrabold text-blue-700 dark:text-blue-300 tabular-nums">
                   {stats.existingPos}
                 </div>
               </div>
-              <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3">
-                <div className="text-[11px] font-semibold text-indigo-800">New Manufacturers</div>
-                <div className="mt-1 text-2xl font-extrabold text-indigo-700 tabular-nums">
+              <div className="rounded-xl border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/70 dark:bg-indigo-950/35 p-3">
+                <div className="text-[11px] font-semibold text-indigo-800 dark:text-indigo-300">New Manufacturers</div>
+                <div className="mt-1 text-2xl font-extrabold text-indigo-700 dark:text-indigo-300 tabular-nums">
                   {stats.newMfgs}
                 </div>
               </div>
-              <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
-                <div className="text-[11px] font-semibold text-amber-800">Warnings to Review</div>
-                <div className="mt-1 text-2xl font-extrabold text-amber-700 tabular-nums">
+              <div className="rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/35 p-3">
+                <div className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">Warnings to Review</div>
+                <div className="mt-1 text-2xl font-extrabold text-amber-700 dark:text-amber-300 tabular-nums">
                   {stats.warningRows}
                 </div>
               </div>

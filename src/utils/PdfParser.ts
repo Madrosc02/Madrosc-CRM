@@ -33,8 +33,6 @@ export const extractInvoiceData = async (file: File): Promise<ParsedInvoiceData>
             fullText += pageText + ' \n ';
         }
 
-        console.log("Extracted PDF Text:", fullText);
-
         // 1. Invoice No
         const invoiceNoMatch = fullText.match(/Invoice No\s+([A-Z0-9]+)/i);
         const invoiceNo = invoiceNoMatch ? invoiceNoMatch[1] : `INV-${Math.floor(Math.random() * 10000)}`;

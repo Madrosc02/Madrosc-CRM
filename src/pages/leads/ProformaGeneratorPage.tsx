@@ -128,13 +128,13 @@ function resolveProductRate(
   const mrp = Number(product.mrp) || 0;
   if (rateBasis === 'PTS') {
     if (pts > 0) return { rate: pts };
-    if (ptr > 0) return { rate: ptr, sourceNote: 'Using PTR (PTS blank)' };
-    if (mrp > 0) return { rate: mrp, sourceNote: 'Using MRP (PTS/PTR blank)' };
+    if (ptr > 0) return { rate: ptr, sourceNote: 'Standard rate applied' };
+    if (mrp > 0) return { rate: mrp, sourceNote: 'Fallback MRP (rate unset)' };
     return { rate: 0, sourceNote: 'Rate unset' };
   }
   if (ptr > 0) return { rate: ptr };
-  if (pts > 0) return { rate: pts, sourceNote: 'Using PTS (PTR blank)' };
-  if (mrp > 0) return { rate: mrp, sourceNote: 'Using MRP (PTR/PTS blank)' };
+  if (pts > 0) return { rate: pts, sourceNote: 'Net rate applied' };
+  if (mrp > 0) return { rate: mrp, sourceNote: 'Fallback MRP (rate unset)' };
   return { rate: 0, sourceNote: 'Rate unset' };
 }
 

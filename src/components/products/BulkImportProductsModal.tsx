@@ -148,27 +148,27 @@ const BulkImportProductsModal: React.FC = () => {
 
                 <div className="p-6">
                     {/* Template Section */}
-                    <div className="mb-6 flex items-center justify-between bg-blue-50 p-4 rounded-xl border border-blue-100">
+                    <div className="mb-6 flex items-center justify-between bg-blue-50 dark:bg-blue-950/35 p-4 rounded-xl border border-blue-100 dark:border-blue-800/60">
                         <div className="flex items-center gap-3">
-                            <FileSpreadsheet className="w-6 h-6 text-blue-600" />
+                            <FileSpreadsheet className="w-6 h-6 text-blue-600 dark:text-blue-400" />
                             <div>
-                                <h3 className="font-semibold text-blue-900">Need a template?</h3>
-                                <p className="text-sm text-blue-700">Download our CSV template to get started.</p>
+                                <h3 className="font-semibold text-blue-900 dark:text-blue-200">Need a template?</h3>
+                                <p className="text-sm text-blue-700 dark:text-blue-300">Download our CSV template to get started.</p>
                             </div>
                         </div>
                         <button 
                             onClick={downloadTemplate}
-                            className="text-sm font-semibold text-blue-600 hover:text-blue-800 underline px-3 py-1.5"
+                            className="text-sm font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-200 underline px-3 py-1.5 cursor-pointer"
                         >
                             Download CSV
                         </button>
                     </div>
 
-                    <div className="mb-6 bg-purple-50 p-4 rounded-xl border border-purple-100 flex gap-3">
-                         <Bot className="w-6 h-6 text-purple-600 shrink-0 mt-0.5" />
+                    <div className="mb-6 bg-purple-50 dark:bg-purple-950/35 p-4 rounded-xl border border-purple-100 dark:border-purple-800/60 flex gap-3">
+                         <Bot className="w-6 h-6 text-purple-600 dark:text-purple-400 shrink-0 mt-0.5" />
                          <div>
-                            <h3 className="font-bold text-purple-900 text-sm mb-1">AI Smart Import</h3>
-                            <p className="text-xs text-purple-700 leading-relaxed">
+                            <h3 className="font-bold text-purple-900 dark:text-purple-200 text-sm mb-1">AI Smart Import</h3>
+                            <p className="text-xs text-purple-700 dark:text-purple-300 leading-relaxed">
                                 You don't need to specify segments in your CSV. Our AI will automatically read the <strong>Composition</strong> of each product and dynamically assign it to the correct medical segment during upload!
                             </p>
                          </div>
@@ -181,7 +181,7 @@ const BulkImportProductsModal: React.FC = () => {
                         onDragOver={handleDrag}
                         onDrop={handleDrop}
                         className={`relative border-2 border-dashed rounded-xl p-8 text-center transition-colors ${
-                            dragActive ? 'border-purple-500 bg-purple-50' : 'border-slate-300 hover:border-purple-400 hover:bg-slate-50'
+                            dragActive ? 'border-purple-500 bg-purple-50 dark:bg-purple-950/30' : 'border-slate-300 dark:border-slate-700 hover:border-purple-400 hover:bg-slate-50 dark:hover:bg-slate-800/40'
                         }`}
                     >
                         <input 
@@ -192,26 +192,26 @@ const BulkImportProductsModal: React.FC = () => {
                             className="hidden" 
                             id="product-file-upload" 
                         />
-                        <Upload className={`w-10 h-10 mx-auto mb-4 ${dragActive ? 'text-purple-500' : 'text-slate-400'}`} />
+                        <Upload className={`w-10 h-10 mx-auto mb-4 ${dragActive ? 'text-purple-500' : 'text-slate-400 dark:text-slate-500'}`} />
                         <label htmlFor="product-file-upload" className="cursor-pointer">
-                            <span className="font-semibold text-purple-600 hover:text-purple-700 underline">Click to upload</span>
-                            <span className="text-slate-600"> or drag and drop</span>
+                            <span className="font-semibold text-purple-600 dark:text-purple-400 hover:text-purple-700 dark:hover:text-purple-300 underline">Click to upload</span>
+                            <span className="text-slate-600 dark:text-slate-300"> or drag and drop</span>
                         </label>
-                        <p className="text-sm text-slate-500 mt-2">CSV files only</p>
+                        <p className="text-sm text-slate-500 dark:text-slate-400 mt-2">CSV files only</p>
 
                         {file && (
-                            <div className="mt-4 p-3 bg-slate-100 rounded-lg inline-flex items-center gap-2">
-                                <FileSpreadsheet className="w-4 h-4 text-slate-600" />
-                                <span className="text-sm font-medium text-slate-700">{file.name}</span>
+                            <div className="mt-4 p-3 bg-slate-100 dark:bg-slate-800 rounded-lg inline-flex items-center gap-2">
+                                <FileSpreadsheet className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+                                <span className="text-sm font-medium text-slate-700 dark:text-slate-200">{file.name}</span>
                                 <button
                                     onClick={(e) => {
                                         e.preventDefault();
                                         setFile(null);
                                         if (fileInputRef.current) fileInputRef.current.value = '';
                                     }}
-                                    className="p-1 hover:bg-slate-200 rounded-full"
+                                    className="p-1 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-full cursor-pointer"
                                 >
-                                    <X className="w-3 h-3 text-slate-500" />
+                                    <X className="w-3 h-3 text-slate-500 dark:text-slate-400" />
                                 </button>
                             </div>
                         )}
@@ -219,13 +219,13 @@ const BulkImportProductsModal: React.FC = () => {
 
                     {/* Status Messages */}
                     {error && (
-                        <div className="mt-4 p-4 bg-red-50 text-red-700 rounded-lg flex items-start gap-3">
+                        <div className="mt-4 p-4 bg-red-50 dark:bg-red-950/35 text-red-700 dark:text-red-300 rounded-lg flex items-start gap-3">
                             <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
                             <p className="text-sm">{error}</p>
                         </div>
                     )}
                     {success && (
-                        <div className="mt-4 p-4 bg-green-50 text-green-700 rounded-lg flex items-start gap-3">
+                        <div className="mt-4 p-4 bg-green-50 dark:bg-green-950/35 text-green-700 dark:text-green-300 rounded-lg flex items-start gap-3">
                             <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" />
                             <p className="text-sm">{success}</p>
                         </div>

@@ -105,7 +105,7 @@ const DISPOSITIONS: {
         value: 'QuoteSent',
         label: 'Quote Sent',
         followUpDays: 2,
-        defaultTask: (firm) => `Follow up on shared PTR quotation with ${firm}`,
+        defaultTask: (firm) => `Follow up on shared Rate & MRP quotation with ${firm}`,
     },
 ];
 
@@ -347,15 +347,17 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
         e.preventDefault();
         if (isSaving) return;
         const dispConfig = DISPOSITIONS.find((d) => d.value === disposition) || DISPOSITIONS[0];
+        const isFastOutcome = disposition === 'NoAnswer';
 
-        // Phase 10: Smart Remark Quality Guard (Connected outcomes only; No Answer/Busy stay 1-click fast!)
+        // Phase 10: Smart Remark Quality Guard (Connected outcomes only; No Answer stays 1-click fast!)
         const quality = checkRemarkQuality(dispConfig.label, remarkText);
         if (!quality.ok) {
             setRemarkQualityError(quality.reason || 'Please enter a short meaningful remark.');
             return;
         }
         setRemarkQualityError(null);
-        if (!remarkText.trim()) return;
+        const effectiveRemark = remarkText.trim() || (isFastOutcome ? dispConfig.label : '');
+        if (!effectiveRemark) return;
 
         setIsSaving(true);
         const owner = extractOwnerTag(customer.tags);
@@ -366,7 +368,7 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                 channel: 'Call',
                 outcome: disposition,
                 execName: owner,
-                body: `${remarkText.trim()}${durationTag}`,
+                body: `${effectiveRemark}${durationTag}`,
             });
             const savedRemark = await addRemark(customer.id, formatted);
             const exactFollowUpIso = scheduleFollowUp ? localDateTimeToIso(followUpDateTime) : null;
@@ -738,7 +740,7 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
 
                 <button
                     type="submit"
-                    disabled={!remarkText.trim() || isSaving}
+                    disabled={(!remarkText.trim() && disposition !== 'NoAnswer') || isSaving}
                     className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-opacity"
                 >
                     <Send className="h-3.5 w-3.5" />

@@ -81,7 +81,7 @@ export const LiveCallQuoteTray: React.FC<LiveCallQuoteTrayProps> = ({
                                     <div className="min-w-0">
                                         <span className="font-bold text-foreground">{line.product.brandName}</span>
                                         <span className="ml-1.5 text-[10px] text-muted-foreground font-mono">
-                                            PTR ₹{ptr}
+                                            Rate ₹{ptr}
                                         </span>
                                     </div>
 
@@ -125,7 +125,7 @@ export const LiveCallQuoteTray: React.FC<LiveCallQuoteTrayProps> = ({
                                     >
                                         <option value="10+1">10+1</option>
                                         <option value="10+2">10+2</option>
-                                        <option value="Std PTR">Std PTR</option>
+                                        <option value="Std PTR">Std Rate</option>
                                     </select>
 
                                     {free > 0 && (

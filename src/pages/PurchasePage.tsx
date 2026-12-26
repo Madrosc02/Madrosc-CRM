@@ -157,7 +157,7 @@ function getStageBadgeClass(stage: string): string {
     case 'PO Issued':
       return 'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-900/40 dark:text-amber-300';
     case 'Cancelled':
-      return 'bg-slate-200 text-slate-600 border-slate-300';
+      return 'bg-slate-200 text-slate-600 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
     default:
       return 'bg-slate-100 text-slate-800 border-slate-200 dark:bg-muted dark:text-foreground';
   }
@@ -607,7 +607,7 @@ export const PurchasePage: React.FC = () => {
       />
 
       {schemaMissing && (
-        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900 flex items-start gap-2.5">
+        <div className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/35 px-4 py-3 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
           <AlertTriangle className="size-4 shrink-0 mt-0.5" />
           <div>
             <p className="font-bold">Database migration required</p>
@@ -924,7 +924,7 @@ export const PurchasePage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => openPoBuilder({ subView: 'reorder' })}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/40 px-3 py-1.5 text-xs font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/60 cursor-pointer"
               >
                 <PackageSearch className="size-3.5" />
                 Marg Reorder Queue
@@ -939,8 +939,8 @@ export const PurchasePage: React.FC = () => {
                   followUpDueOnly
                     ? 'border-amber-500 bg-amber-500 text-white'
                     : followUpDueCount > 0
-                      ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                      ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/60'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
                 }`}
               >
                 <Clock className="size-3.5" />
@@ -1782,7 +1782,7 @@ export const PurchasePage: React.FC = () => {
                               type="button"
                               title="Restore PO"
                               onClick={() => void handleRestorePo(po)}
-                              className="inline-flex size-7 items-center justify-center rounded-md border border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                              className="inline-flex size-7 items-center justify-center rounded-md border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 cursor-pointer"
                             >
                               <RotateCcw className="size-3.5" />
                             </button>

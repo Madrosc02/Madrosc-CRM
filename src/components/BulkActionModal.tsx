@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Customer } from '../types';
 import { useApp } from '../contexts/AppContext';
+import { useToast } from '../contexts/ToastContext';
 import { buildWhatsAppUrl } from '../utils';
 
 interface BulkActionModalProps {
@@ -10,6 +11,7 @@ interface BulkActionModalProps {
 
 const BulkActionModal: React.FC<BulkActionModalProps> = ({ selectedCustomers, onClose }) => {
     const { isBulkActionModalOpen } = useApp();
+    const { addToast } = useToast();
     const [messageTemplate, setMessageTemplate] = useState("Hi [Name], this is a gentle reminder regarding an outstanding balance of ₹[Balance] on your account. Please let us know when we can expect payment.");
     
     // Status tracking for each customer: 'pending', 'sent'
@@ -38,7 +40,7 @@ const BulkActionModal: React.FC<BulkActionModalProps> = ({ selectedCustomers, on
     const handleSendWhatsApp = (customer: Customer) => {
         const url = buildWhatsAppUrl(customer.contact, generateMessageText(customer));
         if (!url) {
-            alert(`No valid phone number for ${customer.name}`);
+            addToast(`No valid phone number for ${customer.name}`, 'error');
             return;
         }
         window.open(url, '_blank', 'noopener,noreferrer');

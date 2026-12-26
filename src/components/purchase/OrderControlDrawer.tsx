@@ -327,12 +327,12 @@ export const OrderControlDrawer: React.FC<OrderControlDrawerProps> = ({
                   {po.order_type}
                 </span>
                 {(po.revision_no ?? 1) > 1 && (
-                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                  <span className="rounded-full bg-amber-100 dark:bg-amber-950/50 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
                     Rev {po.revision_no}
                   </span>
                 )}
                 {overdueInfo.overdue && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 dark:bg-rose-950/50 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
                     <AlertTriangle className="size-3" /> {overdueInfo.reason || 'Overdue'}
                   </span>
                 )}
@@ -378,7 +378,7 @@ export const OrderControlDrawer: React.FC<OrderControlDrawerProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenGrnModal(po)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 text-xs font-bold text-emerald-700 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 px-3 py-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 cursor-pointer"
               >
                 <FileText className="size-3.5" />
                 {po.purchase_invoice_pdf_url ? 'Re-Sync PDF / Products' : 'Upload Purchase PDF'}
@@ -389,7 +389,7 @@ export const OrderControlDrawer: React.FC<OrderControlDrawerProps> = ({
               <button
                 type="button"
                 onClick={() => void handleOpenPdf()}
-                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/40 px-2.5 py-1.5 text-xs font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/60 cursor-pointer"
               >
                 <ExternalLink className="size-3.5" /> Purchase PDF
               </button>
@@ -418,7 +418,7 @@ export const OrderControlDrawer: React.FC<OrderControlDrawerProps> = ({
                     .eq('id', po.id)
                     .then(() => onUpdated());
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50/70 px-2.5 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50/70 dark:bg-emerald-950/40 px-2.5 py-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/60"
               >
                 <MessageCircle className="size-3.5" /> WhatsApp Follow-Up
               </a>
@@ -434,7 +434,7 @@ export const OrderControlDrawer: React.FC<OrderControlDrawerProps> = ({
               <button
                 type="button"
                 onClick={() => onEditPo(po)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1 text-[11px] font-bold text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/60 cursor-pointer"
               >
                 <Pencil className="size-3.5" /> Edit PO
               </button>

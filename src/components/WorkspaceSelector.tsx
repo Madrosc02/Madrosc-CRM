@@ -22,6 +22,7 @@ export const WorkspaceSelector: React.FC = () => {
   const { user, userDisplayName, selectWorkspace, signOut } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { isDemoMode, toggleDemoMode } = useApp();
+  const isOwnerSuperAdmin = user?.email?.toLowerCase() === 'mirmehrajahmad31@gmail.com';
 
   const handleLaunch = (ws: 'partner_crm' | 'leads_acquisition') => {
     selectWorkspace(ws);
@@ -45,18 +46,20 @@ export const WorkspaceSelector: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={toggleDemoMode}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-              isDemoMode
-                ? 'border-warning-border bg-warning-soft text-warning'
-                : 'border-border bg-card text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <FlaskConical className="size-3.5" />
-            {isDemoMode ? 'Demo Sandbox Active' : 'Demo Mode'}
-          </button>
+          {isOwnerSuperAdmin && (
+            <button
+              type="button"
+              onClick={toggleDemoMode}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                isDemoMode
+                  ? 'border-warning-border bg-warning-soft text-warning'
+                  : 'border-border bg-card text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <FlaskConical className="size-3.5" />
+              {isDemoMode ? 'Demo Sandbox Active' : 'Demo Mode'}
+            </button>
+          )}
 
           <button
             type="button"

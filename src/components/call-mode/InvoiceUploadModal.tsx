@@ -129,26 +129,26 @@ export const InvoiceUploadModal: React.FC<InvoiceUploadModalProps> = ({ isOpen, 
                     {isScanning && (
                         <div className="py-12 flex flex-col items-center justify-center text-center space-y-4">
                             <div className="relative w-20 h-20">
-                                <FileText className="w-full h-full text-slate-200" />
+                                <FileText className="w-full h-full text-slate-200 dark:text-slate-700" />
                                 <div className="absolute top-0 left-0 w-full h-1 bg-blue-500 animate-[scan_2s_ease-in-out_infinite] shadow-[0_0_8px_rgba(59,130,246,0.8)]"></div>
                             </div>
-                            <h3 className="text-lg font-semibold text-slate-800 flex items-center gap-2">
-                                <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+                            <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+                                <Loader2 className="w-5 h-5 animate-spin text-blue-600 dark:text-blue-400" />
                                 AI Engine Scanning Invoice...
                             </h3>
-                            <p className="text-sm text-slate-500">Extracting totals, dates, and line items...</p>
+                            <p className="text-sm text-slate-500 dark:text-slate-400">Extracting totals, dates, and line items...</p>
                         </div>
                     )}
 
                     {error && (
-                        <div className="bg-red-50 border border-red-200 text-red-700 p-4 rounded-lg flex items-start gap-3 mt-4">
+                        <div className="bg-red-50 dark:bg-red-950/35 border border-red-200 dark:border-red-800/60 text-red-700 dark:text-red-300 p-4 rounded-lg flex items-start gap-3 mt-4">
                             <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
                             <div>
                                 <h4 className="font-semibold">Error Scanning File</h4>
                                 <p className="text-sm mt-1">{error}</p>
                                 <button 
                                     onClick={resetState}
-                                    className="mt-3 text-sm font-medium bg-white px-3 py-1.5 rounded border border-red-200 hover:bg-red-50"
+                                    className="mt-3 text-sm font-medium bg-white dark:bg-slate-800 px-3 py-1.5 rounded border border-red-200 dark:border-red-800/60 hover:bg-red-50 dark:hover:bg-red-950/50 cursor-pointer"
                                 >
                                     Try Another File
                                 </button>
@@ -158,52 +158,52 @@ export const InvoiceUploadModal: React.FC<InvoiceUploadModalProps> = ({ isOpen, 
 
                     {parsedData && !isScanning && (
                         <div className="animate-in fade-in zoom-in duration-300">
-                            <div className="flex items-center gap-3 mb-6 bg-emerald-50 text-emerald-700 p-3 rounded-lg border border-emerald-200">
+                            <div className="flex items-center gap-3 mb-6 bg-emerald-50 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300 p-3 rounded-lg border border-emerald-200 dark:border-emerald-800/60">
                                 <CheckCircle2 className="w-5 h-5" />
                                 <span className="font-semibold">Invoice Successfully Scanned! Please verify the details below.</span>
                             </div>
 
                             <div className="grid grid-cols-2 gap-4 mb-6">
-                                <div className="p-4 bg-slate-50 rounded-lg border border-slate-200">
-                                    <p className="text-xs font-bold text-slate-500 uppercase">Invoice No</p>
-                                    <p className="text-lg font-semibold text-slate-800">{parsedData.invoiceNo}</p>
+                                <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-700">
+                                    <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase">Invoice No</p>
+                                    <p className="text-lg font-semibold text-slate-800 dark:text-slate-100">{parsedData.invoiceNo}</p>
                                 </div>
-                                <div className="p-4 bg-slate-50 rounded-lg border border-slate-200">
-                                    <p className="text-xs font-bold text-slate-500 uppercase">Date</p>
-                                    <p className="text-lg font-semibold text-slate-800">{parsedData.date}</p>
+                                <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-700">
+                                    <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase">Date</p>
+                                    <p className="text-lg font-semibold text-slate-800 dark:text-slate-100 tabular-nums">{parsedData.date}</p>
                                 </div>
-                                <div className="col-span-2 p-4 bg-blue-50 rounded-lg border border-blue-200 flex items-center justify-between">
+                                <div className="col-span-2 p-4 bg-blue-50 dark:bg-blue-950/35 rounded-lg border border-blue-200 dark:border-blue-800/60 flex items-center justify-between">
                                     <div>
-                                        <p className="text-xs font-bold text-blue-600 uppercase">Grand Total (Added to Outstanding)</p>
-                                        <p className="text-3xl font-bold text-blue-900">₹{Number(parsedData.totalAmount || 0).toLocaleString()}</p>
+                                        <p className="text-xs font-bold text-blue-600 dark:text-blue-400 uppercase">Grand Total (Added to Outstanding)</p>
+                                        <p className="text-3xl font-bold text-blue-900 dark:text-blue-200 tabular-nums">₹{Number(parsedData.totalAmount || 0).toLocaleString()}</p>
                                     </div>
                                 </div>
                             </div>
 
-                            <h4 className="font-semibold text-slate-800 mb-3 flex items-center justify-between">
+                            <h4 className="font-semibold text-slate-800 dark:text-slate-100 mb-3 flex items-center justify-between">
                                 Extracted Products 
-                                <span className="bg-slate-100 text-slate-600 text-xs px-2 py-1 rounded-full">{parsedData.items.length} Items</span>
+                                <span className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs px-2 py-1 rounded-full tabular-nums">{parsedData.items.length} Items</span>
                             </h4>
                             
-                            <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-lg">
+                            <div className="relative max-h-60 overflow-y-auto border border-slate-200 dark:border-slate-700 rounded-lg">
                                 <table className="w-full text-sm text-left">
-                                    <thead className="text-xs text-slate-500 bg-slate-50 uppercase sticky top-0">
+                                    <thead className="text-[11px] font-semibold uppercase tracking-wider text-[#1E3A5F] bg-[#EBF2FC] dark:text-slate-200 dark:bg-slate-800/95 sticky top-0 border-b border-[#C7D9F2] dark:border-slate-700">
                                         <tr>
-                                            <th className="px-4 py-3 border-b">Product Name</th>
-                                            <th className="px-4 py-3 border-b">Pack</th>
-                                            <th className="px-4 py-3 border-b text-right">Qty</th>
-                                            <th className="px-4 py-3 border-b text-right">Rate</th>
-                                            <th className="px-4 py-3 border-b text-right">Amount</th>
+                                            <th className="px-4 py-2.5">Product Name</th>
+                                            <th className="px-4 py-2.5">Pack</th>
+                                            <th className="px-4 py-2.5 text-right">Qty</th>
+                                            <th className="px-4 py-2.5 text-right">Rate</th>
+                                            <th className="px-4 py-2.5 text-right">Amount</th>
                                         </tr>
                                     </thead>
-                                    <tbody>
+                                    <tbody className="divide-y divide-slate-200 dark:divide-slate-700/70">
                                         {parsedData.items.map((item, idx) => (
-                                            <tr key={idx} className="border-b last:border-0 hover:bg-slate-50">
-                                                <td className="px-4 py-3 font-medium text-slate-800">{item.productName}</td>
-                                                <td className="px-4 py-3 text-slate-600">{item.pack}</td>
-                                                <td className="px-4 py-3 text-slate-600 text-right">{item.quantity}</td>
-                                                <td className="px-4 py-3 text-slate-600 text-right">₹{Number(item.rate || 0).toFixed(2)}</td>
-                                                <td className="px-4 py-3 font-medium text-slate-800 text-right">₹{Number(item.amount || 0).toLocaleString()}</td>
+                                            <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                                                <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-100">{item.productName}</td>
+                                                <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{item.pack}</td>
+                                                <td className="px-4 py-3 text-slate-600 dark:text-slate-300 text-right tabular-nums">{item.quantity}</td>
+                                                <td className="px-4 py-3 text-slate-600 dark:text-slate-300 text-right tabular-nums">₹{Number(item.rate || 0).toFixed(2)}</td>
+                                                <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-100 text-right tabular-nums">₹{Number(item.amount || 0).toLocaleString()}</td>
                                             </tr>
                                         ))}
                                     </tbody>

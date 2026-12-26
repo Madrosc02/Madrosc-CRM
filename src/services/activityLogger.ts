@@ -193,7 +193,7 @@ export async function logCrmActivity(input: LogCrmActivityInput): Promise<void> 
     if (!uid) return; // RLS requires user_id = auth.uid()
     name = (name || email?.split('@')[0] || 'Executive').trim();
 
-    await supabase.from('crm_activity_events').insert([
+    const { error: insertErr } = await supabase.from('crm_activity_events').insert([
       {
         user_id: uid,
         user_email: email,
@@ -209,6 +209,9 @@ export async function logCrmActivity(input: LogCrmActivityInput): Promise<void> 
         metadata: input.metadata || {},
       },
     ]);
+    if (insertErr) {
+      console.warn('crm_activity_events insert failed:', insertErr.message);
+    }
 
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(ACTIVITY_LOGGED_EVENT));

@@ -255,8 +255,7 @@ async function fetchAllByDemoPaginated(table: string, isDemo: boolean): Promise<
       .order('id', { ascending: true })
       .range(from, to);
     if (error) {
-      if (i === 0) throw error;
-      break;
+      throw error;
     }
     const batch = data || [];
     all.push(...batch);

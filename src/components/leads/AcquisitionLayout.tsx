@@ -32,6 +32,7 @@ import { useUserPermissions } from '../../hooks/useUserPermissions';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useApp } from '../../contexts/AppContext';
 import { useLeads } from '../../contexts/LeadsContext';
+import { useToast } from '../../contexts/ToastContext';
 import { getSlaStatus } from '../../lib/leadsEngine';
 import {
   DropdownMenu,
@@ -100,6 +101,7 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
   const { theme, toggleTheme } = useTheme();
   const { isDemoMode, toggleDemoMode, resetDemoData } = useApp();
   const { leads } = useLeads();
+  const { addToast } = useToast();
   const { myPendingBadgeCount } = useNotifications();
 
   const urgentLeadsCount = useMemo(
@@ -185,17 +187,17 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
         e.preventDefault();
-        window.alert('Lead list printing & bulk export is disabled by Madrosc Security Policy.');
+        addToast('Lead list printing & bulk export is disabled by Madrosc Security Policy.', 'error');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [dlpShieldActive]);
+  }, [dlpShieldActive, addToast]);
 
   return (
     <div
       className={cn(
-        'flex min-h-dvh w-full max-w-full overflow-x-clip bg-background text-foreground font-sans',
+        'relative flex min-h-dvh w-full max-w-full overflow-x-clip bg-background text-foreground font-sans',
         dlpShieldActive && 'select-none print:hidden',
       )}
     >
@@ -409,11 +411,11 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
               </nav>
             </div>
 
-            <div className="flex items-center gap-2 min-w-0 shrink-0">
+            <div className="flex items-center gap-2 min-w-0 shrink">
               <button
                 type="button"
                 onClick={() => setCmdOpen(true)}
-                className="hidden lg:inline-flex w-44 xl:w-72 min-w-0 items-center justify-between gap-2 rounded-full border border-border bg-background/80 px-3 py-1.5 text-xs text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors cursor-pointer"
+                className="hidden lg:inline-flex w-44 xl:w-56 2xl:w-72 min-w-0 items-center justify-between gap-2 rounded-full border border-border bg-background/80 px-3 py-1.5 text-xs text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors cursor-pointer"
               >
                 <span className="inline-flex items-center gap-2 min-w-0 truncate">
                   <Search className="size-3.5 text-primary shrink-0" />

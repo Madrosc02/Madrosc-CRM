@@ -193,15 +193,36 @@ export const ensureAuthenticatedSession = async (): Promise<void> => {
 
 // --- CUSTOMER API ---
 
+// Reusable paginated fetcher to bypass PostgREST's 1,000-row response cap
+const fetchAllPaginated = async (
+    table: string,
+    selectClause: string,
+    orderCol: string,
+    ascending: boolean,
+): Promise<any[]> => {
+    const all: any[] = [];
+    const chunkSize = 1000;
+    for (let i = 0; i < 50; i += 1) {
+        const from = i * chunkSize;
+        const to = from + chunkSize - 1;
+        const { data, error } = await supabase
+            .from(table)
+            .select(selectClause)
+            .order(orderCol, { ascending })
+            .order('id', { ascending: true })
+            .range(from, to);
+        if (error) throw error;
+        const batch = data || [];
+        all.push(...batch);
+        if (batch.length < chunkSize) break;
+    }
+    return all;
+};
+
 export const fetchCustomers = async (): Promise<Customer[]> => {
     await ensureAuthenticatedSession();
-    const { data, error } = await supabase
-        .from('customers')
-        .select('*')
-        .order('last_updated', { ascending: false });
-
-    if (error) throw error;
-    return (data || []).map(mapCustomer);
+    const data = await fetchAllPaginated('customers', '*', 'last_updated', false);
+    return data.map(mapCustomer);
 };
 
 export const fetchCustomerById = async (id: string): Promise<Customer | undefined> => {
@@ -445,13 +466,8 @@ export const fetchSalesForCustomer = async (customerId: string): Promise<Sale[]>
 
 export const fetchAllSales = async (): Promise<Sale[]> => {
     await ensureAuthenticatedSession();
-    const { data, error } = await supabase
-        .from('sales')
-        .select('*')
-        .order('date', { ascending: false });
-
-    if (error) throw error;
-    return (data || []).map(mapSale);
+    const data = await fetchAllPaginated('sales', '*', 'date', false);
+    return data.map(mapSale);
 };
 
 export const addSale = async (customerId: string, amount: number, date: string): Promise<Sale> => {
@@ -466,7 +482,9 @@ export const addSale = async (customerId: string, amount: number, date: string):
 };
 
 export const addPayment = async (customerId: string, amount: number, date: string): Promise<Customer> => {
-    const remarkText = `Payment of â‚¹${amount.toLocaleString('en-IN')} recorded for ${new Date(date).toLocaleDateString()}.`;
+    const parsedDate = new Date(date);
+    const dateLabel = Number.isNaN(parsedDate.getTime()) ? String(date || 'today') : parsedDate.toLocaleDateString('en-IN');
+    const remarkText = `Payment of ₹${amount.toLocaleString('en-IN')} recorded for ${dateLabel}.`;
     
     const { error } = await supabase.rpc('create_payment_txn', {
         p_customer_id: customerId,
@@ -490,7 +508,7 @@ export const addPayment = async (customerId: string, amount: number, date: strin
 };
 
 export const addBill = async (customerId: string, amount: number): Promise<Customer> => {
-    const remarkText = `Bill of â‚¹${amount.toLocaleString('en-IN')} added.`;
+    const remarkText = `Bill of ₹${amount.toLocaleString('en-IN')} added.`;
     
     const { error } = await supabase.rpc('create_bill_txn', {
         p_customer_id: customerId,
@@ -560,13 +578,8 @@ export const addRemark = async (customerId: string, remarkText: string): Promise
 
 export const fetchTasks = async (): Promise<Task[]> => {
     await ensureAuthenticatedSession();
-    const { data, error } = await supabase
-        .from('tasks')
-        .select('*')
-        .order('due_date', { ascending: true });
-
-    if (error) throw error;
-    return (data || []).map(mapTask);
+    const data = await fetchAllPaginated('tasks', '*', 'due_date', true);
+    return data.map(mapTask);
 };
 
 export const fetchTasksForCustomer = async (customerId: string): Promise<Task[]> => {
@@ -778,7 +791,10 @@ async function assertNoMonopolyConflictInDb(
     const normDist = district.trim().toLowerCase();
     if (!normState || !normDist) return;
 
-    const [{ data: existingTerr }, { data: existingCust }] = await Promise.all([
+    const [
+        { data: existingTerr, error: terrErr },
+        { data: existingCust, error: custErr },
+    ] = await Promise.all([
         supabase
             .from('customer_territories')
             .select('id, customer_id, state, district, monopoly_status'),
@@ -786,6 +802,8 @@ async function assertNoMonopolyConflictInDb(
             .from('customers')
             .select('id, firm_name, name, state, district, monopoly_status, tier'),
     ]);
+    if (terrErr) throw terrErr;
+    if (custErr) throw custErr;
 
     const deadIds = new Set(
         (existingCust || []).filter((c: any) => c.tier === 'Dead').map((c: any) => c.id),
@@ -1114,8 +1132,8 @@ export const addInvoiceRecord = async (invoice: Omit<Invoice, 'id' | 'createdAt'
         invoice.transportLr ? `LR: ${invoice.transportLr}` : null,
         invoice.dueDate ? `Due: ${invoice.dueDate}` : null,
         invoice.sourceTag ? `[${invoice.sourceTag}]` : null,
-    ].filter(Boolean).join(' Â· ');
-    const remarkText = `ðŸ“„ Invoice ${invoice.invoiceNo} generated for â‚¹${invoice.totalAmount.toLocaleString('en-IN')}${metaSuffix ? ` (${metaSuffix})` : ''}`;
+    ].filter(Boolean).join(' · ');
+    const remarkText = `Invoice ${invoice.invoiceNo} generated for ₹${invoice.totalAmount.toLocaleString('en-IN')}${metaSuffix ? ` (${metaSuffix})` : ''}`;
     const itemsJson = invoice.items?.map(item => ({
         product_name: item.productName,
         pack: item.pack,
@@ -1238,7 +1256,7 @@ const mapPaymentRecord = (dbData: any): Payment => ({
 });
 
 export const addPaymentRecord = async (payment: Omit<Payment, 'id' | 'createdAt'>): Promise<Payment> => {
-    const remarkText = `ðŸ’° Payment of â‚¹${payment.amount.toLocaleString('en-IN')} received via ${payment.paymentMode}`;
+    const remarkText = `Payment of ₹${payment.amount.toLocaleString('en-IN')} received via ${payment.paymentMode}`;
     
     const { data: paymentId, error: payError } = await supabase.rpc('create_payment_txn', {
         p_customer_id: payment.customerId,
@@ -1467,33 +1485,24 @@ export const updateCustomerOutstandingBalance = async (
 
 export const fetchAllInvoices = async (): Promise<Invoice[]> => {
     await ensureAuthenticatedSession();
-    const { data: invoicesData, error: invError } = await supabase
-        .from('invoices')
-        .select('*, invoice_items(*)')
-        .order('date', { ascending: false });
-
-    if (invError) throw invError;
+    const invoicesData = await fetchAllPaginated('invoices', '*, invoice_items(*)', 'date', false);
 
     // Gracefully hydrate Phase 3A batch-wise invoice_line_items when migration is applied
     const lineItemsByInvoice = new Map<string, InvoiceLineItem[]>();
     try {
-        const { data: liData, error: liErr } = await supabase
-            .from('invoice_line_items')
-            .select('*');
-        if (!liErr && Array.isArray(liData)) {
-            liData.forEach((row) => {
-                const mappedLi = mapInvoiceLineItem(row);
-                if (!mappedLi.invoiceId) return;
-                const bucket = lineItemsByInvoice.get(mappedLi.invoiceId) || [];
-                bucket.push(mappedLi);
-                lineItemsByInvoice.set(mappedLi.invoiceId, bucket);
-            });
-        }
+        const liData = await fetchAllPaginated('invoice_line_items', '*', 'id', true);
+        liData.forEach((row) => {
+            const mappedLi = mapInvoiceLineItem(row);
+            if (!mappedLi.invoiceId) return;
+            const bucket = lineItemsByInvoice.get(mappedLi.invoiceId) || [];
+            bucket.push(mappedLi);
+            lineItemsByInvoice.set(mappedLi.invoiceId, bucket);
+        });
     } catch {
         // Non-blocking before phase3a_documents_and_ledger.sql is applied
     }
 
-    return (invoicesData || []).map(inv => {
+    return invoicesData.map(inv => {
         const mapped = mapInvoice(inv);
         mapped.items = (inv.invoice_items || []).map(mapInvoiceItem);
         mapped.lineItems = lineItemsByInvoice.get(mapped.id) || [];
@@ -1503,13 +1512,8 @@ export const fetchAllInvoices = async (): Promise<Invoice[]> => {
 
 export const fetchAllPayments = async (): Promise<Payment[]> => {
     await ensureAuthenticatedSession();
-    const { data, error } = await supabase
-        .from('payments')
-        .select('*')
-        .order('date', { ascending: false });
-
-    if (error) throw error;
-    return (data || []).map(mapPaymentRecord);
+    const data = await fetchAllPaginated('payments', '*', 'date', false);
+    return data.map(mapPaymentRecord);
 };
 
 // --- PRODUCTS API ---
@@ -2093,7 +2097,7 @@ export const fetchClientProductIntelligence = async (
         packing: row.packing ?? null,
         segment: row.segment ?? null,
         ptrRate: Number(row.ptr_rate) || 0,
-        schemeLabel: row.scheme_label || 'Std PTR',
+        schemeLabel: row.scheme_label || 'Std Rate',
         units90d: Number(row.units_90d) || 0,
         revenue90d: Number(row.revenue_90d) || 0,
         unitsPrior90d: Number(row.units_prior_90d) || 0,
@@ -2126,7 +2130,7 @@ export const fetchCompanyTopSkus = async (): Promise<CompanyTopSkuRow[]> => {
         packing: row.packing ?? null,
         segment: row.segment ?? null,
         ptrRate: Number(row.ptr_rate) || 0,
-        schemeLabel: row.scheme_label || 'Std PTR',
+        schemeLabel: row.scheme_label || 'Std Rate',
         units90d: Number(row.units_90d) || 0,
         revenue90d: Number(row.revenue_90d) || 0,
         totalUnits: Number(row.total_units) || 0,

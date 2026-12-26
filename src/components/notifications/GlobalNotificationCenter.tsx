@@ -126,11 +126,19 @@ function saveFiredAlarms(set: Set<string>) {
   }
 }
 
+let sharedAudioCtx: AudioContext | null = null;
+
 function playGentleChime(urgent = false) {
   try {
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
     if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+      sharedAudioCtx = new AudioCtx();
+    }
+    const ctx = sharedAudioCtx;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
@@ -353,9 +361,11 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
       )
       .subscribe();
 
+    let cancelled = false;
     const pollTimer = window.setInterval(async () => {
       try {
         const fresh = await fetchMyCrmNotifications(userId);
+        if (cancelled) return;
         for (const item of fresh) {
           if (!item.isRead && !seenNotifIdsRef.current.has(item.id)) {
             triggerIncomingAlert(item);
@@ -368,6 +378,7 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
     }, 45_000);
 
     return () => {
+      cancelled = true;
       window.clearInterval(pollTimer);
       void supabase.removeChannel(channel);
     };

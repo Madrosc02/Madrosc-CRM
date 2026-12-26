@@ -76,7 +76,7 @@ const REPORT_TITLES: Record<StudioReportId, { title: string; subtitle: string }>
   },
   'products-master': {
     title: 'Pharma Product Catalog & Pricing Master',
-    subtitle: 'Active & archived SKUs with composition, packing, MRP, PTR, HSN codes & GST slabs',
+    subtitle: 'Active & archived SKUs with composition, packing, MRP, Rate, HSN codes & GST slabs',
   },
 };
 
@@ -203,7 +203,7 @@ export const ReportPreviewDrawer: React.FC<ReportPreviewDrawerProps> = ({
     } else if (reportId === 'territory-margin' && territoryMarginData) {
       downloadExcelCsv(
         'monopoly_territory_margin_leakage',
-        ['Section', 'State / Brand', 'Partners / Segment', 'Monopoly Rev / PTR', 'Open Rev / Net Rate', 'Total Rev / Scheme', 'Mono % / Net Margin %', 'O/S / Free-Goods Leakage (INR)'],
+        ['Section', 'State / Brand', 'Partners / Segment', 'Monopoly Rev / Rate', 'Open Rev / Net Rate', 'Total Rev / Scheme', 'Mono % / Net Margin %', 'O/S / Free-Goods Leakage (INR)'],
         [
           ...territoryMarginData.stateRows.map((s) => ['Territory Split', s.state, s.partnerCount, s.monopolyRevenue, s.nonMonopolyRevenue, s.totalRevenue, `${s.monopolySharePct}%`, s.overdueReceivables]),
           ...territoryMarginData.skuRows.map((k) => ['SKU Margin', k.brandName, k.segment, k.ptr, k.netRate, k.schemeLabel, `${k.netMarginPct}% (${k.riskTag})`, k.estimatedFreeGoodsValue]),
@@ -218,7 +218,7 @@ export const ReportPreviewDrawer: React.FC<ReportPreviewDrawerProps> = ({
     } else if (reportId === 'products-master') {
       downloadExcelCsv(
         'products_catalog_master',
-        ['Brand Name', 'Composition', 'Segment', 'Packing', 'MRP (INR)', 'PTR (INR)', 'HSN Code', 'GST %', 'Status'],
+        ['Brand Name', 'Composition', 'Segment', 'Packing', 'MRP (INR)', 'Rate (INR)', 'HSN Code', 'GST %', 'Status'],
         products.map((p) => [p.brandName, p.composition, p.segment || '', p.packing, p.mrp, p.purchaseRate, p.hsnCode || '', p.gstPercentage ?? '', p.status]),
       );
     }
@@ -329,13 +329,13 @@ export const ReportPreviewDrawer: React.FC<ReportPreviewDrawerProps> = ({
         </table>
         <h3>SKU-Level Net Margin &amp; Scheme Leakage</h3>
         <table>
-          <thead><tr><th>Brand Name</th><th>Segment</th><th class="num">PTR</th><th class="num">Net Rate</th><th>Scheme</th><th class="num">Net Margin %</th><th class="num">Billed Rev (₹)</th><th class="num">Free Goods (₹)</th><th>Risk</th></tr></thead>
+          <thead><tr><th>Brand Name</th><th>Segment</th><th class="num">Rate</th><th class="num">Net Rate</th><th>Scheme</th><th class="num">Net Margin %</th><th class="num">Billed Rev (₹)</th><th class="num">Free Goods (₹)</th><th>Risk</th></tr></thead>
           <tbody>${territoryMarginData.skuRows.map((k) => `<tr><td><strong>${esc(k.brandName)}</strong></td><td>${esc(k.segment)}</td><td class="num">${formatINR(k.ptr)}</td><td class="num">${formatINR(k.netRate)}</td><td>${esc(k.schemeLabel)}</td><td class="num"><strong>${k.netMarginPct}%</strong></td><td class="num">${formatINR(k.billedRevenue)}</td><td class="num">${formatINR(k.estimatedFreeGoodsValue)}</td><td>${esc(k.riskTag)}</td></tr>`).join('')}</tbody>
         </table>`;
     } else if (reportId === 'clients-master') {
       bodyHtml = `<table><thead><tr><th>Firm Name</th><th>Proprietor</th><th>State</th><th>Tier</th><th>Monopoly</th><th class="num">Sales MTD</th><th class="num">Outstanding</th></tr></thead><tbody>${scopedCustomers.map((c) => `<tr><td><strong>${esc(c.firmName || c.name)}</strong></td><td>${esc(c.personName)}</td><td>${esc(c.state)}</td><td>${esc(c.tier)}</td><td>${esc(c.monopolyStatus)}</td><td class="num">${formatINR(c.salesThisMonth || 0)}</td><td class="num">${formatINR(c.outstandingBalance || 0)}</td></tr>`).join('')}</tbody></table>`;
     } else if (reportId === 'products-master') {
-      bodyHtml = `<table><thead><tr><th>Brand</th><th>Composition</th><th>Segment</th><th>Packing</th><th class="num">MRP</th><th class="num">PTR</th><th>HSN</th><th class="num">GST %</th></tr></thead><tbody>${products.map((p) => `<tr><td><strong>${esc(p.brandName)}</strong></td><td>${esc(p.composition)}</td><td>${esc(p.segment || 'General')}</td><td>${esc(p.packing)}</td><td class="num">${formatINR(p.mrp)}</td><td class="num">${formatINR(p.purchaseRate)}</td><td>${esc(p.hsnCode || '30049099')}</td><td class="num">${p.gstPercentage ?? 5}%</td></tr>`).join('')}</tbody></table>`;
+      bodyHtml = `<table><thead><tr><th>Brand</th><th>Composition</th><th>Segment</th><th>Packing</th><th class="num">MRP</th><th class="num">Rate</th><th>HSN</th><th class="num">GST %</th></tr></thead><tbody>${products.map((p) => `<tr><td><strong>${esc(p.brandName)}</strong></td><td>${esc(p.composition)}</td><td>${esc(p.segment || 'General')}</td><td>${esc(p.packing)}</td><td class="num">${formatINR(p.mrp)}</td><td class="num">${formatINR(p.purchaseRate)}</td><td>${esc(p.hsnCode || '30049099')}</td><td class="num">${p.gstPercentage ?? 5}%</td></tr>`).join('')}</tbody></table>`;
     }
 
     const ok = openBrandedPrintDocument({
@@ -888,7 +888,7 @@ export const ReportPreviewDrawer: React.FC<ReportPreviewDrawerProps> = ({
                   <thead className="bg-muted/60 text-[10px] uppercase text-muted-foreground border-b border-border">
                     <tr>
                       <th className="px-3 py-2">Brand</th>
-                      <th className="px-3 py-2 text-right">PTR</th>
+                      <th className="px-3 py-2 text-right">Rate</th>
                       <th className="px-3 py-2 text-right">Net Rate</th>
                       <th className="px-3 py-2">Scheme</th>
                       <th className="px-3 py-2 text-right">Net Margin %</th>
@@ -972,7 +972,7 @@ export const ReportPreviewDrawer: React.FC<ReportPreviewDrawerProps> = ({
                   <th className="px-3 py-2">Segment</th>
                   <th className="px-3 py-2">Packing</th>
                   <th className="px-3 py-2 text-right">MRP (₹)</th>
-                  <th className="px-3 py-2 text-right">PTR (₹)</th>
+                  <th className="px-3 py-2 text-right">Rate (₹)</th>
                   <th className="px-3 py-2">HSN</th>
                   <th className="px-3 py-2 text-right">GST %</th>
                 </tr>

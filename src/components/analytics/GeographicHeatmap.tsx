@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Treemap, ResponsiveContainer, Tooltip } from 'recharts';
 import { useApp } from '../../contexts/AppContext';
 import { formatINR } from '../../lib/currencyFormat';
+import { resolveMasterStateName } from '../../data/indianStatesAndDistricts';
 
 const GeographicHeatmap: React.FC = () => {
     const { customers } = useApp();
@@ -11,14 +12,14 @@ const GeographicHeatmap: React.FC = () => {
 
         customers.forEach(customer => {
             if (customer.salesThisMonth > 0) {
-                const state = customer.state || 'Unknown';
+                const state = resolveMasterStateName(customer.state) || 'Unknown';
                 stateMap.set(state, (stateMap.get(state) || 0) + customer.salesThisMonth);
             }
         });
 
         if (stateMap.size === 0) {
             customers.forEach(customer => {
-                const state = customer.state || 'Unknown';
+                const state = resolveMasterStateName(customer.state) || 'Unknown';
                 stateMap.set(state, (stateMap.get(state) || 0) + (customer.avg6MoSales || 1));
             });
         }

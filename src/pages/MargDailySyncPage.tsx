@@ -93,13 +93,22 @@ function parseMargExpiryDate(raw: string): string | null {
     const lastDay = new Date(year, month, 0).getDate();
     return `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
   }
-  // DD/MM/YYYY
+  // DD/MM/YYYY with calendar bounds validation
   const ddMm = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
   if (ddMm) {
     const day = Number(ddMm[1]);
     const month = Number(ddMm[2]);
     let year = Number(ddMm[3]);
     if (year < 100) year += 2000;
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const candidate = new Date(Date.UTC(year, month - 1, day));
+    if (
+      candidate.getUTCFullYear() !== year ||
+      candidate.getUTCMonth() !== month - 1 ||
+      candidate.getUTCDate() !== day
+    ) {
+      return null;
+    }
     return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
   }
   const dt = new Date(s);
@@ -299,7 +308,7 @@ export const MargDailySyncPage: React.FC = () => {
     setIsCommitting(true);
     try {
       if (saveMapping) {
-        await supabase.from('marg_column_mappings').upsert(
+        const { error: mapErr } = await supabase.from('marg_column_mappings').upsert(
           {
             sync_type: activeTab,
             mapping_json: mapping,
@@ -308,10 +317,14 @@ export const MargDailySyncPage: React.FC = () => {
           },
           { onConflict: 'sync_type' },
         );
+        if (mapErr) {
+          console.warn('marg_column_mappings upsert failed:', mapErr.message);
+        }
       }
 
       let inserted = 0;
       let updated = 0;
+      let failed = 0;
       const unmatchedDetails: Array<Record<string, any>> = [];
 
       if (activeTab === 'STOCK_AND_BATCH') {
@@ -354,17 +367,23 @@ export const MargDailySyncPage: React.FC = () => {
             if (!prev.minDate || expiryDate < prev.minDate) prev.minDate = expiryDate;
             if (dLeft <= 180 && qty > 0) prev.nearQty += qty;
             nearByProduct.set(prodId, prev);
+          } else {
+            failed += 1;
+            unmatchedDetails.push({ item: rawItem, batch: batchNo, error: error.message });
           }
         }
 
         for (const [productId, agg] of nearByProduct.entries()) {
-          await supabase
+          const { error: prodErr } = await supabase
             .from('products')
             .update({
               nearest_expiry_date: agg.minDate,
               near_expiry_qty: agg.nearQty,
             })
             .eq('id', productId);
+          if (prodErr) {
+            console.warn('products near-expiry update failed:', prodErr.message);
+          }
         }
       } else if (activeTab === 'SALE_REGISTER') {
         for (const row of rows) {
@@ -373,18 +392,28 @@ export const MargDailySyncPage: React.FC = () => {
             manualPartyMap[rawParty.toLowerCase()] || customerByName.get(rawParty.toLowerCase());
           const invNo = (row[mapping.invoice_no] || '').trim();
           const amount = Number(String(row[mapping.amount] || '0').replace(/,/g, '')) || 0;
-          const dateVal = parseMargExpiryDate(row[mapping.date] || '') || new Date().toISOString().slice(0, 10);
-          if (!custId || !invNo) {
-            unmatchedDetails.push({ party: rawParty, invoice_no: invNo, amount });
+          const dateVal = parseMargExpiryDate(row[mapping.date] || '');
+          if (!custId || !invNo || !dateVal) {
+            unmatchedDetails.push({
+              party: rawParty,
+              invoice_no: invNo,
+              amount,
+              reason: !dateVal ? 'Invalid or missing bill date' : 'Unmatched party or missing invoice no',
+            });
             continue;
           }
-          const { data: existing } = await supabase
+          const { data: existing, error: lookupErr } = await supabase
             .from('invoices')
             .select('id')
             .eq('invoice_number', invNo)
             .maybeSingle();
+          if (lookupErr) {
+            failed += 1;
+            unmatchedDetails.push({ party: rawParty, invoice_no: invNo, amount, error: lookupErr.message });
+            continue;
+          }
           if (existing?.id) {
-            await supabase
+            const { error: updErr } = await supabase
               .from('invoices')
               .update({
                 customer_id: custId,
@@ -393,9 +422,14 @@ export const MargDailySyncPage: React.FC = () => {
                 reconciliation_source: 'MARG_IMPORTED',
               })
               .eq('id', existing.id);
-            updated += 1;
+            if (updErr) {
+              failed += 1;
+              unmatchedDetails.push({ party: rawParty, invoice_no: invNo, amount, error: updErr.message });
+            } else {
+              updated += 1;
+            }
           } else {
-            await supabase.from('invoices').insert([
+            const { error: insErr } = await supabase.from('invoices').insert([
               {
                 customer_id: custId,
                 invoice_number: invNo,
@@ -405,7 +439,12 @@ export const MargDailySyncPage: React.FC = () => {
                 is_demo: false,
               },
             ]);
-            inserted += 1;
+            if (insErr) {
+              failed += 1;
+              unmatchedDetails.push({ party: rawParty, invoice_no: invNo, amount, error: insErr.message });
+            } else {
+              inserted += 1;
+            }
           }
         }
       } else {
@@ -415,12 +454,17 @@ export const MargDailySyncPage: React.FC = () => {
             manualPartyMap[rawParty.toLowerCase()] || customerByName.get(rawParty.toLowerCase());
           const amount = Number(String(row[mapping.amount] || '0').replace(/,/g, '')) || 0;
           const vchNo = (row[mapping.voucher_no] || '').trim();
-          const dateVal = parseMargExpiryDate(row[mapping.date] || '') || new Date().toISOString().slice(0, 10);
-          if (!custId || amount <= 0) {
-            unmatchedDetails.push({ party: rawParty, voucher_no: vchNo, amount });
+          const dateVal = parseMargExpiryDate(row[mapping.date] || '');
+          if (!custId || amount <= 0 || !dateVal) {
+            unmatchedDetails.push({
+              party: rawParty,
+              voucher_no: vchNo,
+              amount,
+              reason: !dateVal ? 'Invalid or missing receipt date' : 'Unmatched party or invalid amount',
+            });
             continue;
           }
-          await supabase.from('payments').insert([
+          const { error: payErr } = await supabase.from('payments').insert([
             {
               customer_id: custId,
               amount,
@@ -430,29 +474,46 @@ export const MargDailySyncPage: React.FC = () => {
               reconciliation_source: 'MARG_IMPORTED',
             },
           ]);
-          inserted += 1;
+          if (payErr) {
+            failed += 1;
+            unmatchedDetails.push({ party: rawParty, voucher_no: vchNo, amount, error: payErr.message });
+          } else {
+            inserted += 1;
+          }
         }
       }
 
-      await supabase.from('marg_daily_sync_runs').insert([
+      const { error: runErr } = await supabase.from('marg_daily_sync_runs').insert([
         {
           sync_type: activeTab,
           file_name: fileName || 'daily-upload.csv',
           total_rows: rows.length,
-          matched_rows: rows.length - unmatchedDetails.length,
+          matched_rows: inserted + updated,
           inserted_rows: inserted,
           updated_rows: updated,
           unmatched_rows: unmatchedDetails.length,
           unmatched_details_json: unmatchedDetails,
-          status: unmatchedDetails.length > 0 ? 'Completed with Unmatched' : 'Completed',
+          status:
+            failed > 0 && inserted + updated === 0
+              ? 'Failed'
+              : unmatchedDetails.length > 0 || failed > 0
+                ? 'Completed with Unmatched'
+                : 'Completed',
           uploaded_by: actor,
         },
       ]);
+      if (runErr) {
+        console.warn('marg_daily_sync_runs insert failed:', runErr.message);
+      }
 
-      addToast(
-        `Sync complete: ${inserted} inserted, ${updated} updated, ${unmatchedDetails.length} unmatched.`,
-        'success',
-      );
+      if (failed > 0 && inserted + updated === 0) {
+        addToast(`Sync failed: ${failed} row(s) could not be saved.`, 'error');
+      } else {
+        addToast(
+          `Sync complete: ${inserted} inserted, ${updated} updated, ${unmatchedDetails.length} unmatched/skipped${failed > 0 ? ` (${failed} errors)` : ''}.`,
+          failed > 0 ? 'info' : 'success',
+        );
+      }
       resetUpload(activeTab);
       await loadRuns();
     } catch (err) {

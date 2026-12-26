@@ -73,7 +73,9 @@ export const AutoSchemeAdvisorBanner: React.FC<AutoSchemeAdvisorProps> = ({
     savePcdProductOverride(rec.product.id, { schemeLabel: rec.recommendedScheme });
     window.dispatchEvent(new Event('pcd-product-overrides-updated'));
     addToast(
-      `Activated ${rec.recommendedScheme} clearance scheme for ${rec.product.brandName} (${rec.projectedNetMarginPct.toFixed(1)}% protected margin).`,
+      showAdminCost
+        ? `Activated ${rec.recommendedScheme} clearance scheme for ${rec.product.brandName} (${rec.projectedNetMarginPct.toFixed(1)}% protected margin).`
+        : `Activated ${rec.recommendedScheme} clearance scheme for ${rec.product.brandName}.`,
       'success',
     );
   };
