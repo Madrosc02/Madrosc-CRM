@@ -157,6 +157,7 @@ export interface AccountingReconciliationSummary {
   totalRecordedPayments: number;
   creditNotes: number;
   totalOutstanding: number;
+  unloggedSettled: number;
   reconciledDifference: number;
   salesOrderCount: number;
   invoiceCount: number;
@@ -262,19 +263,87 @@ export function computeAccountingReconciliation(params: {
     0,
   );
 
-  // Closing balance at endDate: if endDate is today or later, equals authoritative liveOutstanding
   const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
   const closingOutstanding =
     endDate >= todayEnd
       ? liveOutstanding
       : Math.max(0, liveOutstanding - postEndSales + postEndPayments + postEndCreditNotes);
 
-  // Exact accounting identity: Opening + Sales - Payments - Credit Notes = Closing Outstanding
-  const openingBalance = closingOutstanding - salesInRange + paymentsInRange + creditNotesInRange;
-  const reconciledDifference =
-    openingBalance + salesInRange - paymentsInRange - creditNotesInRange - closingOutstanding;
+  // Per-customer honest non-negative opening balance (never fabricate a fake negative aggregate!)
+  const salesInByCust = new Map<string, number>();
+  const postSalesByCust = new Map<string, number>();
+  for (const ord of reconciledOrders) {
+    if (ord.dateObj >= startDate && ord.dateObj <= endDate) {
+      salesInByCust.set(ord.customerId, (salesInByCust.get(ord.customerId) || 0) + Math.round(ord.amount));
+    } else if (ord.dateObj > endDate) {
+      postSalesByCust.set(ord.customerId, (postSalesByCust.get(ord.customerId) || 0) + Math.round(ord.amount));
+    }
+  }
+  if (startDate <= curMonthEnd && endDate >= curMonthStart) {
+    const ledgerCurByCust = new Map<string, number>();
+    for (const ord of reconciledOrders) {
+      if (ord.dateObj >= curMonthStart && ord.dateObj <= curMonthEnd) {
+        ledgerCurByCust.set(ord.customerId, (ledgerCurByCust.get(ord.customerId) || 0) + Math.round(ord.amount));
+      }
+    }
+    for (const cust of scopedCustomers) {
+      const mtd = Math.round(Number(cust.salesThisMonth) || 0);
+      if ((ledgerCurByCust.get(cust.id) || 0) === 0 && mtd > 0) {
+        salesInByCust.set(cust.id, (salesInByCust.get(cust.id) || 0) + mtd);
+      }
+    }
+  }
 
-  const collectiblePool = Math.max(0, openingBalance) + salesInRange;
+  const payInByCust = new Map<string, number>();
+  const postPayByCust = new Map<string, number>();
+  for (const pay of payments) {
+    if (!scopedIds.has(pay.customerId)) continue;
+    const d = parseLocalDate(pay.date);
+    const amt = Math.round(Number(pay.amount) || 0);
+    if (Number.isNaN(d.getTime()) || amt <= 0) continue;
+    if (d >= startDate && d <= endDate) payInByCust.set(pay.customerId, (payInByCust.get(pay.customerId) || 0) + amt);
+    else if (d > endDate) postPayByCust.set(pay.customerId, (postPayByCust.get(pay.customerId) || 0) + amt);
+  }
+
+  const cnInByCust = new Map<string, number>();
+  const postCnByCust = new Map<string, number>();
+  for (const inv of invoices) {
+    if (!scopedIds.has(inv.customerId)) continue;
+    const rawAmt = Math.round(Number(inv.totalAmount) || 0);
+    if (!(rawAmt < 0 || /^cn[-/]/i.test(inv.invoiceNo || ''))) continue;
+    const d = parseLocalDate(inv.date);
+    if (Number.isNaN(d.getTime())) continue;
+    const cnVal = Math.abs(rawAmt);
+    if (d >= startDate && d <= endDate) cnInByCust.set(inv.customerId, (cnInByCust.get(inv.customerId) || 0) + cnVal);
+    else if (d > endDate) postCnByCust.set(inv.customerId, (postCnByCust.get(inv.customerId) || 0) + cnVal);
+  }
+
+  let openingBalance = 0;
+  for (const cust of scopedCustomers) {
+    const custLive = Math.max(0, Math.round(Number(cust.outstandingBalance) || 0));
+    const custClosing =
+      endDate >= todayEnd
+        ? custLive
+        : Math.max(0, custLive - (postSalesByCust.get(cust.id) || 0) + (postPayByCust.get(cust.id) || 0) + (postCnByCust.get(cust.id) || 0));
+    const custOpen = Math.max(
+      0,
+      custClosing +
+        (postSalesByCust.get(cust.id) || 0) -
+        (postPayByCust.get(cust.id) || 0) -
+        (postCnByCust.get(cust.id) || 0) +
+        (payInByCust.get(cust.id) || 0) +
+        (cnInByCust.get(cust.id) || 0) -
+        (salesInByCust.get(cust.id) || 0),
+    );
+    openingBalance += custOpen;
+  }
+
+  const rawVariance =
+    openingBalance + salesInRange - paymentsInRange - creditNotesInRange - closingOutstanding;
+  const unloggedSettled = Math.max(0, rawVariance);
+  const reconciledDifference = rawVariance;
+
+  const collectiblePool = openingBalance + salesInRange;
   const collectionRatioPct =
     collectiblePool > 0 ? Math.round((paymentsInRange / collectiblePool) * 1000) / 10 : 0;
 
@@ -284,6 +353,7 @@ export function computeAccountingReconciliation(params: {
     totalRecordedPayments: paymentsInRange,
     creditNotes: creditNotesInRange,
     totalOutstanding: closingOutstanding,
+    unloggedSettled,
     reconciledDifference,
     salesOrderCount,
     invoiceCount: invoicesInRangeCount,
@@ -744,6 +814,7 @@ export interface AgingPartnerRow {
 
 export function buildAgingReportData(params: {
   scopedCustomers: Customer[];
+  sales?: Sale[];
   invoices: Invoice[];
   payments: Payment[];
   cutoffEnd?: Date;
@@ -751,7 +822,7 @@ export function buildAgingReportData(params: {
   rows: AgingPartnerRow[];
   bucketTotals: { d0_30: number; d31_60: number; d61_90: number; d90Plus: number; overdue31Plus: number; total: number };
 } {
-  const { scopedCustomers, invoices, payments, cutoffEnd = new Date() } = params;
+  const { scopedCustomers, sales = [], invoices, payments, cutoffEnd = new Date() } = params;
   const nowMs = cutoffEnd.getTime();
   const rows: AgingPartnerRow[] = [];
 
@@ -809,11 +880,38 @@ export function buildAgingReportData(params: {
       oldestInvoiceNo = unpaid[0].invoiceNo || '—';
       oldestAgeDays = Math.max(0, Math.floor((nowMs - unpaid[0].ms) / DAY_MS));
     } else {
-      const d = cust.daysSinceLastOrder || 0;
-      if (d > 90) b90 = outstanding;
-      else if (d > 60) b61 = outstanding;
-      else if (d > 30) b31 = outstanding;
-      else b0 = outstanding;
+      // Fallback to Marg/CRM sales rows (FIFO newest-first against live outstanding!)
+      const custSales = sales
+        .filter((s) => s.customerId === cust.id && Number(s.amount) > 0)
+        .map((s) => ({
+          id: s.id,
+          ms: parseLocalDate(s.date).getTime(),
+          amt: Math.round(Number(s.amount) || 0),
+        }))
+        .filter((s) => !Number.isNaN(s.ms))
+        .sort((a, b) => b.ms - a.ms);
+
+      if (custSales.length > 0) {
+        let rem = outstanding;
+        for (const s of custSales) {
+          if (rem <= 0) break;
+          const alloc = Math.min(rem, s.amt);
+          const ageDays = Math.max(0, Math.floor((nowMs - s.ms) / DAY_MS));
+          if (ageDays > 90) b90 += alloc;
+          else if (ageDays > 60) b61 += alloc;
+          else if (ageDays > 30) b31 += alloc;
+          else b0 += alloc;
+          oldestAgeDays = Math.max(oldestAgeDays, ageDays);
+          rem -= alloc;
+        }
+        if (rem > 0) b90 += rem;
+      } else {
+        const d = cust.daysSinceLastOrder || 0;
+        if (d > 90) b90 = outstanding;
+        else if (d > 60) b61 = outstanding;
+        else if (d > 30) b31 = outstanding;
+        else b0 = outstanding;
+      }
     }
 
     // Reconcile rounding to exact outstanding
@@ -1046,7 +1144,11 @@ export function buildTerritoryMarginReportData(params: {
 
   const stateMap = new Map<string, StateMonopolyRow>();
   for (const cust of scopedCustomers) {
-    const state = resolveMasterStateName(cust.state) || cust.state || 'Unknown';
+    const resolved = resolveMasterStateName(cust.state);
+    const state =
+      resolved && Object.prototype.hasOwnProperty.call(STATE_GST_CODE_MAP, resolved)
+        ? resolved
+        : 'Unmapped Territory';
     const rev = revByCust.get(cust.id) || 0;
     const isMono = cust.monopolyStatus === 'Monopoly';
     const entry = stateMap.get(state) || {

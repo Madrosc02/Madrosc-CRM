@@ -127,8 +127,8 @@ export const ReportPreviewDrawer: React.FC<ReportPreviewDrawerProps> = ({
 
   const agingData = useMemo(() => {
     if (reportId !== 'aging') return null;
-    return buildAgingReportData({ scopedCustomers, invoices, payments, cutoffEnd: endDate });
-  }, [reportId, scopedCustomers, invoices, payments, endDate]);
+    return buildAgingReportData({ scopedCustomers, sales, invoices, payments, cutoffEnd: endDate });
+  }, [reportId, scopedCustomers, sales, invoices, payments, endDate]);
 
   const complianceData = useMemo(() => {
     if (reportId !== 'compliance') return null;

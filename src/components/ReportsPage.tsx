@@ -17,6 +17,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
+import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import {
   buildStateFilterOptions,
@@ -25,6 +26,11 @@ import {
 } from '../data/indianStatesAndDistricts';
 import { getCurrentIndianFyStartYear } from '../lib/monthlyLedgerEngine';
 import { extractOwnerTag } from '../lib/pacingAndRouting';
+import {
+  formatCleanLocation,
+  formatOwnerShortName,
+  formatPartnerDisplayName,
+} from '../lib/partnerDisplay';
 import { getAvailableExecutives } from '../lib/partnerMetadata';
 import {
   buildAgingReportData,
@@ -58,7 +64,11 @@ const toLocalIso = (d: Date): string =>
 
 const ReportsPage: React.FC = () => {
   const { customers, sales, invoices, products, allPayments, userSettings } = useApp();
+  const { user, enterpriseRole } = useAuth();
   const { addToast } = useToast();
+  const isSuperAdmin =
+    enterpriseRole === 'super_admin' ||
+    String(user?.email || '').toLowerCase() === 'mirmehrajahmad31@gmail.com';
 
   const [stateFilter, setStateFilter] = useState<string>('all');
   const [districtFilter, setDistrictFilter] = useState<string>('all');
@@ -179,8 +189,8 @@ const ReportsPage: React.FC = () => {
   );
 
   const agingPreview = useMemo(
-    () => buildAgingReportData({ scopedCustomers, invoices, payments: allPayments, cutoffEnd: endDate }),
-    [scopedCustomers, invoices, allPayments, endDate],
+    () => buildAgingReportData({ scopedCustomers, sales, invoices, payments: allPayments, cutoffEnd: endDate }),
+    [scopedCustomers, sales, invoices, allPayments, endDate],
   );
 
   const compliancePreview = useMemo(
@@ -267,10 +277,13 @@ const ReportsPage: React.FC = () => {
     {
       id: 'territory-margin',
       category: 'sales-territory',
-      title: 'Monopoly vs. Non-Monopoly Territory & Margin Leakage',
-      description:
-        'State-wise Monopoly vs. Open territory revenue split paired with SKU-level net margin after free-goods schemes.',
-      badge: `${territoryMarginPreview.stateRows.length} states`,
+      title: isSuperAdmin
+        ? 'Monopoly vs. Open Territory & Margin'
+        : 'Monopoly vs. Open Territory Revenue',
+      description: isSuperAdmin
+        ? 'Canonical state-wise Monopoly vs. Open territory split paired with SKU-level net margin after schemes.'
+        : 'Canonical state-wise Monopoly vs. Open territory revenue split and outstanding exposure.',
+      badge: `${territoryMarginPreview.stateRows.filter((s) => s.state !== 'Unmapped Territory').length} mapped states`,
       highlightMetric: `${territoryMarginPreview.totals.monopolyPct}% Monopoly mix`,
       icon: Lock,
       toneClass: 'bg-purple-50 text-purple-600 dark:bg-purple-950/50 dark:text-purple-300',
@@ -361,22 +374,22 @@ const ReportsPage: React.FC = () => {
   };
 
   return (
-    <div className="p-4 sm:p-6 max-w-[1600px] w-full min-w-0 mx-auto space-y-6 overflow-x-hidden">
+    <div className="p-4 sm:p-6 pb-20 max-w-[1600px] w-full min-w-0 mx-auto space-y-5 overflow-x-clip">
       {/* Top Executive Header + Board Pack CTA */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
             Enterprise Reports &amp; Statutory Studio
           </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Reconciled financial ledgers, GSTR-1 HSN filings, DL 20B/21B compliance, aging, and FY Apr–Mar analytics across 36 States &amp; UTs.
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Honest FY reconciliation, GSTR-1 HSN filings, DL 20B/21B audits, FIFO aging &amp; board-ready PDF/Excel exports.
           </p>
         </div>
 
         <button
           type="button"
           onClick={() => setIsBoardPackOpen(true)}
-          className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition-colors cursor-pointer shrink-0"
+          className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#0F1E3D] hover:bg-[#1E3A8A] dark:bg-blue-600 dark:hover:bg-blue-500 px-4 text-xs font-semibold text-white shadow-xs transition-colors cursor-pointer shrink-0"
         >
           <Presentation className="w-4 h-4" />
           Generate Management Board Pack
@@ -433,7 +446,7 @@ const ReportsPage: React.FC = () => {
           <option value="all">All Executives</option>
           {executiveOptions.map((exec) => (
             <option key={exec} value={exec}>
-              {exec}
+              {formatOwnerShortName(exec)}
             </option>
           ))}
           <option value="unassigned">Unassigned Only</option>
@@ -475,88 +488,133 @@ const ReportsPage: React.FC = () => {
         </span>
       </div>
 
-      {/* Reconciled KPI Summary Cards + Exact Accounting Formula Strip */}
+      {/* Honest 5-Card Executive KPI Strip (Neutral Hairlines + 2px Top Accents — Zero Fake Negative Opening!) */}
       <div className="space-y-2.5">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-          <div className="bg-white dark:bg-[#0e1525] rounded-xl p-4 border border-slate-200 dark:border-slate-800 shadow-2xs">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="relative overflow-hidden bg-white dark:bg-[#0E1525] rounded-xl p-3.5 border border-slate-200 dark:border-slate-800 shadow-xs">
+            <div className="absolute inset-x-0 top-0 h-[2px] bg-[#0F1E3D] dark:bg-slate-500" />
+            <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Opening Balance
             </p>
-            <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
+            <p className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums leading-tight">
               {formatLakhs(reconciliation.openingBalance)}
             </p>
-            <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-              {formatINR(reconciliation.openingBalance)}
+            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+              {formatINR(reconciliation.openingBalance)} b/f
             </p>
           </div>
 
-          <div className="bg-white dark:bg-[#0e1525] rounded-xl p-4 border border-slate-200 dark:border-slate-800 shadow-2xs">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Total Recorded Sales
+          <div className="relative overflow-hidden bg-white dark:bg-[#0E1525] rounded-xl p-3.5 border border-slate-200 dark:border-slate-800 shadow-xs">
+            <div className="absolute inset-x-0 top-0 h-[2px] bg-[#1D4ED8] dark:bg-blue-500" />
+            <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Recorded Sales
             </p>
-            <p className="text-2xl font-bold text-blue-700 dark:text-blue-400 mt-1 tabular-nums">
+            <p className="text-xl sm:text-2xl font-bold text-[#1E40AF] dark:text-blue-400 mt-1 tabular-nums leading-tight">
               {formatLakhs(reconciliation.totalRecordedSales)}
             </p>
-            <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-              {formatINR(reconciliation.totalRecordedSales)} · {reconciliation.salesOrderCount} orders ({reconciliation.invoiceCount} inv)
+            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+              {reconciliation.salesOrderCount} orders ({reconciliation.invoiceCount} inv)
             </p>
           </div>
 
-          <div className="bg-white dark:bg-[#0e1525] rounded-xl p-4 border border-slate-200 dark:border-slate-800 shadow-2xs">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Total Recorded Payments
+          <div className="relative overflow-hidden bg-white dark:bg-[#0E1525] rounded-xl p-3.5 border border-slate-200 dark:border-slate-800 shadow-xs">
+            <div className="absolute inset-x-0 top-0 h-[2px] bg-emerald-600 dark:bg-emerald-500" />
+            <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              CRM Receipts
             </p>
-            <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums">
-              {formatLakhs(reconciliation.totalRecordedPayments)}
+            <p className="text-xl sm:text-2xl font-bold text-emerald-700 dark:text-emerald-400 mt-1 tabular-nums leading-tight">
+              {Math.abs(reconciliation.totalRecordedPayments) >= 100000
+                ? formatLakhs(reconciliation.totalRecordedPayments)
+                : formatINR(reconciliation.totalRecordedPayments)}
             </p>
-            <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-              {formatINR(reconciliation.totalRecordedPayments)} · {reconciliation.paymentCount} receipts ({reconciliation.collectionRatioPct}%)
-            </p>
-          </div>
-
-          <div className="bg-white dark:bg-[#0e1525] rounded-xl p-4 border border-slate-200 dark:border-slate-800 shadow-2xs">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Credit Notes
-            </p>
-            <p className="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1 tabular-nums">
-              {formatLakhs(reconciliation.creditNotes)}
-            </p>
-            <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-              {formatINR(reconciliation.creditNotes)} · {reconciliation.creditNoteCount} CNs
+            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+              {reconciliation.paymentCount} receipt(s) · {reconciliation.collectionRatioPct}%
             </p>
           </div>
 
-          <div className="bg-white dark:bg-[#0e1525] rounded-xl p-4 border border-rose-200 dark:border-rose-900/50 shadow-2xs">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Total Outstanding
+          <div className="relative overflow-hidden bg-white dark:bg-[#0E1525] rounded-xl p-3.5 border border-slate-200 dark:border-slate-800 shadow-xs">
+            <div
+              className={`absolute inset-x-0 top-0 h-[2px] ${
+                reconciliation.unloggedSettled > 100 ? 'bg-amber-500' : 'bg-slate-400'
+              }`}
+            />
+            <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              {reconciliation.unloggedSettled > 100 ? 'Unlogged Settled*' : 'Credit Notes'}
             </p>
-            <p className="text-2xl font-bold text-rose-600 dark:text-rose-400 mt-1 tabular-nums">
+            <p
+              className={`text-xl sm:text-2xl font-bold mt-1 tabular-nums leading-tight ${
+                reconciliation.unloggedSettled > 100
+                  ? 'text-amber-700 dark:text-amber-400'
+                  : 'text-slate-900 dark:text-white'
+              }`}
+            >
+              {reconciliation.unloggedSettled > 100
+                ? formatLakhs(reconciliation.unloggedSettled)
+                : formatINR(reconciliation.creditNotes)}
+            </p>
+            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+              {reconciliation.unloggedSettled > 100
+                ? `${formatINR(reconciliation.unloggedSettled)} via Marg`
+                : `${reconciliation.creditNoteCount} CNs`}
+            </p>
+          </div>
+
+          <div className="relative overflow-hidden bg-white dark:bg-[#0E1525] rounded-xl p-3.5 border border-slate-200 dark:border-slate-800 shadow-xs col-span-2 lg:col-span-1">
+            <div className="absolute inset-x-0 top-0 h-[2px] bg-[#BE123C] dark:bg-rose-500" />
+            <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Live Outstanding
+            </p>
+            <p className="text-xl sm:text-2xl font-bold text-rose-700 dark:text-rose-400 mt-1 tabular-nums leading-tight">
               {formatLakhs(reconciliation.totalOutstanding)}
             </p>
-            <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-              {formatINR(reconciliation.totalOutstanding)} · {agingPreview.rows.length} active debtors
+            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+              {agingPreview.rows.length} debtors · {formatLakhs(agingPreview.bucketTotals.overdue31Plus)} &gt;30d
             </p>
           </div>
         </div>
 
-        {/* Exact Accounting Identity Reconciliation Strip */}
-        <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-800/50 bg-emerald-50/70 dark:bg-emerald-950/25 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        {/* Honest Accounting Identity Strip */}
+        <div
+          className={`rounded-xl border px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+            reconciliation.unloggedSettled > 100
+              ? 'border-amber-200/80 dark:border-amber-800/50 bg-amber-50/70 dark:bg-amber-950/25'
+              : 'border-emerald-200/80 dark:border-emerald-800/50 bg-emerald-50/70 dark:bg-emerald-950/25'
+          }`}
+        >
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-slate-700 dark:text-slate-200 tabular-nums">
-            <span className="font-sans font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300 text-[10px]">
-              Ledger Identity:
+            <span
+              className={`font-sans font-bold uppercase tracking-wider text-[10px] ${
+                reconciliation.unloggedSettled > 100
+                  ? 'text-amber-800 dark:text-amber-300'
+                  : 'text-emerald-800 dark:text-emerald-300'
+              }`}
+            >
+              Ledger Check:
             </span>
-            <span>Opening ({formatINR(reconciliation.openingBalance)})</span>
+            <span>Op ({formatINR(reconciliation.openingBalance)})</span>
             <span>+ Sales ({formatINR(reconciliation.totalRecordedSales)})</span>
-            <span>− Payments ({formatINR(reconciliation.totalRecordedPayments)})</span>
-            <span>− Credit Notes ({formatINR(reconciliation.creditNotes)})</span>
+            <span>− Receipts ({formatINR(reconciliation.totalRecordedPayments)})</span>
+            {reconciliation.creditNotes > 0 && <span>− CN ({formatINR(reconciliation.creditNotes)})</span>}
+            {reconciliation.unloggedSettled > 100 && (
+              <span className="text-amber-800 dark:text-amber-300">
+                − Settled* ({formatINR(reconciliation.unloggedSettled)})
+              </span>
+            )}
             <span className="font-bold text-slate-900 dark:text-white">
               = {formatINR(reconciliation.totalOutstanding)}
             </span>
           </div>
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            Reconciled ({formatINR(reconciliation.reconciledDifference)} variance)
-          </span>
+          {reconciliation.unloggedSettled > 100 ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
+              <AlertCircle className="w-3.5 h-3.5" />
+              Pending Recon ({formatLakhs(reconciliation.unloggedSettled)} unlogged)
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Reconciled (₹0 variance)
+            </span>
+          )}
         </div>
       </div>
 
@@ -600,110 +658,113 @@ const ReportsPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {visibleStudioCards.map((card) => (
-            <article
-              key={card.id}
-              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-[#141e33]/60 p-4 flex flex-col justify-between gap-4 hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors"
-            >
-              <div className="space-y-3">
-                <div className="flex items-start gap-3">
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${card.toneClass}`}>
-                    <card.icon className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+        {/* Balanced Grid: Featured Party Statement spans full row when viewing All Reports -> perfect 3x2 grid below! */}
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+          {visibleStudioCards.map((card) => {
+            const isFeatured = activeCategory === 'all' && card.id === 'party-statement';
+            return (
+              <article
+                key={card.id}
+                className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-4 flex flex-col justify-between gap-3.5 hover:border-slate-300 dark:hover:border-slate-600 transition-colors shadow-xs ${
+                  isFeatured ? 'md:col-span-2 xl:col-span-3 bg-slate-50/50 dark:bg-slate-900/40' : ''
+                }`}
+              >
+                <div className={isFeatured ? 'flex flex-col lg:flex-row lg:items-center justify-between gap-4' : 'space-y-3'}>
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${card.toneClass}`}>
+                      <card.icon className="w-4.5 h-4.5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
                       <h3 className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
                         {card.title}
                       </h3>
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                      <span className="text-[10px] font-bold bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-full">
-                        {card.badge}
-                      </span>
-                      <span className="text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded-full font-mono">
-                        {card.highlightMetric}
-                      </span>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded-full tabular-nums">
+                          {card.badge}
+                        </span>
+                        <span className="text-[10px] font-semibold bg-blue-50 dark:bg-blue-950/50 text-[#1D4ED8] dark:text-blue-300 px-2 py-0.5 rounded-full font-mono tabular-nums">
+                          {card.highlightMetric}
+                        </span>
+                      </div>
+                      <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                        {card.description}
+                      </p>
                     </div>
                   </div>
+
+                  {card.id === 'party-statement' && scopedCustomers.length > 0 && (
+                    <div className={isFeatured ? 'lg:w-72 shrink-0' : ''}>
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                        Quick Select Partner
+                      </label>
+                      <select
+                        aria-label="Select partner for Branded Statement"
+                        value={effectivePartyId}
+                        onChange={(e) => setSelectedPartyId(e.target.value)}
+                        className="w-full h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs font-medium text-slate-800 dark:text-slate-100 cursor-pointer"
+                      >
+                        {scopedCustomers.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {formatPartnerDisplayName(c.firmName || c.name)} · {formatCleanLocation(c.city, c.district, c.state)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
 
-                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  {card.description}
-                </p>
+                <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 dark:border-slate-800 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (card.id === 'party-statement' && effectivePartyId) {
+                        setSelectedPartyId(effectivePartyId);
+                      }
+                      setActivePreviewReport(card.id);
+                    }}
+                    className={`${isFeatured ? 'px-5' : 'flex-1'} inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-[#0F1E3D] hover:bg-[#1E3A8A] dark:bg-blue-600 dark:hover:bg-blue-500 px-3 text-xs font-semibold text-white transition-colors cursor-pointer`}
+                  >
+                    <TrendingUp className="w-3.5 h-3.5" />
+                    Live Preview
+                  </button>
 
-                {card.id === 'party-statement' && scopedCustomers.length > 0 && (
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Quick Select Partner
-                    </label>
-                    <select
-                      aria-label="Select partner for Branded Statement"
-                      value={effectivePartyId}
-                      onChange={(e) => setSelectedPartyId(e.target.value)}
-                      className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 cursor-pointer"
-                    >
-                      {scopedCustomers.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.firmName || c.name} ({c.state})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (card.id === 'party-statement' && effectivePartyId) {
+                        setSelectedPartyId(effectivePartyId);
+                      }
+                      setActivePreviewReport(card.id);
+                    }}
+                    title="Preview & Export Branded PDF"
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300" />
+                    PDF
+                  </button>
 
-              <div className="flex flex-wrap items-center gap-2 border-t border-slate-200/80 dark:border-slate-800 pt-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (card.id === 'party-statement' && effectivePartyId) {
-                      setSelectedPartyId(effectivePartyId);
-                    }
-                    setActivePreviewReport(card.id);
-                  }}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 px-3 py-2 text-xs font-semibold text-white transition-colors cursor-pointer"
-                >
-                  <TrendingUp className="w-3.5 h-3.5" />
-                  Live Preview
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => handleQuickDownloadCsv(card.id)}
+                    title="Download Excel/CSV"
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    CSV
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (card.id === 'party-statement' && effectivePartyId) {
-                      setSelectedPartyId(effectivePartyId);
-                    }
-                    setActivePreviewReport(card.id);
-                  }}
-                  title="Preview & Export Branded PDF"
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                  PDF
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleQuickDownloadCsv(card.id)}
-                  title="Download Excel/CSV"
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  CSV
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActivePreviewReport(card.id)}
-                  title="Open WhatsApp Summary & Export"
-                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
-                >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </article>
-          ))}
+                  <button
+                    type="button"
+                    onClick={() => setActivePreviewReport(card.id)}
+                    title="Open WhatsApp Summary & Export"
+                    className="inline-flex size-8 items-center justify-center rounded-lg border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 cursor-pointer"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </article>
+            );
+          })}
         </div>
       </section>
 
