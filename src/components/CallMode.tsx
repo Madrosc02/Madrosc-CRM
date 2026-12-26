@@ -153,6 +153,10 @@ const CallMode: React.FC = () => {
     const mainScrollRef = useRef<HTMLElement>(null);
     const leftScrollRef = useRef<HTMLDivElement>(null);
     const rightScrollRef = useRef<HTMLDivElement>(null);
+    const heroWrapperRef = useRef<HTMLDivElement>(null);
+    const heroExpandedHeightRef = useRef(220);
+    const heroTransitionLockUntilRef = useRef(0);
+    const isHeroCompactRef = useRef(false);
     const scrollPositionsRef = useRef({ left: 0, right: 0, main: 0 });
     const executionRowRef = useRef<HTMLDivElement>(null);
     const remarkTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -327,11 +331,23 @@ const CallMode: React.FC = () => {
         setQuoteLines([]);
         setIsQuoteDrawerOpen(false);
         scrollPositionsRef.current = { left: 0, right: 0, main: 0 };
+        heroTransitionLockUntilRef.current = 0;
+        isHeroCompactRef.current = false;
         setIsHeroCompact(false);
         mainScrollRef.current?.scrollTo({ top: 0 });
         leftScrollRef.current?.scrollTo({ top: 0 });
         rightScrollRef.current?.scrollTo({ top: 0 });
     }, [currentCustomer?.id]);
+
+    // Reset scroll position & hero banner state when switching workspace tabs so
+    // short tabs (e.g., Territory context) start cleanly expanded with no scroll jump.
+    useEffect(() => {
+        scrollPositionsRef.current = { left: 0, right: 0, main: 0 };
+        heroTransitionLockUntilRef.current = 0;
+        isHeroCompactRef.current = false;
+        setIsHeroCompact(false);
+        mainScrollRef.current?.scrollTo({ top: 0 });
+    }, [activeTab]);
 
     const handlePaneScroll = useCallback((pane: 'left' | 'right' | 'main', top: number) => {
         scrollPositionsRef.current[pane] = top;
@@ -340,11 +356,33 @@ const CallMode: React.FC = () => {
             scrollPositionsRef.current.right,
             scrollPositionsRef.current.main,
         );
-        setIsHeroCompact((prev) => {
-            if (!prev && maxTop > 72) return true;
-            if (prev && maxTop <= 20) return false;
-            return prev;
-        });
+
+        // Ignore scroll-clamping events fired during the hero's 200ms CSS height transition
+        if (Date.now() < heroTransitionLockUntilRef.current) return;
+
+        const isCompactNow = isHeroCompactRef.current;
+        if (!isCompactNow && maxTop > 96) {
+            const mainEl = mainScrollRef.current;
+            if (mainEl) {
+                const measuredExpanded = heroWrapperRef.current?.offsetHeight || heroExpandedHeightRef.current;
+                heroExpandedHeightRef.current = Math.max(measuredExpanded, 180);
+                // Guard against scroll-height feedback loop on short tabs (e.g., Territory context):
+                // collapsing shrinks scrollHeight by ~110–140px; if remaining scroll range would drop
+                // near/below the expand threshold (24px), browser scroll clamping bounces it right back.
+                const estimatedShrink = Math.max(120, heroExpandedHeightRef.current - 90);
+                const availableScroll = mainEl.scrollHeight - mainEl.clientHeight;
+                if (availableScroll < estimatedShrink + 120) {
+                    return;
+                }
+            }
+            heroTransitionLockUntilRef.current = Date.now() + 320;
+            isHeroCompactRef.current = true;
+            setIsHeroCompact(true);
+        } else if (isCompactNow && maxTop <= 24) {
+            heroTransitionLockUntilRef.current = Date.now() + 320;
+            isHeroCompactRef.current = false;
+            setIsHeroCompact(false);
+        }
     }, []);
 
     useEffect(() => {
@@ -858,6 +896,7 @@ const CallMode: React.FC = () => {
 
                 {currentCustomer && partnerMeta && partnerLedger && partnerTrajectory && (
                     <div
+                        ref={heroWrapperRef}
                         className={`sticky top-0 z-20 -mx-1 px-1 transition-all duration-200 shrink-0 ${
                             isAnimating ? 'opacity-0 translate-x-3' : 'opacity-100 translate-x-0'
                         }`}
