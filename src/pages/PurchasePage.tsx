@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
+  ArrowRight,
   CalendarClock,
   CheckCircle2,
   ClipboardCheck,
@@ -371,32 +372,58 @@ export const PurchasePage: React.FC = () => {
     });
   }, [nonCancelledPos]);
 
-  // Section 2 Right: Top 5 Active Manufacturers by Exposure
+  // Section 2 Right: Top 5 Active Manufacturers by Exposure (On-Track vs Overdue Stacked!)
   const topExposureVendors = useMemo(() => {
     const openPos = nonCancelledPos.filter((po) => !isPoClosed(po.production_stage));
+    const totalOpenValue = Math.max(
+      1,
+      openPos.reduce((s, po) => s + (Number(po.grand_total) || 0), 0),
+    );
     const map = new Map<
       string,
-      { id: string; name: string; value: number; count: number; hasAlert: boolean }
+      { id: string; name: string; value: number; overdueValue: number; overdueCount: number; count: number; scheduleMPending: boolean }
     >();
     for (const po of openPos) {
       const id = po.manufacturer_id;
+      const val = Number(po.grand_total) || 0;
       const name = po.manufacturer_snapshot?.manufacturer_name || 'Unknown Plant';
-      const entry = map.get(id) || { id, name, value: 0, count: 0, hasAlert: false };
-      entry.value += Number(po.grand_total) || 0;
+      const entry = map.get(id) || {
+        id,
+        name,
+        value: 0,
+        overdueValue: 0,
+        overdueCount: 0,
+        count: 0,
+        scheduleMPending: false,
+      };
+      entry.value += val;
       entry.count += 1;
+      if (isPoOverdue(po).overdue) {
+        entry.overdueValue += val;
+        entry.overdueCount += 1;
+      }
       if (
-        isPoOverdue(po).overdue ||
-        (po.manufacturer_snapshot?.schedule_m_status &&
-          po.manufacturer_snapshot.schedule_m_status !== 'Verified Compliant')
+        po.manufacturer_snapshot?.schedule_m_status &&
+        po.manufacturer_snapshot.schedule_m_status !== 'Verified Compliant'
       ) {
-        entry.hasAlert = true;
+        entry.scheduleMPending = true;
       }
       map.set(id, entry);
     }
     const list = Array.from(map.values()).sort((a, b) => b.value - a.value).slice(0, 5);
     const maxVal = list[0]?.value || 1;
-    return list.map((item) => ({ ...item, pct: Math.max(6, Math.round((item.value / maxVal) * 100)) }));
+    return list.map((item) => ({
+      ...item,
+      pct: Math.max(6, Math.round((item.value / maxVal) * 100)),
+      overdueSharePct: item.value > 0 ? Math.round((item.overdueValue / item.value) * 100) : 0,
+      portfolioPct: Math.round((item.value / totalOpenValue) * 1000) / 10,
+    }));
   }, [nonCancelledPos]);
+
+  const pipelineBottleneck = useMemo(() => {
+    const sorted = [...pipelineStats].sort((a, b) => b.count - a.count);
+    return sorted[0]?.count > 0 ? sorted[0] : null;
+  }, [pipelineStats]);
 
   const followUpDueCount = useMemo(
     () =>
@@ -570,6 +597,31 @@ export const PurchasePage: React.FC = () => {
     }
   };
 
+  const getNextPipelineStage = (stage: string): string | null => {
+    const idx = ACTIVE_PIPELINE_STAGES.indexOf(stage as (typeof ACTIVE_PIPELINE_STAGES)[number]);
+    if (idx < 0 || idx >= ACTIVE_PIPELINE_STAGES.length - 1) return null;
+    return ACTIVE_PIPELINE_STAGES[idx + 1];
+  };
+
+  const handleQuickAdvanceStage = async (po: PurchaseOrder, nextStage: string) => {
+    try {
+      const patch: Record<string, unknown> = { production_stage: nextStage };
+      if (nextStage === 'Confirmed on Mail' && !po.mail_confirmed) {
+        patch.mail_confirmed = true;
+        patch.mail_confirmed_at = po.mail_confirmed_at || new Date().toISOString();
+      }
+      if (nextStage === 'QC / COA Ready' && !po.coa_received) {
+        patch.coa_received = true;
+      }
+      const { error } = await supabase.from('purchase_orders').update(patch).eq('id', po.id);
+      if (error) throw error;
+      addToast(`Moved ${po.po_number} → ${SHORT_STAGE_LABELS[nextStage] || nextStage}`, 'success');
+      void fetchData();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Unable to update PO stage.', 'error');
+    }
+  };
+
   const openPoBuilder = (opts?: {
     subView?: 'builder' | 'reorder';
     editPo?: PurchaseOrder | null;
@@ -619,24 +671,25 @@ export const PurchasePage: React.FC = () => {
         </div>
       )}
 
-      {/* Section 1: 6 Click-to-Filter Executive KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+      {/* Section 1: Calm Executive 6-Card KPI Strip (Neutral Hairlines + 2px Top Accents) */}
+      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
         <button
           type="button"
           onClick={() => {
             resetTableFilters();
             setSubView('active');
           }}
-          className="text-left rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card p-3.5 shadow-sm hover:border-blue-400 transition-colors cursor-pointer"
+          className="relative overflow-hidden text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-3.5 shadow-xs hover:border-slate-300 dark:hover:border-slate-700 transition-all cursor-pointer"
         >
-          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
-            <span>Active Orders</span>
-            <ClipboardList className="size-4 text-slate-600" />
+          <div className="absolute inset-x-0 top-0 h-[2px] bg-[#0F1E3D] dark:bg-blue-500" />
+          <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <span>Active POs</span>
+            <ClipboardList className="size-3.5 text-slate-500" />
           </div>
-          <div className="mt-1.5 text-2xl font-extrabold text-slate-900 dark:text-foreground tabular-nums">
+          <div className="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white tabular-nums leading-none">
             {kpis.openCount}
           </div>
-          <div className="mt-0.5 text-[10px] font-semibold text-slate-500 tabular-nums">
+          <div className="mt-1 text-[10.5px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
             {kpis.newCount} New · {kpis.repeatCount} Repeat
           </div>
         </button>
@@ -647,17 +700,18 @@ export const PurchasePage: React.FC = () => {
             resetTableFilters();
             setSubView('active');
           }}
-          className="text-left rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card p-3.5 shadow-sm hover:border-blue-400 transition-colors cursor-pointer"
+          className="relative overflow-hidden text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-3.5 shadow-xs hover:border-slate-300 dark:hover:border-slate-700 transition-all cursor-pointer"
         >
-          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
-            <span>Active Order Value</span>
-            <IndianRupee className="size-4 text-blue-600" />
+          <div className="absolute inset-x-0 top-0 h-[2px] bg-[#1D4ED8] dark:bg-blue-400" />
+          <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <span>Active Value</span>
+            <IndianRupee className="size-3.5 text-[#1D4ED8] dark:text-blue-400" />
           </div>
-          <div className="mt-1.5 text-xl font-extrabold text-slate-900 dark:text-foreground tabular-nums truncate">
+          <div className="mt-1.5 text-lg sm:text-xl font-bold text-slate-900 dark:text-white tabular-nums truncate leading-tight">
             {formatINR(kpis.activeValue)}
           </div>
-          <div className="mt-0.5 text-[10px] font-semibold text-slate-500 tabular-nums truncate">
-            Adv: {formatINR(kpis.totalAdvance)} · Bal: {formatINR(kpis.totalBalance)}
+          <div className="mt-0.5 text-[10px] font-medium text-slate-500 dark:text-slate-400 tabular-nums truncate">
+            Adv {formatINR(kpis.totalAdvance)} · Bal {formatINR(kpis.totalBalance)}
           </div>
         </button>
 
@@ -668,21 +722,18 @@ export const PurchasePage: React.FC = () => {
             setSubView('active');
             setPreProdOnly(true);
           }}
-          className={`text-left rounded-xl border p-3.5 shadow-sm transition-colors cursor-pointer ${
-            kpis.pendingMailArtwork > 0
-              ? 'border-amber-300 bg-amber-50/60 dark:border-amber-500/40 dark:bg-amber-950/25'
-              : 'border-slate-200 dark:border-border bg-white dark:bg-card'
-          }`}
+          className="relative overflow-hidden text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-3.5 shadow-xs hover:border-amber-300 dark:hover:border-amber-700 transition-all cursor-pointer"
         >
-          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
-            <span>Pending Mail / Art</span>
-            <Mail className="size-4 text-amber-600" />
+          <div className="absolute inset-x-0 top-0 h-[2px] bg-amber-500" />
+          <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <span>Pre-Prod Gate</span>
+            <Mail className="size-3.5 text-amber-600 dark:text-amber-400" />
           </div>
-          <div className="mt-1.5 text-2xl font-extrabold text-amber-700 dark:text-amber-400 tabular-nums">
+          <div className="mt-1.5 text-2xl font-bold text-amber-700 dark:text-amber-400 tabular-nums leading-none">
             {kpis.pendingMailArtwork}
           </div>
-          <div className="mt-0.5 text-[10px] font-semibold text-slate-500">
-            Pre-production bottleneck
+          <div className="mt-1 text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+            Mail / Artwork pending
           </div>
         </button>
 
@@ -692,29 +743,30 @@ export const PurchasePage: React.FC = () => {
             resetTableFilters();
             setSubView('overdue');
           }}
-          className={`text-left rounded-xl border p-3.5 shadow-sm transition-colors cursor-pointer ${
+          className={`relative overflow-hidden text-left rounded-xl border p-3.5 shadow-xs transition-all cursor-pointer ${
             kpis.overdueCount > 0
-              ? 'border-rose-300 bg-rose-50/70 dark:border-rose-500/50 dark:bg-rose-950/25'
-              : 'border-emerald-300 bg-emerald-50/40 dark:border-emerald-500/40 dark:bg-emerald-950/15'
+              ? 'border-rose-200 dark:border-rose-900/60 bg-white dark:bg-[#0E1525] hover:border-rose-300'
+              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525]'
           }`}
         >
-          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
+          <div className={`absolute inset-x-0 top-0 h-[2px] ${kpis.overdueCount > 0 ? 'bg-[#BE123C]' : 'bg-emerald-500'}`} />
+          <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             <span>Overdue / &gt;60d</span>
             <AlertTriangle
-              className={`size-4 ${kpis.overdueCount > 0 ? 'text-rose-600' : 'text-emerald-600'}`}
+              className={`size-3.5 ${kpis.overdueCount > 0 ? 'text-rose-600' : 'text-emerald-600'}`}
             />
           </div>
           <div
-            className={`mt-1.5 text-xl font-extrabold tabular-nums ${
+            className={`mt-1.5 text-xl font-bold tabular-nums leading-tight ${
               kpis.overdueCount > 0
                 ? 'text-rose-700 dark:text-rose-400'
                 : 'text-emerald-700 dark:text-emerald-400'
             }`}
           >
-            {kpis.overdueCount > 0 ? `${kpis.overdueCount} Critical` : 'All On Track'}
+            {kpis.overdueCount > 0 ? `${kpis.overdueCount} Critical` : 'On Track'}
           </div>
-          <div className="mt-0.5 text-[10px] font-semibold text-slate-500">
-            Artwork &gt;60d or past ETA
+          <div className="mt-0.5 text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+            Past ETA or &gt;60d art
           </div>
         </button>
 
@@ -725,30 +777,40 @@ export const PurchasePage: React.FC = () => {
             setSubView('active');
             setArrivingOnly(true);
           }}
-          className="text-left rounded-xl border border-teal-200 dark:border-teal-500/30 bg-teal-50/40 dark:bg-teal-950/20 p-3.5 shadow-sm hover:border-teal-400 transition-colors cursor-pointer"
+          className="relative overflow-hidden text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-3.5 shadow-xs hover:border-teal-300 dark:hover:border-teal-700 transition-all cursor-pointer"
         >
-          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
-            <span>Arriving Next 14d</span>
-            <CalendarClock className="size-4 text-teal-600" />
+          <div className="absolute inset-x-0 top-0 h-[2px] bg-teal-600" />
+          <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <span>Arriving 14d</span>
+            <CalendarClock className="size-3.5 text-teal-600 dark:text-teal-400" />
           </div>
-          <div className="mt-1.5 text-2xl font-extrabold text-teal-700 dark:text-teal-300 tabular-nums">
+          <div className="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white tabular-nums leading-none">
             {kpis.arrivingCount}
           </div>
-          <div className="mt-0.5 text-[10px] font-semibold text-teal-700/80 dark:text-teal-400 tabular-nums">
-            {formatINR(kpis.arrivingValue)} in-bound
+          <div className="mt-1 text-[10.5px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+            {formatINR(kpis.arrivingValue)} inbound
           </div>
         </button>
 
-        <div className="rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card p-3.5 shadow-sm">
-          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
-            <span>{fyBounds.label} / MTD Spend</span>
-            <TrendingUp className="size-4 text-indigo-600" />
+        <div className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-3.5 shadow-xs">
+          <div className="absolute inset-x-0 top-0 h-[2px] bg-indigo-600 dark:bg-indigo-400" />
+          <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <span>{fyBounds.label} Spend</span>
+            <TrendingUp className="size-3.5 text-indigo-600 dark:text-indigo-400" />
           </div>
-          <div className="mt-1.5 text-xl font-extrabold text-slate-900 dark:text-foreground tabular-nums truncate">
+          <div className="mt-1.5 text-lg sm:text-xl font-bold text-slate-900 dark:text-white tabular-nums truncate leading-tight">
             {formatINR(kpis.fySpend)}
           </div>
-          <div className="mt-0.5 text-[10px] font-semibold text-slate-500 tabular-nums">
-            MTD: {formatINR(kpis.mtdSpend)}
+          <div
+            className="mt-0.5 text-[10px] font-medium text-slate-500 dark:text-slate-400 tabular-nums truncate"
+            title={
+              kpis.activeValue > kpis.fySpend
+                ? `Active POs include ${formatINR(kpis.activeValue - kpis.fySpend)} from prior-FY or undated imported POs.`
+                : undefined
+            }
+          >
+            MTD {formatINR(kpis.mtdSpend)}
+            {kpis.activeValue > kpis.fySpend ? ' · +prior*' : ''}
           </div>
         </div>
       </div>
@@ -756,72 +818,121 @@ export const PurchasePage: React.FC = () => {
       {/* Section 2: Interactive Visual Intelligence Row (65% / 35%) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Left 65%: Interactive Production Stage Pipeline */}
-        <div className="lg:col-span-8 rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card p-4 shadow-sm">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-foreground">
-              Interactive Production Stage Pipeline
-            </h2>
-            {stageFilter && (
-              <button
-                type="button"
-                onClick={() => setStageFilter('')}
-                className="text-[11px] font-bold text-blue-700 hover:underline cursor-pointer"
-              >
-                Clear stage filter
-              </button>
-            )}
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2">
-            {pipelineStats.map((st, idx) => {
-              const active = stageFilter === st.stage;
-              return (
+        <div className="lg:col-span-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-4 shadow-xs flex flex-col justify-between">
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                  Interactive Production Stage Pipeline
+                </h2>
+                {pipelineBottleneck && (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                    Bottleneck:{' '}
+                    <strong className="text-amber-700 dark:text-amber-400">
+                      {pipelineBottleneck.count} POs ({formatINR(pipelineBottleneck.value)})
+                    </strong>{' '}
+                    in {pipelineBottleneck.label} — click any stage to filter
+                  </p>
+                )}
+              </div>
+              {stageFilter && (
                 <button
-                  key={st.stage}
                   type="button"
-                  onClick={() => {
-                    setSubView('active');
-                    setStageFilter(active ? '' : st.stage);
-                  }}
-                  className={`rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
-                    active
-                      ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-500 dark:bg-blue-950/40'
-                      : st.count > 0
-                        ? 'border-slate-200 bg-slate-50/70 hover:border-blue-300 dark:border-border dark:bg-muted/30'
-                        : 'border-slate-100 bg-slate-50/30 opacity-70 dark:border-border/60'
-                  }`}
+                  onClick={() => setStageFilter('')}
+                  className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
                 >
-                  <div className="flex items-center justify-between text-[10px] font-bold text-slate-400">
-                    <span>0{idx + 1}</span>
-                    {st.count > 0 && (
-                      <span className="size-1.5 rounded-full bg-blue-600" />
-                    )}
-                  </div>
-                  <div className="mt-1 text-[10.5px] font-bold text-slate-700 dark:text-foreground leading-tight min-h-[26px]">
-                    {st.label}
-                  </div>
-                  <div className="mt-1.5 text-lg font-extrabold text-slate-900 dark:text-foreground tabular-nums">
-                    {st.count}
-                  </div>
-                  <div className="text-[9.5px] font-semibold text-slate-500 tabular-nums truncate">
-                    {formatINR(st.value)}
-                  </div>
+                  Clear stage filter
                 </button>
-              );
-            })}
+              )}
+            </div>
+
+            {/* Proportional Pipeline Distribution Bar */}
+            <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800 mb-3">
+              {pipelineStats.map((st, idx) => {
+                if (st.count <= 0) return null;
+                const colors = [
+                  'bg-[#0F1E3D]',
+                  'bg-blue-600',
+                  'bg-amber-500',
+                  'bg-indigo-500',
+                  'bg-sky-500',
+                  'bg-cyan-500',
+                  'bg-emerald-500',
+                ];
+                const share = (st.count / Math.max(1, kpis.openCount)) * 100;
+                return (
+                  <div
+                    key={st.stage}
+                    className={colors[idx % colors.length]}
+                    style={{ width: `${share}%` }}
+                    title={`${st.label}: ${st.count} POs (${formatINR(st.value)})`}
+                  />
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2">
+              {pipelineStats.map((st, idx) => {
+                const active = stageFilter === st.stage;
+                return (
+                  <button
+                    key={st.stage}
+                    type="button"
+                    onClick={() => {
+                      setSubView('active');
+                      setStageFilter(active ? '' : st.stage);
+                    }}
+                    className={`rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
+                      active
+                        ? 'border-[#1D4ED8] bg-blue-50 ring-1 ring-[#1D4ED8]/30 dark:bg-blue-950/40'
+                        : st.count > 0
+                          ? 'border-slate-300 dark:border-slate-700 bg-slate-50/70 hover:border-blue-400 dark:bg-slate-800/50'
+                          : 'border-slate-100 bg-slate-50/30 opacity-60 hover:opacity-100 dark:border-slate-800 dark:bg-slate-900/30'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-[10px] font-bold text-slate-400">
+                      <span>0{idx + 1}</span>
+                      {st.count > 0 && (
+                        <span className="size-1.5 rounded-full bg-[#1D4ED8]" />
+                      )}
+                    </div>
+                    <div className="mt-1 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 leading-tight min-h-[26px]">
+                      {st.label}
+                    </div>
+                    <div className="mt-1.5 text-lg font-bold text-slate-900 dark:text-white tabular-nums leading-none">
+                      {st.count}
+                    </div>
+                    <div className="mt-0.5 text-[9.5px] font-medium text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                      {formatINR(st.value)}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
-        {/* Right 35%: Top 5 Active Manufacturers by Exposure */}
-        <div className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card p-4 shadow-sm">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-foreground">
-              Top Active Manufacturers (₹ Exposure)
-            </h2>
+        {/* Right 35%: Top 5 Active Manufacturers (Stacked On-Track vs Overdue!) */}
+        <div className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-4 shadow-xs">
+          <div className="flex items-center justify-between mb-2">
+            <div>
+              <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                Top Vendors (₹ Exposure)
+              </h2>
+              <div className="mt-0.5 flex items-center gap-2.5 text-[9.5px] text-slate-400">
+                <span className="inline-flex items-center gap-1">
+                  <span className="size-1.5 rounded-full bg-[#0F1E3D] dark:bg-blue-500" /> On-track
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="size-1.5 rounded-full bg-rose-500" /> Overdue
+                </span>
+              </div>
+            </div>
             {mfgFilter && (
               <button
                 type="button"
                 onClick={() => setMfgFilter('')}
-                className="text-[11px] font-bold text-blue-700 hover:underline cursor-pointer"
+                className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
               >
                 Clear
               </button>
@@ -832,9 +943,10 @@ export const PurchasePage: React.FC = () => {
               No active manufacturer exposure yet.
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               {topExposureVendors.map((v) => {
                 const active = mfgFilter === v.id;
+                const onTrackPct = Math.max(0, 100 - v.overdueSharePct);
                 return (
                   <button
                     key={v.id}
@@ -844,32 +956,49 @@ export const PurchasePage: React.FC = () => {
                       setMfgFilter(active ? '' : v.id);
                     }}
                     className={`w-full text-left rounded-lg p-1.5 transition-colors cursor-pointer ${
-                      active ? 'bg-blue-50 dark:bg-blue-950/30' : 'hover:bg-slate-50 dark:hover:bg-muted/30'
+                      active ? 'bg-blue-50 dark:bg-blue-950/35' : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <span className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-foreground truncate">
-                        {v.hasAlert && (
-                          <span
-                            className="size-2 rounded-full bg-rose-500 shrink-0"
-                            title="Has overdue PO or unverified Schedule M"
-                          />
-                        )}
+                      <span className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100 truncate">
+                        <span
+                          className={`size-1.5 rounded-full shrink-0 ${
+                            v.overdueCount > 0 ? 'bg-rose-500' : v.scheduleMPending ? 'bg-amber-400' : 'bg-emerald-500'
+                          }`}
+                          title={
+                            v.overdueCount > 0
+                              ? `${v.overdueCount} overdue PO(s)`
+                              : v.scheduleMPending
+                                ? 'Schedule M pending verification'
+                                : 'On track'
+                          }
+                        />
                         <span className="truncate">{v.name}</span>
                       </span>
-                      <span className="font-bold text-slate-900 dark:text-foreground tabular-nums shrink-0">
+                      <span className="font-bold text-slate-900 dark:text-white tabular-nums shrink-0">
                         {formatINR(v.value)}
                       </span>
                     </div>
                     <div className="mt-1 flex items-center gap-2">
-                      <div className="h-1.5 flex-1 rounded-full bg-slate-100 dark:bg-muted overflow-hidden">
-                        <div
-                          className={`h-full rounded-full ${v.hasAlert ? 'bg-rose-500' : 'bg-[#0F172A] dark:bg-blue-500'}`}
-                          style={{ width: `${v.pct}%` }}
-                        />
+                      <div className="h-1.5 flex-1 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                        <div className="flex h-full rounded-full overflow-hidden" style={{ width: `${v.pct}%` }}>
+                          {onTrackPct > 0 && (
+                            <div
+                              className="h-full bg-[#0F1E3D] dark:bg-blue-500"
+                              style={{ width: `${onTrackPct}%` }}
+                            />
+                          )}
+                          {v.overdueSharePct > 0 && (
+                            <div
+                              className="h-full bg-rose-500"
+                              style={{ width: `${v.overdueSharePct}%` }}
+                              title={`Overdue exposure: ${formatINR(v.overdueValue)}`}
+                            />
+                          )}
+                        </div>
                       </div>
-                      <span className="text-[10px] font-semibold text-slate-500 tabular-nums w-12 text-right">
-                        {v.count} PO{v.count === 1 ? '' : 's'}
+                      <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                        {v.portfolioPct}% · {v.count} PO{v.count === 1 ? '' : 's'}
                       </span>
                     </div>
                   </button>
@@ -1148,9 +1277,11 @@ export const PurchasePage: React.FC = () => {
                 exportFilteredPosToXlsx(filteredOrders);
                 addToast(`Exported ${filteredOrders.length} PO(s) to Excel (.xlsx).`, 'success');
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1.5 text-xs font-bold text-emerald-800 cursor-pointer"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
+              title="Export filtered POs to Excel"
             >
-              <Download className="size-3.5" /> Export (.xlsx)
+              <Download className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span className="hidden 2xl:inline">Export</span> .xlsx
             </button>
           </div>
         </div>
@@ -1165,7 +1296,7 @@ export const PurchasePage: React.FC = () => {
             className="w-full table-fixed border-separate border-spacing-0 text-left text-xs"
             style={{ minWidth: `${tableMinWidthPx}px` }}
           >
-            <thead className="sticky top-0 z-20 bg-[#EBF2FC] text-[#1E3A5F] text-[11px] font-semibold uppercase tracking-wider dark:bg-slate-800/95 dark:text-slate-200">
+            <thead className="sticky top-0 z-20 bg-[#EBF2FC] text-[#1E3A5F] text-[10.5px] font-semibold uppercase tracking-wider dark:bg-slate-800 dark:text-slate-200">
               <tr>
                 <th className="sticky left-0 top-0 z-30 w-[108px] min-w-[104px] border-b border-[#C7D9F2] bg-[#EBF2FC] px-3 py-2.5 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.08)] dark:border-slate-700 dark:bg-slate-800">
                   PO # &amp; Date
@@ -1532,8 +1663,19 @@ export const PurchasePage: React.FC = () => {
                           {(mrpMultiplier !== null || marginPct !== null) && (
                             <div className="mt-1 flex items-center justify-end gap-1">
                               {mrpMultiplier !== null ? (
-                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-medium tabular-nums text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                                  {mrpMultiplier.toFixed(1)}× MRP
+                                <span
+                                  title={
+                                    mrpMultiplier > 25
+                                      ? 'Unusually high MRP-to-Rate multiple (>25×) — verify strip/unit rate vs box MRP.'
+                                      : undefined
+                                  }
+                                  className={`rounded px-1.5 py-0.5 text-[9px] font-semibold tabular-nums ${
+                                    mrpMultiplier > 25
+                                      ? 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/50'
+                                      : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                                  }`}
+                                >
+                                  {mrpMultiplier.toFixed(1)}× MRP{mrpMultiplier > 25 ? ' ?' : ''}
                                 </span>
                               ) : (
                                 <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-medium tabular-nums text-slate-500 dark:bg-slate-800 dark:text-slate-400">
@@ -1695,9 +1837,9 @@ export const PurchasePage: React.FC = () => {
 
                       {/* Optional — Last Remark */}
                       {showRemarksCol && (
-                        <td className={`w-[185px] min-w-[175px] max-w-[205px] border-b border-slate-100 px-3 ${cellPadY} align-top dark:border-border`}>
+                        <td className={`w-[185px] min-w-[175px] max-w-[205px] overflow-hidden border-b border-slate-100 px-3 ${cellPadY} align-top dark:border-border`}>
                           {po.special_instructions ? (
-                            <div>
+                            <div className="min-w-0">
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -1705,8 +1847,8 @@ export const PurchasePage: React.FC = () => {
                                   setOpenRemarkPoId((cur) => (cur === po.id ? null : po.id));
                                 }}
                                 title={po.special_instructions}
-                                className={`w-full text-left text-[10.5px] text-slate-600 hover:text-slate-900 dark:text-slate-300 cursor-pointer ${
-                                  openRemarkPoId === po.id ? '' : 'line-clamp-1'
+                                className={`block w-full text-left text-[10.5px] text-slate-600 hover:text-slate-900 dark:text-slate-300 cursor-pointer ${
+                                  openRemarkPoId === po.id ? 'whitespace-normal break-words' : 'truncate'
                                 }`}
                               >
                                 {po.special_instructions}
@@ -1832,48 +1974,42 @@ export const PurchasePage: React.FC = () => {
                 })
               )}
             </tbody>
-            {/* Sticky Summary Footer Row */}
-            <tfoot className="sticky bottom-0 z-20 bg-[#F8FAFC] dark:bg-slate-800/95">
-              <tr>
-                <td
-                  colSpan={visibleColCount}
-                  className="border-t-2 border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
-                    <span>
-                      Showing{' '}
-                      <strong className="text-slate-900 dark:text-white">
-                        {visibleTotals.count}
-                      </strong>{' '}
-                      PO{visibleTotals.count === 1 ? '' : 's'}
-                    </span>
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                      <span>
-                        Total Value:{' '}
-                        <strong className="text-slate-900 dark:text-white">
-                          {formatINR(visibleTotals.totalValue)}
-                        </strong>
-                      </span>
-                      <span className="text-slate-300 dark:text-slate-600">·</span>
-                      <span>
-                        Advance Paid:{' '}
-                        <strong className="text-emerald-700 dark:text-emerald-400">
-                          {formatINR(visibleTotals.totalAdvance)}
-                        </strong>
-                      </span>
-                      <span className="text-slate-300 dark:text-slate-600">·</span>
-                      <span>
-                        Balance Due:{' '}
-                        <strong className="text-rose-700 dark:text-rose-400">
-                          {formatINR(visibleTotals.totalBalance)}
-                        </strong>
-                      </span>
-                    </div>
-                  </div>
-                </td>
-              </tr>
-            </tfoot>
           </table>
+        </div>
+
+        {/* Non-Clipping Pinned Summary Footer Bar (Outside overflow-auto so Balance Due NEVER clips!) */}
+        <div className="shrink-0 border-t-2 border-slate-200 dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
+            <span>
+              Showing{' '}
+              <strong className="text-slate-900 dark:text-white">
+                {visibleTotals.count}
+              </strong>{' '}
+              PO{visibleTotals.count === 1 ? '' : 's'}
+            </span>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span>
+                Total Value:{' '}
+                <strong className="text-slate-900 dark:text-white">
+                  {formatINR(visibleTotals.totalValue)}
+                </strong>
+              </span>
+              <span className="text-slate-300 dark:text-slate-600">·</span>
+              <span>
+                Advance Paid:{' '}
+                <strong className="text-emerald-700 dark:text-emerald-400">
+                  {formatINR(visibleTotals.totalAdvance)}
+                </strong>
+              </span>
+              <span className="text-slate-300 dark:text-slate-600">·</span>
+              <span>
+                Balance Due:{' '}
+                <strong className="text-rose-700 dark:text-rose-400">
+                  {formatINR(visibleTotals.totalBalance)}
+                </strong>
+              </span>
+            </div>
+          </div>
         </div>
       </div>
       </div>
@@ -1973,6 +2109,23 @@ export const PurchasePage: React.FC = () => {
                       <Printer className="size-3.5 text-slate-500" />
                       Download A4 PO PDF
                     </button>
+                    {(() => {
+                      const nextStage = isOpen ? getNextPipelineStage(po.production_stage) : null;
+                      return nextStage ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            void handleQuickAdvanceStage(po, nextStage);
+                            setActionMenuState(null);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 font-semibold text-[#1D4ED8] hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          <ArrowRight className="size-3.5" />
+                          Advance → {SHORT_STAGE_LABELS[nextStage] || nextStage}
+                        </button>
+                      ) : null;
+                    })()}
                     {isOpen && (
                       <button
                         type="button"

@@ -220,71 +220,104 @@ export const PurchaseVendorsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Sleek Unified Executive Metric Strip (Reclaims Viewport & Splits Alert Fatigue) */}
-      <div className="rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card shadow-sm px-4 py-2.5 flex flex-wrap items-center justify-between gap-y-2 gap-x-4 text-xs">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-          <div className="flex items-center gap-2">
-            <Building2 className="size-3.5 text-slate-500 shrink-0" />
-            <span className="text-slate-500 dark:text-muted-foreground font-medium">Active Plants:</span>
-            <span className="font-extrabold text-sm text-slate-900 dark:text-foreground tabular-nums">
+      {/* Calm Executive 4-Card KPI Strip (Neutral Hairlines + 2px Top Accents) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <button
+          type="button"
+          onClick={() => {
+            setDirectoryComplianceFilter('all');
+            setActiveTab('manufacturers');
+          }}
+          className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-3.5 text-left shadow-xs hover:border-slate-300 dark:hover:border-slate-700 transition-all cursor-pointer"
+        >
+          <div className="absolute inset-x-0 top-0 h-[2px] bg-[#0F1E3D] dark:bg-blue-500" />
+          <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <span>Active Plants</span>
+            <Building2 className="size-3.5 text-slate-500" />
+          </div>
+          <div className="mt-1 flex items-baseline gap-2 tabular-nums">
+            <span className="text-2xl font-bold text-slate-900 dark:text-white leading-none">
               {summary.activePlants.toLocaleString('en-IN')}
             </span>
+            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">approved</span>
           </div>
+        </button>
 
-          <span className="hidden sm:block h-4 w-px bg-slate-200 dark:bg-border" />
-
-          <div className="flex items-center gap-2">
-            <FlaskConical className="size-3.5 text-emerald-600 shrink-0" />
-            <span className="text-slate-500 dark:text-muted-foreground font-medium">Approved Formulations:</span>
-            <span className="font-extrabold text-sm text-slate-900 dark:text-foreground tabular-nums">
+        <button
+          type="button"
+          onClick={() => setActiveTab('finder')}
+          className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-3.5 text-left shadow-xs hover:border-slate-300 dark:hover:border-slate-700 transition-all cursor-pointer"
+        >
+          <div className="absolute inset-x-0 top-0 h-[2px] bg-emerald-600 dark:bg-emerald-500" />
+          <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <span>Formulations</span>
+            <FlaskConical className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+          </div>
+          <div className="mt-1 flex items-baseline gap-2 tabular-nums">
+            <span className="text-2xl font-bold text-slate-900 dark:text-white leading-none">
               {summary.approvedFormulations.toLocaleString('en-IN')}
             </span>
+            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">live DB</span>
           </div>
+        </button>
 
-          <span className="hidden sm:block h-4 w-px bg-slate-200 dark:bg-border" />
-
-          <div className="flex items-center gap-2">
-            <Layers className="size-3.5 text-blue-600 shrink-0" />
-            <span className="text-slate-500 dark:text-muted-foreground font-medium">Segments Covered:</span>
-            <span className="font-extrabold text-sm text-slate-900 dark:text-foreground tabular-nums">
+        <div className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-3.5 shadow-xs">
+          <div className="absolute inset-x-0 top-0 h-[2px] bg-[#1D4ED8] dark:bg-blue-400" />
+          <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <span>Segments Covered</span>
+            <Layers className="size-3.5 text-[#1D4ED8] dark:text-blue-400" />
+          </div>
+          <div className="mt-1 flex items-baseline gap-2 tabular-nums">
+            <span className="text-2xl font-bold text-slate-900 dark:text-white leading-none">
               {summary.segmentsCovered}
             </span>
+            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">categories</span>
           </div>
         </div>
 
-        {/* Smart Compliance Split: Red only when real expired licenses > 0 */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => jumpToDirectoryCompliance('expired')}
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold tabular-nums transition-colors cursor-pointer ${
+        <button
+          type="button"
+          onClick={() =>
+            jumpToDirectoryCompliance(
+              summary.expiredLicenses > 0 ? 'expired' : summary.scheduleMPending > 0 ? 'schedule_m_pending' : 'all',
+            )
+          }
+          className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-3.5 text-left shadow-xs hover:border-amber-300 dark:hover:border-amber-700 transition-all cursor-pointer"
+        >
+          <div
+            className={`absolute inset-x-0 top-0 h-[2px] ${
               summary.expiredLicenses > 0
-                ? 'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
-                : 'border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800/60 dark:bg-emerald-950/35 dark:text-emerald-300'
+                ? 'bg-[#BE123C]'
+                : summary.scheduleMPending > 0
+                  ? 'bg-amber-500'
+                  : 'bg-emerald-600'
             }`}
-            title="View license expiry status in Manufacturers Directory"
-          >
+          />
+          <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <span>Compliance Health</span>
             {summary.expiredLicenses > 0 ? (
-              <AlertTriangle className="size-3" />
+              <AlertTriangle className="size-3.5 text-rose-600" />
             ) : (
-              <CheckCircle2 className="size-3" />
+              <CheckCircle2 className="size-3.5 text-emerald-600 dark:text-emerald-400" />
             )}
-            {summary.expiredLicenses > 0
-              ? `${summary.expiredLicenses} Expired License${summary.expiredLicenses === 1 ? '' : 's'}`
-              : '0 Expired Licenses'}
-          </button>
-
-          {summary.scheduleMPending > 0 && (
-            <button
-              type="button"
-              onClick={() => jumpToDirectoryCompliance('schedule_m_pending')}
-              className="inline-flex items-center gap-1 rounded-full border border-slate-200 dark:border-border bg-slate-50 dark:bg-muted/40 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 dark:text-muted-foreground hover:bg-slate-100 hover:text-slate-900 tabular-nums transition-colors cursor-pointer"
-              title="Click to filter Schedule M pending plants in Directory"
+          </div>
+          <div className="mt-1 flex items-baseline gap-2 tabular-nums">
+            <span
+              className={`text-xl font-bold leading-tight ${
+                summary.expiredLicenses > 0
+                  ? 'text-rose-700 dark:text-rose-400'
+                  : 'text-emerald-700 dark:text-emerald-400'
+              }`}
             >
-              {summary.scheduleMPending} Schedule M Pending
-            </button>
-          )}
-        </div>
+              {summary.expiredLicenses > 0 ? `${summary.expiredLicenses} Expired` : '0 Expired'}
+            </span>
+          </div>
+          <p className="mt-0.5 text-[10.5px] font-medium text-amber-700 dark:text-amber-400 tabular-nums">
+            {summary.scheduleMPending > 0
+              ? `${summary.scheduleMPending} Schedule M pending →`
+              : 'All plants Schedule M verified'}
+          </p>
+        </button>
       </div>
 
       {/* Crisp 3-Tab Sub-Bar */}

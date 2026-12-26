@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { getPartnerMonogram } from '../../lib/partnerDisplay';
 import { PharmaSearchCombobox, type PharmaSearchOption } from '../common/PharmaSearchCombobox';
 import { CompanyFilterCombobox } from './CompanyFilterCombobox';
 import type { Manufacturer, ManufacturerApprovalWithVendor } from '../../types/purchase';
@@ -53,6 +54,16 @@ const LONG_COMPOSITION_CHARS = 95;
 function sanitizeLikeToken(token: string): string {
   // Strip PostgREST filter syntax characters so `.ilike` / `.or` stays safe
   return token.replace(/[%_(),*\\]/g, '').trim();
+}
+
+/**
+ * Display-only spacing cleanup for malformed vendor Excel strings like "0.025%w/wCream".
+ */
+function tidyCompositionDisplay(raw: string): string {
+  return (raw || '')
+    .replace(/(%w\/[wv])([A-Za-z])/g, '$1 $2')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
@@ -504,14 +515,14 @@ export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
           </span>
         </div>
 
-        {/* Row 3: Compact Horizontal Segment Pills */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-0.5 border-t border-slate-100 dark:border-border/70">
+        {/* Row 3: Single-Row Scrollable Segment Pills (Reclaims Vertical Viewport) */}
+        <div className="flex items-center gap-1.5 pt-1 border-t border-slate-100 dark:border-border/70 overflow-x-auto flex-nowrap pb-0.5">
           <button
             type="button"
             onClick={() => setSelectedSegment('All')}
-            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+            className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
               selectedSegment === 'All'
-                ? 'border-[#0F172A] bg-[#0F172A] text-white dark:border-primary dark:bg-primary'
+                ? 'border-[#0F1E3D] bg-[#0F1E3D] text-white dark:border-blue-600 dark:bg-blue-600'
                 : 'border-slate-200 dark:border-border bg-slate-50 dark:bg-background text-slate-600 dark:text-muted-foreground hover:bg-slate-100'
             }`}
           >
@@ -522,7 +533,7 @@ export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
               key={seg}
               type="button"
               onClick={() => setSelectedSegment(selectedSegment === seg ? 'All' : seg)}
-              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+              className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 selectedSegment === seg
                   ? 'border-blue-300 bg-blue-50 text-blue-700 font-semibold dark:border-blue-700 dark:bg-blue-950/40 dark:text-blue-300'
                   : 'border-slate-200 dark:border-border bg-white dark:bg-background text-slate-600 dark:text-muted-foreground hover:bg-slate-50'
@@ -700,7 +711,7 @@ export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
       <div className="rounded-xl border border-slate-200 dark:border-border bg-white dark:bg-card shadow-sm overflow-hidden flex flex-col">
         <div className="relative po-sheet-scrollbar max-h-[60vh] min-h-[380px] overflow-auto">
           <table className="w-full border-separate border-spacing-0 text-left text-xs">
-            <thead className="sticky top-0 z-20 bg-[#EBF2FC] text-[#1E3A5F] text-[10.5px] font-semibold uppercase tracking-wider dark:bg-slate-800/95 dark:text-slate-200">
+            <thead className="sticky top-0 z-20 bg-[#EBF2FC] text-[#1E3A5F] text-[10.5px] font-semibold uppercase tracking-wider dark:bg-slate-800 dark:text-slate-200">
               <tr>
                 <th className="border-b border-[#C7D9F2] px-2.5 py-2.5 dark:border-slate-700 w-[30%]">Approved Composition</th>
                 <th className="border-b border-[#C7D9F2] px-2.5 py-2.5 dark:border-slate-700 w-[14%]">Segment &amp; Pack</th>
@@ -750,7 +761,7 @@ export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
                     preferredWa.phone,
                     `Hi ${preferredWa.name || vendor?.contact_person || 'Team'}, inquiring about ${item.raw_composition} (${item.packing || item.dosage_form || ''}) — could you confirm latest rate & MOQ?`,
                   );
-                  const compText = item.raw_composition || '';
+                  const compText = tidyCompositionDisplay(item.raw_composition || '');
                   const isLongComp = compText.length > LONG_COMPOSITION_CHARS;
                   const isExpanded = expandedSaltIds.has(item.id);
                   const locationText = [vendor?.city, vendor?.state].filter(Boolean).join(', ');
@@ -804,19 +815,29 @@ export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
                       </td>
 
                       <td className="border-b border-slate-100 px-3.5 py-2.5 align-top dark:border-border">
-                        <button
-                          type="button"
-                          onClick={() => onSelectManufacturer(item.manufacturer_id)}
-                          className="font-bold text-slate-900 dark:text-foreground hover:text-blue-700 dark:hover:text-blue-400 text-left cursor-pointer"
-                          title="Filter by this company"
-                        >
-                          {vendor?.manufacturer_name || 'Unknown Plant'}
-                        </button>
-                        {locationText && (
-                          <div className="text-[11px] text-slate-500 dark:text-muted-foreground">
-                            {locationText}
+                        <div className="flex items-start gap-2">
+                          <span
+                            aria-hidden="true"
+                            className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-slate-100 text-[9.5px] font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                          >
+                            {getPartnerMonogram(vendor?.manufacturer_name)}
+                          </span>
+                          <div className="min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => onSelectManufacturer(item.manufacturer_id)}
+                              className="font-bold text-slate-900 dark:text-foreground hover:text-blue-700 dark:hover:text-blue-400 text-left cursor-pointer leading-tight"
+                              title="Filter by this company"
+                            >
+                              {vendor?.manufacturer_name || 'Unknown Plant'}
+                            </button>
+                            {locationText && (
+                              <div className="text-[11px] text-slate-500 dark:text-muted-foreground">
+                                {locationText}
+                              </div>
+                            )}
                           </div>
-                        )}
+                        </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1">
                           {(vendor?.certifications || []).slice(0, 3).map((cert) => (
                             <span
@@ -874,7 +895,16 @@ export const ApprovalFinderTab: React.FC<ApprovalFinderTabProps> = ({
                         <div className="font-bold text-[13px] text-slate-900 dark:text-foreground tabular-nums">
                           {item.quoted_rate !== null && item.quoted_rate !== undefined && Number(item.quoted_rate) > 0
                             ? `₹${Number(item.quoted_rate).toFixed(2)}`
-                            : <span className="text-[11px] font-medium text-slate-400">Pending</span>}
+                            : (
+                              <button
+                                type="button"
+                                onClick={() => onEditSingle(item)}
+                                title="Click to record vendor quote & MOQ"
+                                className="text-[11px] font-medium italic text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+                              >
+                                Quote pending
+                              </button>
+                            )}
                         </div>
                         <div className="text-[10.5px] text-slate-500 dark:text-muted-foreground tabular-nums">
                           MOQ: {item.moq !== null ? Number(item.moq).toLocaleString('en-IN') : '—'}
