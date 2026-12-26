@@ -79,7 +79,7 @@ export function AttentionCard({
       ) : (
         <ul
           aria-label="Needs attention partner queue"
-          className="flex-1 min-h-0 max-h-[300px] lg:max-h-none divide-y divide-border overflow-y-auto overscroll-contain scroll-smooth pr-1"
+          className="relative flex-1 min-h-0 max-h-[300px] lg:max-h-none divide-y divide-border overflow-y-auto overscroll-contain scroll-smooth pr-1"
         >
           {items.map((item) => {
             const overdueDays = getOverdueFollowUpDays(item.dueDate)

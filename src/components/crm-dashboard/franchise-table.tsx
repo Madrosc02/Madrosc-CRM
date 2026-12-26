@@ -180,7 +180,7 @@ export function FranchiseTable({
             </span>
             <span>{selectedIds.length === 1 ? 'partner' : 'partners'} selected</span>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex flex-wrap items-center gap-2">
             <label htmlFor="bulk-assign-select" className="sr-only">
               Select executive to assign
             </label>
@@ -220,7 +220,7 @@ export function FranchiseTable({
         <EmptyState searchQuery={searchQuery} activeTab={activeTab} onClearFilters={onClearFilters} />
       ) : (
         <>
-          <div className={cn('hidden overflow-x-auto overflow-y-auto md:block', embedded && 'max-h-[460px]')}>
+          <div className={cn('relative hidden overflow-x-auto overflow-y-auto md:block', embedded && 'max-h-[460px]')}>
             <table className="w-full min-w-[820px] xl:min-w-0 text-left text-[12.5px]">
               <thead className="sticky top-0 z-10 border-y border-[#C7D9F2] bg-[#EBF2FC] text-[10px] font-semibold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200">
                 <tr>
@@ -571,7 +571,7 @@ function ActionLink({
         event.stopPropagation()
         onAction(partner, partner.nextAction.type)
       }}
-      className="inline-flex items-center gap-0.5 text-xs font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary cursor-pointer whitespace-nowrap"
+      className="relative inline-flex items-center gap-0.5 text-xs font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary cursor-pointer whitespace-nowrap"
     >
       {compactLabel}
       <ChevronRight className="size-3.5" aria-hidden="true" />

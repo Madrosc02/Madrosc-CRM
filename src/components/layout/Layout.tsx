@@ -181,7 +181,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   );
 
   return (
-    <div className="flex h-dvh w-full max-w-full overflow-hidden bg-background text-foreground font-sans">
+    <div className="relative flex h-dvh w-full max-w-full overflow-hidden bg-background text-foreground font-sans">
       <AppSidebar
         workspace={{
           appName: branding.appName,
@@ -234,7 +234,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           />
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-clip">
+        <div className="relative flex-1 min-h-0 overflow-y-auto overflow-x-clip">
           <main
             className={
               isOverflowContainedRoute

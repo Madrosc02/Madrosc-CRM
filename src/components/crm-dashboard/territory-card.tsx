@@ -410,7 +410,7 @@ export function TerritoryCard({
               })}
             />
           ) : (
-            <div className={cn('overflow-auto', embedded && 'max-h-[460px]')}>
+            <div className={cn('relative overflow-auto', embedded && 'max-h-[460px]')}>
               <table className="w-full min-w-[700px] text-left text-[13px]">
                 <thead className="sticky top-0 z-10 border-y border-[#C7D9F2] bg-[#EBF2FC] text-[11px] font-semibold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200">
                   <tr>
@@ -636,7 +636,7 @@ export function TerritoryCard({
               })}
             />
           ) : (
-            <div className={cn('overflow-auto', embedded && 'max-h-[460px]')}>
+            <div className={cn('relative overflow-auto', embedded && 'max-h-[460px]')}>
               <table className="w-full min-w-[920px] text-left text-[13px]">
                 <thead className="sticky top-0 z-10 border-y border-[#C7D9F2] bg-[#EBF2FC] text-[11px] font-semibold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200">
                   <tr>
