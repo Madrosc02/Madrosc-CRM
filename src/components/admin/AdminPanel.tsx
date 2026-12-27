@@ -851,7 +851,7 @@ const AdminPanel: React.FC = () => {
       )}
 
       {activeTab === 'matrix' && (
-        <RolePermissionMatrixTab matrix={matrix} onSaveMatrix={handleSaveMatrix} />
+        <RolePermissionMatrixTab matrix={matrix} users={users} onSaveMatrix={handleSaveMatrix} />
       )}
 
       {activeTab === 'approvals' && (
@@ -859,6 +859,10 @@ const AdminPanel: React.FC = () => {
           <ApprovalsQueueTab
             approvals={approvals}
             customers={customers}
+            actorName={
+              users.find((u) => u.user_id === currentUser?.id)?.name ||
+              actorEmail.split('@')[0]
+            }
             onResolveApproval={handleResolveApproval}
             onCreateApproval={handleCreateApproval}
           />
@@ -868,6 +872,7 @@ const AdminPanel: React.FC = () => {
 
       {activeTab === 'targets' && (
         <AcquisitionTargetsTab
+          users={users}
           onAuditLog={(entry) =>
             recordAudit({
               category: 'Approvals',

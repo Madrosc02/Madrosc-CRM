@@ -1,12 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Check,
   CheckCircle2,
+  Copy,
   Edit3,
   Eye,
   Gift,
   Plus,
+  Search,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -26,6 +30,8 @@ interface CompanyPitchAssetsTabProps {
   }) => Promise<void>;
 }
 
+const HAS_LEGACY_PRICING_TERM = /\b(PTS|PTR)\b/i;
+
 export const CompanyPitchAssetsTab: React.FC<CompanyPitchAssetsTabProps> = ({ onAuditLog }) => {
   const {
     companyPitchAssets,
@@ -37,9 +43,13 @@ export const CompanyPitchAssetsTab: React.FC<CompanyPitchAssetsTabProps> = ({ on
   const { addToast } = useToast();
 
   const [subFilter, setSubFilter] = useState<'ALL' | PitchAssetType>('ALL');
+  const [search, setSearch] = useState('');
+  const [activeOnly, setActiveOnly] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
   const [modalOpen, setModalOpen] = useState(false);
   const [editingAsset, setEditingAsset] = useState<CompanyPitchAsset | null>(null);
-
   const [assetType, setAssetType] = useState<PitchAssetType>('USP');
   const [title, setTitle] = useState('');
   const [badgeTag, setBadgeTag] = useState('');
@@ -48,18 +58,44 @@ export const CompanyPitchAssetsTab: React.FC<CompanyPitchAssetsTabProps> = ({ on
   const [isActive, setIsActive] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
 
+  const matchesFilter = (asset: CompanyPitchAsset) => {
+    if (activeOnly && !asset.isActive) return false;
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return [asset.title, asset.badgeTag, asset.description, asset.whatsappSnippet]
+      .join(' ')
+      .toLowerCase()
+      .includes(q);
+  };
+
   const usps = useMemo(
     () =>
       companyPitchAssets
-        .filter((a) => a.assetType === 'USP')
+        .filter((a) => a.assetType === 'USP' && matchesFilter(a))
         .sort((a, b) => a.sortOrder - b.sortOrder),
-    [companyPitchAssets],
+    [companyPitchAssets, search, activeOnly],
   );
 
   const offers = useMemo(
     () =>
       companyPitchAssets
-        .filter((a) => a.assetType === 'FRANCHISE_OFFER')
+        .filter((a) => a.assetType === 'FRANCHISE_OFFER' && matchesFilter(a))
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+    [companyPitchAssets, search, activeOnly],
+  );
+
+  const allActiveUsps = useMemo(
+    () =>
+      companyPitchAssets
+        .filter((a) => a.assetType === 'USP' && a.isActive)
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+    [companyPitchAssets],
+  );
+
+  const allActiveOffers = useMemo(
+    () =>
+      companyPitchAssets
+        .filter((a) => a.assetType === 'FRANCHISE_OFFER' && a.isActive)
         .sort((a, b) => a.sortOrder - b.sortOrder),
     [companyPitchAssets],
   );
@@ -84,6 +120,14 @@ export const CompanyPitchAssetsTab: React.FC<CompanyPitchAssetsTabProps> = ({ on
     setWhatsappSnippet(asset.whatsappSnippet);
     setIsActive(asset.isActive);
     setModalOpen(true);
+  };
+
+  const handleCopyWa = (asset: CompanyPitchAsset) => {
+    void navigator.clipboard.writeText(asset.whatsappSnippet).then(() => {
+      setCopiedId(asset.id);
+      addToast('WhatsApp pitch bullet copied.', 'success');
+      setTimeout(() => setCopiedId((prev) => (prev === asset.id ? null : prev)), 1600);
+    });
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -151,10 +195,8 @@ export const CompanyPitchAssetsTab: React.FC<CompanyPitchAssetsTabProps> = ({ on
     }
   };
 
-  const handleDelete = async (asset: CompanyPitchAsset) => {
-    if (!window.confirm(`Delete "${asset.title}"? This removes it from all Acquisition Call Mode pitches.`)) {
-      return;
-    }
+  const handleDeleteConfirmed = async (asset: CompanyPitchAsset) => {
+    setConfirmDeleteId(null);
     try {
       await deletePitchAsset(asset.id);
       await onAuditLog?.({
@@ -175,27 +217,21 @@ export const CompanyPitchAssetsTab: React.FC<CompanyPitchAssetsTabProps> = ({ on
     heading: string,
     subtitle: string,
   ) => (
-    <section className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
-      <div className="border-b border-border px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+    <section className="overflow-hidden rounded-xl border border-border bg-card shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3.5">
         <div className="flex items-center gap-2.5">
-          <div
-            className={`flex h-9 w-9 items-center justify-center rounded-lg ${
-              type === 'USP'
-                ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400'
-                : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-            }`}
-          >
-            {type === 'USP' ? <ShieldCheck className="h-4.5 w-4.5" /> : <Gift className="h-4.5 w-4.5" />}
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-[#0F1E3D] dark:bg-slate-800 dark:text-slate-200">
+            {type === 'USP' ? <ShieldCheck className="h-4 w-4" /> : <Gift className="h-4 w-4" />}
           </div>
           <div>
             <h3 className="text-sm font-bold text-foreground">{heading}</h3>
-            <p className="text-xs text-muted-foreground">{subtitle}</p>
+            <p className="text-[11px] text-muted-foreground">{subtitle}</p>
           </div>
         </div>
         <button
           type="button"
           onClick={() => openCreateModal(type)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0F1E3D] px-3 text-xs font-semibold text-white hover:bg-[#162C56] dark:bg-indigo-600 dark:hover:bg-indigo-700 cursor-pointer whitespace-nowrap"
         >
           <Plus className="h-3.5 w-3.5" />
           Add {type === 'USP' ? 'Company USP' : 'Franchise Offer'}
@@ -205,148 +241,216 @@ export const CompanyPitchAssetsTab: React.FC<CompanyPitchAssetsTabProps> = ({ on
       <div className="divide-y divide-border">
         {items.length === 0 ? (
           <div className="p-8 text-center text-xs text-muted-foreground">
-            No items configured yet. Click Add to publish one to Acquisition Call Mode.
+            No matching {type === 'USP' ? 'USPs' : 'offers'} found.
           </div>
         ) : (
-          items.map((item, idx) => (
-            <div
-              key={item.id}
-              className={`px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
-                item.isActive ? 'hover:bg-muted/25' : 'bg-muted/30 opacity-70'
-              }`}
-            >
-              <div className="min-w-0 space-y-1 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-[11px] font-semibold text-muted-foreground">
-                    #{idx + 1}
-                  </span>
-                  {item.badgeTag && (
-                    <span
-                      className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                        type === 'USP'
-                          ? 'border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
-                          : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300'
-                      }`}
-                    >
-                      {item.badgeTag}
+          items.map((item, idx) => {
+            const hasLegacy = HAS_LEGACY_PRICING_TERM.test(
+              `${item.title} ${item.badgeTag} ${item.description} ${item.whatsappSnippet}`,
+            );
+            return (
+              <div
+                key={item.id}
+                className={`flex flex-col justify-between gap-3 px-4 py-3 transition-colors sm:flex-row sm:items-center ${
+                  item.isActive ? 'hover:bg-muted/25' : 'bg-muted/30 opacity-70'
+                }`}
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono text-[10.5px] font-semibold text-muted-foreground tabular-nums">
+                      #{idx + 1}
                     </span>
-                  )}
-                  <span className="text-sm font-bold text-foreground">{item.title}</span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    {item.badgeTag && (
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                          type === 'USP'
+                            ? 'border-indigo-500/25 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
+                            : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                        }`}
+                      >
+                        {item.badgeTag}
+                      </span>
+                    )}
+                    <span className="text-[13px] font-bold text-foreground">{item.title}</span>
+                    {hasLegacy && (
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(item)}
+                        title="Use Rate & MRP wording only — click to update"
+                        className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[9.5px] font-bold text-amber-800 dark:text-amber-300 cursor-pointer"
+                      >
+                        <AlertTriangle className="h-2.5 w-2.5" />
+                        Update to Rate/MRP
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground">{item.description}</p>
+                  <div className="flex items-center gap-1.5 rounded bg-muted/45 px-2 py-1 text-[10.5px] font-mono text-foreground/75">
+                    <span className="truncate flex-1">WhatsApp: {item.whatsappSnippet}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyWa(item)}
+                      title="Copy WhatsApp bullet"
+                      className="inline-flex shrink-0 items-center gap-0.5 font-sans text-[10px] font-semibold text-[#0F1E3D] hover:underline dark:text-indigo-300 cursor-pointer"
+                    >
+                      {copiedId === item.id ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-500" /> Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" /> Copy
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => void reorderPitchAsset(item.id, 'up')}
+                    title="Move up"
+                    className="rounded-md border border-border p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-35 cursor-pointer"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === items.length - 1}
+                    onClick={() => void reorderPitchAsset(item.id, 'down')}
+                    title="Move down"
+                    className="rounded-md border border-border p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-35 cursor-pointer"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleActive(item)}
+                    className={`rounded-md border px-2 py-1 text-[10.5px] font-semibold cursor-pointer ${
                       item.isActive
-                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                        : 'bg-slate-500/15 text-slate-600 dark:text-slate-400'
+                        ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        : 'border-border bg-background text-muted-foreground hover:text-foreground'
                     }`}
                   >
-                    {item.isActive ? 'Active in Dialer' : 'Paused'}
-                  </span>
+                    {item.isActive ? 'Active' : 'Paused'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(item)}
+                    title="Edit"
+                    className="rounded-md border border-border p-1 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                  </button>
+                  {confirmDeleteId === item.id ? (
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteConfirmed(item)}
+                        className="rounded-md bg-rose-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-rose-700 cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="rounded-md border border-border px-1.5 py-1 text-[10px] font-medium text-muted-foreground cursor-pointer"
+                      >
+                        No
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(item.id)}
+                      title="Delete"
+                      className="rounded-md border border-border p-1 text-muted-foreground hover:bg-rose-500/15 hover:text-rose-600 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
-                <p className="text-xs text-muted-foreground">{item.description}</p>
-                <p className="text-[11px] font-mono text-foreground/75 bg-muted/50 rounded px-2 py-1 truncate">
-                  WhatsApp: {item.whatsappSnippet}
-                </p>
               </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  disabled={idx === 0}
-                  onClick={() => void reorderPitchAsset(item.id, 'up')}
-                  title="Move up"
-                  className="rounded-md border border-border p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-35 cursor-pointer"
-                >
-                  <ArrowUp className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={idx === items.length - 1}
-                  onClick={() => void reorderPitchAsset(item.id, 'down')}
-                  title="Move down"
-                  className="rounded-md border border-border p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-35 cursor-pointer"
-                >
-                  <ArrowDown className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleToggleActive(item)}
-                  className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
-                    item.isActive
-                      ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                      : 'border-border bg-background text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  {item.isActive ? 'Active' : 'Inactive'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openEditModal(item)}
-                  title="Edit"
-                  className="rounded-md border border-border p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
-                >
-                  <Edit3 className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleDelete(item)}
-                  title="Delete"
-                  className="rounded-md border border-border p-1.5 text-muted-foreground hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
     </section>
   );
 
-  const activeUsps = usps.filter((u) => u.isActive);
-  const activeOffers = offers.filter((o) => o.isActive);
-
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Filter Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4 shadow-sm">
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-3 shadow-xs lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h2 className="text-sm font-bold text-foreground">
             Madrosc Pharma Pitch &amp; Offer Control Center
           </h2>
-          <p className="text-xs text-muted-foreground">
-            Changes sync live to every inside-sales executive in Acquisition Call Mode &amp; 360° Lead Dossier.
+          <p className="text-[11px] text-muted-foreground">
+            Changes sync live to every executive in Acquisition Call Mode &amp; 360° Lead Dossier.
           </p>
         </div>
-        <div className="flex items-center gap-1.5 rounded-lg border border-border bg-muted/50 p-1 text-xs">
-          {[
-            { id: 'ALL', label: `All (${companyPitchAssets.length})` },
-            { id: 'USP', label: `Company USPs (${usps.length})` },
-            { id: 'FRANCHISE_OFFER', label: `Franchise Offers (${offers.length})` },
-          ].map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setSubFilter(f.id as 'ALL' | PitchAssetType)}
-              className={`rounded-md px-3 py-1.5 font-semibold cursor-pointer ${
-                subFilter === f.id
-                  ? 'bg-card text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[180px] sm:w-[210px]">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search USPs or offers..."
+              className="h-8 w-full rounded-lg border border-border bg-background pl-8 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setActiveOnly((v) => !v)}
+            className={`h-8 rounded-lg border px-2.5 text-xs font-semibold cursor-pointer ${
+              activeOnly
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                : 'border-border bg-background text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            Active Only
+          </button>
+
+          <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-muted/40 p-1 text-xs">
+            {[
+              { id: 'ALL', label: `All (${companyPitchAssets.length})` },
+              { id: 'USP', label: `USPs (${companyPitchAssets.filter((a) => a.assetType === 'USP').length})` },
+              {
+                id: 'FRANCHISE_OFFER',
+                label: `Offers (${companyPitchAssets.filter((a) => a.assetType === 'FRANCHISE_OFFER').length})`,
+              },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setSubFilter(f.id as 'ALL' | PitchAssetType)}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                  subFilter === f.id
+                    ? 'bg-[#0F1E3D] text-white shadow-xs dark:bg-indigo-600'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
-        <div className="xl:col-span-2 space-y-6">
+      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-3">
+        <div className="space-y-5 xl:col-span-2">
           {(subFilter === 'ALL' || subFilter === 'USP') &&
             renderAssetTable(
               usps,
               'USP',
               'Company USPs (Why Madrosc Pharma)',
-              'Automatically displayed on every prospect card in Acquisition Call Mode & 360° Dossier',
+              'Displayed on every prospect card in Acquisition Call Mode & 360° Dossier',
             )}
 
           {(subFilter === 'ALL' || subFilter === 'FRANCHISE_OFFER') &&
@@ -358,77 +462,79 @@ export const CompanyPitchAssetsTab: React.FC<CompanyPitchAssetsTabProps> = ({ on
             )}
         </div>
 
-        {/* Live Dialer Preview Card */}
-        <aside className="rounded-xl border border-border bg-card p-4 shadow-sm space-y-4 xl:sticky xl:top-20">
-          <div className="flex items-center justify-between border-b border-border pb-3">
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-foreground">
-              <Eye className="h-3.5 w-3.5 text-primary" />
-              Live Executive Dialer Preview
+        {/* Sticky Live Dialer Preview Card */}
+        <aside className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-xs xl:sticky xl:top-4">
+          <div className="flex items-center justify-between border-b border-border pb-2.5">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-foreground">
+              <Eye className="h-3.5 w-3.5 text-[#0F1E3D] dark:text-indigo-400" />
+              Live Dialer Preview
             </span>
-            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-              {activeUsps.length} USPs · {activeOffers.length} Offers
+            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+              {allActiveUsps.length} USPs · {allActiveOffers.length} Offers
             </span>
           </div>
 
-          <div className="space-y-2.5">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-              Why Madrosc Pharma (Active USPs)
-            </p>
-            {activeUsps.length === 0 ? (
-              <p className="text-xs text-muted-foreground">No active USPs.</p>
-            ) : (
-              activeUsps.map((u) => (
-                <div
-                  key={u.id}
-                  className="rounded-lg border border-border bg-muted/30 p-2.5 flex items-start justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      {u.badgeTag && (
-                        <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
-                          {u.badgeTag}
-                        </span>
-                      )}
-                      <span className="text-xs font-semibold text-foreground">{u.title}</span>
+          <div className="max-h-[440px] space-y-3 overflow-y-auto pr-1">
+            <div className="space-y-2">
+              <p className="text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">
+                Active USPs
+              </p>
+              {allActiveUsps.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No active USPs.</p>
+              ) : (
+                allActiveUsps.map((u) => (
+                  <div
+                    key={u.id}
+                    className="flex items-start justify-between gap-2 rounded-lg border border-border bg-muted/25 p-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {u.badgeTag && (
+                          <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[9.5px] font-bold text-indigo-700 dark:text-indigo-300">
+                            {u.badgeTag}
+                          </span>
+                        )}
+                        <span className="text-xs font-semibold text-foreground">{u.title}</span>
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-[10.5px] text-muted-foreground">
+                        {u.description}
+                      </p>
                     </div>
-                    <p className="mt-1 text-[11px] text-muted-foreground line-clamp-2">
-                      {u.description}
-                    </p>
+                    <span className="shrink-0 rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-700 dark:text-emerald-300">
+                      + Pitch
+                    </span>
                   </div>
-                  <span className="shrink-0 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                    + Pitch
-                  </span>
-                </div>
-              ))
-            )}
-          </div>
+                ))
+              )}
+            </div>
 
-          <div className="space-y-2.5 border-t border-border pt-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
-              <Sparkles className="h-3 w-3 text-amber-500" />
-              Active Franchise Onboarding Offers
-            </p>
-            {activeOffers.length === 0 ? (
-              <p className="text-xs text-muted-foreground">No active offers.</p>
-            ) : (
-              activeOffers.map((o) => (
-                <div
-                  key={o.id}
-                  className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 space-y-1"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200">
-                      {o.badgeTag || 'Offer'}
-                    </span>
-                    <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                      + Add Offer to Pitch
-                    </span>
+            <div className="space-y-2 border-t border-border pt-3">
+              <p className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">
+                <Sparkles className="h-3 w-3 text-amber-500" />
+                Active Franchise Offers
+              </p>
+              {allActiveOffers.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No active offers.</p>
+              ) : (
+                allActiveOffers.map((o) => (
+                  <div
+                    key={o.id}
+                    className="space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-800 dark:text-amber-200">
+                        {o.badgeTag || 'Offer'}
+                      </span>
+                      <span className="text-[9.5px] font-bold text-emerald-700 dark:text-emerald-300">
+                        + Offer
+                      </span>
+                    </div>
+                    <p className="text-xs font-bold text-foreground">{o.title}</p>
+                    <p className="text-[10.5px] text-muted-foreground">{o.description}</p>
                   </div>
-                  <p className="text-xs font-bold text-foreground">{o.title}</p>
-                  <p className="text-[11px] text-muted-foreground">{o.description}</p>
-                </div>
-              ))
-            )}
+                ))
+              )}
+            </div>
           </div>
         </aside>
       </div>
@@ -436,15 +542,15 @@ export const CompanyPitchAssetsTab: React.FC<CompanyPitchAssetsTabProps> = ({ on
       {/* Add / Edit Modal */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
           onClick={() => setModalOpen(false)}
         >
           <div
-            className="w-full max-w-lg rounded-2xl border border-border bg-card shadow-2xl overflow-hidden"
+            className="w-full max-w-lg overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-border px-5 py-4">
-              <h3 className="text-base font-bold text-foreground">
+              <h3 className="text-sm font-bold text-foreground">
                 {editingAsset ? 'Edit Pitch Asset' : 'Create Company USP / Franchise Offer'}
               </h3>
               <button
@@ -456,7 +562,7 @@ export const CompanyPitchAssetsTab: React.FC<CompanyPitchAssetsTabProps> = ({ on
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="p-5 space-y-4 text-xs">
+            <form onSubmit={handleSave} className="space-y-3.5 p-5 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block font-semibold text-muted-foreground">Asset Type</label>
@@ -488,7 +594,7 @@ export const CompanyPitchAssetsTab: React.FC<CompanyPitchAssetsTabProps> = ({ on
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. 100% Written District Monopoly Guarantee"
+                  placeholder="e.g. Transparent High-Margin Rate & MRP Pricing"
                   className="w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground"
                 />
               </div>
@@ -501,14 +607,14 @@ export const CompanyPitchAssetsTab: React.FC<CompanyPitchAssetsTabProps> = ({ on
                   rows={2}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Concise explanation shown to inside-sales executive during call..."
+                  placeholder="Concise explanation shown during live calls..."
                   className="w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground"
                 />
               </div>
 
               <div>
                 <label className="mb-1 block font-semibold text-muted-foreground">
-                  WhatsApp Pitch Bullet (Inserted on + Pitch click)
+                  WhatsApp Pitch Bullet
                 </label>
                 <textarea
                   rows={2}
@@ -519,7 +625,7 @@ export const CompanyPitchAssetsTab: React.FC<CompanyPitchAssetsTabProps> = ({ on
                 />
               </div>
 
-              <label className="inline-flex items-center gap-2 cursor-pointer">
+              <label className="inline-flex cursor-pointer items-center gap-2">
                 <input
                   type="checkbox"
                   checked={isActive}
@@ -541,7 +647,7 @@ export const CompanyPitchAssetsTab: React.FC<CompanyPitchAssetsTabProps> = ({ on
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F1E3D] px-4 py-2 font-semibold text-white hover:bg-[#162C56] dark:bg-indigo-600 dark:hover:bg-indigo-700 cursor-pointer"
                 >
                   {isSaving ? <Spinner className="h-3.5 w-3.5" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
                   {editingAsset ? 'Save Changes' : 'Publish Asset'}

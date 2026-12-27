@@ -10,6 +10,7 @@ import {
   Laptop,
   LogOut,
   ShieldCheck,
+  Sparkles,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -53,6 +54,24 @@ function getBrowserDeviceLabel(): string {
   return `${browser} on ${os}`;
 }
 
+function generateStrongAdminPassword(): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const nums = '23456789';
+  const syms = '!@#$%&*';
+  const all = upper + lower + nums + syms;
+  const picks = [
+    upper[Math.floor(Math.random() * upper.length)],
+    lower[Math.floor(Math.random() * lower.length)],
+    nums[Math.floor(Math.random() * nums.length)],
+    syms[Math.floor(Math.random() * syms.length)],
+  ];
+  for (let i = 0; i < 8; i++) {
+    picks.push(all[Math.floor(Math.random() * all.length)]);
+  }
+  return picks.sort(() => Math.random() - 0.5).join('');
+}
+
 export const DataVaultSecurityTab: React.FC<DataVaultSecurityTabProps> = ({
   currentUser,
   session,
@@ -76,14 +95,16 @@ export const DataVaultSecurityTab: React.FC<DataVaultSecurityTabProps> = ({
     null,
   );
 
-  // Active Sessions State
+  // Active Sessions State (inline 2-click confirm)
+  const [confirmSignOutOthers, setConfirmSignOutOthers] = useState(false);
   const [isSigningOutOthers, setIsSigningOutOthers] = useState(false);
 
-  // Backup & Purge State
+  // Backup & Purge State (inline 2-click confirm — zero window.confirm)
   const [isBackingUpJson, setIsBackingUpJson] = useState(false);
   const [isBackingUpCsv, setIsBackingUpCsv] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deleteAckChecked, setDeleteAckChecked] = useState(false);
+  const [finalPurgeArmed, setFinalPurgeArmed] = useState(false);
   const [isDeletingAllClients, setIsDeletingAllClients] = useState(false);
   const [deleteAllMsg, setDeleteAllMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null,
@@ -99,6 +120,10 @@ export const DataVaultSecurityTab: React.FC<DataVaultSecurityTabProps> = ({
         minute: '2-digit',
       })
     : 'Active JWT';
+
+  const backupRecent = Boolean(
+    lastBackupAt && Date.now() - new Date(lastBackupAt).getTime() <= 14 * 24 * 3600_000,
+  );
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -140,6 +165,7 @@ export const DataVaultSecurityTab: React.FC<DataVaultSecurityTabProps> = ({
   };
 
   const handleSignOutOthers = async () => {
+    setConfirmSignOutOthers(false);
     setIsSigningOutOthers(true);
     try {
       await onSignOutOtherDevices();
@@ -178,14 +204,12 @@ export const DataVaultSecurityTab: React.FC<DataVaultSecurityTabProps> = ({
       return;
     }
 
-    if (
-      !window.confirm(
-        `FINAL CONFIRMATION: Permanently delete all ${customersCount} franchise client records? Make sure you have downloaded a Workspace Backup first. This cannot be undone.`,
-      )
-    ) {
+    if (!finalPurgeArmed) {
+      setFinalPurgeArmed(true);
       return;
     }
 
+    setFinalPurgeArmed(false);
     setIsDeletingAllClients(true);
     try {
       await onDeleteAllClients();
@@ -205,29 +229,41 @@ export const DataVaultSecurityTab: React.FC<DataVaultSecurityTabProps> = ({
     }
   };
 
-  const barColors = [
-    'bg-rose-500',
-    'bg-amber-500',
-    'bg-sky-500',
-    'bg-emerald-500',
-  ];
+  const barColors = ['bg-rose-500', 'bg-amber-500', 'bg-sky-500', 'bg-emerald-500'];
 
   return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+    <div className="space-y-5">
+      {/* Row 1: Password Hardening + Active Sessions */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {/* Password Hardening Card */}
-        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
-          <div className="border-b border-border bg-muted/40 px-6 py-4">
-            <h3 className="flex items-center gap-2 text-base font-bold text-foreground">
-              <KeyRound className="h-4 w-4 text-indigo-500" />
-              Enterprise Password Hardening
-            </h3>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Minimum 8 characters with uppercase, numeric, and special character complexity enforced.
-            </p>
+        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/35 px-5 py-3.5">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-bold text-foreground">
+                <KeyRound className="h-4 w-4 text-[#0F1E3D] dark:text-indigo-400" />
+                Enterprise Password Hardening
+              </h3>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                Min 8 characters with uppercase, number &amp; symbol enforced.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const pwd = generateStrongAdminPassword();
+                setPassword(pwd);
+                setConfirmPassword(pwd);
+                setShowNewPassword(true);
+                setShowConfirmPassword(true);
+              }}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-[11px] font-semibold text-foreground hover:bg-muted cursor-pointer"
+            >
+              <Sparkles className="h-3 w-3 text-amber-500" />
+              Generate
+            </button>
           </div>
 
-          <form onSubmit={handlePasswordSubmit} className="space-y-4 p-6">
+          <form onSubmit={handlePasswordSubmit} className="space-y-4 p-5">
             {passwordMsg && (
               <div
                 className={`rounded-lg border p-3 text-xs font-medium ${
@@ -241,7 +277,7 @@ export const DataVaultSecurityTab: React.FC<DataVaultSecurityTabProps> = ({
             )}
 
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
                 New Password
               </label>
               <div className="relative">
@@ -252,22 +288,20 @@ export const DataVaultSecurityTab: React.FC<DataVaultSecurityTabProps> = ({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Minimum 8 characters"
-                  className="w-full rounded-lg border border-border bg-background pl-3 pr-10 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full rounded-lg border border-border bg-background py-2 pl-3 pr-10 font-mono text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
                 <button
                   type="button"
                   onClick={() => setShowNewPassword((prev) => !prev)}
                   aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
-                  title={showNewPassword ? 'Hide new password' : 'Show new password'}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
                 >
                   {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
 
-              {/* Visual Strength Indicator */}
               <div className="mt-2.5 space-y-2">
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between text-[11px]">
                   <span className="text-muted-foreground">Password Strength</span>
                   <span className="font-semibold text-foreground">{strength.label}</span>
                 </div>
@@ -294,7 +328,7 @@ export const DataVaultSecurityTab: React.FC<DataVaultSecurityTabProps> = ({
                       key={rule.label}
                       className={`flex items-center gap-1.5 ${
                         rule.ok
-                          ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                          ? 'font-medium text-emerald-600 dark:text-emerald-400'
                           : 'text-muted-foreground'
                       }`}
                     >
@@ -311,7 +345,7 @@ export const DataVaultSecurityTab: React.FC<DataVaultSecurityTabProps> = ({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
                 Confirm New Password
               </label>
               <div className="relative">
@@ -322,13 +356,12 @@ export const DataVaultSecurityTab: React.FC<DataVaultSecurityTabProps> = ({
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Re-enter password"
-                  className="w-full rounded-lg border border-border bg-background pl-3 pr-10 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full rounded-lg border border-border bg-background py-2 pl-3 pr-10 font-mono text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
                 <button
                   type="button"
                   onClick={() => setShowConfirmPassword((prev) => !prev)}
                   aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
-                  title={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
                 >
                   {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -339,191 +372,220 @@ export const DataVaultSecurityTab: React.FC<DataVaultSecurityTabProps> = ({
             <button
               type="submit"
               disabled={isChangingPassword}
-              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#0F1E3D] px-4 text-xs font-semibold text-white hover:bg-[#162C56] dark:bg-indigo-600 dark:hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
             >
-              {isChangingPassword ? <Spinner className="h-4 w-4" /> : <KeyRound className="h-4 w-4" />}
+              {isChangingPassword ? <Spinner className="h-3.5 w-3.5" /> : <KeyRound className="h-3.5 w-3.5" />}
               Update Password
             </button>
           </form>
         </div>
 
         {/* Active Sessions Card */}
-        <div className="flex flex-col justify-between overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+        <div className="flex flex-col justify-between overflow-hidden rounded-xl border border-border bg-card shadow-xs">
           <div>
-            <div className="border-b border-border bg-muted/40 px-6 py-4">
-              <h3 className="flex items-center gap-2 text-base font-bold text-foreground">
+            <div className="border-b border-border bg-muted/35 px-5 py-3.5">
+              <h3 className="flex items-center gap-2 text-sm font-bold text-foreground">
                 <Laptop className="h-4 w-4 text-emerald-500" />
-                Active Sessions & Device Control
+                Active Sessions &amp; Device Control
               </h3>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Monitor your authenticated governance session and revoke stale browser logins remotely.
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                Monitor your current governance session &amp; revoke stale browser logins remotely.
               </p>
             </div>
 
-            <div className="space-y-4 p-6">
+            <div className="space-y-4 p-5">
               <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-bold text-foreground">{deviceLabel}</span>
                       <span className="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                         This Device
                       </span>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      Account: <strong className="text-foreground">{currentUser?.email || '—'}</strong>
+                      Account:{' '}
+                      <strong className="font-mono text-foreground">{currentUser?.email || '—'}</strong>
                     </p>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-xs text-muted-foreground tabular-nums">
                       Token Refresh Window: <strong className="text-foreground">{sessionExpiry}</strong>
                     </p>
                   </div>
-                  <ShieldCheck className="h-5 w-5 text-emerald-500 shrink-0" />
+                  <ShieldCheck className="h-5 w-5 shrink-0 text-emerald-500" />
                 </div>
               </div>
 
               <div className="rounded-lg border border-border bg-muted/30 p-3.5 text-xs leading-relaxed text-muted-foreground">
                 Signing out all other devices immediately invalidates refresh tokens across laptops,
-                tablets, and mobile phones while keeping this active administrative session online.
+                tablets, and phones while keeping this administrative session online.
               </div>
             </div>
           </div>
 
-          <div className="border-t border-border bg-muted/30 px-6 py-4">
+          <div className="border-t border-border bg-muted/25 px-5 py-3.5">
+            {confirmSignOutOthers ? (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-semibold text-amber-800 dark:text-amber-300">
+                  Revoke all other active sessions now?
+                </span>
+                <button
+                  type="button"
+                  disabled={isSigningOutOthers}
+                  onClick={() => void handleSignOutOthers()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-amber-600 px-3 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer disabled:opacity-50"
+                >
+                  {isSigningOutOthers ? <Spinner className="h-3.5 w-3.5" /> : <LogOut className="h-3.5 w-3.5" />}
+                  Confirm Sign Out
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmSignOutOthers(false)}
+                  className="h-8 rounded-lg border border-border px-3 text-xs font-medium text-muted-foreground hover:bg-muted cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmSignOutOthers(true)}
+                className="inline-flex h-9 items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-500/20 dark:text-amber-300 cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Sign Out All Other Devices
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Row 2: Calm Dedicated Workspace Backup Vault (Separated from Danger Zone!) */}
+      <div className="overflow-hidden rounded-xl border border-border border-t-2 border-t-[#0F1E3D] dark:border-t-emerald-500 bg-card shadow-xs">
+        <div className="flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <DatabaseBackup className="h-4 w-4 text-[#0F1E3D] dark:text-emerald-400" />
+              <h3 className="text-sm font-bold text-foreground">
+                Verified Workspace Backup Vault
+              </h3>
+              <span
+                className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                  backupRecent
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                }`}
+              >
+                {backupRecent ? 'Backup Verified (+10 pts)' : 'Backup Due (+10 Security Score)'}
+              </span>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Download a full snapshot of{' '}
+              <strong className="text-foreground tabular-nums">{customersCount}</strong> partners,{' '}
+              <strong className="text-foreground tabular-nums">{productsCount}</strong> SKUs (cost &amp; Rate/MRP),{' '}
+              <strong className="text-foreground tabular-nums">{invoicesCount}</strong> invoices, settings &amp; RBAC audit logs.
+            </p>
+            <p className="text-[11px] font-medium text-muted-foreground tabular-nums">
+              Last Verified Backup:{' '}
+              <span className="font-semibold text-foreground">
+                {lastBackupAt
+                  ? new Date(lastBackupAt).toLocaleString('en-IN', {
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
+                  : 'Not recorded in this browser yet'}
+              </span>
+            </p>
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={isSigningOutOthers}
-              onClick={() => void handleSignOutOthers()}
-              className="inline-flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm font-semibold text-amber-800 transition-colors hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-300 cursor-pointer"
+              disabled={isBackingUpJson}
+              onClick={() => void handleJsonBackup()}
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#0F1E3D] px-4 text-xs font-semibold text-white shadow-xs hover:bg-[#162C56] dark:bg-indigo-600 dark:hover:bg-indigo-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
-              {isSigningOutOthers ? (
-                <Spinner className="h-4 w-4" />
-              ) : (
-                <LogOut className="h-4 w-4" />
-              )}
-              Sign Out All Other Devices
+              {isBackingUpJson ? <Spinner className="h-3.5 w-3.5" /> : <DatabaseBackup className="h-3.5 w-3.5" />}
+              Full Backup (JSON)
+            </button>
+
+            <button
+              type="button"
+              disabled={isBackingUpCsv}
+              onClick={() => void handleCsvBackup()}
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-background px-3.5 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              {isBackingUpCsv ? <Spinner className="h-3.5 w-3.5" /> : <FileDown className="h-3.5 w-3.5" />}
+              Clients CSV
             </button>
           </div>
         </div>
       </div>
 
-      {/* Backup-Protected Danger Zone */}
-      <div className="overflow-hidden rounded-xl border border-rose-500/30 bg-card shadow-sm">
-        <div className="border-b border-rose-500/25 bg-rose-500/10 px-6 py-4">
-          <h3 className="flex items-center gap-2 text-base font-bold text-rose-700 dark:text-rose-300">
+      {/* Row 3: Isolated Destructive Danger Zone (Inline 2-Click Confirm — Zero window.confirm) */}
+      <div className="overflow-hidden rounded-xl border border-rose-500/35 bg-card shadow-xs">
+        <div className="border-b border-rose-500/20 bg-rose-500/10 px-5 py-3.5">
+          <h3 className="flex items-center gap-2 text-sm font-bold text-rose-700 dark:text-rose-300">
             <AlertTriangle className="h-4 w-4" />
-            Danger Zone: Backup & Bulk Client Data Management
+            Danger Zone: Permanent Client Master Purge
           </h3>
-          <p className="mt-1 text-xs text-rose-700/80 dark:text-rose-300/80">
-            Managing {customersCount} franchise partners, {productsCount} SKUs, and {invoicesCount}{' '}
-            tax invoices. Always download a verified workspace backup before performing bulk purges.
+          <p className="mt-0.5 text-[11px] text-rose-700/85 dark:text-rose-300/85">
+            Irreversible action affecting all {customersCount} franchise partner records. Always take a JSON backup above first.
           </p>
         </div>
 
-        <div className="space-y-6 p-6">
-          {/* Mandatory Backup Pre-Flight Box right above Danger Control */}
-          <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/5 p-5">
-            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <DatabaseBackup className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                  <h4 className="text-sm font-bold text-foreground">
-                    Download Full Workspace Backup (JSON / CSV)
-                  </h4>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Snapshot all client master records, GST/DL compliance dates, product COGS/PTR,
-                  invoices, payments, quotes, settings, and RBAC audit logs.
-                </p>
-                <p className="text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
-                  Last Verified Backup:{' '}
-                  {lastBackupAt
-                    ? new Date(lastBackupAt).toLocaleString('en-IN', {
-                        day: '2-digit',
-                        month: 'short',
-                        year: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })
-                    : 'Not taken in this browser yet'}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                <button
-                  type="button"
-                  disabled={isBackingUpJson}
-                  onClick={() => void handleJsonBackup()}
-                  className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
-                >
-                  {isBackingUpJson ? (
-                    <Spinner className="h-4 w-4" />
-                  ) : (
-                    <DatabaseBackup className="h-4 w-4" />
-                  )}
-                  Download Full Workspace Backup (JSON)
-                </button>
-
-                <button
-                  type="button"
-                  disabled={isBackingUpCsv}
-                  onClick={() => void handleCsvBackup()}
-                  className="inline-flex items-center gap-2 rounded-lg border border-border bg-background px-3.5 py-2.5 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-50 cursor-pointer"
-                >
-                  {isBackingUpCsv ? (
-                    <Spinner className="h-4 w-4" />
-                  ) : (
-                    <FileDown className="h-4 w-4" />
-                  )}
-                  Export Clients Backup (CSV)
-                </button>
-              </div>
+        <form onSubmit={handleDeleteSubmit} className="max-w-xl space-y-4 p-5">
+          {deleteAllMsg && (
+            <div
+              className={`rounded-lg border p-3 text-xs font-medium ${
+                deleteAllMsg.type === 'success'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  : 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+              }`}
+            >
+              {deleteAllMsg.text}
             </div>
+          )}
+
+          <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-relaxed text-foreground">
+            <input
+              type="checkbox"
+              checked={deleteAckChecked}
+              onChange={(e) => {
+                setDeleteAckChecked(e.target.checked);
+                setFinalPurgeArmed(false);
+              }}
+              className="mt-0.5 h-4 w-4 rounded border-rose-400 text-rose-600 focus:ring-rose-500"
+            />
+            <span>
+              I understand this permanently deletes all franchise client records, associated tasks,
+              remarks, and ledgers in the active Supabase workspace.
+            </span>
+          </label>
+
+          <div>
+            <label className="mb-1 block text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Type{' '}
+              <code className="rounded bg-rose-500/15 px-1.5 py-0.5 font-mono text-rose-700 dark:text-rose-300">
+                DELETE ALL CLIENTS
+              </code>{' '}
+              to unlock
+            </label>
+            <input
+              type="text"
+              value={deleteConfirmText}
+              onChange={(e) => {
+                setDeleteConfirmText(e.target.value);
+                setFinalPurgeArmed(false);
+              }}
+              placeholder="DELETE ALL CLIENTS"
+              className="w-full rounded-lg border border-rose-500/30 bg-background px-3 py-2 font-mono text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-rose-500"
+            />
           </div>
 
-          {/* Destructive Purge Control */}
-          <form onSubmit={handleDeleteSubmit} className="max-w-xl space-y-4">
-            {deleteAllMsg && (
-              <div
-                className={`rounded-lg border p-3 text-xs font-medium ${
-                  deleteAllMsg.type === 'success'
-                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                    : 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                }`}
-              >
-                {deleteAllMsg.text}
-              </div>
-            )}
-
-            <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-relaxed text-foreground">
-              <input
-                type="checkbox"
-                checked={deleteAckChecked}
-                onChange={(e) => setDeleteAckChecked(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-rose-400 text-rose-600 focus:ring-rose-500"
-              />
-              <span>
-                I understand this will permanently purge all franchise client records, associated
-                tasks, remarks, and ledgers in the active Supabase workspace.
-              </span>
-            </label>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Type{' '}
-                <code className="rounded bg-rose-500/15 px-1.5 py-0.5 font-mono text-rose-700 dark:text-rose-300">
-                  DELETE ALL CLIENTS
-                </code>{' '}
-                to confirm
-              </label>
-              <input
-                type="text"
-                value={deleteConfirmText}
-                onChange={(e) => setDeleteConfirmText(e.target.value)}
-                placeholder="DELETE ALL CLIENTS"
-                className="w-full rounded-lg border border-rose-500/30 bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-rose-500"
-              />
-            </div>
-
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="submit"
               disabled={
@@ -531,20 +593,35 @@ export const DataVaultSecurityTab: React.FC<DataVaultSecurityTabProps> = ({
                 !deleteAckChecked ||
                 deleteConfirmText.trim() !== 'DELETE ALL CLIENTS'
               }
-              className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+              className={`inline-flex h-9 items-center gap-2 rounded-lg px-4 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer ${
+                finalPurgeArmed ? 'bg-rose-700 hover:bg-rose-800' : 'bg-rose-600 hover:bg-rose-700'
+              }`}
             >
               {isDeletingAllClients ? (
                 <>
-                  <Spinner className="h-4 w-4" /> Deleting...
+                  <Spinner className="h-3.5 w-3.5" /> Deleting...
+                </>
+              ) : finalPurgeArmed ? (
+                <>
+                  <AlertTriangle className="h-3.5 w-3.5" /> Confirm Permanent Purge ({customersCount})
                 </>
               ) : (
                 <>
-                  <Trash2 className="h-4 w-4" /> Delete All Clients ({customersCount})
+                  <Trash2 className="h-3.5 w-3.5" /> Delete All Clients ({customersCount})
                 </>
               )}
             </button>
-          </form>
-        </div>
+            {finalPurgeArmed && (
+              <button
+                type="button"
+                onClick={() => setFinalPurgeArmed(false)}
+                className="h-9 rounded-lg border border-border px-3 text-xs font-medium text-muted-foreground hover:bg-muted cursor-pointer"
+              >
+                Abort
+              </button>
+            )}
+          </div>
+        </form>
       </div>
     </div>
   );

@@ -889,8 +889,12 @@ export async function fetchApprovalQueue(
   customers: Customer[],
   quotes: Quote[],
 ): Promise<ApprovalRequestItem[]> {
-  // Never seed fake starter approvals into the live production queue.
-  const localApprovals = readLocalJson<ApprovalRequestItem[] | null>(STORAGE_KEYS.approvals, null) || [];
+  // Never show legacy apr-seed-* fake starter approvals in the live production queue.
+  const rawLocalApprovals = readLocalJson<ApprovalRequestItem[] | null>(STORAGE_KEYS.approvals, null) || [];
+  const localApprovals = rawLocalApprovals.filter((item) => !String(item?.id || '').startsWith('apr-seed-'));
+  if (localApprovals.length !== rawLocalApprovals.length) {
+    writeLocalJson(STORAGE_KEYS.approvals, localApprovals);
+  }
 
   let dbApprovals: ApprovalRequestItem[] = [];
   try {
@@ -1172,6 +1176,43 @@ function buildDerivedAuditSeed(
   return derived;
 }
 
+export function deduplicateAuditLogs(logs: AuditLogEntry[]): AuditLogEntry[] {
+  const byId = new Map<string, AuditLogEntry>();
+  const bySignature = new Map<string, AuditLogEntry>();
+
+  for (const entry of logs) {
+    if (!entry || byId.has(entry.id)) continue;
+    byId.set(entry.id, entry);
+
+    const tsMs = new Date(entry.timestamp).getTime();
+    // Collapse local + Supabase mirrors of the same event emitted within a 10s window
+    const bucket = Number.isNaN(tsMs) ? String(entry.timestamp || '') : String(Math.floor(tsMs / 10_000));
+    const sig = [
+      bucket,
+      String(entry.actorEmail || '').trim().toLowerCase(),
+      String(entry.category || '').trim().toLowerCase(),
+      String(entry.actionTitle || '').trim().toLowerCase(),
+      String(entry.targetRecord || '').trim().toLowerCase(),
+    ].join('|');
+
+    const existing = bySignature.get(sig);
+    if (!existing) {
+      bySignature.set(sig, entry);
+      continue;
+    }
+    // Prefer persisted Supabase UUID record over temporary local 'aud-' mirror
+    const existingIsLocal = String(existing.id).startsWith('aud-');
+    const currentIsLocal = String(entry.id).startsWith('aud-');
+    if (existingIsLocal && !currentIsLocal) {
+      bySignature.set(sig, entry);
+    }
+  }
+
+  return Array.from(bySignature.values()).sort(
+    (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
+  );
+}
+
 export async function fetchAuditLogs(
   invoices: any[],
   customers: Customer[],
@@ -1208,13 +1249,7 @@ export async function fetchAuditLogs(
     // Table not migrated yet
   }
 
-  const map = new Map<string, AuditLogEntry>();
-  for (const l of [...dbLogs, ...localLogs]) {
-    if (!map.has(l.id)) map.set(l.id, l);
-  }
-  return Array.from(map.values()).sort(
-    (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
-  );
+  return deduplicateAuditLogs([...dbLogs, ...localLogs]);
 }
 
 export interface PasswordStrengthResult {

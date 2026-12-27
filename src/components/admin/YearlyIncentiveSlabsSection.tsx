@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Award,
@@ -44,6 +45,7 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
   } = useLeads();
   const { addToast } = useToast();
 
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<YearlyIncentiveSlab | null>(null);
   const [financialYear, setFinancialYear] = useState('FY 2026-27');
@@ -64,6 +66,28 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
     () => [...yearlyIncentiveSlabs].sort((a, b) => a.sortOrder - b.sortOrder),
     [yearlyIncentiveSlabs],
   );
+
+  // Detect turnover range overlaps or gaps among active slabs
+  const rangeIssues = useMemo(() => {
+    const active = sortedSlabs
+      .filter((s) => s.isActive)
+      .sort((a, b) => a.minAnnualTurnover - b.minAnnualTurnover);
+    const issues: string[] = [];
+    for (let i = 1; i < active.length; i++) {
+      const prev = active[i - 1];
+      const curr = active[i];
+      if (prev.maxAnnualTurnover !== null && prev.maxAnnualTurnover !== undefined) {
+        if (curr.minAnnualTurnover < prev.maxAnnualTurnover) {
+          issues.push(`Overlap between ${prev.slabName} and ${curr.slabName}.`);
+        } else if (curr.minAnnualTurnover > prev.maxAnnualTurnover) {
+          issues.push(
+            `Gap between ${prev.slabName} (${formatLakhs(prev.maxAnnualTurnover)}) and ${curr.slabName} (${formatLakhs(curr.minAnnualTurnover)}).`,
+          );
+        }
+      }
+    }
+    return issues;
+  }, [sortedSlabs]);
 
   const openCreate = () => {
     setEditing(null);
@@ -165,35 +189,56 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
     }
   };
 
+  const handleConfirmDelete = async (slab: YearlyIncentiveSlab) => {
+    setConfirmDeleteId(null);
+    await deleteYearlySlab(slab.id);
+    await onAuditLog?.({
+      actionTitle: 'Deleted Yearly Incentive Slab',
+      targetRecord: `${slab.slabName} (${slab.financialYear})`,
+      details: 'Removed annual partner turnover rebate tier.',
+      severity: 'warning',
+    });
+    addToast(`Removed ${slab.slabName} slab.`, 'info');
+  };
+
   return (
-    <section className="rounded-xl border border-border bg-card p-5 space-y-4">
+    <section className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-base font-bold text-foreground flex items-center gap-2">
+          <h3 className="flex items-center gap-2 text-sm font-bold text-foreground">
             <Award className="size-4 text-amber-500" />
-            Section B — Yearly Incentive Slabs Manager
+            Yearly Incentive Slabs Manager
           </h3>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Annual partner turnover rebate tiers displayed side-by-side inside Acquisition Call Mode (Tab 1).
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            Annual partner turnover rebate tiers displayed side-by-side in Call Mode.
           </p>
         </div>
 
         <button
           type="button"
           onClick={openCreate}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0F1E3D] px-3 text-xs font-semibold text-white hover:bg-[#162C56] dark:bg-indigo-600 dark:hover:bg-indigo-700 cursor-pointer"
         >
           <Plus className="size-3.5" />
           Add Incentive Slab
         </button>
       </div>
 
+      {rangeIssues.length > 0 && (
+        <div className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-50/75 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
+          <span>
+            <strong>Tier Range Check:</strong> {rangeIssues.join(' ')}
+          </span>
+        </div>
+      )}
+
       <div className="overflow-x-auto rounded-xl border border-border">
         <table className="w-full text-left text-xs">
-          <thead className="border-b border-border bg-muted/50 text-[10px] uppercase tracking-wider text-muted-foreground">
+          <thead className="sticky top-0 z-10 border-b border-[#C7D9F2] bg-[#EBF2FC] text-[10.5px] font-bold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
             <tr>
               <th className="px-3.5 py-2.5">FY &amp; Slab</th>
-              <th className="px-3.5 py-2.5">Annual Turnover Range</th>
+              <th className="px-3.5 py-2.5">Turnover Range</th>
               <th className="px-3.5 py-2.5">Incentive %</th>
               <th className="px-3.5 py-2.5">Gift Article &amp; Reward</th>
               <th className="px-3.5 py-2.5">Status</th>
@@ -202,23 +247,26 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
           </thead>
           <tbody className="divide-y divide-border">
             {sortedSlabs.map((slab, idx) => (
-              <tr key={slab.id} className={slab.isActive ? '' : 'opacity-60 bg-muted/20'}>
-                <td className="px-3.5 py-3">
+              <tr key={slab.id} className={slab.isActive ? 'hover:bg-muted/25' : 'bg-muted/20 opacity-60'}>
+                <td className="px-3.5 py-2.5">
                   <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">
                     {slab.financialYear}
                   </span>
-                  <p className="mt-1 font-bold text-foreground">{slab.slabName}</p>
+                  <p className="mt-0.5 font-bold text-foreground">{slab.slabName}</p>
                 </td>
-                <td className="px-3.5 py-3 font-mono font-semibold text-foreground whitespace-nowrap">
+                <td className="whitespace-nowrap px-3.5 py-2.5 font-mono font-semibold text-foreground tabular-nums">
                   {formatLakhs(slab.minAnnualTurnover)} –{' '}
                   {slab.maxAnnualTurnover ? formatLakhs(slab.maxAnnualTurnover) : 'Above'}
+                  <span className="block font-sans text-[10px] font-normal text-muted-foreground tabular-nums">
+                    Min rebate: {formatLakhs((slab.minAnnualTurnover * slab.incentivePercent) / 100)}
+                  </span>
                 </td>
-                <td className="px-3.5 py-3">
-                  <span className="inline-flex items-center rounded-full border border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 px-2.5 py-0.5 font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                <td className="px-3.5 py-2.5">
+                  <span className="inline-flex items-center rounded-full border border-emerald-500/35 bg-emerald-50/75 px-2.5 py-0.5 font-mono font-bold text-emerald-700 dark:bg-emerald-950/35 dark:text-emerald-300 tabular-nums">
                     {slab.incentivePercent}%
                   </span>
                 </td>
-                <td className="px-3.5 py-3 max-w-xs">
+                <td className="max-w-xs px-3.5 py-2.5">
                   {slab.giftArticleName && (
                     <div className="mb-1 flex flex-wrap items-center gap-1.5">
                       <span className="inline-flex rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
@@ -231,14 +279,14 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
                   )}
                   <p className="font-semibold text-foreground">{slab.bonusReward}</p>
                   {slab.description && (
-                    <p className="text-[11px] text-muted-foreground line-clamp-1">{slab.description}</p>
+                    <p className="line-clamp-1 text-[10.5px] text-muted-foreground">{slab.description}</p>
                   )}
                 </td>
-                <td className="px-3.5 py-3">
+                <td className="px-3.5 py-2.5">
                   <button
                     type="button"
                     onClick={() => void updateYearlySlab(slab.id, { isActive: !slab.isActive })}
-                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold cursor-pointer ${
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
                       slab.isActive
                         ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                         : 'border-border bg-muted text-muted-foreground'
@@ -248,7 +296,7 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
                     {slab.isActive ? 'Active' : 'Paused'}
                   </button>
                 </td>
-                <td className="px-3.5 py-3 text-right whitespace-nowrap">
+                <td className="whitespace-nowrap px-3.5 py-2.5 text-right">
                   <div className="inline-flex items-center gap-1">
                     <button
                       type="button"
@@ -276,14 +324,33 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
                     >
                       <Edit3 className="size-3" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void deleteYearlySlab(slab.id)}
-                      title="Delete Slab"
-                      className="rounded border border-rose-500/35 p-1 text-rose-600 hover:bg-rose-500/15 cursor-pointer"
-                    >
-                      <Trash2 className="size-3" />
-                    </button>
+                    {confirmDeleteId === slab.id ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleConfirmDelete(slab)}
+                          className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-rose-700 cursor-pointer"
+                        >
+                          Del
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground cursor-pointer"
+                        >
+                          No
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(slab.id)}
+                        title="Delete Slab"
+                        className="rounded border border-rose-500/35 p-1 text-rose-600 hover:bg-rose-500/15 cursor-pointer"
+                      >
+                        <Trash2 className="size-3" />
+                      </button>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -298,7 +365,7 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
           onClick={() => setModalOpen(false)}
         >
           <div
-            className="w-full max-w-lg rounded-2xl border border-border bg-card shadow-2xl overflow-hidden"
+            className="w-full max-w-lg overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-border px-5 py-4">
@@ -313,7 +380,7 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
                 <X className="size-4" />
               </button>
             </div>
-            <form onSubmit={handleSave} className="p-5 space-y-3 text-xs">
+            <form onSubmit={handleSave} className="space-y-3 p-5 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block font-semibold text-muted-foreground">Financial Year</label>
@@ -340,7 +407,7 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
 
               <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="mb-1 block font-semibold text-muted-foreground">Min Turnover (₹ Lakhs)</label>
+                  <label className="mb-1 block font-semibold text-muted-foreground">Min (₹ Lakhs)</label>
                   <input
                     type="number"
                     min={0}
@@ -351,7 +418,7 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block font-semibold text-muted-foreground">Max (₹ Lakhs / blank = +)</label>
+                  <label className="mb-1 block font-semibold text-muted-foreground">Max (blank = +)</label>
                   <input
                     type="number"
                     min={0}
@@ -449,7 +516,7 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
                 />
               </div>
 
-              <label className="flex items-center gap-2 font-semibold text-foreground cursor-pointer">
+              <label className="flex cursor-pointer items-center gap-2 font-semibold text-foreground">
                 <input
                   type="checkbox"
                   checked={isActive}
@@ -469,7 +536,7 @@ export const YearlyIncentiveSlabsSection: React.FC<YearlyIncentiveSlabsSectionPr
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F1E3D] px-4 py-2 font-semibold text-white hover:bg-[#162C56] dark:bg-indigo-600 dark:hover:bg-indigo-700 cursor-pointer"
                 >
                   {isSaving && <Spinner className="size-3.5" />}
                   {editing ? 'Save Changes' : 'Create Slab'}

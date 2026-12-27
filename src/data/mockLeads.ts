@@ -501,13 +501,13 @@ export function createDefaultBattlecards(isDemo: boolean): AcquisitionBattlecard
     {
       id: `${suffix}-bc-1`,
       category: 'Price / Rate Comparison',
-      objectionTrigger: 'Competitor is quoting ₹4–₹6 lower PTS rate on Gastro / Antibiotics',
+      objectionTrigger: 'Competitor is quoting ₹4–₹6 lower net rate on Gastro / Antibiotics',
       counterTalkingPoints: [
         'Compare effective net landing rate after Madrosc 10+2 / 20+3 free-goods schemes — net box cost drops 16.7% below bare rate.',
         'Point out WHO-GMP alu-alu blister quality & DCGI batch COA that avoids chemist returns and doctor complaints.',
         'Include free Visual Aid, MR Bag, LBLs & Reminder Cards worth ₹8,500+ which bare-rate suppliers bill separately.',
       ],
-      commercialProof: '10+2 scheme reduces effective net PTS by 16.7% + zero hidden promo kit charges.',
+      commercialProof: '10+2 scheme reduces effective net Rate by 16.7% + zero hidden promo kit charges.',
       whatsappProofSnippet:
         '📊 *Net Landing Cost Proof:* On our 10+2 slab, your effective per-strip cost drops by *16.7%* — plus free Visual Aid & MR Bag included with zero hidden billing.',
       sortOrder: 1,
@@ -601,7 +601,7 @@ export function createDefaultBattlecards(isDemo: boolean): AcquisitionBattlecard
       category: 'Price / Rate Comparison',
       objectionTrigger: 'Chemist asks for higher retail margin to push new brand over established MNCs',
       counterTalkingPoints: [
-        'Walk through the PTR-to-MRP spread (28%+ standard chemist margin) plus 10+1 / 10+2 retailer pull schemes.',
+        'Walk through the Rate-to-MRP spread (28%+ standard chemist margin) plus 10+1 / 10+2 retailer pull schemes.',
         'Highlight attractive alu-alu / softgel packaging that earns repeat prescriptions from orthopedic & physician clinics.',
         'Offer custom sample strips inside the starter kit for top 10 prescribing doctors in their district.',
       ],
@@ -666,14 +666,14 @@ export function createDefaultCollaterals(isDemo: boolean): AcquisitionCollateral
     },
     {
       id: `${suffix}-col-4`,
-      title: 'Gastro & PPI Core Range Price List (MRP / PTR / PTS)',
+      title: 'Gastro & PPI Core Range Price List (Rate & MRP)',
       collateralType: 'Product Price List',
       segment: 'Gastro',
       fileUrl: 'https://madroscpharma.in/vault/gastro-rate-card-q4.pdf',
       summaryNote:
         'Updated Q4 rate card for PANMAD-DSR, Rabeprazole DSR, Enzymatic syrups & probiotics with 10+1 / 10+2 slabs.',
       whatsappCaption:
-        '📋 *Gastro & PPI Rate Card:* Check MRP, PTR, PTS & active 10+2 scheme slabs here:',
+        '📋 *Gastro & PPI Rate Card:* Check Rate, MRP & active 10+2 scheme slabs here:',
       isActive: true,
       isDemo,
       createdAt: now,
@@ -837,12 +837,12 @@ export function createDefaultPitchAssets(isDemo: boolean): CompanyPitchAsset[] {
     {
       id: `${suffix}-usp-6`,
       assetType: 'USP',
-      title: 'Transparent High-Margin PTR/PTS Pricing',
+      title: 'Transparent High-Margin Rate & MRP Pricing',
       description:
         'Net-rate transparency with 28%+ retailer margin structure, clean GST billing, and zero hidden freight or packing surcharges.',
-      badgeTag: 'High-Margin PTR/PTS',
+      badgeTag: 'High-Margin Rates',
       whatsappSnippet:
-        '• *Transparent High-Margin PTR/PTS Pricing* — Clean GST billing with strong chemist & stockist margins across 350+ SKUs.',
+        '• *Transparent High-Margin Rate & MRP Pricing* — Clean GST billing with strong chemist & stockist margins across 350+ SKUs.',
       sortOrder: 6,
       isActive: true,
       isDemo,
