@@ -753,7 +753,9 @@ const ProductsPage: React.FC = () => {
                           <td className="py-2.5 px-3 max-w-[340px]">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-bold text-[13px] text-slate-900 dark:text-white">
-                                {product.brandName}
+                                {String(product.brandName || '').trim() || (
+                                  <span className="text-amber-700 dark:text-amber-300 italic">(Unnamed SKU)</span>
+                                )}
                               </span>
                               {showAdminCost && m.priceAnomalies > 0 && (
                                 <span title="Billed below landing cost!" className="text-rose-500">
@@ -810,15 +812,27 @@ const ProductsPage: React.FC = () => {
                           </td>
 
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                            <p className="text-[12.5px] font-bold text-slate-900 dark:text-white">
-                              Rate: {formatINR(econ.netPcdRate)}
+                            <p
+                              className={`text-[12.5px] font-bold ${
+                                econ.netPcdRate > 0
+                                  ? 'text-slate-900 dark:text-white'
+                                  : 'text-amber-700 dark:text-amber-300 font-sans font-semibold text-[11px]'
+                              }`}
+                            >
+                              {econ.netPcdRate > 0 ? `Rate: ${formatINR(econ.netPcdRate)}` : 'Rate: Not set'}
                             </p>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              MRP: {formatINR(econ.mrp)}
+                            <p
+                              className={`text-[11px] ${
+                                econ.mrp > 0
+                                  ? 'text-slate-500 dark:text-slate-400'
+                                  : 'text-slate-400 dark:text-slate-500 font-sans'
+                              }`}
+                            >
+                              {econ.mrp > 0 ? `MRP: ${formatINR(econ.mrp)}` : 'MRP: Not set'}
                             </p>
                             {showAdminCost && (
                               <p className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 mt-0.5">
-                                Cost: {formatINR(econ.landingCost)} · Margin: {m.averageMarginPercent.toFixed(1)}%
+                                Cost: {econ.landingCost > 0 ? formatINR(econ.landingCost) : '—'} · Margin: {m.averageMarginPercent.toFixed(1)}%
                               </p>
                             )}
                           </td>

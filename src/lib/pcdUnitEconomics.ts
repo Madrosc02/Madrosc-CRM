@@ -404,21 +404,27 @@ export function getPcdUnitEconomics(
 
   const seed = hashSeed(product.id || product.brandName || 'sku');
   const dosageForm = ov.dosageForm || inferDosageForm(product);
-  const mrp = Math.max(1, Number(product.mrp) || 120);
+  const mrp = Math.max(0, Number(product.mrp) || 0);
   const gstPercentage =
     ov.gstPercentage !== undefined ? ov.gstPercentage : resolvePcdGstPercentage(product);
 
-  // Determine PTR, PTS, Net PCD Rate, and Landing Cost (COGS)
-  const rawRate = Number(product.purchaseRate) || 0;
-  const rateLooksLikeCogs = rawRate > 0 && rawRate < mrp * 0.35;
+  // Determine PTR, PTS, Net PCD Rate, and Landing Cost (COGS) without fabricating fake ₹120 MRP / ₹68 rates
+  const rawRate = Math.max(0, Number(product.purchaseRate) || 0);
+  const rateLooksLikeCogs = mrp > 0 && rawRate > 0 && rawRate < mrp * 0.35;
 
   const defaultPtr =
     !rateLooksLikeCogs && rawRate > 0
       ? Math.round(rawRate * 1.14 * 100) / 100
-      : Math.round((mrp / (1 + gstPercentage / 100)) * 0.72 * 100) / 100;
-  const defaultPts = Math.round(defaultPtr * 0.9 * 100) / 100;
+      : mrp > 0
+        ? Math.round((mrp / (1 + gstPercentage / 100)) * 0.72 * 100) / 100
+        : 0;
+  const defaultPts = defaultPtr > 0 ? Math.round(defaultPtr * 0.9 * 100) / 100 : 0;
   const defaultNetPcd =
-    !rateLooksLikeCogs && rawRate > 0 ? rawRate : Math.round(defaultPts * 0.92 * 100) / 100;
+    !rateLooksLikeCogs && rawRate > 0
+      ? rawRate
+      : defaultPts > 0
+        ? Math.round(defaultPts * 0.92 * 100) / 100
+        : 0;
 
   const ptr = ov.ptr !== undefined && ov.ptr > 0 ? ov.ptr : defaultPtr;
   const pts = ov.pts !== undefined && ov.pts > 0 ? ov.pts : defaultPts;
@@ -437,7 +443,9 @@ export function getPcdUnitEconomics(
   const cogsRatio = 0.5 + (seed % 18) * 0.01;
   const defaultLandingCost = rateLooksLikeCogs
     ? rawRate
-    : Math.round(estNetRealization * cogsRatio * 100) / 100;
+    : estNetRealization > 0
+      ? Math.round(estNetRealization * cogsRatio * 100) / 100
+      : 0;
   const landingCost =
     ov.landingCost !== undefined && ov.landingCost > 0 ? ov.landingCost : defaultLandingCost;
 
