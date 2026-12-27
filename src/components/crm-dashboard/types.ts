@@ -8,6 +8,7 @@ export type NavIconKey =
   | 'activity'
   | 'clients'
   | 'ledger'
+  | 'proforma'
   | 'sync'
   | 'purchase'
   | 'products'

@@ -917,6 +917,9 @@ const CallMode: React.FC = () => {
                             onGenerateProforma={() =>
                                 navigate(`/proforma?customerId=${currentCustomer.id}`)
                             }
+                            onOpenLedger={() =>
+                                navigate(`/ledger/${currentCustomer.id}`)
+                            }
                         />
                     </div>
                 )}

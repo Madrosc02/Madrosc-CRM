@@ -25,6 +25,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/activity': 'Activity Monitor',
   '/clients': 'Clients',
   '/ledger': 'Party Ledger',
+  '/proforma': 'Proforma Invoice',
   '/marg-sync': 'Marg Daily Sync',
   '/purchase': 'Purchase Control Tower',
   '/purchase/vendors': 'Vendors & Approvals',
@@ -94,6 +95,7 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     ? 'Party Ledger'
     : ROUTE_TITLES[location.pathname] || 'Dashboard';
   const isAnalyticsRoute = location.pathname === '/analytics';
+  const isProformaRoute = location.pathname === '/proforma';
   const isOverflowContainedRoute =
     isAnalyticsRoute ||
     location.pathname === '/clients' ||
@@ -124,6 +126,9 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         : []),
       ...(canViewModule('party_ledger')
         ? [{ id: 'ledger', label: 'Party Ledger', icon: 'ledger' as const, href: '/ledger' }]
+        : []),
+      ...(canViewModule('clients') || canViewModule('call_mode') || hasAuthority('can_generate_proforma')
+        ? [{ id: 'proforma', label: 'Proforma Invoice', icon: 'proforma' as const, href: '/proforma' }]
         : []),
       ...(canViewModule('products')
         ? [{ id: 'products', label: 'Products', icon: 'products' as const, href: '/products' }]
@@ -237,9 +242,11 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         <div className="relative flex-1 min-h-0 overflow-y-auto overflow-x-clip">
           <main
             className={
-              isOverflowContainedRoute
-                ? 'mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-5 px-4 pt-4 pb-8 md:px-6 md:pt-5 overflow-x-clip'
-                : 'mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4 px-4 pt-4 pb-8 md:px-6 md:pt-5'
+              isProformaRoute
+                ? 'mx-auto flex w-full max-w-[1640px] min-w-0 flex-col gap-3 px-3 pt-3 pb-4 md:px-5 md:pt-4'
+                : isOverflowContainedRoute
+                  ? 'mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-5 px-4 pt-4 pb-8 md:px-6 md:pt-5 overflow-x-clip'
+                  : 'mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4 px-4 pt-4 pb-8 md:px-6 md:pt-5'
             }
           >
             {children}

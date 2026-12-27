@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
     AlertTriangle,
+    BookOpen,
     Check,
     CheckCircle2,
     Copy,
@@ -10,6 +11,7 @@ import {
     MapPin,
     MessageCircle,
     MessageSquareText,
+    MoreVertical,
     Phone,
     Unlock,
     User,
@@ -36,6 +38,7 @@ interface CallModeHeroBannerProps {
     onWhatsApp: () => void;
     onCallNow: () => void;
     onGenerateProforma?: () => void;
+    onOpenLedger?: () => void;
 }
 
 const TIER_BADGE_CLASSES: Record<string, string> = {
@@ -67,9 +70,30 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
     onWhatsApp,
     onCallNow,
     onGenerateProforma,
+    onOpenLedger,
 }) => {
     const { addToast } = useToast();
     const [copiedPhone, setCopiedPhone] = useState(false);
+    const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+    const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+        if (!moreMenuOpen) return;
+        const onDocClick = (e: MouseEvent) => {
+            if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+                setMoreMenuOpen(false);
+            }
+        };
+        const onEsc = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setMoreMenuOpen(false);
+        };
+        document.addEventListener('mousedown', onDocClick);
+        document.addEventListener('keydown', onEsc);
+        return () => {
+            document.removeEventListener('mousedown', onDocClick);
+            document.removeEventListener('keydown', onEsc);
+        };
+    }, [moreMenuOpen]);
 
     const cleanCity = partnerMeta.city;
     const cleanDistrict = normalizeTerritoryPart(customer.district);
@@ -355,6 +379,75 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                         <Phone className="h-3.5 w-3.5" />
                         Call now
                     </button>
+                    {(onGenerateProforma || onOpenLedger) && (
+                        <div ref={moreMenuRef} className="relative">
+                            <button
+                                type="button"
+                                aria-haspopup="menu"
+                                aria-expanded={moreMenuOpen}
+                                aria-label="More client actions"
+                                title="More actions (Generate Proforma, Party Ledger, Copy Phone)"
+                                onClick={() => setMoreMenuOpen((prev) => !prev)}
+                                className={`inline-flex items-center justify-center rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 text-white shadow-sm transition-all cursor-pointer ${
+                                    isCompact ? 'h-8 w-8' : 'h-9 w-9'
+                                }`}
+                            >
+                                <MoreVertical className="h-4 w-4" />
+                            </button>
+                            {moreMenuOpen && (
+                                <div
+                                    role="menu"
+                                    className="absolute right-0 mt-1.5 z-50 w-52 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 py-1.5 text-left text-xs text-slate-800 dark:text-slate-100 shadow-2xl"
+                                >
+                                    {onGenerateProforma && (
+                                        <button
+                                            type="button"
+                                            role="menuitem"
+                                            onClick={() => {
+                                                setMoreMenuOpen(false);
+                                                onGenerateProforma();
+                                            }}
+                                            className="flex w-full items-center gap-2.5 px-3 py-2 font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 cursor-pointer"
+                                        >
+                                            <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
+                                            Generate Proforma
+                                        </button>
+                                    )}
+                                    {onOpenLedger && (
+                                        <button
+                                            type="button"
+                                            role="menuitem"
+                                            onClick={() => {
+                                                setMoreMenuOpen(false);
+                                                onOpenLedger();
+                                            }}
+                                            className="flex w-full items-center gap-2.5 px-3 py-2 font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                        >
+                                            <BookOpen className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                                            Open Party Ledger
+                                        </button>
+                                    )}
+                                    {primaryPhone && (
+                                        <>
+                                            <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                                            <button
+                                                type="button"
+                                                role="menuitem"
+                                                onClick={() => {
+                                                    setMoreMenuOpen(false);
+                                                    void handleCopyPrimaryPhone();
+                                                }}
+                                                className="flex w-full items-center gap-2.5 px-3 py-2 font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                            >
+                                                <Copy className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                                                Copy Phone Number
+                                            </button>
+                                        </>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    )}
                 </div>
             </div>
 

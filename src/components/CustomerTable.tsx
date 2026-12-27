@@ -9,6 +9,7 @@ import {
   CreditCard,
   Download,
   FilePlus2,
+  FileSpreadsheet,
   FileText,
   Layers,
   ListTodo,
@@ -505,6 +506,18 @@ const CustomerRow: React.FC<{
               >
                 <FileText className="size-3.5 text-slate-500" />
                 360° Dossier
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  navigate(`/proforma?customerId=${customer.id}`);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer"
+              >
+                <FileSpreadsheet className="size-3.5 text-indigo-600 dark:text-indigo-400" />
+                Generate Proforma
               </button>
               <button
                 type="button"

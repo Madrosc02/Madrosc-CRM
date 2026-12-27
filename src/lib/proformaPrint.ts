@@ -14,6 +14,67 @@ function esc(val: unknown): string {
     .replace(/'/g, '&#39;');
 }
 
+function round2(n: number): number {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+interface PdfTaxSlab {
+  gstPct: number;
+  taxable: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  totalTax: number;
+}
+
+function buildPdfTaxSlabs(proforma: LeadProforma): PdfTaxSlab[] {
+  const map = new Map<number, number>();
+  for (const it of proforma.items || []) {
+    const pct = Math.max(0, Number(it.gstPct) || 0);
+    const taxable = Math.max(0, Number(it.taxableAmount) || 0);
+    if (taxable > 0) {
+      map.set(pct, round2((map.get(pct) || 0) + taxable));
+    }
+  }
+  const freight = Number(proforma.freightAmount) || 0;
+  const freightPct = Number(proforma.freightGstPct) || 0;
+  if (freight > 0 && freightPct > 0) {
+    map.set(freightPct, round2((map.get(freightPct) || 0) + freight));
+  }
+
+  return Array.from(map.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([gstPct, taxable]) => {
+      const totalTax = round2((taxable * gstPct) / 100);
+      if (proforma.taxType === 'CGST_SGST') {
+        const half = round2(totalTax / 2);
+        return { gstPct, taxable, cgst: half, sgst: round2(totalTax - half), igst: 0, totalTax };
+      }
+      return { gstPct, taxable, cgst: 0, sgst: 0, igst: totalTax, totalTax };
+    });
+}
+
+function getStatusPillStyle(status: LeadProforma['status']): { bg: string; color: string; border: string } {
+  switch (status) {
+    case 'Approved':
+      return { bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' };
+    case 'Pending Approval':
+      return { bg: '#fffbeb', color: '#b45309', border: '#fde68a' };
+    case 'Shared':
+      return { bg: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe' };
+    case 'Converted':
+      return { bg: '#f5f3ff', color: '#6d28d9', border: '#ddd6fe' };
+    default:
+      return { bg: '#f1f5f9', color: '#334155', border: '#cbd5e1' };
+  }
+}
+
+/**
+ * MNC-Grade A4 Proforma Invoice PDF Print Window.
+ * Strict Trade-Secret & Pricing Rule:
+ *   - Displays ONLY Rate & MRP (ZERO PTS, PTR, Purchase Rate, Cost, Margin, or Manufacturer).
+ *   - Never prints internal Loss/Low-Margin/Cost-Increased warnings on client-facing PDFs.
+ */
 export function openProformaPrintWindow(params: {
   proforma: LeadProforma;
   company: EnterpriseSettings['company'];
@@ -30,8 +91,10 @@ export function openProformaPrintWindow(params: {
     generatedByEmail,
     generatedByRole,
   } = params;
-  const printWin = window.open('', '_blank', 'width=1020,height=840');
+
+  const printWin = window.open('', '_blank', 'width=1080,height=860');
   if (!printWin) return false;
+
   const footerActor = generatedBy || proforma.createdBy || 'Madrosc Team';
   const footerStamp = new Date().toLocaleString('en-IN', {
     day: '2-digit',
@@ -41,6 +104,7 @@ export function openProformaPrintWindow(params: {
     minute: '2-digit',
     hour12: false,
   });
+
   void logExportAudit({
     userEmail: generatedByEmail || proforma.createdBy || 'user@madroscpharma.in',
     userRole: generatedByRole || 'user',
@@ -53,15 +117,13 @@ export function openProformaPrintWindow(params: {
     Boolean(isPendingApprovalWatermark) || proforma.status === 'Pending Approval';
   const showApprovedWatermark = proforma.status === 'Approved';
   const watermarkText = showPendingWatermark
-    ? 'DRAFT — PENDING APPROVAL'
+    ? 'DRAFT · PENDING APPROVAL'
     : showApprovedWatermark
       ? 'APPROVED PROFORMA'
-      : 'PROFORMA QUOTATION';
+      : '';
   const watermarkColor = showPendingWatermark
-    ? 'rgba(217, 119, 6, 0.14)'
-    : showApprovedWatermark
-      ? 'rgba(5, 150, 105, 0.10)'
-      : 'rgba(100, 116, 139, 0.08)';
+    ? 'rgba(180, 83, 9, 0.08)'
+    : 'rgba(4, 120, 87, 0.06)';
 
   const issueDate = new Date(proforma.createdAt || Date.now()).toLocaleDateString('en-IN', {
     day: '2-digit',
@@ -77,60 +139,89 @@ export function openProformaPrintWindow(params: {
     year: 'numeric',
   });
 
+  const statusStyle = getStatusPillStyle(proforma.status);
+  const taxSlabs = buildPdfTaxSlabs(proforma);
+  const totalQty = proforma.items.reduce((s, it) => s + (Number(it.qty) || 0), 0);
+  const totalFree = proforma.items.reduce((s, it) => s + (Number(it.freeQty) || 0), 0);
+  const discountTotal = round2(Math.max(0, (proforma.subtotalAmount || 0) - (proforma.taxableAmount || 0)));
+  const freightAmount = Number(proforma.freightAmount) || 0;
+  const freightGstPct = Number(proforma.freightGstPct) || 0;
+  const freightGstAmount = Number(proforma.freightGstAmount) || (freightAmount > 0 && freightGstPct > 0 ? round2((freightAmount * freightGstPct) / 100) : 0);
+
   const rowsHtml = proforma.items
     .map((item, idx) => {
-      const rateChanged = Math.abs(item.appliedRate - item.standardRate) > 0.01;
+      const rateChanged = item.standardRate > 0 && item.appliedRate < item.standardRate - 0.01;
       return `
         <tr>
-          <td class="num">${idx + 1}</td>
-          <td>
+          <td class="num muted">${idx + 1}</td>
+          <td class="prod-cell">
             <div class="brand">${esc(sanitizePharmaText(item.brandName))}</div>
             <div class="salt">${esc(sanitizePharmaText(item.composition))}</div>
             ${
-              item.requiresApproval
-                ? `<div class="flag-amber">Custom / Unapproved Term</div>`
-                : rateChanged
-                  ? `<div class="flag-green">Approved Special Rate</div>`
-                  : ''
+              rateChanged && proforma.status === 'Approved'
+                ? `<div class="special-tag">Special Rate</div>`
+                : ''
             }
           </td>
-          <td>${esc(item.hsnCode || '30049099')}</td>
+          <td class="mono muted">${esc(item.hsnCode || '30049099')}</td>
           <td>${esc(sanitizePharmaText(item.packing))}</td>
-          <td class="num">${item.qty}</td>
-          <td class="num">${item.freeQty > 0 ? `+${item.freeQty}` : '—'}</td>
-          <td class="num">${item.mrp && item.mrp > 0 ? formatINR(item.mrp) : '—'}</td>
-          <td class="num">
-            ${formatINR(item.appliedRate)}
-            ${rateChanged ? `<div class="strike">${formatINR(item.standardRate)}</div>` : ''}
-          </td>
-          <td class="num">${item.discountPct > 0 ? `${item.discountPct}%` : '—'}</td>
-          <td class="num">${item.gstPct}%</td>
+          <td class="num strong">${item.qty}</td>
+          <td class="num ${item.freeQty > 0 ? 'free-val' : 'muted'}">${item.freeQty > 0 ? `+${item.freeQty}` : '—'}</td>
+          <td class="num muted">${item.mrp && item.mrp > 0 ? formatINR(item.mrp) : '—'}</td>
+          <td class="num strong">${formatINR(item.appliedRate)}</td>
+          <td class="num muted">${item.discountPct > 0 ? `${item.discountPct}%` : '—'}</td>
+          <td class="num muted">${item.gstPct}%</td>
           <td class="num">${formatINR(item.taxableAmount)}</td>
-          <td class="num bold">${formatINR(item.lineTotal)}</td>
+          <td class="num strong">${formatINR(item.lineTotal)}</td>
         </tr>
       `;
     })
     .join('');
 
-  const freightAmount = Number(proforma.freightAmount) || 0;
-  const freightGstPct = Number(proforma.freightGstPct) || 0;
-  const freightRowHtml =
-    freightAmount > 0
-      ? `<tr><td>Freight / Forwarding${
-          proforma.freightNote ? ` (${esc(proforma.freightNote)})` : ''
-        }${freightGstPct > 0 ? ` · GST ${freightGstPct}%` : ''}</td><td class="num">${formatINR(
-          freightAmount,
-        )}</td></tr>`
+  const taxSlabRowsHtml =
+    taxSlabs.length > 0
+      ? taxSlabs
+          .map((s) =>
+            proforma.taxType === 'CGST_SGST'
+              ? `
+                <tr>
+                  <td>GST ${s.gstPct}%</td>
+                  <td class="num">${formatINR(s.taxable)}</td>
+                  <td class="num">${(s.gstPct / 2).toFixed(1)}% · ${formatINR(s.cgst)}</td>
+                  <td class="num">${(s.gstPct / 2).toFixed(1)}% · ${formatINR(s.sgst)}</td>
+                  <td class="num strong">${formatINR(s.totalTax)}</td>
+                </tr>`
+              : `
+                <tr>
+                  <td>IGST ${s.gstPct}%</td>
+                  <td class="num">${formatINR(s.taxable)}</td>
+                  <td class="num">${s.gstPct}% · ${formatINR(s.igst)}</td>
+                  <td class="num strong">${formatINR(s.totalTax)}</td>
+                </tr>`,
+          )
+          .join('')
       : '';
 
-  const taxRowsHtml =
+  const sellerCode = String(company.gstin || '').trim().slice(0, 2) || '04';
+  const buyerCode = String(proforma.billToGstin || '').trim().slice(0, 2) || '—';
+  const taxModeLabel =
+    proforma.taxType === 'CGST_SGST' ? 'Intra-State (CGST + SGST)' : 'Inter-State (IGST)';
+
+  const freightTotalsHtml =
+    freightAmount > 0
+      ? `<tr>
+           <td>Freight &amp; Forwarding${proforma.freightNote ? ` <span class="muted">(${esc(proforma.freightNote)})</span>` : ''}${freightGstPct > 0 ? ` <span class="muted">· +${freightGstPct}% GST</span>` : ''}</td>
+           <td class="num">${formatINR(freightAmount)}</td>
+         </tr>`
+      : '';
+
+  const taxTotalsHtml =
     proforma.taxType === 'CGST_SGST'
       ? `
-        ${freightRowHtml}
-        <tr><td>CGST Total</td><td class="num">${formatINR(proforma.cgstAmount)}</td></tr>
-        <tr><td>SGST Total</td><td class="num">${formatINR(proforma.sgstAmount)}</td></tr>
+        <tr><td>CGST Output Tax</td><td class="num">${formatINR(proforma.cgstAmount)}</td></tr>
+        <tr><td>SGST Output Tax</td><td class="num">${formatINR(proforma.sgstAmount)}</td></tr>
       `
-      : `${freightRowHtml}<tr><td>IGST Total (Inter-State)</td><td class="num">${formatINR(proforma.igstAmount)}</td></tr>`;
+      : `<tr><td>IGST Output Tax</td><td class="num">${formatINR(proforma.igstAmount)}</td></tr>`;
 
   const html = `<!doctype html>
 <html lang="en">
@@ -138,263 +229,444 @@ export function openProformaPrintWindow(params: {
   <meta charset="utf-8" />
   <title>${esc(proforma.proformaNumber)} — ${esc(proforma.billToFirm)}</title>
   <style>
-    @page { size: A4; margin: 11mm; }
+    @page { size: A4 portrait; margin: 9mm; }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       padding: 20px;
-      font-family: 'Segoe UI', Inter, Arial, sans-serif;
+      font-family: 'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, Arial, sans-serif;
       color: #0f172a;
-      background: #f8fafc;
+      background: #eef2f7;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
-    .sheet {
-      position: relative;
-      max-width: 820px;
-      margin: 0 auto;
-      background: #ffffff;
-      border: 1px solid #cbd5e1;
-      border-radius: 10px;
-      padding: 24px 26px;
-      overflow: hidden;
-    }
-    .watermark {
-      position: fixed;
-      top: 46%;
-      left: 50%;
-      transform: translate(-50%, -50%) rotate(-30deg);
-      font-size: 46px;
-      font-weight: 900;
-      letter-spacing: 0.08em;
-      color: ${watermarkColor};
-      pointer-events: none;
-      white-space: nowrap;
-      z-index: 1;
-      text-transform: uppercase;
-    }
-    .content { position: relative; z-index: 2; }
-    .header {
+    .toolbar {
+      max-width: 840px;
+      margin: 0 auto 14px;
       display: flex;
       justify-content: space-between;
-      align-items: flex-start;
-      gap: 20px;
-      border-bottom: 2px solid #0f172a;
-      padding-bottom: 14px;
-    }
-    .logo-row { display: flex; align-items: center; gap: 12px; }
-    .logo-badge {
-      width: 44px;
-      height: 44px;
-      border-radius: 10px;
-      background: #0f172a;
-      color: #fff;
-      font-weight: 900;
-      font-size: 20px;
-      display: flex;
       align-items: center;
-      justify-content: center;
+      gap: 10px;
+      background: #0f1e3d;
+      color: #e2e8f0;
+      padding: 10px 16px;
+      border-radius: 10px;
+      box-shadow: 0 6px 20px rgba(15, 30, 61, 0.18);
     }
-    .logo-img { width: 44px; height: 44px; object-fit: contain; border-radius: 8px; }
-    .co-name { font-size: 19px; font-weight: 800; color: #0f172a; margin: 0; }
-    .co-sub { font-size: 11px; color: #475569; margin-top: 3px; line-height: 1.45; max-width: 430px; }
-    .doc-meta { text-align: right; }
-    .doc-title {
-      display: inline-block;
-      background: #0f172a;
-      color: #fff;
-      font-size: 12px;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      padding: 5px 12px;
-      border-radius: 6px;
-      text-transform: uppercase;
-    }
-    .meta-grid { margin-top: 8px; font-size: 11.5px; line-height: 1.55; color: #334155; }
-    .meta-grid strong { color: #0f172a; }
-    .two-col {
-      display: grid;
-      grid-template-columns: 1.2fr 1fr;
-      gap: 14px;
-      margin-top: 14px;
-    }
-    .box {
-      border: 1px solid #e2e8f0;
-      border-radius: 8px;
-      padding: 10px 12px;
-      background: #f8fafc;
-      font-size: 11.5px;
-      line-height: 1.5;
-    }
-    .box h4 {
-      margin: 0 0 5px;
-      font-size: 10px;
-      letter-spacing: 0.07em;
-      text-transform: uppercase;
-      color: #64748b;
-    }
-    table.items {
-      width: 100%;
-      border-collapse: collapse;
-      margin-top: 14px;
-      font-size: 11px;
-    }
-    table.items th {
-      background: #0f172a;
-      color: #ffffff;
-      font-weight: 700;
-      text-align: left;
-      padding: 7px 6px;
-      font-size: 10px;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-    }
-    table.items th.num, table.items td.num { text-align: right; font-variant-numeric: tabular-nums; }
-    table.items td {
-      border-bottom: 1px solid #e2e8f0;
-      padding: 7px 6px;
-      vertical-align: top;
-    }
-    .brand { font-weight: 700; color: #0f172a; }
-    .salt { font-size: 10px; color: #475569; margin-top: 1px; }
-    .strike { font-size: 9.5px; color: #94a3b8; text-decoration: line-through; }
-    .flag-amber { font-size: 9.5px; color: #b45309; font-weight: 700; margin-top: 2px; }
-    .flag-green { font-size: 9.5px; color: #047857; font-weight: 700; margin-top: 2px; }
-    .bold { font-weight: 700; }
-    .bottom-grid {
-      display: grid;
-      grid-template-columns: 1.2fr 1fr;
-      gap: 16px;
-      margin-top: 14px;
-      align-items: start;
-    }
-    .words {
-      border: 1px dashed #cbd5e1;
-      border-radius: 8px;
-      padding: 8px 10px;
-      font-size: 11px;
-      background: #f8fafc;
-      margin-bottom: 10px;
-    }
-    table.totals { width: 100%; border-collapse: collapse; font-size: 11.5px; }
-    table.totals td { padding: 4px 6px; border-bottom: 1px solid #f1f5f9; }
-    table.totals td.num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
-    table.totals tr.grand td {
-      border-top: 2px solid #0f172a;
-      border-bottom: 2px solid #0f172a;
-      font-size: 14px;
-      font-weight: 800;
-      padding: 7px 6px;
-      color: #0f172a;
-      background: #f1f5f9;
-    }
-    .footer-sign {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-end;
-      margin-top: 18px;
-      padding-top: 12px;
-      border-top: 1px solid #e2e8f0;
-      font-size: 10.5px;
-      color: #475569;
-    }
-    .sign-box { text-align: right; }
-    .sign-line {
-      width: 190px;
-      border-top: 1px solid #334155;
-      margin-top: 34px;
-      padding-top: 4px;
-      font-weight: 700;
-      color: #0f172a;
-    }
-    .no-print {
-      max-width: 820px;
-      margin: 0 auto 12px;
-      display: flex;
-      justify-content: flex-end;
-      gap: 8px;
-    }
+    .toolbar-info { font-size: 12px; font-weight: 600; }
+    .toolbar-actions { display: flex; gap: 8px; }
     .btn {
-      border: 1px solid #cbd5e1;
-      background: #fff;
-      color: #0f172a;
+      border: 1px solid rgba(255,255,255,0.22);
+      background: rgba(255,255,255,0.08);
+      color: #fff;
       padding: 7px 14px;
       border-radius: 7px;
       font-weight: 700;
       font-size: 12px;
       cursor: pointer;
     }
-    .btn-primary { background: #0f172a; color: #fff; border-color: #0f172a; }
+    .btn-primary { background: #2563eb; border-color: #3b82f6; }
+    .btn-primary:hover { background: #1d4ed8; }
+
+    .sheet {
+      position: relative;
+      max-width: 840px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+    }
+    .accent-bar {
+      height: 5px;
+      background: linear-gradient(90deg, #1d4ed8 0%, #0ea5e9 55%, #10b981 100%);
+    }
+    .masthead {
+      background: linear-gradient(125deg, #0b1630 0%, #0f1e3d 55%, #17305e 100%);
+      color: #ffffff;
+      padding: 20px 26px 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 20px;
+    }
+    .brand-block { display: flex; gap: 14px; align-items: flex-start; }
+    .logo-badge {
+      width: 50px;
+      height: 50px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #2563eb, #0ea5e9);
+      color: #fff;
+      font-weight: 900;
+      font-size: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: 0 4px 14px rgba(37,99,235,0.4);
+    }
+    .logo-img {
+      width: 50px;
+      height: 50px;
+      object-fit: contain;
+      border-radius: 10px;
+      background: #fff;
+      padding: 3px;
+      flex-shrink: 0;
+    }
+    .co-name { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; margin: 0; line-height: 1.15; }
+    .co-sub { font-size: 10.5px; color: #cbd5e1; margin-top: 4px; line-height: 1.5; max-width: 430px; }
+    .co-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+    .co-chip {
+      font-size: 9.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: rgba(255,255,255,0.12);
+      border: 1px solid rgba(255,255,255,0.18);
+      color: #f1f5f9;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    .doc-plaque {
+      text-align: right;
+      min-width: 220px;
+      flex-shrink: 0;
+    }
+    .doc-badge {
+      display: inline-block;
+      font-size: 10.5px;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #bae6fd;
+      margin-bottom: 3px;
+    }
+    .doc-no {
+      font-size: 20px;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      margin: 0;
+      color: #ffffff;
+    }
+    .doc-meta-rows {
+      margin-top: 7px;
+      font-size: 10.5px;
+      line-height: 1.55;
+      color: #cbd5e1;
+    }
+    .doc-meta-rows strong { color: #ffffff; font-weight: 700; }
+    .status-pill {
+      display: inline-block;
+      margin-top: 6px;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 9.5px;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      background: ${statusStyle.bg};
+      color: ${statusStyle.color};
+      border: 1px solid ${statusStyle.border};
+    }
+
+    .watermark {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%) rotate(-30deg);
+      font-size: 46px;
+      font-weight: 900;
+      letter-spacing: 0.1em;
+      color: ${watermarkColor};
+      pointer-events: none;
+      white-space: nowrap;
+      z-index: 1;
+      text-transform: uppercase;
+    }
+
+    .body-pad { padding: 16px 26px 20px; position: relative; z-index: 2; }
+
+    .info-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr 1.05fr;
+      gap: 10px;
+    }
+    .info-card {
+      border: 1px solid #dbe4f0;
+      border-radius: 8px;
+      padding: 9px 11px;
+      background: #f8fafc;
+      font-size: 10.5px;
+      line-height: 1.48;
+    }
+    .info-card h4 {
+      margin: 0 0 5px;
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: #1e3a8a;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 3px;
+    }
+    .firm-title { font-size: 12.5px; font-weight: 800; color: #0f172a; margin-bottom: 2px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .muted { color: #64748b; }
+    .strong { font-weight: 700; color: #0f172a; }
+    .free-val { color: #047857; font-weight: 700; }
+    .special-tag {
+      display: inline-block;
+      margin-top: 2px;
+      font-size: 8.5px;
+      font-weight: 700;
+      color: #1d4ed8;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      border-radius: 3px;
+      padding: 0 4px;
+    }
+
+    table.items {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 14px;
+      font-size: 10px;
+      border: 1px solid #cbd5e1;
+    }
+    table.items thead { display: table-header-group; }
+    table.items tr { page-break-inside: avoid; }
+    table.items th {
+      background: #eaf1fb;
+      color: #162e59;
+      font-weight: 800;
+      text-align: left;
+      padding: 7px 6px;
+      font-size: 9px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      border-bottom: 2px solid #1e3a8a;
+      border-right: 1px solid #d7e2f1;
+    }
+    table.items th:last-child, table.items td:last-child { border-right: none; }
+    table.items th.num, table.items td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    table.items tbody tr:nth-child(even) td { background: #f8fafc; }
+    table.items td {
+      padding: 6px 6px;
+      border-bottom: 1px solid #e2e8f0;
+      border-right: 1px solid #edf2f7;
+      vertical-align: top;
+    }
+    .prod-cell { min-width: 185px; }
+    .brand { font-weight: 700; color: #0f172a; font-size: 10.5px; }
+    .salt { font-size: 8.9px; color: #475569; margin-top: 1px; line-height: 1.32; }
+    table.items tfoot td {
+      background: #f1f5f9;
+      font-weight: 800;
+      font-size: 10px;
+      border-top: 2px solid #94a3b8;
+      padding: 6px;
+    }
+
+    .bottom-grid {
+      display: grid;
+      grid-template-columns: 1.28fr 1fr;
+      gap: 14px;
+      margin-top: 14px;
+      align-items: start;
+      page-break-inside: avoid;
+    }
+    .words-box {
+      border: 1px solid #c7d9f2;
+      border-left: 4px solid #1d4ed8;
+      border-radius: 6px;
+      padding: 8px 11px;
+      background: #f4f8ff;
+      font-size: 10.5px;
+      margin-bottom: 10px;
+    }
+    .words-label {
+      font-size: 8.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      font-weight: 800;
+      color: #1e40af;
+    }
+    .words-val { font-weight: 800; color: #0f172a; margin-top: 2px; }
+
+    table.slab {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 9.5px;
+      border: 1px solid #cbd5e1;
+      margin-bottom: 10px;
+    }
+    table.slab th {
+      background: #f1f5f9;
+      color: #334155;
+      padding: 5px 6px;
+      font-size: 8.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      text-align: left;
+      border-bottom: 1px solid #cbd5e1;
+    }
+    table.slab th.num, table.slab td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    table.slab td { padding: 4px 6px; border-bottom: 1px solid #e2e8f0; }
+
+    .totals-card {
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #ffffff;
+    }
+    table.totals { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+    table.totals td { padding: 5px 10px; border-bottom: 1px solid #f1f5f9; }
+    table.totals td.num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+    table.totals tr.grand td {
+      background: #0f1e3d;
+      color: #ffffff;
+      font-size: 13.5px;
+      font-weight: 900;
+      padding: 9px 10px;
+      border: none;
+    }
+
+    .terms-box {
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 9.5px;
+      line-height: 1.48;
+      color: #334155;
+      background: #fafcff;
+    }
+    .terms-box h4 {
+      margin: 0 0 3px;
+      font-size: 8.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #475569;
+    }
+
+    .footer-sign {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 20px;
+      margin-top: 16px;
+      padding-top: 10px;
+      border-top: 1px dashed #cbd5e1;
+      font-size: 9.3px;
+      color: #475569;
+      page-break-inside: avoid;
+    }
+    .sign-box { text-align: right; min-width: 210px; }
+    .sign-for { font-size: 10px; color: #0f172a; }
+    .sign-line {
+      margin-top: 34px;
+      padding-top: 4px;
+      border-top: 1.5px solid #0f1e3d;
+      font-weight: 800;
+      color: #0f1e3d;
+      font-size: 10px;
+    }
+    .audit-stamp {
+      margin-top: 6px;
+      font-size: 8.5px;
+      color: #64748b;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
     @media print {
-      body { background: #fff; padding: 0; }
-      .sheet { border: none; border-radius: 0; padding: 0; }
-      .no-print { display: none; }
+      body { background: #ffffff; padding: 0; }
+      .sheet { border: none; border-radius: 0; box-shadow: none; max-width: 100%; }
+      .toolbar { display: none; }
     }
   </style>
 </head>
 <body>
-  <div class="no-print">
-    <button class="btn btn-primary" onclick="window.print()">Print / Save as PDF</button>
-    <button class="btn" onclick="window.close()">Close</button>
+  <div class="toolbar">
+    <div class="toolbar-info">Proforma Preview · ${esc(proforma.proformaNumber)} · ${esc(proforma.billToFirm)}</div>
+    <div class="toolbar-actions">
+      <button class="btn btn-primary" onclick="window.print()">Download PDF / Print</button>
+      <button class="btn" onclick="window.close()">Close</button>
+    </div>
   </div>
+
   <div class="sheet">
-    <div class="watermark">${esc(watermarkText)}</div>
-    <div class="content">
-      <div class="header">
-        <div class="logo-row">
-          ${
-            company.logoDataUrl
-              ? `<img src="${esc(company.logoDataUrl)}" class="logo-img" alt="Logo" />`
-              : `<div class="logo-badge">M</div>`
-          }
-          <div>
-            <h1 class="co-name">${esc(company.legalCompanyName)}</h1>
-            <div class="co-sub">
-              ${esc(company.officeAddress)}<br/>
-              <strong>GSTIN:</strong> ${esc(company.gstin)} · <strong>DL 20B:</strong> ${esc(company.dl20bNumber)} · <strong>DL 21B:</strong> ${esc(company.dl21bNumber)}<br/>
-              <strong>Tel:</strong> ${esc(company.officialPhone)} · <strong>Email:</strong> ${esc(company.officialEmail)}
-            </div>
+    ${watermarkText ? `<div class="watermark">${esc(watermarkText)}</div>` : ''}
+    <div class="accent-bar"></div>
+    <div class="masthead">
+      <div class="brand-block">
+        ${
+          company.logoDataUrl
+            ? `<img src="${esc(company.logoDataUrl)}" class="logo-img" alt="Logo" />`
+            : `<div class="logo-badge">M</div>`
+        }
+        <div>
+          <h1 class="co-name">${esc(company.legalCompanyName || 'Madrosc Pharma')}</h1>
+          <div class="co-sub">
+            ${esc(company.officeAddress || '')}<br/>
+            Tel: ${esc(company.officialPhone || '—')} &nbsp;·&nbsp; Email: ${esc(company.officialEmail || '—')}
           </div>
-        </div>
-        <div class="doc-meta">
-          <div class="doc-title">Proforma Invoice</div>
-          <div class="meta-grid">
-            <div><strong>PI No:</strong> ${esc(proforma.proformaNumber)}</div>
-            <div><strong>Date:</strong> ${esc(issueDate)}</div>
-            <div><strong>Valid Until:</strong> ${esc(validUntilDate)} (${proforma.validityDays}d)</div>
-            <div><strong>Billing:</strong> Franchise Rate</div>
-            <div><strong>Status:</strong> ${esc(proforma.status)}</div>
+          <div class="co-chips">
+            ${company.gstin ? `<span class="co-chip">GSTIN ${esc(company.gstin)}</span>` : ''}
+            ${company.dl20bNumber ? `<span class="co-chip">DL 20B: ${esc(company.dl20bNumber)}</span>` : ''}
+            ${company.dl21bNumber ? `<span class="co-chip">DL 21B: ${esc(company.dl21bNumber)}</span>` : ''}
           </div>
         </div>
       </div>
 
-      <div class="two-col">
-        <div class="box">
-          <h4>Bill To / Franchise Partner</h4>
-          <div style="font-size:13px;font-weight:800;color:#0f172a;">${esc(proforma.billToFirm)}</div>
-          <div>Attn: <strong>${esc(proforma.billToContact)}</strong> · ${esc(proforma.billToPhone)}</div>
-          <div>${esc(proforma.billToAddress || `${proforma.billToDistrict}, ${proforma.billToState}`)}</div>
-          <div><strong>Place of Supply:</strong> ${esc(proforma.billToDistrict)}, ${esc(proforma.billToState)}</div>
-          <div>
-            <strong>GSTIN:</strong> ${esc(proforma.billToGstin || 'Applied / Pending')} ·
-            <strong>DL:</strong> ${esc([proforma.billToDl20b, proforma.billToDl21b].filter(Boolean).join(' / ') || 'Pending Verification')}
-          </div>
+      <div class="doc-plaque">
+        <div class="doc-badge">Proforma Invoice</div>
+        <h2 class="doc-no">${esc(proforma.proformaNumber)}</h2>
+        <div class="doc-meta-rows">
+          <div>Date: <strong>${esc(issueDate)}</strong></div>
+          <div>Valid Until: <strong>${esc(validUntilDate)}</strong> (${proforma.validityDays}d)</div>
+          <div>Billing: <strong>Franchise Rate</strong>${proforma.revisionNo && proforma.revisionNo > 1 ? ` · Rev ${proforma.revisionNo}` : ''}</div>
         </div>
-        <div class="box">
-          <h4>Commercial Terms &amp; Remittance Bank</h4>
-          <div><strong>Payment Terms:</strong> ${esc(proforma.paymentTerms)}</div>
-          <div><strong>Bank:</strong> ${esc(company.bankName)}</div>
-          <div><strong>A/C No:</strong> ${esc(company.bankAccountNumber)} · <strong>IFSC:</strong> ${esc(company.bankIfsc)}</div>
-          <div><strong>UPI ID:</strong> ${esc(company.upiId)}</div>
-          <div><strong>Prepared By:</strong> ${esc(proforma.createdBy)}</div>
+        <div class="status-pill">${esc(proforma.status)}</div>
+      </div>
+    </div>
+
+    <div class="body-pad">
+      <div class="info-grid">
+        <div class="info-card">
+          <h4>Bill To · Franchise Partner</h4>
+          <div class="firm-title">${esc(proforma.billToFirm)}</div>
+          <div>Attn: <strong>${esc(proforma.billToContact || 'Proprietor')}</strong>${proforma.billToPhone ? ` · <span class="mono">${esc(proforma.billToPhone)}</span>` : ''}</div>
+          <div>${esc(proforma.billToAddress || [proforma.billToDistrict, proforma.billToState].filter(Boolean).join(', '))}</div>
+          <div><strong>GSTIN:</strong> <span class="mono">${esc(proforma.billToGstin || 'Applied / Pending')}</span></div>
+          <div><strong>DL 20B/21B:</strong> ${esc([proforma.billToDl20b, proforma.billToDl21b].filter(Boolean).join(' / ') || 'Pending Verification')}</div>
+        </div>
+
+        <div class="info-card">
+          <h4>Supply &amp; Tax Details</h4>
+          <div><strong>Place of Supply:</strong> ${esc([proforma.billToDistrict, proforma.billToState].filter(Boolean).join(', ') || '—')}</div>
+          <div><strong>State Codes:</strong> Seller <span class="mono">${esc(sellerCode)}</span> → Buyer <span class="mono">${esc(buyerCode)}</span></div>
+          <div><strong>Tax Regime:</strong> ${esc(taxModeLabel)}</div>
+          <div><strong>Payment Terms:</strong> ${esc(proforma.paymentTerms || 'Advance via RTGS/NEFT')}</div>
+          <div><strong>Prepared By:</strong> ${esc(proforma.createdBy || 'Team')}</div>
+        </div>
+
+        <div class="info-card">
+          <h4>Bank &amp; Remittance (NEFT / UPI)</h4>
+          <div><strong>Bank:</strong> ${esc(company.bankName || '—')}</div>
+          <div><strong>A/C No:</strong> <span class="mono strong">${esc(company.bankAccountNumber || '—')}</span></div>
+          <div><strong>IFSC:</strong> <span class="mono strong">${esc(company.bankIfsc || '—')}</span></div>
+          <div><strong>UPI ID:</strong> <span class="mono">${esc(company.upiId || '—')}</span></div>
+          <div class="muted" style="margin-top:2px;font-size:9px;">Share UTR / receipt copy for priority dispatch.</div>
         </div>
       </div>
 
       <table class="items">
         <thead>
           <tr>
-            <th class="num">#</th>
-            <th>Product &amp; Salt Composition</th>
+            <th class="num" style="width:26px">#</th>
+            <th>Product &amp; Composition</th>
             <th>HSN</th>
             <th>Pack</th>
             <th class="num">Qty</th>
@@ -410,48 +682,93 @@ export function openProformaPrintWindow(params: {
         <tbody>
           ${rowsHtml}
         </tbody>
+        <tfoot>
+          <tr>
+            <td colspan="4">Summary (${proforma.items.length} SKU${proforma.items.length === 1 ? '' : 's'})</td>
+            <td class="num">${totalQty}</td>
+            <td class="num free-val">${totalFree > 0 ? `+${totalFree}` : '—'}</td>
+            <td colspan="4"></td>
+            <td class="num">${formatINR(proforma.taxableAmount)}</td>
+            <td class="num">${formatINR(round2((proforma.taxableAmount || 0) + proforma.items.reduce((s, it) => s + (Number(it.gstAmount) || 0), 0)))}</td>
+          </tr>
+        </tfoot>
       </table>
 
       <div class="bottom-grid">
         <div>
-          <div class="words">
-            <strong>Amount Chargeable (in Words):</strong><br/>
-            <span style="color:#0f172a;font-weight:700;">${esc(numberToIndianWords(proforma.grandTotal))}</span>
+          <div class="words-box">
+            <div class="words-label">Amount Chargeable (in Words)</div>
+            <div class="words-val">${esc(numberToIndianWords(proforma.grandTotal))}</div>
           </div>
-          <div class="box">
-            <h4>Notes &amp; Franchise Terms</h4>
-            <div>${esc(proforma.notes || '1. Goods once sold against confirmed monopoly territory invoice are dispatched same day from Chandigarh Hub upon RTGS/NEFT realization.')}</div>
+
+          ${
+            taxSlabs.length > 0
+              ? `<table class="slab">
+                   <thead>
+                     <tr>
+                       <th>GST Slab</th>
+                       <th class="num">Taxable Value</th>
+                       ${
+                         proforma.taxType === 'CGST_SGST'
+                           ? `<th class="num">CGST</th><th class="num">SGST</th>`
+                           : `<th class="num">IGST</th>`
+                       }
+                       <th class="num">Total Tax</th>
+                     </tr>
+                   </thead>
+                   <tbody>
+                     ${taxSlabRowsHtml}
+                   </tbody>
+                 </table>`
+              : ''
+          }
+
+          <div class="terms-box">
+            <h4>Dispatch Notes &amp; Franchise Terms</h4>
+            <div>${esc(proforma.notes || '1. Goods are dispatched from Chandigarh Hub upon payment realization. 2. Rates are valid for the stated validity window. 3. Subject to valid Drug License & GST verification.')}</div>
           </div>
         </div>
 
-        <div class="box">
+        <div class="totals-card">
           <table class="totals">
             <tr><td>Gross Subtotal</td><td class="num">${formatINR(proforma.subtotalAmount)}</td></tr>
-            <tr><td>Est. Free-Goods Scheme Value</td><td class="num" style="color:#047857;">${formatINR(proforma.freeGoodsValue)}</td></tr>
-            <tr><td>Taxable Value</td><td class="num">${formatINR(proforma.taxableAmount)}</td></tr>
-            ${taxRowsHtml}
+            ${
+              discountTotal > 0
+                ? `<tr><td>Trade Discount</td><td class="num" style="color:#b45309;">− ${formatINR(discountTotal)}</td></tr>`
+                : ''
+            }
+            <tr><td>Taxable Goods Value</td><td class="num">${formatINR(proforma.taxableAmount)}</td></tr>
+            ${
+              (proforma.freeGoodsValue || 0) > 0
+                ? `<tr><td>Free-Goods Scheme Value <span class="muted">(Info)</span></td><td class="num free-val">${formatINR(proforma.freeGoodsValue)}</td></tr>`
+                : ''
+            }
+            ${freightTotalsHtml}
+            ${freightAmount > 0 && freightGstAmount > 0 ? `<tr><td class="muted">Freight GST (${freightGstPct}%)</td><td class="num muted">${formatINR(freightGstAmount)}</td></tr>` : ''}
+            ${taxTotalsHtml}
             <tr><td>Round Off</td><td class="num">${proforma.roundOff >= 0 ? '+' : ''}${proforma.roundOff.toFixed(2)}</td></tr>
-            <tr class="grand"><td>Grand Total</td><td class="num">${formatINR(proforma.grandTotal)}</td></tr>
+            <tr class="grand"><td>GRAND TOTAL</td><td class="num">${formatINR(proforma.grandTotal)}</td></tr>
           </table>
         </div>
       </div>
 
       <div class="footer-sign">
         <div>
-          Subject to Chandigarh Jurisdiction. This is a computer-generated Proforma Quotation and not a final GST Tax Invoice.
-          <div style="margin-top:6px;font-size:10px;color:#64748b;font-family:monospace;">
-            Generated by ${esc(footerActor)} &middot; ${esc(footerStamp)} &middot; Confidential Madrosc Pharma
+          <strong>Declaration:</strong> This is a computer-generated Proforma Quotation and not a final GST Tax Invoice.
+          Goods once sold against confirmed territory invoice are subject to Chandigarh Jurisdiction only.
+          <div class="audit-stamp">
+            Generated by ${esc(footerActor)} · ${esc(footerStamp)} · Confidential — ${esc(company.legalCompanyName || 'Madrosc Pharma')}
           </div>
         </div>
         <div class="sign-box">
-          <div>For <strong>${esc(company.legalCompanyName)}</strong></div>
+          <div class="sign-for">For <strong>${esc(company.legalCompanyName || 'Madrosc Pharma')}</strong></div>
           <div class="sign-line">Authorised Signatory</div>
         </div>
       </div>
     </div>
   </div>
   <script>
-    setTimeout(function () { try { window.focus(); window.print(); } catch (e) {} }, 250);
+    setTimeout(function () { try { window.focus(); } catch (e) {} }, 180);
   </script>
 </body>
 </html>`;
