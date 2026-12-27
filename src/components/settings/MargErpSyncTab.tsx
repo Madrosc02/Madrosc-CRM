@@ -1,11 +1,13 @@
 import React from 'react';
-import { CheckCircle2, Database, FileSpreadsheet, GitMerge, ShieldCheck } from 'lucide-react';
-import type { EnterpriseSettings } from '../../lib/workspace';
+import { useNavigate } from 'react-router-dom';
+import { CheckCircle2, Database, ExternalLink, FileSpreadsheet, GitMerge, RotateCcw, ShieldCheck } from 'lucide-react';
+import { DEFAULT_ENTERPRISE_SETTINGS, type EnterpriseSettings } from '../../lib/workspace';
 
 interface MargErpSyncTabProps {
   margSync: EnterpriseSettings['margSync'];
   auditCounts: {
     customers: number;
+    sales?: number;
     invoices: number;
     products: number;
     payments: number;
@@ -19,6 +21,7 @@ export const MargErpSyncTab: React.FC<MargErpSyncTabProps> = ({
   auditCounts,
   onChange,
 }) => {
+  const navigate = useNavigate();
   const updateSalesCol = (
     field: keyof EnterpriseSettings['margSync']['salesRegisterPreset'],
     val: string,
@@ -69,8 +72,8 @@ export const MargErpSyncTab: React.FC<MargErpSyncTabProps> = ({
           </span>
         </div>
 
-        <div className="p-5 grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="rounded-lg border border-border bg-muted/25 p-3">
+        <div className="p-5 grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-3">
             <span className="text-[10px] font-bold uppercase text-muted-foreground block">
               Franchise Partners
             </span>
@@ -78,15 +81,23 @@ export const MargErpSyncTab: React.FC<MargErpSyncTabProps> = ({
               {auditCounts.customers}
             </span>
           </div>
-          <div className="rounded-lg border border-border bg-muted/25 p-3">
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-3">
             <span className="text-[10px] font-bold uppercase text-muted-foreground block">
-              Synced Invoices
+              Sales Synced
+            </span>
+            <span className="text-lg font-bold text-[#1D4ED8] dark:text-blue-400 tabular-nums mt-0.5 block">
+              {auditCounts.sales ?? 0}
+            </span>
+          </div>
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-3">
+            <span className="text-[10px] font-bold uppercase text-muted-foreground block">
+              GST Invoices
             </span>
             <span className="text-lg font-bold text-foreground tabular-nums mt-0.5 block">
               {auditCounts.invoices}
             </span>
           </div>
-          <div className="rounded-lg border border-border bg-muted/25 p-3">
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-3">
             <span className="text-[10px] font-bold uppercase text-muted-foreground block">
               Catalog SKUs
             </span>
@@ -94,14 +105,24 @@ export const MargErpSyncTab: React.FC<MargErpSyncTabProps> = ({
               {auditCounts.products}
             </span>
           </div>
-          <div className="rounded-lg border border-border bg-muted/25 p-3">
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-3 col-span-2 sm:col-span-1">
             <span className="text-[10px] font-bold uppercase text-muted-foreground block">
               Payment Receipts
             </span>
-            <span className="text-lg font-bold text-foreground tabular-nums mt-0.5 block">
+            <span className="text-lg font-bold text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5 block">
               {auditCounts.payments}
             </span>
           </div>
+        </div>
+        <div className="px-5 pb-4 flex justify-end">
+          <button
+            type="button"
+            onClick={() => navigate('/marg-sync')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] dark:text-blue-400 hover:bg-slate-50 cursor-pointer"
+          >
+            <ExternalLink className="size-3.5" />
+            Open Marg Daily Sync
+          </button>
         </div>
       </section>
 
@@ -170,10 +191,27 @@ export const MargErpSyncTab: React.FC<MargErpSyncTabProps> = ({
               </p>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-            3 Active Presets
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  ...margSync,
+                  salesRegisterPreset: { ...DEFAULT_ENTERPRISE_SETTINGS.margSync.salesRegisterPreset },
+                  partyLedgerPreset: { ...DEFAULT_ENTERPRISE_SETTINGS.margSync.partyLedgerPreset },
+                  stockBatchPreset: { ...DEFAULT_ENTERPRISE_SETTINGS.margSync.stockBatchPreset },
+                })
+              }
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 cursor-pointer"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Reset Defaults
+            </button>
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+              3 Presets
+            </span>
+          </div>
         </div>
 
         <div className="p-5 grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -250,7 +288,7 @@ export const MargErpSyncTab: React.FC<MargErpSyncTabProps> = ({
                 ['batchCol', 'Batch No Column'],
                 ['expiryCol', 'Expiry Date Column'],
                 ['mrpCol', 'MRP Column'],
-                ['ptrCol', 'PTR Rate Column'],
+                ['ptrCol', 'Rate Column'],
                 ['stockBoxesCol', 'Closing Stock Boxes Column'],
                 ['hsnCol', 'HSN Code Column'],
               ] as const

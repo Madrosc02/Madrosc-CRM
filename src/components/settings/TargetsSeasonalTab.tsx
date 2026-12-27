@@ -1,6 +1,8 @@
 import React from 'react';
-import { CalendarRange, RotateCcw, Target, Users } from 'lucide-react';
+import { AlertTriangle, CalendarRange, RotateCcw, Sparkles, Target, Users } from 'lucide-react';
+import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { formatINR, formatLakhs } from '../../lib/currencyFormat';
+import { formatOwnerShortName } from '../../lib/partnerDisplay';
 import {
   buildDefaultFyQuotas,
   FY_MONTH_META,
@@ -11,6 +13,23 @@ import {
   type ExecutiveRole,
   type FyMonthKey,
 } from '../../lib/workspace';
+
+// Indian PCD Pharma realistic seasonality weights across Apr–Mar (sums to 1.00):
+// Slightly softer Q1 summer start, strong Q2 monsoon anti-infectives & Q3 winter respiratory, firm Q4 close
+const PHARMA_MONTH_FACTORS: Record<FyMonthKey, number> = {
+  apr: 0.068,
+  may: 0.070,
+  jun: 0.072,
+  jul: 0.088,
+  aug: 0.092,
+  sep: 0.090,
+  oct: 0.088,
+  nov: 0.092,
+  dec: 0.090,
+  jan: 0.085,
+  feb: 0.080,
+  mar: 0.085,
+};
 
 interface TargetsSeasonalTabProps {
   targets: EnterpriseSettings['targets'];
@@ -69,6 +88,27 @@ export const TargetsSeasonalTab: React.FC<TargetsSeasonalTabProps> = ({
       fyQuotas: buildDefaultFyQuotas(targets.monthlyRevenueTarget),
     });
   };
+
+  const handleApplySeasonalCurve = () => {
+    const annual = Math.max(0, Math.round(targets.monthlyRevenueTarget * 12));
+    const next = { ...targets.fyQuotas };
+    for (const m of FY_MONTH_META) {
+      next[m.key] = Math.round((annual * PHARMA_MONTH_FACTORS[m.key]) / 1000) * 1000;
+    }
+    onChange({ ...targets, fyQuotas: next });
+  };
+
+  const quarterTotals = {
+    q1: (Number(targets.fyQuotas.apr) || 0) + (Number(targets.fyQuotas.may) || 0) + (Number(targets.fyQuotas.jun) || 0),
+    q2: (Number(targets.fyQuotas.jul) || 0) + (Number(targets.fyQuotas.aug) || 0) + (Number(targets.fyQuotas.sep) || 0),
+    q3: (Number(targets.fyQuotas.oct) || 0) + (Number(targets.fyQuotas.nov) || 0) + (Number(targets.fyQuotas.dec) || 0),
+    q4: (Number(targets.fyQuotas.jan) || 0) + (Number(targets.fyQuotas.feb) || 0) + (Number(targets.fyQuotas.mar) || 0),
+  };
+
+  const fyChartData = FY_MONTH_META.map((m) => ({
+    label: m.label.slice(0, 3),
+    value: Number(targets.fyQuotas[m.key]) || 0,
+  }));
 
   const handleFyMonthChange = (key: FyMonthKey, raw: string) => {
     const val = parseIndianNumber(raw);
@@ -142,32 +182,80 @@ export const TargetsSeasonalTab: React.FC<TargetsSeasonalTabProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleApplyToAllFyMonths}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3.5 py-2 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
-          >
-            Apply {formatLakhs(targets.monthlyRevenueTarget)} Across All 12 FY Months
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleApplyToAllFyMonths}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+            >
+              Even 12× ({formatLakhs(targets.monthlyRevenueTarget)})
+            </button>
+            <button
+              type="button"
+              onClick={handleApplySeasonalCurve}
+              title="Distributes annual target using Indian PCD Pharma seasonality (stronger Monsoon Q2 & Winter Q3)"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0F1E3D] hover:bg-[#1E3A8A] dark:bg-blue-600 dark:hover:bg-blue-500 px-3 text-xs font-semibold text-white cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Apply Pharma Seasonal Curve
+            </button>
+          </div>
         </div>
       </section>
 
       {/* 12-Month FY Quota Table (Apr – Mar) */}
-      <section className="rounded-xl border border-border bg-card shadow-2xs overflow-hidden">
-        <div className="border-b border-border bg-muted/40 px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+      <section className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] shadow-xs">
+        <div className="absolute inset-x-0 top-0 h-[2px] bg-emerald-600 dark:bg-emerald-500" />
+        <div className="border-b border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40 px-5 py-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <CalendarRange className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
             <div>
               <h3 className="text-sm font-bold text-foreground">12-Month Financial Year Quota Table (Apr – Mar)</h3>
               <p className="text-xs text-muted-foreground">
-                Configure seasonal peak months (e.g., Monsoon Antibiotics, Winter Respiratory) individually.
+                Configure seasonal peak months (Monsoon Antibiotics Q2, Winter Respiratory Q3) individually.
               </p>
             </div>
           </div>
-          <span className="text-xs font-bold text-foreground font-mono tabular-nums">
-            Annual FY Quota: {formatLakhs(totalFyQuota)} ({formatINR(totalFyQuota)})
-          </span>
+          <div className="flex items-center gap-2">
+            {totalFyQuota === 0 && targets.monthlyRevenueTarget > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 px-2 py-0.5 text-[10.5px] font-bold text-amber-800 dark:text-amber-300">
+                <AlertTriangle className="size-3" /> Unallocated — click Curve or Even 12×
+              </span>
+            )}
+            <span className="text-xs font-bold text-foreground font-mono tabular-nums">
+              FY Quota: {formatLakhs(totalFyQuota)} ({formatINR(totalFyQuota)})
+            </span>
+          </div>
         </div>
+
+        {/* Quarterly Subtotal Strip + Compact Distribution Chart */}
+        {totalFyQuota > 0 && (
+          <div className="px-5 pt-4 grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
+            <div className="lg:col-span-5 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2 text-[11px] tabular-nums">
+              {[
+                { label: 'Q1 Apr–Jun', val: quarterTotals.q1 },
+                { label: 'Q2 Jul–Sep', val: quarterTotals.q2 },
+                { label: 'Q3 Oct–Dec', val: quarterTotals.q3 },
+                { label: 'Q4 Jan–Mar', val: quarterTotals.q4 },
+              ].map((q) => (
+                <div key={q.label} className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 px-2.5 py-1.5">
+                  <span className="text-[10px] font-semibold uppercase text-slate-500">{q.label}</span>
+                  <p className="font-mono font-bold text-slate-900 dark:text-white">{formatLakhs(q.val)}</p>
+                </div>
+              ))}
+            </div>
+            <div className="lg:col-span-7 h-[98px] rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-900/30 p-2">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={fyChartData} margin={{ top: 4, right: 4, left: -24, bottom: 0 }}>
+                  <XAxis dataKey="label" tick={{ fontSize: 9.5, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fontSize: 9, fill: '#64748b' }} axisLine={false} tickLine={false} tickFormatter={(v) => `${(v / 100000).toFixed(0)}L`} />
+                  <Tooltip formatter={(v: unknown) => formatINR(Number(v) || 0)} contentStyle={{ fontSize: '11px', borderRadius: '8px' }} />
+                  <Bar dataKey="value" fill="#0F1E3D" radius={[3, 3, 0, 0]} maxBarSize={22} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        )}
 
         <div className="p-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
           {FY_MONTH_META.map((m) => {
@@ -293,7 +381,7 @@ export const TargetsSeasonalTab: React.FC<TargetsSeasonalTabProps> = ({
             <Users className="h-4 w-4 text-blue-600 dark:text-blue-400" />
             <div>
               <h3 className="text-sm font-bold text-foreground">
-                Chandigarh Inside-Sales Executive Quota &amp; Activity Matrix
+                Inside-Sales Executive Quota &amp; Activity Matrix
               </h3>
               <p className="text-xs text-muted-foreground">
                 Editable monthly revenue quota, daily outbound call goal, and daily quote goal per rep.
@@ -319,7 +407,9 @@ export const TargetsSeasonalTab: React.FC<TargetsSeasonalTabProps> = ({
             <tbody className="divide-y divide-border">
               {mergedMatrix.map((row) => (
                 <tr key={row.owner} className="hover:bg-muted/20">
-                  <td className="px-4 py-3 font-bold text-foreground whitespace-nowrap">{row.owner}</td>
+                  <td className="px-4 py-3 font-bold text-foreground whitespace-nowrap" title={row.owner}>
+                    {formatOwnerShortName(row.owner)}
+                  </td>
                   <td className="px-4 py-3">
                     <select
                       value={row.role}

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Activity, Percent, ShieldAlert } from 'lucide-react';
+import { Activity, AlertTriangle, Percent, ShieldAlert } from 'lucide-react';
 import { formatLakhs } from '../../lib/currencyFormat';
 import { formatIndianNumber, parseIndianNumber, type EnterpriseSettings } from '../../lib/workspace';
 
@@ -32,19 +32,55 @@ export const CommercialGuardrailsTab: React.FC<CommercialGuardrailsTabProps> = (
     });
   };
 
+  const hardFloor = Number(guardrails.hardMarginFloorPct) || 0;
+  const mgrFloor = Number(guardrails.managerApprovalMinMarginPct) || 0;
+  const autoFloor = Number(guardrails.repAutoApprovedMarginPct) || 0;
+  const isMarginInverted = hardFloor > mgrFloor || mgrFloor >= autoFloor;
+  const maxBand = Math.max(50, autoFloor + 15);
+  const blockedW = Math.max(0, Math.min(100, (hardFloor / maxBand) * 100));
+  const escalatedW = Math.max(0, Math.min(100 - blockedW, ((mgrFloor - hardFloor) / maxBand) * 100));
+  const asmW = Math.max(0, Math.min(100 - blockedW - escalatedW, ((autoFloor - mgrFloor) / maxBand) * 100));
+  const autoW = Math.max(0, 100 - blockedW - escalatedW - asmW);
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* 1. Pricing & Scheme Margin Floors */}
-      <section className="rounded-xl border border-border bg-card shadow-2xs overflow-hidden">
-        <div className="border-b border-border bg-muted/40 px-5 py-3.5 flex items-center gap-2.5">
-          <Percent className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-          <div>
-            <h3 className="text-sm font-bold text-foreground">
-              Pricing &amp; Scheme Margin Floors
-            </h3>
-            <p className="text-xs text-muted-foreground">
-              Governs Rep Auto-Approval, Manager Escalation, Hard Net-Margin Floor, and 90-Day Slow-Moving Clearance.
-            </p>
+      <section className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] shadow-xs">
+        <div className="absolute inset-x-0 top-0 h-[2px] bg-indigo-600 dark:bg-indigo-400" />
+        <div className="border-b border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40 px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <Percent className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+            <div>
+              <h3 className="text-sm font-bold text-foreground">
+                Pricing &amp; Scheme Margin Floors
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                Governs Rep Auto-Approval, Manager Escalation, Hard Net-Margin Floor, and Slow-Moving Clearance.
+              </p>
+            </div>
+          </div>
+          {isMarginInverted && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 px-2.5 py-0.5 text-[10.5px] font-bold text-rose-700 dark:text-rose-300">
+              <AlertTriangle className="size-3" /> Check floor order (Hard ≤ ASM &lt; Auto)
+            </span>
+          )}
+        </div>
+
+        {/* Live Visual Tier Band Ruler */}
+        <div className="px-5 pt-4 space-y-1.5">
+          <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+            <div className="bg-rose-500 transition-all" style={{ width: `${blockedW}%` }} title={`Blocked: < ${hardFloor}%`} />
+            <div className="bg-orange-400 transition-all" style={{ width: `${escalatedW}%` }} title={`Director Escalation: ${hardFloor}%–${mgrFloor}%`} />
+            <div className="bg-amber-400 transition-all" style={{ width: `${asmW}%` }} title={`ASM Approval: ${mgrFloor}%–${autoFloor}%`} />
+            <div className="bg-emerald-500 transition-all" style={{ width: `${autoW}%` }} title={`Auto-Approved: > ${autoFloor}%`} />
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+            <span className="inline-flex items-center gap-1"><span className="size-2 rounded-full bg-rose-500" /> Blocked &lt;{hardFloor}%</span>
+            {mgrFloor > hardFloor && (
+              <span className="inline-flex items-center gap-1"><span className="size-2 rounded-full bg-orange-400" /> Escalated {hardFloor}–{mgrFloor}%</span>
+            )}
+            <span className="inline-flex items-center gap-1"><span className="size-2 rounded-full bg-amber-400" /> ASM Sign-off {mgrFloor}–{autoFloor}%</span>
+            <span className="inline-flex items-center gap-1"><span className="size-2 rounded-full bg-emerald-500" /> Auto-Approved &gt;{autoFloor}%</span>
           </div>
         </div>
 

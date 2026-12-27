@@ -10,6 +10,7 @@ interface WorkspaceSandboxTabProps {
   settings: EnterpriseSettings;
   isDemoMode: boolean;
   customers: Customer[];
+  salesCount?: number;
   products: Product[];
   invoices: Invoice[];
   payments: Payment[];
@@ -22,6 +23,7 @@ export const WorkspaceSandboxTab: React.FC<WorkspaceSandboxTabProps> = ({
   settings,
   isDemoMode,
   customers,
+  salesCount = 0,
   products,
   invoices,
   payments,
@@ -63,7 +65,7 @@ export const WorkspaceSandboxTab: React.FC<WorkspaceSandboxTabProps> = ({
       detail: companyStatutoryReady
         ? `GSTIN ${settings.company.gstin} · DL 20B/21B & Bank verified`
         : 'Complete 15-digit GSTIN, Form 20B/21B numbers, and Bank A/C in Tab 1',
-      actionLabel: 'Configure Company',
+      actionLabel: companyStatutoryReady ? 'Review Company' : 'Configure Company',
       onAction: () => onJumpToTab('company'),
     },
     {
@@ -71,16 +73,16 @@ export const WorkspaceSandboxTab: React.FC<WorkspaceSandboxTabProps> = ({
       title: 'Executive Quotas',
       ready: execQuotasReady,
       detail: execQuotasReady
-        ? `${settings.targets.executiveMatrix.length} executives configured (${settings.targets.executiveMatrix.map((e) => e.owner).join(', ')})`
-        : 'Assign monthly quotas > ₹0 for all Chandigarh executives in Tab 2',
+        ? `${settings.targets.executiveMatrix.length} executive(s) configured`
+        : 'Assign monthly quotas > ₹0 for all active executives in Targets & Seasonal Pace',
       actionLabel: 'Edit Quotas',
       onAction: () => onJumpToTab('targets'),
     },
     {
       id: 'sku-costs',
-      title: 'SKU Landing Costs',
+      title: 'SKU Rate & Cost Baselines',
       ready: skuCostsReady,
-      detail: `${skusWithValidCosts} of ${activeProducts.length} active SKUs have PTR & landing cost floors configured`,
+      detail: `${skusWithValidCosts} of ${activeProducts.length} active SKUs have Rate & internal cost floors configured`,
       actionLabel: undefined,
       onAction: undefined,
     },
@@ -90,7 +92,7 @@ export const WorkspaceSandboxTab: React.FC<WorkspaceSandboxTabProps> = ({
       ready: liveDataReady,
       detail: isDemoMode
         ? 'Currently previewing Demo Sandbox dataset — switch back to Live Data for production'
-        : `Connected to live Supabase · ${customers.length} partners, ${invoices.length} invoices, ${payments.length} receipts`,
+        : `Connected to live Supabase · ${customers.length} partners, ${salesCount} sales, ${invoices.length} invoices, ${payments.length} receipts`,
       actionLabel: isDemoMode && isOwnerSuperAdmin ? 'Switch to Live' : undefined,
       onAction: isDemoMode && isOwnerSuperAdmin ? onToggleDemoMode : undefined,
     },
@@ -167,10 +169,10 @@ export const WorkspaceSandboxTab: React.FC<WorkspaceSandboxTabProps> = ({
             <ShieldCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
             <div>
               <h3 className="text-base font-bold text-foreground">
-                Live Production Readiness Checklist
+                Operational Data Readiness
               </h3>
               <p className="text-xs text-muted-foreground">
-                Verifies statutory compliance, executive quota allocation, SKU margin baselines, and live database sync.
+                Checks operational prerequisites (SKU costs, team quotas &amp; live DB) beyond company profile setup.
               </p>
             </div>
           </div>

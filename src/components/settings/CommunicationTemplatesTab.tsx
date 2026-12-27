@@ -1,10 +1,14 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Eye, Mail, MessageSquareText, Plus, Sparkles } from 'lucide-react';
+import { Check, Copy, Eye, Mail, MessageSquare, MessageSquareText, Plus, Sparkles } from 'lucide-react';
+import { useToast } from '../../contexts/ToastContext';
+import { formatOwnerShortName, formatPartnerDisplayName } from '../../lib/partnerDisplay';
 import { buildTemplateContext, renderMergeString } from '../../lib/templateEngine';
+import { buildWhatsAppUrl } from '../../utils';
 import type { Customer, Invoice, MessageTemplate } from '../../types';
 
 interface CommunicationTemplatesTabProps {
   templates: MessageTemplate[];
+  customers?: Customer[];
   sampleCustomer?: Customer;
   sampleInvoices: Invoice[];
   onChange: (next: MessageTemplate[]) => void;
@@ -30,10 +34,28 @@ const PRIORITY_SLUGS = [
 
 export const CommunicationTemplatesTab: React.FC<CommunicationTemplatesTabProps> = ({
   templates,
+  customers = [],
   sampleCustomer,
   sampleInvoices,
   onChange,
 }) => {
+  const { addToast } = useToast();
+  const [copied, setCopied] = useState(false);
+
+  // Pick a real partner WITH an outstanding balance by default so previews never say "₹0 is past due"
+  const pool = useMemo(() => (customers.length > 0 ? customers : sampleCustomer ? [sampleCustomer] : []), [customers, sampleCustomer]);
+  const defaultPreviewCustId = useMemo(() => {
+    const withDue = [...pool]
+      .filter((c) => (Number(c.outstandingBalance) || 0) > 0)
+      .sort((a, b) => (Number(b.outstandingBalance) || 0) - (Number(a.outstandingBalance) || 0))[0];
+    return withDue?.id || pool[0]?.id || '';
+  }, [pool]);
+  const [previewCustId, setPreviewCustId] = useState<string>('');
+  const activePreviewCustomer = useMemo(
+    () => pool.find((c) => c.id === (previewCustId || defaultPreviewCustId)) || sampleCustomer,
+    [pool, previewCustId, defaultPreviewCustId, sampleCustomer],
+  );
+
   const sortedTemplates = useMemo(() => {
     const rank = (slug: string) => {
       const idx = PRIORITY_SLUGS.indexOf(slug);
@@ -51,23 +73,28 @@ export const CommunicationTemplatesTab: React.FC<CommunicationTemplatesTabProps>
     sortedTemplates.find((t) => t.slug === selectedSlug) || sortedTemplates[0] || null;
 
   const mergeCtx = useMemo(() => {
-    if (sampleCustomer) {
-      return buildTemplateContext(
-        sampleCustomer,
-        sampleInvoices.filter((i) => i.customerId === sampleCustomer.id),
+    if (activePreviewCustomer) {
+      const raw = buildTemplateContext(
+        activePreviewCustomer,
+        sampleInvoices.filter((i) => i.customerId === activePreviewCustomer.id),
       );
+      return {
+        ...raw,
+        partnerName: formatPartnerDisplayName(raw.partnerName),
+        ownerName: formatOwnerShortName(raw.ownerName),
+      };
     }
     return {
-      partnerName: 'MedPlus Pharma Distributors',
-      contactPerson: 'Rohan Deshmukh',
+      partnerName: 'Sample Pharma Partner',
+      contactPerson: 'Proprietor',
       overdueAmount: '₹1,45,000',
       invoiceNo: 'INV-2026-0412',
-      lrNumber: 'VRL-CHD-88412',
-      territory: 'Mumbai, Maharashtra',
-      ownerName: 'Rajesh K.',
+      lrNumber: 'LR-88412',
+      territory: 'Mumbai, MH',
+      ownerName: 'Mehraj',
       schemeOffer: '10+1 Free Goods',
     };
-  }, [sampleCustomer, sampleInvoices]);
+  }, [activePreviewCustomer, sampleInvoices]);
 
   const updateActiveTemplate = (patch: Partial<MessageTemplate>) => {
     if (!activeTemplate) return;
@@ -213,19 +240,66 @@ export const CommunicationTemplatesTab: React.FC<CommunicationTemplatesTabProps>
               />
             </div>
 
-            {/* Live Rendered Preview */}
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-2">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="inline-flex items-center gap-1.5 font-bold text-emerald-700 dark:text-emerald-300">
+            {/* Live Rendered Preview + Partner Switcher + Copy / Test WhatsApp */}
+            <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-bold text-emerald-800 dark:text-emerald-300">
                   <Eye className="h-3.5 w-3.5" />
-                  Live Rendered Preview ({mergeCtx.partnerName})
+                  Live Preview ({mergeCtx.partnerName})
                 </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {pool.length > 1 && (
+                    <select
+                      aria-label="Choose partner for template preview"
+                      value={previewCustId || defaultPreviewCustId}
+                      onChange={(e) => setPreviewCustId(e.target.value)}
+                      className="h-7 max-w-[200px] rounded-md border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 px-2 text-[11px] font-medium text-slate-700 dark:text-slate-200"
+                    >
+                      {pool.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {formatPartnerDisplayName(c.firmName || c.name)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(renderedBody).then(() => {
+                        setCopied(true);
+                        addToast('Preview copied to clipboard', 'success');
+                        window.setTimeout(() => setCopied(false), 1500);
+                      });
+                    }}
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-200 dark:border-emerald-700 bg-white dark:bg-slate-900 px-2 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 cursor-pointer"
+                  >
+                    {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+                    {copied ? 'Copied' : 'Copy'}
+                  </button>
+                  {activePreviewCustomer?.contact && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = buildWhatsAppUrl(activePreviewCustomer.contact, renderedBody);
+                        if (url) window.open(url, '_blank', 'noopener,noreferrer');
+                        else addToast('No valid phone for WhatsApp test', 'error');
+                      }}
+                      className="inline-flex h-7 items-center gap-1 rounded-md bg-emerald-600 hover:bg-emerald-700 px-2 text-[11px] font-semibold text-white cursor-pointer"
+                    >
+                      <MessageSquare className="size-3" />
+                      Test WA
+                    </button>
+                  )}
+                </div>
               </div>
               {renderedSubject && (
-                <p className="text-xs font-bold text-foreground">Subject: {renderedSubject}</p>
+                <p className="text-xs font-bold text-slate-900 dark:text-white">Subject: {renderedSubject}</p>
               )}
-              <p className="text-xs leading-relaxed text-foreground whitespace-pre-line">
+              <p className="text-xs leading-relaxed text-slate-800 dark:text-slate-200 whitespace-pre-line">
                 {renderedBody}
+              </p>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                {renderedBody.length} chars · {Math.max(1, Math.ceil(renderedBody.length / 160))} SMS segment{renderedBody.length > 160 ? 's' : ''}
               </p>
             </div>
           </div>

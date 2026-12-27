@@ -90,6 +90,7 @@ const NAV_TABS: {
 const SettingsPage: React.FC = () => {
   const {
     customers,
+    sales,
     products,
     invoices,
     allPayments,
@@ -286,7 +287,7 @@ const SettingsPage: React.FC = () => {
                 ) : (
                   <AlertTriangle className="size-3" />
                 )}
-                {readiness.doneCount}/{readiness.total} Ready ({readiness.pct}%)
+                {readiness.doneCount}/{readiness.total} Profile Ready ({readiness.pct}%)
               </span>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
@@ -466,6 +467,7 @@ const SettingsPage: React.FC = () => {
               margSync={settings.margSync}
               auditCounts={{
                 customers: customers.length,
+                sales: sales.length,
                 invoices: invoices.length,
                 products: products.length,
                 payments: allPayments.length,
@@ -478,6 +480,7 @@ const SettingsPage: React.FC = () => {
           {activeTab === 'templates' && (
             <CommunicationTemplatesTab
               templates={editableTemplates}
+              customers={customers}
               sampleCustomer={customers[0]}
               sampleInvoices={invoices}
               onChange={(next) => {
@@ -492,6 +495,7 @@ const SettingsPage: React.FC = () => {
               settings={settings}
               isDemoMode={isDemoMode}
               customers={customers}
+              salesCount={sales.length}
               products={products}
               invoices={invoices}
               payments={allPayments}
