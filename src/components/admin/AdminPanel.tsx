@@ -16,7 +16,6 @@ import {
   RefreshCw,
   Shield,
   ShieldCheck,
-  ShieldOff,
   SlidersHorizontal,
   Swords,
   Target,
@@ -28,6 +27,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import {
   clearAdminSessionCredentials,
+  computeSecurityHealthReport,
   type AdminUserRecord,
   appendAuditLog,
   type ApprovalRequestItem,
@@ -53,7 +53,6 @@ import {
   resolveApprovalRequest,
   type RolePermissionMatrix,
   saveRolePermissionMatrix,
-  type SessionCredentialEntry,
   type UpdateAdminUserPayload,
   updateAdminUserProfile,
 } from '../../lib/adminGovernance';
@@ -91,14 +90,14 @@ const TABS: {
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
   { id: 'team', label: 'Team & Access', icon: Users },
-  { id: 'matrix', label: 'Role Permission Matrix', icon: SlidersHorizontal },
-  { id: 'approvals', label: 'Approvals Queue', icon: ClipboardCheck },
-  { id: 'targets', label: 'Acquisition Targets', icon: Target },
-  { id: 'usps', label: 'Schemes, Offers & Incentives', icon: Megaphone },
-  { id: 'battlecards', label: 'Objection Battlecards', icon: Swords },
+  { id: 'matrix', label: 'Role Matrix', icon: SlidersHorizontal },
+  { id: 'approvals', label: 'Approvals', icon: ClipboardCheck },
+  { id: 'targets', label: 'Targets', icon: Target },
+  { id: 'usps', label: 'Schemes & Offers', icon: Megaphone },
+  { id: 'battlecards', label: 'Battlecards', icon: Swords },
   { id: 'collaterals', label: 'Collateral Vault', icon: FolderKanban },
-  { id: 'audit', label: 'Audit & Security Logs', icon: History },
-  { id: 'security', label: 'Data Vault & Security', icon: DatabaseBackup },
+  { id: 'audit', label: 'Audit Logs', icon: History },
+  { id: 'security', label: 'Data Vault', icon: DatabaseBackup },
 ];
 
 const AdminPanel: React.FC = () => {
@@ -139,9 +138,6 @@ const AdminPanel: React.FC = () => {
   const [isAddUserOpen, setIsAddUserOpen] = useState(false);
   const [permissionsTargetUser, setPermissionsTargetUser] = useState<AdminUserRecord | null>(null);
   const [offboardTargetUser, setOffboardTargetUser] = useState<AdminUserRecord | null>(null);
-  const [sessionCredentials, setSessionCredentials] = useState<
-    Record<string, SessionCredentialEntry>
-  >({});
   // One-time in-memory password copy modal (never written to sessionStorage/localStorage)
   const [oneTimePwdModal, setOneTimePwdModal] = useState<{
     title: string;
@@ -193,9 +189,10 @@ const AdminPanel: React.FC = () => {
     void loadGovernanceData();
   }, [loadGovernanceData]);
 
-  // Computed KPI Metrics
+  // Computed KPI Metrics & Security Health Breakdown
   const kpis = useMemo(() => {
     const activeSeats = users.filter((u) => u.status === 'approved').length;
+    const revokedSeats = users.filter((u) => u.status === 'rejected').length;
     const totalSeats = users.length;
     const pendingUsers = users.filter((u) => u.status === 'pending').length;
     const pendingApprovals = approvals.filter((a) => a.status === 'pending').length;
@@ -212,28 +209,27 @@ const AdminPanel: React.FC = () => {
       ? ownerRecord.status === 'approved' && ownerRecord.enterpriseRole === 'super_admin'
       : isProtectedOwnerEmail(currentUser?.email);
 
-    const completedProfilesRatio =
-      users.length > 0 ? users.filter((u) => Boolean(u.name)).length / users.length : 1;
-
     const hasRecentBackup = Boolean(
       lastBackupAt && Date.now() - new Date(lastBackupAt).getTime() <= 14 * 24 * 3600_000,
     );
 
-    let score = 55;
-    if (ownerProtected) score += 15;
-    if (completedProfilesRatio >= 0.8) score += 10;
-    else if (completedProfilesRatio >= 0.5) score += 5;
-    if (hasRecentBackup) score += 10;
-    if (pendingApprovals <= 3) score += 5;
-    if (users.some((u) => u.enterpriseRole === 'accounts_compliance')) score += 5;
+    const securityReport = computeSecurityHealthReport({
+      users,
+      pendingApprovalsCount: pendingApprovals,
+      ownerProtected,
+      hasRecentBackup,
+    });
 
     return {
       activeSeats,
+      revokedSeats,
       totalSeats,
       pendingUsers,
       pendingApprovals,
       csvExports7d,
-      securityScore: Math.min(100, score),
+      securityScore: securityReport.score,
+      securityTier: securityReport.tier,
+      securityChecks: securityReport.checks,
       ownerProtected,
       hasRecentBackup,
     };
@@ -342,7 +338,6 @@ const AdminPanel: React.FC = () => {
   };
 
   const handleResetPassword = async (target: AdminUserRecord) => {
-    if (!window.confirm(`Send a password reset email to ${target.email}?`)) return;
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(target.email, {
         redirectTo: `${window.location.origin}/settings`,
@@ -690,32 +685,30 @@ const AdminPanel: React.FC = () => {
   }
 
   return (
-    <div className="mx-auto w-full max-w-7xl space-y-6">
-      {/* Top Governance Header */}
-      <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-sm">
-              <Shield className="h-5 w-5" />
+    <div className="mx-auto w-full max-w-7xl space-y-5 pb-20">
+      {/* Top Governance Header — Single Executive Row */}
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-card px-5 py-4 shadow-xs lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0F1E3D] text-white shadow-xs dark:bg-indigo-600">
+            <Shield className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-lg font-bold tracking-tight text-foreground sm:text-xl truncate">
+                Governance, Security &amp; Access Control
+              </h1>
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                <Lock className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                Owner Guard: {PRIMARY_OWNER_EMAIL}
+              </span>
             </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
-                  Governance, Security & Access Control Center
-                </h1>
-                <span className="inline-flex items-center gap-1 rounded-full border border-purple-500/30 bg-purple-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-purple-700 dark:text-purple-300">
-                  <Lock className="h-3 w-3" />
-                  Owner Guard: {PRIMARY_OWNER_EMAIL}
-                </span>
-              </div>
-              <p className="text-xs text-muted-foreground sm:text-sm">
-                4-Tier Pharma RBAC, Maker-Checker escalations, immutable audit trail, and verified workspace backups.
-              </p>
-            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              4-Tier Pharma RBAC, maker-checker escalations, immutable audit trail &amp; verified workspace backups.
+            </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 lg:flex-nowrap">
           {(workspaceAccess === 'both' || hasAdminAccess) && (
             <button
               type="button"
@@ -723,43 +716,46 @@ const AdminPanel: React.FC = () => {
                 selectWorkspace('leads_acquisition');
                 navigate('/leads/call-mode');
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-50/90 dark:bg-emerald-950/40 px-3.5 py-2 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white transition-colors cursor-pointer"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-50/75 px-3 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-600 hover:text-white dark:bg-emerald-950/40 dark:text-emerald-300 cursor-pointer whitespace-nowrap"
             >
               <ArrowLeftRight className="h-3.5 w-3.5" />
-              Switch to Leads Call Mode &rarr;
+              Leads Call Mode &rarr;
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => void loadGovernanceData()}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium text-foreground hover:bg-muted cursor-pointer whitespace-nowrap"
+            title="Refresh governance data"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loadingUsers ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
           <button
             type="button"
             onClick={() => {
               setActiveTab('team');
               setIsAddUserOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 cursor-pointer"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-[#0F1E3D] px-3.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#162C56] dark:bg-indigo-600 dark:hover:bg-indigo-700 cursor-pointer whitespace-nowrap"
           >
-            <UserPlus className="h-4 w-4" />
-            + Add User
-          </button>
-          <button
-            type="button"
-            onClick={() => void loadGovernanceData()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-2 text-xs font-medium text-foreground hover:bg-muted cursor-pointer"
-            title="Refresh governance data"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loadingUsers ? 'animate-spin' : ''}`} />
-            Refresh
+            <UserPlus className="h-3.5 w-3.5" />
+            Add User
           </button>
         </div>
       </div>
 
-      {/* 4-Card Executive Security KPI Strip */}
+      {/* 4-Card Executive Security KPI Strip (with expandable Health Score breakdown) */}
       <AdminKpiStrip
         activeSeats={kpis.activeSeats}
         totalSeats={kpis.totalSeats}
+        revokedSeatsCount={kpis.revokedSeats}
         pendingUsersCount={kpis.pendingUsers}
         pendingApprovalsCount={kpis.pendingApprovals}
         csvExports7d={kpis.csvExports7d}
         securityScore={kpis.securityScore}
+        securityTier={kpis.securityTier}
+        securityChecks={kpis.securityChecks}
         ownerProtected={kpis.ownerProtected}
         hasRecentBackup={kpis.hasRecentBackup}
         onJumpToApprovals={() => setActiveTab('approvals')}
@@ -768,6 +764,7 @@ const AdminPanel: React.FC = () => {
           setActiveTab('audit');
         }}
         onJumpToSecurity={() => setActiveTab('security')}
+        onJumpToTab={(tab) => setActiveTab(tab)}
       />
 
       {fetchError && (
@@ -776,8 +773,8 @@ const AdminPanel: React.FC = () => {
         </div>
       )}
 
-      {/* 5-Tab Navigation Bar */}
-      <div className="flex items-center gap-1.5 overflow-x-auto rounded-xl border border-border bg-card p-1.5 shadow-sm">
+      {/* Clean Segmented Navigation Bar (No Clipped Horizontal Scrollbar) */}
+      <div className="flex flex-wrap items-center gap-1 rounded-xl border border-border bg-card p-1.5 shadow-xs">
         {TABS.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -793,9 +790,9 @@ const AdminPanel: React.FC = () => {
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex shrink-0 items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 active
-                  ? 'bg-indigo-600 text-white shadow-xs'
+                  ? 'bg-[#0F1E3D] text-white shadow-xs dark:bg-indigo-600'
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground'
               }`}
             >
@@ -803,7 +800,7 @@ const AdminPanel: React.FC = () => {
               <span>{tab.label}</span>
               {badge !== null && (
                 <span
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] leading-none tabular-nums ${
                     active
                       ? 'bg-white/20 text-white'
                       : tab.id === 'approvals' && kpis.pendingApprovals > 0
@@ -821,90 +818,7 @@ const AdminPanel: React.FC = () => {
 
       {/* Active Tab Content */}
       {activeTab === 'team' && (
-        <div className="space-y-6">
-          {/* Phase 4B: Quick Per-User Feature Visibility & Authority Launcher */}
-          <div className="rounded-xl border border-border bg-card overflow-hidden">
-            <div className="px-4 py-3 border-b border-border flex flex-wrap items-center justify-between gap-2 bg-muted/30">
-              <div>
-                <h2 className="text-sm font-bold text-foreground">
-                  Per-User Granular Feature Visibility &amp; Authorities
-                </h2>
-                <p className="text-[11px] text-muted-foreground">
-                  Configure exact sidebar pages, sensitive authorities, display names &amp; workspace access per real user.
-                </p>
-              </div>
-              <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[10px] font-bold text-primary">
-                {users.length} Real User{users.length === 1 ? '' : 's'}
-              </span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead className="bg-muted/40 text-muted-foreground border-b border-border">
-                  <tr>
-                    <th className="px-4 py-2.5 text-left font-bold">Display Name</th>
-                    <th className="px-3 py-2.5 text-left font-bold">Email</th>
-                    <th className="px-3 py-2.5 text-left font-bold">Role</th>
-                    <th className="px-3 py-2.5 text-left font-bold">Workspace Access</th>
-                    <th className="px-3 py-2.5 text-left font-bold">Status</th>
-                    <th className="px-4 py-2.5 text-right font-bold">Permissions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {users.map((u) => (
-                    <tr key={u.id} className="hover:bg-muted/25">
-                      <td className="px-4 py-2.5 font-bold text-foreground">
-                        {u.name || u.email.split('@')[0]}
-                        {u.isProtectedOwner && (
-                          <span className="ml-2 rounded-full border border-purple-500/35 bg-purple-500/10 px-2 py-0.5 text-[9px] font-bold text-purple-700 dark:text-purple-300">
-                            Owner
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 font-mono text-muted-foreground">{u.email}</td>
-                      <td className="px-3 py-2.5 font-semibold">
-                        {getPharmaRoleMeta(u.enterpriseRole).label}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        {getPortalAccessMeta(u.portalAccess).label}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <span
-                          className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                            u.status === 'approved'
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-                          }`}
-                        >
-                          {u.status === 'approved' ? 'Active' : u.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-2.5 text-right whitespace-nowrap space-x-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setPermissionsTargetUser(u)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-50/85 dark:bg-indigo-950/40 px-3 py-1.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-600 hover:text-white transition-colors cursor-pointer"
-                        >
-                          <SlidersHorizontal className="size-3.5" />
-                          Configure Access &amp; Authorities
-                        </button>
-                        {!u.isProtectedOwner && u.status === 'approved' && (
-                          <button
-                            type="button"
-                            onClick={() => setOffboardTargetUser(u)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-50/85 dark:bg-rose-950/40 px-2.5 py-1.5 text-[11px] font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-600 hover:text-white transition-colors cursor-pointer"
-                          >
-                            <ShieldOff className="size-3.5" />
-                            Offboard / Kill Switch
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
+        <div className="space-y-4">
           <TeamAccessTab
             users={users}
             loading={loadingUsers}
@@ -914,14 +828,10 @@ const AdminPanel: React.FC = () => {
             onResetPassword={handleResetPassword}
             onSetUserPassword={handleSetUserPassword}
             onCreateUser={handleCreateUser}
+            onConfigurePermissions={(u) => setPermissionsTargetUser(u)}
+            onOffboardUser={(u) => setOffboardTargetUser(u)}
             isAddModalOpen={isAddUserOpen}
             setIsAddModalOpen={setIsAddUserOpen}
-            sessionCredentials={sessionCredentials}
-            onClearSessionCredentials={() => {
-              clearAdminSessionCredentials();
-              setSessionCredentials({});
-              addToast('Session credential vault cleared.', 'info');
-            }}
           />
 
           <UserPermissionsDrawer

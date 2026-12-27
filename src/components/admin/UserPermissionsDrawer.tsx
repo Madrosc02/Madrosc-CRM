@@ -49,10 +49,11 @@ export const UserPermissionsDrawer: React.FC<UserPermissionsDrawerProps> = ({
     setIsLoading(true);
     void (async () => {
       try {
+        const authUserId = user.user_id || user.id;
         const { data, error: fetchErr } = await supabase
           .from('user_roles')
           .select('display_name, is_active, workspace_access, visible_modules, user_authorities, can_access_purchase')
-          .eq('user_id', user.id)
+          .eq('user_id', authUserId)
           .single();
         if (cancelled) return;
         const defaultMods = getDefaultVisibleModules(user.enterpriseRole, user.portalAccess);
@@ -63,7 +64,7 @@ export const UserPermissionsDrawer: React.FC<UserPermissionsDrawerProps> = ({
           const fallback = await supabase
             .from('user_roles')
             .select('display_name, is_active, workspace_access, visible_modules, user_authorities')
-            .eq('user_id', user.id)
+            .eq('user_id', authUserId)
             .single();
           roleRow = fallback.data;
         }
@@ -165,10 +166,11 @@ export const UserPermissionsDrawer: React.FC<UserPermissionsDrawerProps> = ({
           ? getDefaultUserAuthorities('super_admin')
           : { ...userAuthorities, can_access_purchase: canAccessPurchase },
       };
+      const authUserId = user.user_id || user.id;
       const { error } = await supabase
         .from('user_roles')
         .update(payload)
-        .eq('user_id', user.id);
+        .eq('user_id', authUserId);
       if (error) throw error;
       addToast(`Saved permissions for ${displayName.trim() || user.email}`, 'success');
       onSaved();

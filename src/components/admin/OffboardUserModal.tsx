@@ -35,7 +35,7 @@ export const OffboardUserModal: React.FC<OffboardUserModalProps> = ({
       members.filter(
         (m) =>
           targetUser &&
-          m.userId !== targetUser.id &&
+          m.userId !== (targetUser.user_id || targetUser.id) &&
           (m.email || '').toLowerCase() !== (targetUser.email || '').toLowerCase() &&
           m.isActive,
       ),
@@ -88,7 +88,7 @@ export const OffboardUserModal: React.FC<OffboardUserModalProps> = ({
     setIsSubmitting(true);
     try {
       const { error } = await supabase.rpc('offboard_and_reassign_user', {
-        p_target_user_id: targetUser.id,
+        p_target_user_id: targetUser.user_id || targetUser.id,
         p_reassign_to_name: chosen.displayName,
         p_reassign_to_user_id: chosen.userId,
         p_performed_by: performedBy,

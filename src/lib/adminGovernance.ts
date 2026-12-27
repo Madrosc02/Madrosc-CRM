@@ -306,6 +306,140 @@ export function normalizePharmaRole(
   return legacyRole === 'admin' ? 'super_admin' : 'inside_sales_executive';
 }
 
+export interface AdminUserStatusMeta {
+  label: string;
+  badgeClass: string;
+}
+
+export function getAdminUserStatusMeta(
+  status: 'approved' | 'pending' | 'rejected' | string,
+): AdminUserStatusMeta {
+  if (status === 'approved') {
+    return {
+      label: 'Active',
+      badgeClass:
+        'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+    };
+  }
+  if (status === 'rejected') {
+    return {
+      label: 'Revoked',
+      badgeClass:
+        'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+    };
+  }
+  return {
+    label: 'Pending',
+    badgeClass:
+      'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+  };
+}
+
+export interface SecurityCheckItem {
+  id: string;
+  label: string;
+  earned: number;
+  max: number;
+  passed: boolean;
+  detail: string;
+  actionLabel?: string;
+  targetTab?: 'team' | 'approvals' | 'security';
+}
+
+export interface SecurityHealthReport {
+  score: number;
+  tier: 'Strong' | 'Moderate' | 'Needs Hardening';
+  checks: SecurityCheckItem[];
+}
+
+export function computeSecurityHealthReport(params: {
+  users: Pick<AdminUserRecord, 'name' | 'enterpriseRole' | 'status' | 'isProtectedOwner'>[];
+  pendingApprovalsCount: number;
+  ownerProtected: boolean;
+  hasRecentBackup: boolean;
+}): SecurityHealthReport {
+  const { users, pendingApprovalsCount, ownerProtected, hasRecentBackup } = params;
+  const namedCount = users.filter((u) => Boolean(u.name && u.name.trim())).length;
+  const completedProfilesRatio = users.length > 0 ? namedCount / users.length : 1;
+  const profilePoints =
+    completedProfilesRatio >= 0.8 ? 10 : completedProfilesRatio >= 0.5 ? 5 : 0;
+  const hasComplianceRole = users.some((u) => u.enterpriseRole === 'accounts_compliance');
+  const queuePoints = pendingApprovalsCount <= 3 ? 5 : 0;
+
+  const checks: SecurityCheckItem[] = [
+    {
+      id: 'owner_guard',
+      label: 'Primary Owner Guard',
+      earned: ownerProtected ? 15 : 0,
+      max: 15,
+      passed: ownerProtected,
+      detail: ownerProtected
+        ? `${PRIMARY_OWNER_EMAIL} locked as active Super Admin.`
+        : `Verify ${PRIMARY_OWNER_EMAIL} has active Super Admin status.`,
+      actionLabel: ownerProtected ? undefined : 'Inspect Team',
+      targetTab: ownerProtected ? undefined : 'team',
+    },
+    {
+      id: 'team_profiles',
+      label: 'Team Full Names',
+      earned: profilePoints,
+      max: 10,
+      passed: profilePoints === 10,
+      detail:
+        users.length === 0
+          ? 'No team accounts provisioned.'
+          : `${namedCount} of ${users.length} users have a full display name set.`,
+      actionLabel: profilePoints < 10 ? 'Set Names' : undefined,
+      targetTab: profilePoints < 10 ? 'team' : undefined,
+    },
+    {
+      id: 'recent_backup',
+      label: 'Recent Backup (14d)',
+      earned: hasRecentBackup ? 10 : 0,
+      max: 10,
+      passed: hasRecentBackup,
+      detail: hasRecentBackup
+        ? 'Verified workspace snapshot taken within the last 14 days.'
+        : 'No JSON/CSV workspace backup recorded in the last 14 days.',
+      actionLabel: hasRecentBackup ? undefined : 'Back Up Now',
+      targetTab: hasRecentBackup ? undefined : 'security',
+    },
+    {
+      id: 'approval_backlog',
+      label: 'Approval Backlog',
+      earned: queuePoints,
+      max: 5,
+      passed: queuePoints === 5,
+      detail:
+        pendingApprovalsCount <= 3
+          ? `${pendingApprovalsCount} pending escalation${pendingApprovalsCount === 1 ? '' : 's'} (within SLA threshold of 3).`
+          : `${pendingApprovalsCount} pending escalations exceed the SLA threshold of 3.`,
+      actionLabel: pendingApprovalsCount > 3 ? 'Review Queue' : undefined,
+      targetTab: pendingApprovalsCount > 3 ? 'approvals' : undefined,
+    },
+    {
+      id: 'compliance_seat',
+      label: 'Compliance Role Seat',
+      earned: hasComplianceRole ? 5 : 0,
+      max: 5,
+      passed: hasComplianceRole,
+      detail: hasComplianceRole
+        ? 'Dedicated Accounts & Compliance role assigned for maker-checker.'
+        : 'Assign an Accounts & Compliance seat for GSTR-1 / DL maker-checker.',
+      actionLabel: hasComplianceRole ? undefined : 'Assign Role',
+      targetTab: hasComplianceRole ? undefined : 'team',
+    },
+  ];
+
+  // Baseline 55 pts covers core Supabase RLS, trade-secret firewall, and immutable audit trail
+  const rawScore = 55 + checks.reduce((sum, item) => sum + item.earned, 0);
+  const score = Math.min(100, rawScore);
+  const tier: SecurityHealthReport['tier'] =
+    score >= 85 ? 'Strong' : score >= 65 ? 'Moderate' : 'Needs Hardening';
+
+  return { score, tier, checks };
+}
+
 export function getPharmaRoleMeta(roleId: PharmaRoleId): PharmaRoleMeta {
   return PHARMA_ROLES.find((r) => r.id === roleId) || PHARMA_ROLES[2];
 }
@@ -398,6 +532,7 @@ export function mapRawUserRoleRow(
     : 'approved';
 
   const resolvedName =
+    (row.display_name && String(row.display_name).trim()) ||
     (row.name && String(row.name).trim()) ||
     (localPatch.name && String(localPatch.name).trim()) ||
     null;
@@ -420,7 +555,9 @@ export function mapRawUserRoleRow(
       (row.designation && String(row.designation).trim()) ||
       localPatch.designation ||
       (isOwner
-        ? 'Managing Director & Primary Owner'
+        ? 'Managing Director & Owner'
+        : enterpriseRole === 'super_admin'
+        ? 'Super Administrator'
         : enterpriseRole === 'sales_manager'
         ? 'Regional Sales Manager'
         : enterpriseRole === 'accounts_compliance'
@@ -746,68 +883,6 @@ export async function saveRolePermissionMatrix(
   } catch {
     return { syncedToSupabase: false };
   }
-}
-
-function buildStarterApprovals(customers: Customer[]): ApprovalRequestItem[] {
-  const now = Date.now();
-  const c1 = customers[0];
-  const c2 = customers[1] || customers[0];
-  const c3 = customers[2] || customers[0];
-
-  const items: ApprovalRequestItem[] = [
-    {
-      id: 'apr-seed-credit-1',
-      requestType: 'credit_limit',
-      customerId: c1?.id || null,
-      partnerName: c1?.firmName || c1?.name || 'Medilink Distributors',
-      stateDistrict: c1 ? `${c1.district}, ${c1.state}` : 'Ludhiana, Punjab',
-      requestedBy: 'Sneha M.',
-      requesterRole: 'Inside-Sales Executive',
-      currentValue: '₹1,50,000 limit',
-      requestedValue: '₹2,75,000 limit (+₹1,25,000)',
-      justification:
-        'Partner placing seasonal Cardiac + Diabetic launch indent; 100% NEFT clearance on last 4 invoices.',
-      status: 'pending',
-      createdAt: new Date(now - 3 * 3600_000).toISOString(),
-      source: 'local',
-      proposedCreditLimit: 275000,
-    },
-    {
-      id: 'apr-seed-discount-1',
-      requestType: 'sub_floor_discount',
-      customerId: c2?.id || null,
-      partnerName: c2?.firmName || c2?.name || 'Arogya Lifecare Agencies',
-      stateDistrict: c2 ? `${c2.district}, ${c2.state}` : 'Karnal, Haryana',
-      requestedBy: 'Arjun V.',
-      requesterRole: 'Inside-Sales Executive',
-      currentValue: 'Floor 25.0% Net Margin',
-      requestedValue: '21.8% Net Margin (10+3 Free Scheme)',
-      justification:
-        'Competitive institutional match for Amoxy-Clav 625 & Cefixime-200 opening order of ₹1.85L.',
-      status: 'pending',
-      createdAt: new Date(now - 7 * 3600_000).toISOString(),
-      source: 'local',
-    },
-    {
-      id: 'apr-seed-monopoly-1',
-      requestType: 'monopoly_lock',
-      customerId: c3?.id || null,
-      partnerName: c3?.firmName || c3?.name || 'Himalaya Biotech Pharma',
-      stateDistrict: c3 ? `${c3.district}, ${c3.state}` : 'Kangra, Himachal Pradesh',
-      requestedBy: 'Rajesh K.',
-      requesterRole: 'Inside-Sales Executive',
-      currentValue: 'Open / Non-Monopoly',
-      requestedValue: `Lock Monopoly District (${c3?.district || 'Kangra'})`,
-      justification:
-        'Signed PCD Franchise Agreement submitted; committed ₹1.20L/month minimum off-take with 4-MR field force.',
-      status: 'pending',
-      createdAt: new Date(now - 19 * 3600_000).toISOString(),
-      source: 'local',
-      proposedMonopolyState: c3?.state || 'Himachal Pradesh',
-      proposedMonopolyDistrict: c3?.district || 'Kangra',
-    },
-  ];
-  return items;
 }
 
 export async function fetchApprovalQueue(
