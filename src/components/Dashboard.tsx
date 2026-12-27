@@ -565,7 +565,7 @@ const Dashboard: React.FC = () => {
   const [isActionQueueOpen, setIsActionQueueOpen] = useState(false);
   const [isFilterPopoverOpen, setIsFilterPopoverOpen] = useState(false);
   const [intelligenceTab, setIntelligenceTab] = useState<'trajectory' | 'aging' | 'mix' | 'ops'>('trajectory');
-  const [radarExternalTab, setRadarExternalTab] = useState<'priority' | 'churn' | 'past-due' | 'dl-expiry' | 'unassigned' | null>(null);
+  const [radarExternalTab, setRadarExternalTab] = useState<'priority' | 'late-calls' | 'overdue-ar' | 'churn' | 'dl-expiry' | 'unassigned' | null>(null);
   const [ledgerTab, setLedgerTab] = useState<'queue' | 'matrix'>('queue');
   const [activeAgingBucket, setActiveAgingBucket] = useState<ReceivablesAgingBucket['key'] | null>(null);
   const [showSuperAdminMargin, setShowSuperAdminMargin] = useState(false);
@@ -967,17 +967,8 @@ const Dashboard: React.FC = () => {
           }
         }
 
-        const overdueAmount =
-          outstanding <= 0
-            ? 0
-            : agedInvoiceSum > 0
-              ? Math.min(outstanding, agedInvoiceSum)
-              : (c.daysSinceLastOrder !== null && c.daysSinceLastOrder >= 30) || c.flag === 'Red'
-                ? outstanding
-                : 0;
-
         const custSales = salesByCustomer.get(c.id) || [];
-        // Derive TRUE order recency from actual sales & invoice dates so stale import timestamps never lie as "Ordered today"!
+        // Derive TRUE order recency BEFORE overdueAmount so real 30+ day unpaid balances NEVER hide as "—"!
         let latestRealOrderDate: string | null = null;
         let latestRealOrderMs = -Infinity;
         for (const s of custSales) {
@@ -1006,6 +997,15 @@ const Dashboard: React.FC = () => {
           daysSinceLastOrder: computedRecencyDays,
         };
 
+        const overdueAmount =
+          outstanding <= 0
+            ? 0
+            : agedInvoiceSum > 0
+              ? Math.min(outstanding, agedInvoiceSum)
+              : (computedRecencyDays !== null && computedRecencyDays >= 30) || c.flag === 'Red'
+                ? outstanding
+                : 0;
+
         const traj = computePartnerTrajectory(customerForTrajectory, custSales, cutoffEnd, tierThresholds);
         const billedThisMonth = Number(c.salesThisMonth) || 0;
         const avg6MoSales = Number(c.avg6MoSales) || 0;
@@ -1021,7 +1021,8 @@ const Dashboard: React.FC = () => {
         const hasCreditHold =
           c.flag === 'Red' || (c.tags || []).some((t) => String(t ?? '').toLowerCase().includes('credit hold'));
         const taskInfo = nextTaskByCustomer.get(c.id);
-        const isPastDue = overdueAmount > 0 || Boolean(taskInfo?.hasPastDueTask);
+        const hasLateCallback = Boolean(taskInfo?.hasPastDueTask);
+        const isPastDue = overdueAmount > 0 || hasLateCallback;
         const needsAction =
           overdueAmount > 0 ||
           hasCreditHold ||
@@ -1051,6 +1052,7 @@ const Dashboard: React.FC = () => {
           status: cls.status,
           needsAction,
           isPastDue,
+          hasLateCallback,
           isSilentChurnRisk,
           momDeltaPct: traj.applesToApplesMomPct,
           monthlyTrajectory,
@@ -1182,15 +1184,23 @@ const Dashboard: React.FC = () => {
     [allPartners],
   );
 
+  // Feed TRUE derived recency into FIFO aging so KPI Card 4, Aging tab & Portfolio Ledger agree to the rupee!
+  const scopedCustomersWithTrueRecency = useMemo(() => {
+    const recencyMap = new Map(allPartners.map((p) => [p.id, p.daysSinceLastOrder]));
+    return scopedCustomers.map((c) =>
+      recencyMap.has(c.id) ? { ...c, daysSinceLastOrder: recencyMap.get(c.id) ?? null } : c,
+    );
+  }, [scopedCustomers, allPartners]);
+
   const receivablesAging = useMemo(
     () =>
       computeReceivablesAgingBuckets({
-        scopedCustomers,
+        scopedCustomers: scopedCustomersWithTrueRecency,
         invoices,
         payments: scopedPayments,
         cutoffEnd,
       }),
-    [scopedCustomers, invoices, scopedPayments, dayOfMonth],
+    [scopedCustomersWithTrueRecency, invoices, scopedPayments, dayOfMonth],
   );
 
   const divisionRevenueMix = useMemo(
@@ -1405,7 +1415,8 @@ const Dashboard: React.FC = () => {
         (p) => Boolean(p.owner && currentUserName && p.owner.toLowerCase().includes(currentUserName)),
       ).length,
       unassigned: searched.filter((p) => !p.owner).length,
-      'past-due': searched.filter((p) => p.isPastDue).length,
+      'overdue-ar': searched.filter((p) => p.overdueAmount > 0).length,
+      'past-due': searched.filter((p) => Boolean(p.hasLateCallback)).length,
       cooling: searched.filter((p) => p.isSilentChurnRisk).length,
       'zero-billed': searched.filter((p) => p.billedThisMonth <= 0).length,
       all: searched.length,
@@ -1425,7 +1436,8 @@ const Dashboard: React.FC = () => {
       if (worklistTab === 'my-work')
         return Boolean(p.owner && currentUserName && p.owner.toLowerCase().includes(currentUserName));
       if (worklistTab === 'unassigned') return !p.owner;
-      if (worklistTab === 'past-due') return p.isPastDue;
+      if (worklistTab === 'overdue-ar') return p.overdueAmount > 0;
+      if (worklistTab === 'past-due') return Boolean(p.hasLateCallback);
       if (worklistTab === 'cooling') return p.isSilentChurnRisk;
       if (worklistTab === 'zero-billed') return p.billedThisMonth <= 0;
       return true;
@@ -2428,7 +2440,8 @@ const Dashboard: React.FC = () => {
     if (preset === 'my-overdue') {
       setFilters({ ...resetBase, paymentHealth: 'overdue' });
       setLedgerTab('queue');
-      setWorklistTab('past-due');
+      setWorklistTab('overdue-ar');
+      setRadarExternalTab('overdue-ar');
     } else if (preset === 'silent-churn') {
       setFilters({ ...resetBase, cohort: 'At-Risk' });
       setLedgerTab('queue');
@@ -3432,7 +3445,7 @@ const Dashboard: React.FC = () => {
                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
-                    Action Queue ({visiblePartners.length})
+                    Portfolio Ledger ({visiblePartners.length})
                   </button>
                   <button
                     type="button"

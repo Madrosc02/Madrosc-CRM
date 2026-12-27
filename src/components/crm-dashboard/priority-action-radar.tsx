@@ -17,7 +17,7 @@ interface ChurnAlertRow {
   drop_pct: number
 }
 
-type RadarTab = 'priority' | 'churn' | 'past-due' | 'dl-expiry' | 'unassigned'
+type RadarTab = 'priority' | 'late-calls' | 'overdue-ar' | 'churn' | 'dl-expiry' | 'unassigned'
 
 const DOT_CLASSES: Record<AttentionTone, string> = {
   critical: 'bg-rose-600',
@@ -129,11 +129,13 @@ export const PriorityActionRadar: React.FC<PriorityActionRadarProps> = ({
       }))
   }, [rpcChurnRows, partners, partnerById])
 
-  const pastDueItems = useMemo(
-    () =>
-      items.filter(
-        (i) => (i.overdueAmount ?? 0) > 0 || getOverdueFollowUpDays(i.dueDate) > 0,
-      ),
+  const lateCallItems = useMemo(
+    () => items.filter((i) => getOverdueFollowUpDays(i.dueDate) > 0),
+    [items],
+  )
+
+  const overdueArItems = useMemo(
+    () => items.filter((i) => (i.overdueAmount ?? 0) > 0),
     [items],
   )
 
@@ -156,13 +158,20 @@ export const PriorityActionRadar: React.FC<PriorityActionRadarProps> = ({
   const showInlineOwnerSelect = assignableOwners.length > 1
 
   const activeAttentionList =
-    tab === 'past-due'
-      ? pastDueItems
-      : tab === 'dl-expiry'
-        ? dlItems
-        : tab === 'unassigned'
-          ? unassignedItems
-          : items
+    tab === 'late-calls'
+      ? lateCallItems
+      : tab === 'overdue-ar'
+        ? overdueArItems
+        : tab === 'dl-expiry'
+          ? dlItems
+          : tab === 'unassigned'
+            ? unassignedItems
+            : items
+
+  // Keep Urgent Today focused on top 10 escalations instead of duplicating the entire bottom table!
+  const RADAR_CAP = 10
+  const displayedAttentionList = activeAttentionList.slice(0, RADAR_CAP)
+  const hiddenMoreCount = Math.max(0, activeAttentionList.length - displayedAttentionList.length)
 
   const handleAssign = async (partnerId: string, nextOwner: string) => {
     setAssigningId(partnerId)
@@ -190,10 +199,10 @@ export const PriorityActionRadar: React.FC<PriorityActionRadarProps> = ({
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <h2 className="text-[13.5px] font-semibold text-slate-900 dark:text-white tracking-tight truncate">
-              Action Radar
+              Urgent Today
             </h2>
             <p className="text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
-              {revenueAtRisk > 0 ? `${formatLakh(revenueAtRisk)} rev/AR at risk` : 'No critical exposure'} · {items.length} alerts
+              Top {Math.min(RADAR_CAP, activeAttentionList.length)} of {activeAttentionList.length} · {revenueAtRisk > 0 ? `${formatLakh(revenueAtRisk)} at risk` : 'No AR risk'}
             </p>
           </div>
           <button
@@ -206,12 +215,13 @@ export const PriorityActionRadar: React.FC<PriorityActionRadarProps> = ({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="Action Radar filter">
+        <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="Urgent Today filter">
           {(
             [
-              { id: 'priority' as const, label: 'Priority' },
+              { id: 'priority' as const, label: 'Top 10' },
+              { id: 'late-calls' as const, label: `Late Calls (${lateCallItems.length})` },
+              { id: 'overdue-ar' as const, label: `Overdue ₹ (${overdueArItems.length})` },
               { id: 'churn' as const, label: `Churn (${churnEntries.length})` },
-              { id: 'past-due' as const, label: `Overdue (${pastDueItems.length})` },
               { id: 'dl-expiry' as const, label: `DL (${dlItems.length})` },
               { id: 'unassigned' as const, label: `Unowned (${unassignedItems.length})` },
             ]
@@ -338,7 +348,8 @@ export const PriorityActionRadar: React.FC<PriorityActionRadarProps> = ({
             </p>
           </div>
         ) : (
-          activeAttentionList.map((item) => {
+          <>
+          {displayedAttentionList.map((item) => {
             const overdueDays = getOverdueFollowUpDays(item.dueDate)
             const badges: AttentionBadge[] =
               item.badges && item.badges.length > 0
@@ -478,7 +489,17 @@ export const PriorityActionRadar: React.FC<PriorityActionRadarProps> = ({
                 </div>
               </div>
             )
-          })
+          })}
+          {hiddenMoreCount > 0 && (
+            <button
+              type="button"
+              onClick={onViewAll}
+              className="w-full py-2.5 text-center text-[11px] font-semibold text-[#1E3A8A] dark:text-blue-400 hover:bg-blue-50/40 dark:hover:bg-slate-800/40 cursor-pointer"
+            >
+              View all {activeAttentionList.length} alerts (+{hiddenMoreCount} more) →
+            </button>
+          )}
+          </>
         )}
       </div>
     </div>

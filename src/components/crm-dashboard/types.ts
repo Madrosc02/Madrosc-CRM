@@ -158,6 +158,7 @@ export type WorklistTab =
   | 'needs-action'
   | 'my-work'
   | 'unassigned'
+  | 'overdue-ar'
   | 'past-due'
   | 'cooling'
   | 'zero-billed'
@@ -271,6 +272,7 @@ export interface FranchisePartner {
   status: PartnerStatus
   needsAction: boolean
   isPastDue: boolean
+  hasLateCallback?: boolean
   isSilentChurnRisk: boolean
   momDeltaPct: number | null
   monthlyTrajectory: PartnerMonthlyPoint[]

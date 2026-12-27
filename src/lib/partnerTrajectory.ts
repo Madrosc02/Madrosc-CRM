@@ -174,13 +174,23 @@ export function computePartnerTrajectory(
   const expectedMtdFrom3m = rolling3mAvg * seasonalShare
   const effectiveCurrentMtd = billedThisMonth > 0 ? billedThisMonth : currentMtdLedger
 
+  const rawDaysSince =
+    customer.daysSinceLastOrder !== null && customer.daysSinceLastOrder !== undefined && Number.isFinite(customer.daysSinceLastOrder)
+      ? customer.daysSinceLastOrder
+      : null
+
   let applesToApplesMomPct: number | null = null
   if (prevSameDayMtd > 0 && effectiveCurrentMtd > 0) {
     applesToApplesMomPct = Math.round(((effectiveCurrentMtd - prevSameDayMtd) / prevSameDayMtd) * 100)
   } else if (rolling3mAvg > 0 && effectiveCurrentMtd > 0) {
     applesToApplesMomPct = Math.round(((effectiveCurrentMtd - expectedMtdFrom3m) / expectedMtdFrom3m) * 100)
-  } else if (effectiveCurrentMtd === 0 && nonZeroPrior3.length >= 2) {
-    // Only show a prior-month trend if there were at least 2 active months (prevents single-month "+200%" illusions!)
+  } else if (
+    effectiveCurrentMtd === 0 &&
+    nonZeroPrior3.length >= 2 &&
+    rawDaysSince !== null &&
+    rawDaysSince < 30
+  ) {
+    // Never show a positive prior-month growth arrow on accounts with ₹0 MTD and >=30d since last order!
     const prevFullMonth = monthBuckets[4]?.amount ?? 0
     if (rolling3mAvg > 0 && prevFullMonth > 0) {
       applesToApplesMomPct = Math.round(((prevFullMonth - rolling3mAvg) / rolling3mAvg) * 100)
@@ -204,10 +214,6 @@ export function computePartnerTrajectory(
     }
   }
 
-  const rawDaysSince =
-    customer.daysSinceLastOrder !== null && customer.daysSinceLastOrder !== undefined && Number.isFinite(customer.daysSinceLastOrder)
-      ? customer.daysSinceLastOrder
-      : null
   const daysSince = rawDaysSince ?? 0
   const reorderCycleRatio =
     rawDaysSince === null ? 0 : Math.round((rawDaysSince / Math.max(1, avgReorderCycleDays)) * 10) / 10

@@ -51,6 +51,7 @@ export interface WorklistCounts {
   'needs-action': number
   'my-work': number
   unassigned: number
+  'overdue-ar': number
   'past-due': number
   cooling: number
   'zero-billed': number
@@ -173,11 +174,12 @@ export function FranchiseTable({
 
   const tabs: { value: WorklistTab; label: string; count: number }[] = [
     { value: 'needs-action', label: 'Needs action', count: counts['needs-action'] },
-    { value: 'my-work', label: 'My work', count: counts['my-work'] },
-    { value: 'unassigned', label: 'Unassigned', count: counts.unassigned },
-    { value: 'past-due', label: 'Past due', count: counts['past-due'] },
+    { value: 'overdue-ar', label: 'Overdue ₹', count: counts['overdue-ar'] },
+    { value: 'past-due', label: 'Late calls', count: counts['past-due'] },
     { value: 'cooling', label: 'Silent churn', count: counts.cooling },
     { value: 'zero-billed', label: 'Zero-billed MTD', count: counts['zero-billed'] },
+    { value: 'my-work', label: 'My work', count: counts['my-work'] },
+    { value: 'unassigned', label: 'Unassigned', count: counts.unassigned },
     { value: 'all', label: 'All accounts', count: counts.all },
   ]
 
@@ -318,14 +320,14 @@ export function FranchiseTable({
                     <SortHeader field="trend" label="6M trend" />
                   </th>
                   <th scope="col" className="px-2 py-2.5 text-right">
-                    <SortHeader field="overdue" label="Overdue" align="right" />
+                    <SortHeader field="overdue" label="Overdue ₹" align="right" />
                   </th>
                   <th scope="col" className="px-2 py-2.5 text-right">
                     <SortHeader field="outstanding" label="Outstanding" align="right" />
                   </th>
                   {showOwnerColumn && <th scope="col" className="px-2 py-2.5">Owner</th>}
                   <th scope="col" className="px-2 py-2.5">
-                    <SortHeader field="followup" label="Follow-up" />
+                    <SortHeader field="followup" label="Callback due" />
                   </th>
                   <th scope="col" className="px-2 py-2.5">Status</th>
                   <th scope="col" className="pl-2 pr-3 py-2.5 text-right">Actions</th>
@@ -406,7 +408,9 @@ export function FranchiseTable({
                             <span className="text-[10px] text-rose-600 dark:text-rose-400">
                               {partner.oldestOverdueInvoiceNo
                                 ? `${partner.oldestOverdueInvoiceNo} · ${partner.oldestOverdueDays ?? 0}d`
-                                : '31d+'}
+                                : partner.daysSinceLastOrder !== null && partner.daysSinceLastOrder >= 30
+                                  ? `${partner.daysSinceLastOrder}d idle`
+                                  : '31d+'}
                             </span>
                           </div>
                         ) : (
@@ -674,6 +678,8 @@ function TrajectorySparkline({ partner }: { partner: FranchisePartner }) {
             )}
             {delta >= 0 ? `+${delta}%` : `${delta}%`}
           </span>
+        ) : partner.billedThisMonth <= 0 && partner.daysSinceLastOrder !== null && partner.daysSinceLastOrder >= 30 ? (
+          <span className="text-[10.5px] font-semibold text-amber-700 dark:text-amber-400">₹0 MTD</span>
         ) : (
           <span className="text-[10.5px] text-slate-400">No baseline</span>
         )}
