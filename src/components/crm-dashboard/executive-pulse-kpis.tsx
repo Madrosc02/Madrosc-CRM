@@ -1,5 +1,5 @@
 import React from 'react'
-import { Area, AreaChart, ResponsiveContainer } from 'recharts'
+import { Area, ComposedChart, Line, ResponsiveContainer } from 'recharts'
 import { ArrowUpRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { formatLakh } from './format'
@@ -7,21 +7,31 @@ import type { KpiAgingSegment, SalesTarget } from './types'
 
 interface ExecutivePulseKpisProps {
   billedMtd: number
-  invoiceCount: number
+  periodLabel: string
+  periodInvoiceCount: number
   eomRunRate: number
   mtdDeltaPct: number | null
   prevMonthLabel: string
-  sparkline: { label: string; value: number }[]
+  cumulativeSparkline: { label: string; value: number; pace: number }[]
   target: SalesTarget
+  cashCollectedMtd: number
+  paymentCountMtd: number
+  collectionEfficiencyPct: number | null
   totalReceivables: number
   totalOverdue: number
   overdueCount: number
   receivablesCount: number
+  dsoDays: number | null
+  dueIn7Days: number
   agingSegments: KpiAgingSegment[]
-  activePartners: number
+  activePartnersMtd: number
+  activePartners90d: number
   totalPartners: number
+  avgOrderValue: number
+  zeroBilledCount: number
   onInspectSales: () => void
   onInspectTarget: () => void
+  onInspectCollections: () => void
   onInspectReceivables: () => void
   onInspectActivation: () => void
   onClickZeroBilled: () => void
@@ -36,21 +46,31 @@ const AGING_COLOR: Record<KpiAgingSegment['tone'], string> = {
 
 export const ExecutivePulseKpis: React.FC<ExecutivePulseKpisProps> = ({
   billedMtd,
-  invoiceCount,
+  periodLabel,
+  periodInvoiceCount,
   eomRunRate,
   mtdDeltaPct,
   prevMonthLabel,
-  sparkline,
+  cumulativeSparkline,
   target,
+  cashCollectedMtd,
+  paymentCountMtd,
+  collectionEfficiencyPct,
   totalReceivables,
   totalOverdue,
   overdueCount,
   receivablesCount,
+  dsoDays,
+  dueIn7Days,
   agingSegments,
-  activePartners,
+  activePartnersMtd,
+  activePartners90d,
   totalPartners,
+  avgOrderValue,
+  zeroBilledCount,
   onInspectSales,
   onInspectTarget,
+  onInspectCollections,
   onInspectReceivables,
   onInspectActivation,
   onClickZeroBilled,
@@ -63,46 +83,42 @@ export const ExecutivePulseKpis: React.FC<ExecutivePulseKpisProps> = ({
   const isAhead = paceDelta >= 0
   const paceDeltaPct =
     target.targetToDate > 0 ? Math.round((paceDelta / target.targetToDate) * 100) : 0
+  const surplusOverGoal = target.billed - target.target
 
   const overduePct =
     totalReceivables > 0 ? Math.round((totalOverdue / totalReceivables) * 100) : 0
   const safePct = Math.max(0, 100 - overduePct)
 
-  const activationPct =
-    totalPartners > 0 ? Math.round((activePartners / totalPartners) * 100) : 0
-  const zeroBilledCount = Math.max(0, totalPartners - activePartners)
+  const activation90dPct =
+    totalPartners > 0 ? Math.round((activePartners90d / totalPartners) * 100) : 0
 
-  // Compact circular progress ring geometry (Target card)
-  const ringR = 14
-  const ringC = 2 * Math.PI * ringR
-  const ringDashOffset = ringC * (1 - Math.min(1, fillPct / 100))
-
+  // Calm MNC-grade monochrome precision card surface (equal click affordance across all 5 cards)
   const cardBase =
-    'group relative flex flex-col justify-between rounded-xl border border-[#E2E8F0] dark:border-[#1E293B] bg-white dark:bg-[#0F172A] p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all hover:shadow-md min-h-[128px] overflow-hidden'
+    'group relative flex flex-col justify-between rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#0F172A] px-3.5 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all hover:border-[#1E3A8A]/40 hover:shadow-sm min-h-[124px] text-left cursor-pointer'
 
   return (
     <section
       aria-label="Executive Pulse KPIs"
-      className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4"
+      className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
     >
-      {/* 1. Billed Sales (MTD) + EOM Run-Rate */}
-      <div className={cn(cardBase, 'border-t-[3px] border-t-[#1E3A8A] dark:border-t-blue-500 bg-gradient-to-b from-[#1E3A8A]/[0.03] to-white dark:from-blue-500/[0.06] dark:to-[#0F172A]')}>
-        <div className="flex items-start justify-between gap-2">
+      {/* 1. Billed Sales (Period-accurate invoice count + Cumulative curve vs pace) */}
+      <button type="button" onClick={onInspectSales} className={cardBase}>
+        <div className="flex w-full items-start justify-between gap-2">
           <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-slate-400">
-              Billed Sales (MTD)
+            <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              {periodLabel}
             </p>
             <div className="mt-1 flex flex-wrap items-baseline gap-1.5">
-              <span className="text-[26px] font-bold leading-none tracking-tight text-slate-900 dark:text-white tabular-nums">
+              <span className="text-[24px] font-bold leading-none tracking-tight text-slate-900 dark:text-white tabular-nums">
                 {formatLakh(billedMtd)}
               </span>
               {mtdDeltaPct !== null && (
                 <span
                   className={cn(
-                    'rounded px-1.5 py-0.5 text-[10px] font-bold tabular-nums whitespace-nowrap',
+                    'rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums whitespace-nowrap',
                     mtdDeltaPct >= 0
-                      ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-rose-500/12 text-rose-700 dark:text-rose-300',
+                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                      : 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300',
                   )}
                 >
                   {mtdDeltaPct >= 0 ? `+${mtdDeltaPct}%` : `${mtdDeltaPct}%`} vs {prevMonthLabel}
@@ -111,169 +127,190 @@ export const ExecutivePulseKpis: React.FC<ExecutivePulseKpisProps> = ({
             </div>
           </div>
 
-          {sparkline.length >= 2 && (
+          {cumulativeSparkline.length >= 2 && (
             <div
-              className="h-10 w-20 shrink-0"
+              className="h-9 w-16 shrink-0"
               aria-hidden="true"
-              title={sparkline.map((p) => `${p.label}: ${formatLakh(p.value)}`).join(' · ')}
+              title="Cumulative MTD billing (solid) vs expected seasonal pace (dashed)"
             >
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={sparkline} margin={{ top: 2, right: 0, bottom: 2, left: 0 }}>
+                <ComposedChart data={cumulativeSparkline} margin={{ top: 2, right: 0, bottom: 2, left: 0 }}>
                   <defs>
-                    <linearGradient id="cockpit-sales-spark" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#1E3A8A" stopOpacity={0.28} />
-                      <stop offset="95%" stopColor="#1E3A8A" stopOpacity={0.02} />
+                    <linearGradient id="cockpit-cum-spark" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#0F1E3D" stopOpacity={0.18} />
+                      <stop offset="95%" stopColor="#0F1E3D" stopOpacity={0.01} />
                     </linearGradient>
                   </defs>
                   <Area
                     type="monotone"
                     dataKey="value"
-                    stroke="#1E3A8A"
+                    stroke="#0F1E3D"
                     strokeWidth={1.75}
-                    fill="url(#cockpit-sales-spark)"
+                    fill="url(#cockpit-cum-spark)"
                     isAnimationActive={false}
                   />
-                </AreaChart>
+                  <Line
+                    type="monotone"
+                    dataKey="pace"
+                    stroke="#94A3B8"
+                    strokeWidth={1}
+                    strokeDasharray="2 2"
+                    dot={false}
+                    isAnimationActive={false}
+                  />
+                </ComposedChart>
               </ResponsiveContainer>
             </div>
           )}
         </div>
 
-        <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2 text-[11px] tabular-nums">
-          <span className="text-slate-600 dark:text-slate-400 truncate" title="Projected end-of-month pace based on current MTD billing rate">
-            {invoiceCount} inv · <strong className="text-slate-800 dark:text-slate-200">EOM: {formatLakh(eomRunRate)}</strong>
+        <div className="mt-2.5 flex w-full items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2 text-[10.5px] tabular-nums">
+          <span className="text-slate-500 dark:text-slate-400 truncate">
+            {periodInvoiceCount} inv · <strong className="text-slate-800 dark:text-slate-200">EOM {formatLakh(eomRunRate)}</strong>
           </span>
-          <button
-            type="button"
-            onClick={onInspectSales}
-            className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-[#1E3A8A] dark:text-blue-400 hover:underline cursor-pointer"
-          >
+          <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-[#1E3A8A] dark:text-blue-400 group-hover:underline">
             Inspect <ArrowUpRight className="size-3" />
-          </button>
+          </span>
         </div>
-      </div>
+      </button>
 
-      {/* 2. Target Attainment & Empirical Pace (MERGED) */}
-      <div className={cn(cardBase, 'border-t-[3px] border-t-[#059669] dark:border-t-emerald-500 bg-gradient-to-b from-[#059669]/[0.03] to-white dark:from-emerald-500/[0.06] dark:to-[#0F172A]')}>
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-slate-400">
-              Target &amp; Empirical Pace
+      {/* 2. Target & Empirical Pace (Single clean bar + Required Daily Run Rate) */}
+      <button type="button" onClick={onInspectTarget} className={cardBase}>
+        <div className="w-full">
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Target &amp; Pace (MTD)
             </p>
-            <div className="mt-1 flex flex-wrap items-center gap-1.5">
-              <span className="text-[26px] font-bold leading-none tracking-tight text-slate-900 dark:text-white tabular-nums">
-                {attainmentPct}%
-              </span>
-              <span
-                className={cn(
-                  'rounded px-1.5 py-0.5 text-[10px] font-bold whitespace-nowrap',
-                  isAhead
-                    ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
-                )}
-              >
-                {attainmentPct >= 100 ? 'On goal' : isAhead ? 'Ahead pace' : 'Behind pace'}
-              </span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                {formatLakh(target.billed)} / {formatLakh(target.target)}
-              </span>
-            </div>
+            <span
+              className={cn(
+                'rounded px-1.5 py-0.5 text-[9.5px] font-semibold whitespace-nowrap',
+                attainmentPct >= 100 || isAhead
+                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                  : 'bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300',
+              )}
+            >
+              {attainmentPct >= 100 ? 'On goal' : isAhead ? 'Ahead pace' : 'Behind'}
+            </span>
           </div>
-
-          <svg className="size-9 shrink-0 -rotate-90" viewBox="0 0 36 36" aria-hidden="true">
-            <circle
-              cx="18"
-              cy="18"
-              r={ringR}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="3.5"
-              className="text-slate-200 dark:text-slate-700"
-            />
-            <circle
-              cx="18"
-              cy="18"
-              r={ringR}
-              fill="none"
-              stroke={isAhead ? '#059669' : '#D97706'}
-              strokeWidth="3.5"
-              strokeLinecap="round"
-              strokeDasharray={ringC}
-              strokeDashoffset={ringDashOffset}
-            />
-          </svg>
+          <div className="mt-1 flex flex-wrap items-baseline gap-1.5">
+            <span className="text-[24px] font-bold leading-none tracking-tight text-slate-900 dark:text-white tabular-nums">
+              {attainmentPct}%
+            </span>
+            <span className="text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
+              {formatLakh(target.billed)} / {formatLakh(target.target)}
+            </span>
+          </div>
         </div>
 
-        {/* Embedded Horizontal Pace Bar with Seasonal Target Marker */}
         <div
-          className="relative mt-2.5"
-          title={`Seasonal target to date (Day ${target.dayOfMonth}${target.seasonalSharePct !== undefined ? ` · ${target.seasonalSharePct}% weighted` : ''}): ${formatLakh(target.targetToDate)}${target.linearTargetToDate !== undefined ? ` · Linear ref: ${formatLakh(target.linearTargetToDate)}` : ''}${target.note ? ` · ${target.note}` : ''}`}
+          className="relative mt-2 w-full"
+          title={`Seasonal target to date (Day ${target.dayOfMonth} of ${target.daysInMonth}): ${formatLakh(target.targetToDate)}${target.note ? ` · ${target.note}` : ''}`}
         >
-          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
             <div
               className={cn(
                 'h-full rounded-full transition-[width] duration-500',
-                isAhead ? 'bg-emerald-600 dark:bg-emerald-500' : 'bg-amber-500',
+                isAhead ? 'bg-[#0F1E3D] dark:bg-blue-500' : 'bg-amber-500',
               )}
               style={{ width: `${fillPct}%` }}
             />
           </div>
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -top-0.5 h-3 w-0.5 rounded-full bg-slate-900 dark:bg-white"
+            className="pointer-events-none absolute -top-0.5 h-2.5 w-0.5 rounded-full bg-slate-900 dark:bg-white"
             style={{ left: `${paceMarkerPct}%` }}
           />
         </div>
 
-        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2 text-[11px] tabular-nums">
-          <span className={cn('font-semibold truncate', isAhead ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400')}>
-            {isAhead
-              ? `Ahead +${formatLakh(paceDelta)} (${paceDeltaPct >= 0 ? '+' : ''}${paceDeltaPct}%)`
-              : `Behind ${formatLakh(Math.abs(paceDelta))} (${paceDeltaPct}%)`}
+        <div className="mt-2.5 flex w-full items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2 text-[10.5px] tabular-nums">
+          <span className={cn('font-medium truncate', isAhead ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400')}>
+            {attainmentPct >= 100
+              ? `+${formatLakh(surplusOverGoal)} above goal`
+              : target.remainingDaysAfterToday > 0
+                ? `Need ${formatLakh(target.requiredDailyRunRate)}/day (${target.remainingDaysAfterToday}d)`
+                : `${paceDelta >= 0 ? '+' : ''}${paceDeltaPct}% vs pace`}
           </span>
-          <button
-            type="button"
-            onClick={onInspectTarget}
-            className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
-          >
-            Inspect <ArrowUpRight className="size-3" />
-          </button>
+          <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-[#1E3A8A] dark:text-blue-400 group-hover:underline">
+            Detail <ArrowUpRight className="size-3" />
+          </span>
         </div>
-      </div>
+      </button>
 
-      {/* 3. Total Receivables & Aging Micro-Strip */}
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={onInspectReceivables}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault()
-            onInspectReceivables()
-          }
-        }}
-        className={cn(cardBase, 'cursor-pointer border-t-[3px] border-t-[#D97706] dark:border-t-amber-500 bg-gradient-to-b from-[#D97706]/[0.03] to-white dark:from-amber-500/[0.06] dark:to-[#0F172A]')}
-      >
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-slate-400">
-            Total Receivables
-          </p>
-          <div className="mt-1 flex flex-wrap items-baseline gap-2">
-            <span className="text-[26px] font-bold leading-none tracking-tight text-slate-900 dark:text-white tabular-nums">
-              {formatLakh(totalReceivables)}
-            </span>
-            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
-              <span className="text-emerald-700 dark:text-emerald-400">Safe {safePct}%</span> ·{' '}
-              <span className={overduePct > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-slate-500'}>
-                Overdue {overduePct}%
+      {/* 3. Cash Collected & CEI (New working capital tile) */}
+      <button type="button" onClick={onInspectCollections} className={cardBase}>
+        <div className="w-full">
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Cash Collected (MTD)
+            </p>
+            {collectionEfficiencyPct !== null && (
+              <span
+                className={cn(
+                  'rounded px-1.5 py-0.5 text-[9.5px] font-semibold tabular-nums whitespace-nowrap',
+                  collectionEfficiencyPct >= 80
+                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                    : collectionEfficiencyPct >= 50
+                      ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                      : 'bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300',
+                )}
+              >
+                CEI {collectionEfficiencyPct}%
               </span>
+            )}
+          </div>
+          <div className="mt-1 flex flex-wrap items-baseline gap-1.5">
+            <span className="text-[24px] font-bold leading-none tracking-tight text-slate-900 dark:text-white tabular-nums">
+              {formatLakh(cashCollectedMtd)}
+            </span>
+            <span className="text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
+              {paymentCountMtd} {paymentCountMtd === 1 ? 'receipt' : 'receipts'}
             </span>
           </div>
         </div>
 
-        {/* 4-Segment Horizontal Aging Micro-Bar */}
+        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+          <div
+            className="h-full rounded-full bg-emerald-600 dark:bg-emerald-500 transition-[width] duration-500"
+            style={{ width: `${Math.min(100, Math.max(0, collectionEfficiencyPct ?? 0))}%` }}
+          />
+        </div>
+
+        <div className="mt-2.5 flex w-full items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2 text-[10.5px] tabular-nums">
+          <span className="text-slate-500 dark:text-slate-400 truncate">
+            {dueIn7Days > 0 ? `Due next 7d: ${formatLakh(dueIn7Days)}` : 'Receipts vs billed MTD'}
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-[#1E3A8A] dark:text-blue-400 group-hover:underline">
+            Aging <ArrowUpRight className="size-3" />
+          </span>
+        </div>
+      </button>
+
+      {/* 4. Total Receivables & DSO */}
+      <button type="button" onClick={onInspectReceivables} className={cardBase}>
+        <div className="w-full">
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Receivables &amp; DSO
+            </p>
+            <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap">
+              {dsoDays !== null ? `DSO ${dsoDays}d` : 'DSO —'}
+            </span>
+          </div>
+          <div className="mt-1 flex flex-wrap items-baseline gap-1.5">
+            <span className="text-[24px] font-bold leading-none tracking-tight text-slate-900 dark:text-white tabular-nums">
+              {formatLakh(totalReceivables)}
+            </span>
+            <span className="text-[10.5px] font-semibold tabular-nums">
+              <span className="text-emerald-700 dark:text-emerald-400">{safePct}% safe</span>
+              {overduePct > 0 ? (
+                <span className="text-rose-700 dark:text-rose-400"> · {overduePct}% od</span>
+              ) : null}
+            </span>
+          </div>
+        </div>
+
         <div
-          className="mt-2.5 flex h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800 gap-0.5"
+          className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800 gap-0.5"
           aria-hidden="true"
         >
           {totalReceivables <= 0 ? (
@@ -286,7 +323,7 @@ export const ExecutivePulseKpis: React.FC<ExecutivePulseKpisProps> = ({
                 <div
                   key={seg.label}
                   className={cn('h-full rounded-full', AGING_COLOR[seg.tone])}
-                  style={{ width: `${Math.max(3, pct)}%` }}
+                  style={{ width: `${Math.max(4, pct)}%` }}
                   title={`${seg.label}: ${formatLakh(seg.amount)}`}
                 />
               )
@@ -294,55 +331,70 @@ export const ExecutivePulseKpis: React.FC<ExecutivePulseKpisProps> = ({
           )}
         </div>
 
-        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2 text-[11px] tabular-nums">
-          <span className={cn('truncate', totalOverdue > 0 ? 'font-semibold text-rose-700 dark:text-rose-400' : 'text-slate-600 dark:text-slate-400')}>
-            {formatLakh(totalOverdue)} overdue ({overdueCount}/{receivablesCount} accts)
+        <div className="mt-2.5 flex w-full items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2 text-[10.5px] tabular-nums">
+          <span className={cn('truncate', totalOverdue > 0 ? 'font-semibold text-rose-700 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400')}>
+            {formatLakh(totalOverdue)} overdue ({overdueCount}/{receivablesCount})
           </span>
-          <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-amber-700 dark:text-amber-400 group-hover:underline">
+          <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-[#1E3A8A] dark:text-blue-400 group-hover:underline">
             Aging <ArrowUpRight className="size-3" />
           </span>
         </div>
-      </div>
+      </button>
 
-      {/* 4. Partner Activation Health */}
-      <div className={cn(cardBase, 'border-t-[3px] border-t-[#4F46E5] dark:border-t-indigo-500 bg-gradient-to-b from-[#4F46E5]/[0.03] to-white dark:from-indigo-500/[0.06] dark:to-[#0F172A]')}>
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-slate-400">
-            Partner Activation
-          </p>
-          <div className="mt-1 flex flex-wrap items-baseline gap-2">
-            <span className="text-[26px] font-bold leading-none tracking-tight text-slate-900 dark:text-white tabular-nums">
-              {activePartners} <span className="text-base font-medium text-slate-400">/ {totalPartners}</span>
+      {/* 5. True Active Partner Base (90D vs MTD + AOV) */}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={onInspectActivation}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            onInspectActivation()
+          }
+        }}
+        className={cardBase}
+      >
+        <div className="w-full">
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Active Base (90D)
+            </p>
+            <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-700 dark:text-slate-300 tabular-nums whitespace-nowrap">
+              {activePartnersMtd} MTD
             </span>
-            <span className="rounded bg-indigo-500/12 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
-              {activationPct}% Active
+          </div>
+          <div className="mt-1 flex flex-wrap items-baseline gap-1.5">
+            <span className="text-[24px] font-bold leading-none tracking-tight text-slate-900 dark:text-white tabular-nums">
+              {activePartners90d}
+              <span className="text-sm font-medium text-slate-400"> / {totalPartners}</span>
+            </span>
+            <span className="text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+              {activation90dPct}% · AOV {formatLakh(avgOrderValue, 1)}
             </span>
           </div>
         </div>
 
-        {/* Segmented Activation Progress Bar */}
-        <div className="mt-2.5 flex h-2 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-slate-800">
+        <div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
           <div
-            className="h-full rounded-full bg-emerald-600 dark:bg-emerald-500 transition-[width] duration-500"
-            style={{ width: `${activationPct}%` }}
+            className="h-full rounded-full bg-[#0F1E3D] dark:bg-blue-500 transition-[width] duration-500"
+            style={{ width: `${activation90dPct}%` }}
           />
         </div>
 
-        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2 text-[11px] tabular-nums">
+        <div className="mt-2.5 flex w-full items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 pt-2 text-[10.5px] tabular-nums">
           <button
             type="button"
-            onClick={onClickZeroBilled}
-            className="rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800 ring-1 ring-amber-200/80 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-800/50 cursor-pointer truncate"
+            onClick={(e) => {
+              e.stopPropagation()
+              onClickZeroBilled()
+            }}
+            className="rounded bg-slate-100 hover:bg-amber-50 hover:text-amber-800 dark:bg-slate-800 dark:text-slate-300 px-1.5 py-0.5 font-medium text-slate-600 cursor-pointer truncate"
           >
-            {zeroBilledCount} zero-billed MTD
+            {zeroBilledCount} ₹0 MTD
           </button>
-          <button
-            type="button"
-            onClick={onInspectActivation}
-            className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-indigo-700 dark:text-indigo-400 hover:underline cursor-pointer"
-          >
+          <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-[#1E3A8A] dark:text-blue-400 group-hover:underline">
             Inspect <ArrowUpRight className="size-3" />
-          </button>
+          </span>
         </div>
       </div>
     </section>

@@ -1,20 +1,20 @@
-import React, { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowRight,
+  BookmarkCheck,
   Calendar,
   ChevronDown,
   Download,
+  FileSpreadsheet,
   Filter,
   FlaskConical,
-  Lock,
-  MapPin,
   Play,
   Plus,
+  Printer,
   RefreshCw,
   RotateCcw,
   Search,
-  Users,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
@@ -26,12 +26,21 @@ import { ActionQueueDrawer } from './crm-dashboard/action-queue-drawer';
 import { AddClientDialog } from './crm-dashboard/add-client-dialog';
 import { useCallModeSession } from '../hooks/useCallModeSession';
 import { DashboardSkeleton } from './crm-dashboard/dashboard-skeleton';
+import { DivisionTerritoryMixTab } from './crm-dashboard/division-territory-mix-tab';
 import { EntityRecordDrawer, type FullRecordTarget } from './crm-dashboard/entity-record-drawer';
 import { ExecutivePulseKpis } from './crm-dashboard/executive-pulse-kpis';
-import { downloadPartnersCsv } from './crm-dashboard/export-csv';
-import { formatOrderRecency } from '../lib/orderRecency';
-import { formatINR, formatLakh } from './crm-dashboard/format';
+import { openBoardroomPdfSnapshot } from './crm-dashboard/boardroom-snapshot-print';
+import {
+  downloadDashboardXlsx,
+  downloadExecutivesCsv,
+  downloadPartnersCsv,
+  downloadTerritoriesCsv,
+} from './crm-dashboard/export-csv';
+import { computeDaysSinceOrderDate, formatOrderRecency } from '../lib/orderRecency';
+import { formatINR, formatIstTime, formatLakh } from './crm-dashboard/format';
 import { FranchiseTable, type WorklistCounts } from './crm-dashboard/franchise-table';
+import { MorningBriefBar } from './crm-dashboard/morning-brief-bar';
+import { OpsGrowthBridgeTab } from './crm-dashboard/ops-growth-bridge-tab';
 import { OverlayDialog } from './crm-dashboard/overlay-dialog';
 import { StatusPill } from './crm-dashboard/panel';
 import { PartnerComparisonDrawer } from './crm-dashboard/partner-comparison-drawer';
@@ -50,10 +59,26 @@ import {
 } from '../lib/territoryIntelligence';
 import {
   computeBilledSalesSparkline,
+  computeCumulativeMtdSparkline,
   computeDivisionRevenueMix,
   computePartnerActivityDots,
   computeReceivablesAgingBuckets,
+  computeTopSellingSkus,
 } from '../lib/commercialOverviewMetrics';
+import {
+  clearAllResolvedAlerts,
+  DEFAULT_TIER_THRESHOLDS,
+  fetchDashboardOpsPulse,
+  loadDashboardGovernance,
+  loadLocalResolvedAlerts,
+  loadLocalStateQuotas,
+  loadLocalTierThresholds,
+  persistExecutiveQuota,
+  persistExecutiveRole,
+  persistResolvedAlert,
+  persistStateQuota,
+  persistTierThresholds,
+} from '../services/dashboardGovernanceApi';
 import {
   computeSeasonalPacingTarget,
   extractOwnerTag,
@@ -72,8 +97,6 @@ import {
   getExecutiveQuotas,
   getExecutiveRoles,
   getOverdueFollowUpDays,
-  setExecutiveQuota,
-  setExecutiveRole,
 } from '../lib/workspace';
 import type {
   AttentionBadge,
@@ -81,6 +104,7 @@ import type {
   AttentionItem,
   AttentionTone,
   DashboardFilters,
+  DashboardOpsPulse,
   DashboardSelection,
   ExecutivePerformance,
   FranchisePartner,
@@ -94,27 +118,15 @@ import type {
   SalesTrendPoint,
   SalesTrendSeries,
   TerritoryPerformance,
+  TierThresholds,
   TrendRange,
   WorklistTab,
 } from './crm-dashboard/types';
 
-const RESOLVED_ATTENTION_STORAGE_KEY = 'madrosc_resolved_attention_alerts';
 const DEFAULT_EXECUTIVE_OPTIONS: string[] = [];
 
 function loadResolvedAttentionMap(): Record<string, string> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = localStorage.getItem(RESOLVED_ATTENTION_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const clean: Record<string, string> = {};
-    for (const [k, v] of Object.entries(parsed)) {
-      if (typeof v === 'string') clean[k] = v;
-    }
-    return clean;
-  } catch {
-    return {};
-  }
+  return loadLocalResolvedAlerts();
 }
 
 const toLocalIsoDate = (d: Date): string => {
@@ -136,6 +148,8 @@ function classifyCustomerAccount(
   c: Customer,
   overdueAmount: number,
   owner: string | null,
+  cohort: 'Scaling' | 'Steady' | 'Slipping' | 'At-Risk',
+  isSilentChurnRisk: boolean,
 ): {
   status: PartnerStatus;
   actionType: PartnerActionType;
@@ -155,15 +169,41 @@ function classifyCustomerAccount(
       actionLabel: 'Assign owner',
     };
   }
-  if (c.salesThisMonth === 0 && c.daysSinceLastOrder !== null && c.daysSinceLastOrder >= 30) {
+  // P0 FIX: Never label Never-ordered, Silent-churn, or Slipping accounts as "Upsell ready"!
+  if (c.daysSinceLastOrder === null && (Number(c.salesThisMonth) || 0) <= 0 && (Number(c.avg6MoSales) || 0) <= 0) {
+    return {
+      status: 'onboarding',
+      actionType: 'schedule-follow-up',
+      actionLabel: 'Schedule onboarding call',
+    };
+  }
+  if (
+    isSilentChurnRisk ||
+    cohort === 'At-Risk' ||
+    ((Number(c.salesThisMonth) || 0) <= 0 && c.daysSinceLastOrder !== null && c.daysSinceLastOrder >= 30)
+  ) {
     return {
       status: 'reactivation',
       actionType: 'schedule-follow-up',
-      actionLabel: 'Schedule follow-up',
+      actionLabel: 'Reactivation follow-up',
+    };
+  }
+  if (cohort === 'Slipping') {
+    return {
+      status: 'cooling',
+      actionType: 'schedule-follow-up',
+      actionLabel: 'Check slipping cadence',
+    };
+  }
+  if (cohort === 'Scaling' || (Number(c.salesThisMonth) || 0) > (Number(c.avg6MoSales) || 0) * 1.15) {
+    return {
+      status: 'upsell',
+      actionType: 'schedule-follow-up',
+      actionLabel: 'Schedule upsell pitch',
     };
   }
   return {
-    status: 'upsell',
+    status: 'active',
     actionType: 'schedule-follow-up',
     actionLabel: 'Schedule follow-up',
   };
@@ -377,7 +417,8 @@ function buildTrendSeries(
       }
     });
     const curBucket = buckets.get(endMonthKey);
-    if (curBucket && authoritativeCurrentMtd > 0 && curBucket.value === 0) {
+    // P1 FIX: Reconcile current MTD bar strictly to authoritative customer MTD total even on partial ledger sync
+    if (curBucket && authoritativeCurrentMtd > 0 && (curBucket.value === 0 || authoritativeCurrentMtd > curBucket.value)) {
       curBucket.value = authoritativeCurrentMtd;
     }
     if (curBucket && comparePartner && comparePartner.mtd > 0 && curBucket.compareValue === 0) {
@@ -458,18 +499,26 @@ const Dashboard: React.FC = () => {
   const { user, userRole, authError, session, signOut } = useAuth();
   const { addToast } = useToast();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const {
     session: callModeSession,
     isFromPreviousDay: callSessionPrevDay,
     restartSession: restartCallSession,
   } = useCallModeSession('partner_crm');
 
-  const [filters, setFilters] = useState<DashboardFilters>({
-    period: 'this-month',
-    territory: 'all',
-    division: 'all',
-    owner: 'all',
-  });
+  const [filters, setFilters] = useState<DashboardFilters>(() => ({
+    period: searchParams.get('period') || 'this-month',
+    territory: searchParams.get('territory') || 'all',
+    district: searchParams.get('district') || 'all',
+    division: searchParams.get('division') || 'all',
+    owner: searchParams.get('owner') || 'all',
+    tier: searchParams.get('tier') || 'all',
+    cohort: searchParams.get('cohort') || 'all',
+    paymentHealth: searchParams.get('pay') || 'all',
+    dlStatus: searchParams.get('dl') || 'all',
+  }));
+  const [isAdvancedFiltersOpen, setIsAdvancedFiltersOpen] = useState(false);
+  const [activePreset, setActivePreset] = useState<string>('default');
   // Default worklist tab to 'needs-action' so urgent work surfaces first
   const [worklistTab, setWorklistTab] = useState<WorklistTab>('needs-action');
   const [trendRange, setTrendRange] = useState<TrendRange>('1y');
@@ -478,6 +527,10 @@ const Dashboard: React.FC = () => {
   const [fullRecordTarget, setFullRecordTarget] = useState<FullRecordTarget>(null);
   const [execQuotas, setExecQuotas] = useState<Record<string, number>>(() => getExecutiveQuotas());
   const [execRoles, setExecRoles] = useState<Record<string, ExecutiveRole>>(() => getExecutiveRoles());
+  const [stateQuotas, setStateQuotas] = useState<Record<string, number>>(() => loadLocalStateQuotas());
+  const [tierThresholds, setTierThresholds] = useState<TierThresholds>(() => loadLocalTierThresholds());
+  const [isTierSettingsOpen, setIsTierSettingsOpen] = useState(false);
+  const [tierDraft, setTierDraft] = useState<TierThresholds>(() => loadLocalTierThresholds());
   const [isRoutingUnassigned, setIsRoutingUnassigned] = useState(false);
   const [compareDrawerPartnerIds, setCompareDrawerPartnerIds] = useState<string[]>([]);
   const [isSyncingTiers, setIsSyncingTiers] = useState(false);
@@ -492,17 +545,95 @@ const Dashboard: React.FC = () => {
   const [drawerSection, setDrawerSection] = useState<DrawerSection>('overview');
   const [selectedTerritoryState, setSelectedTerritoryState] = useState<string | null>(null);
   const [drilldownKpi, setDrilldownKpi] = useState<KpiMetric['id'] | null>(null);
+  const [selectedMonthBucket, setSelectedMonthBucket] = useState<string | null>(null);
   const [isAddClientOpen, setIsAddClientOpen] = useState(false);
   const [isActionQueueOpen, setIsActionQueueOpen] = useState(false);
   const [isFilterPopoverOpen, setIsFilterPopoverOpen] = useState(false);
-  const [intelligenceTab, setIntelligenceTab] = useState<'trajectory' | 'aging' | 'mix'>('trajectory');
+  const [intelligenceTab, setIntelligenceTab] = useState<'trajectory' | 'aging' | 'mix' | 'ops'>('trajectory');
+  const [radarExternalTab, setRadarExternalTab] = useState<'priority' | 'churn' | 'past-due' | 'dl-expiry' | 'unassigned' | null>(null);
   const [ledgerTab, setLedgerTab] = useState<'queue' | 'matrix'>('queue');
   const [activeAgingBucket, setActiveAgingBucket] = useState<ReceivablesAgingBucket['key'] | null>(null);
+  const [showSuperAdminMargin, setShowSuperAdminMargin] = useState(false);
+  const [opsPulse, setOpsPulse] = useState<DashboardOpsPulse>({
+    margSyncRuns: [],
+    latestMargSyncAt: null,
+    margSyncHoursAgo: null,
+    margSyncAvailable: false,
+    proformaPipeline: null,
+    growthBridge: {
+      totalOpenLeads: 0,
+      qualifiedCount: 0,
+      monopolyReservedCount: 0,
+      convertedMtdCount: 0,
+      pipelineValue: 0,
+      activeLeadDistrictKeys: [],
+      available: false,
+    },
+    activityTelemetryByOwner: {},
+    telemetrySource: 'remarks_fallback',
+    fetchedAt: new Date().toISOString(),
+  });
   const [resolvedAttentionMap, setResolvedAttentionMap] = useState<Record<string, string>>(() =>
     loadResolvedAttentionMap(),
   );
 
   const isOwnerSuperAdmin = user?.email?.toLowerCase() === 'mirmehrajahmad31@gmail.com';
+
+  // Persist key dashboard filters in URL query params so bookmarks & reloads keep state
+  useEffect(() => {
+    const next = new URLSearchParams(searchParams);
+    let changed = false;
+    const syncKey = (k: string, val: string, def: string) => {
+      const cur = next.get(k);
+      if (val === def) {
+        if (cur !== null) {
+          next.delete(k);
+          changed = true;
+        }
+      } else if (cur !== val) {
+        next.set(k, val);
+        changed = true;
+      }
+    };
+    syncKey('period', filters.period, 'this-month');
+    syncKey('territory', filters.territory, 'all');
+    syncKey('district', filters.district, 'all');
+    syncKey('division', filters.division, 'all');
+    syncKey('owner', filters.owner, 'all');
+    syncKey('tier', filters.tier, 'all');
+    syncKey('cohort', filters.cohort, 'all');
+    syncKey('pay', filters.paymentHealth, 'all');
+    syncKey('dl', filters.dlStatus, 'all');
+    if (changed) setSearchParams(next, { replace: true });
+  }, [filters, searchParams, setSearchParams]);
+
+  // Load Supabase Phase 12 Governance settings (quotas, state quotas, roles, resolved alerts, tier cutoffs)
+  useEffect(() => {
+    let cancelled = false;
+    void loadDashboardGovernance().then((snap) => {
+      if (cancelled) return;
+      setExecQuotas(snap.execQuotas);
+      setExecRoles(snap.execRoles);
+      setStateQuotas(snap.stateQuotas);
+      setResolvedAttentionMap(snap.resolvedAlerts);
+      setTierThresholds(snap.tierThresholds);
+      setTierDraft(snap.tierThresholds);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  // Load live Operational Pulse (Marg sync health, open proformas, Growth bridge, activity telemetry)
+  useEffect(() => {
+    let cancelled = false;
+    void fetchDashboardOpsPulse(isDemoMode, new Date()).then((pulse) => {
+      if (!cancelled) setOpsPulse(pulse);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDemoMode, lastSyncedAt]);
 
   // Single consistent dated cutoff used across KPIs, Trend chart, and Target pacing
   const now = new Date();
@@ -560,14 +691,24 @@ const Dashboard: React.FC = () => {
     [availableOwners],
   );
 
-  // Territory + division scope (used by Executive Leaderboard so all reps remain visible for 1-click slicing)
+  const districtOptions = useMemo(() => {
+    const set = new Set<string>();
+    customers.forEach((c) => {
+      if (filters.territory !== 'all' && resolveMasterStateName(c.state) !== filters.territory) return;
+      if (c.district && c.district.trim()) set.add(c.district.trim());
+    });
+    return Array.from(set).sort();
+  }, [customers, filters.territory]);
+
+  // Territory + division + district scope (used by Executive Leaderboard so all reps remain visible for 1-click slicing)
   const territoryDivisionCustomers = useMemo(() => {
     return customers.filter((c) => {
       if (filters.territory !== 'all' && resolveMasterStateName(c.state) !== filters.territory) return false;
+      if (filters.district !== 'all' && (c.district || '').trim() !== filters.district) return false;
       if (filters.division !== 'all' && c.monopolyStatus !== filters.division) return false;
       return true;
     });
-  }, [customers, filters.territory, filters.division]);
+  }, [customers, filters.territory, filters.district, filters.division]);
 
   const scopedCustomers = useMemo(() => {
     return territoryDivisionCustomers.filter((c) => {
@@ -767,7 +908,36 @@ const Dashboard: React.FC = () => {
                 : 0;
 
         const custSales = salesByCustomer.get(c.id) || [];
-        const traj = computePartnerTrajectory(c, custSales, cutoffEnd);
+        // Derive TRUE order recency from actual sales & invoice dates so stale import timestamps never lie as "Ordered today"!
+        let latestRealOrderDate: string | null = null;
+        let latestRealOrderMs = -Infinity;
+        for (const s of custSales) {
+          if ((Number(s.amount) || 0) <= 0 || !s.date) continue;
+          const ms = parseLocalDate(s.date).getTime();
+          if (!Number.isNaN(ms) && ms > latestRealOrderMs) {
+            latestRealOrderMs = ms;
+            latestRealOrderDate = s.date;
+          }
+        }
+        for (const inv of custInvoices) {
+          if ((Number(inv.totalAmount) || 0) <= 0 || !inv.date) continue;
+          const ms = parseLocalDate(inv.date).getTime();
+          if (!Number.isNaN(ms) && ms > latestRealOrderMs) {
+            latestRealOrderMs = ms;
+            latestRealOrderDate = inv.date;
+          }
+        }
+        const computedRecencyDays = latestRealOrderDate
+          ? computeDaysSinceOrderDate(latestRealOrderDate, cutoffEnd)
+          : (Number(c.salesThisMonth) || 0) > 0
+            ? (c.daysSinceLastOrder ?? null)
+            : null;
+        const customerForTrajectory: Customer = {
+          ...c,
+          daysSinceLastOrder: computedRecencyDays,
+        };
+
+        const traj = computePartnerTrajectory(customerForTrajectory, custSales, cutoffEnd, tierThresholds);
         const billedThisMonth = Number(c.salesThisMonth) || 0;
         const avg6MoSales = Number(c.avg6MoSales) || 0;
         const monthlyTrajectory: PartnerMonthlyPoint[] = traj.monthlyTrajectory6m.map((m) => ({
@@ -789,9 +959,9 @@ const Dashboard: React.FC = () => {
           Boolean(taskInfo) ||
           !owner ||
           isSilentChurnRisk ||
-          (c.salesThisMonth === 0 && c.daysSinceLastOrder !== null && c.daysSinceLastOrder >= 30);
+          (c.salesThisMonth === 0 && computedRecencyDays !== null && computedRecencyDays >= 30);
 
-        const cls = classifyCustomerAccount(c, overdueAmount, owner);
+        const cls = classifyCustomerAccount(customerForTrajectory, overdueAmount, owner, traj.cohort, isSilentChurnRisk);
 
         return {
           id: c.id,
@@ -803,7 +973,8 @@ const Dashboard: React.FC = () => {
           division: c.monopolyStatus || 'Non-Monopoly',
           billedThisMonth,
           avg6MoSales,
-          daysSinceLastOrder: c.daysSinceLastOrder ?? null,
+          daysSinceLastOrder: computedRecencyDays,
+          lastOrderDate: latestRealOrderDate,
           overdueAmount,
           oldestOverdueInvoiceNo,
           oldestOverdueDays,
@@ -833,15 +1004,105 @@ const Dashboard: React.FC = () => {
         };
       })
       .sort((a, b) => b.overdueAmount - a.overdueAmount || b.outstanding - a.outstanding);
-  }, [territoryDivisionCustomers, invoices, tasks, sales, dayOfMonth]);
+  }, [territoryDivisionCustomers, invoices, tasks, sales, dayOfMonth, tierThresholds]);
+
+  const dlFlagByPartnerId = useMemo(() => {
+    const todayStartMs = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), cutoffEnd.getDate()).getTime();
+    const map = new Map<string, 'expired' | 'expiring' | 'valid'>();
+    customers.forEach((c) => {
+      const meta = extractPartnerMeta(c);
+      const dates = [meta.dl20bExpiry, meta.dl21bExpiry, meta.dlExpiryDate]
+        .filter(Boolean)
+        .map((iso) => new Date(iso.length === 10 ? `${iso}T00:00:00` : iso).getTime())
+        .filter((ms) => !Number.isNaN(ms));
+      const tagsLower = (c.tags || []).map((t) => t.trim().toLowerCase());
+      const hasHold = tagsLower.some((t) => t === 'dl hold' || t === 'compliance hold');
+      if (dates.length === 0) {
+        map.set(c.id, hasHold ? 'expired' : 'valid');
+        return;
+      }
+      const minDays = Math.min(...dates.map((ms) => Math.ceil((ms - todayStartMs) / 86_400_000)));
+      if (hasHold || minDays < 0) map.set(c.id, 'expired');
+      else if (minDays <= 60) map.set(c.id, 'expiring');
+      else map.set(c.id, 'valid');
+    });
+    return map;
+  }, [customers, dayOfMonth]);
 
   const allPartners: FranchisePartner[] = useMemo(() => {
     return territoryDivisionPartners.filter((p) => {
-      if (filters.owner === 'unassigned') return !p.owner;
-      if (filters.owner !== 'all' && p.owner !== filters.owner) return false;
+      if (filters.owner === 'unassigned' && p.owner) return false;
+      if (filters.owner !== 'all' && filters.owner !== 'unassigned' && p.owner !== filters.owner) return false;
+      if (filters.tier !== 'all' && (p.tier || 'Bronze') !== filters.tier) return false;
+      if (filters.cohort !== 'all' && p.cohort !== filters.cohort) return false;
+      if (filters.paymentHealth === 'overdue' && p.overdueAmount <= 0) return false;
+      if (filters.paymentHealth === 'credit-hold' && !p.hasCreditHold) return false;
+      if (filters.paymentHealth === 'clear' && (p.overdueAmount > 0 || p.hasCreditHold)) return false;
+      if (filters.dlStatus !== 'all') {
+        const dl = dlFlagByPartnerId.get(p.id) || 'valid';
+        if (filters.dlStatus === 'alert' && dl === 'valid') return false;
+        if (filters.dlStatus === 'expired' && dl !== 'expired') return false;
+        if (filters.dlStatus === 'expiring' && dl !== 'expiring') return false;
+      }
       return true;
     });
-  }, [territoryDivisionPartners, filters.owner]);
+  }, [territoryDivisionPartners, filters.owner, filters.tier, filters.cohort, filters.paymentHealth, filters.dlStatus, dlFlagByPartnerId]);
+
+  const complianceAndTatMetrics = useMemo(() => {
+    const todayStartMs = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), cutoffEnd.getDate()).getTime();
+    let chequeReturnAccounts = 0;
+    let chequeReturnTotal = 0;
+    let creditLimitTotal = 0;
+    let missingGstCount = 0;
+    let monopolyExpiringCount = 0;
+
+    scopedCustomers.forEach((c) => {
+      const meta = extractPartnerMeta(c);
+      const returns = Number(c.chequeReturnCount ?? meta.chequeReturnCount) || 0;
+      if (returns > 0) {
+        chequeReturnAccounts += 1;
+        chequeReturnTotal += returns;
+      }
+      const limit = Number(meta.creditLimitOverride) || 0;
+      if (limit > 0) creditLimitTotal += limit;
+      if (!meta.gstin || !meta.gstin.trim()) missingGstCount += 1;
+      if (c.monopolyStatus === 'Monopoly' && meta.monopolyExpiryDate) {
+        const expMs = new Date(meta.monopolyExpiryDate).getTime();
+        if (!Number.isNaN(expMs)) {
+          const daysLeft = Math.ceil((expMs - todayStartMs) / 86_400_000);
+          if (daysLeft <= 60) monopolyExpiringCount += 1;
+        }
+      }
+    });
+
+    const totalAr = scopedCustomers.reduce((s, c) => s + Math.max(0, Number(c.outstandingBalance) || 0), 0);
+    const creditLimitUsedPct = creditLimitTotal > 0 ? Math.round((totalAr / creditLimitTotal) * 100) : null;
+
+    // Order-to-Dispatch TAT from invoices with valid dispatchDate
+    const tatDays: number[] = [];
+    invoices.forEach((inv) => {
+      if (!scopedCustomerIds.has(inv.customerId) || !inv.dispatchDate || !inv.date) return;
+      const d1 = parseLocalDate(inv.date).getTime();
+      const d2 = parseLocalDate(inv.dispatchDate).getTime();
+      if (!Number.isNaN(d1) && !Number.isNaN(d2) && d2 >= d1) {
+        const diff = Math.round((d2 - d1) / 86_400_000);
+        if (diff <= 60) tatDays.push(diff);
+      }
+    });
+    const avgDispatchTatDays =
+      tatDays.length > 0 ? Math.round((tatDays.reduce((a, b) => a + b, 0) / tatDays.length) * 10) / 10 : null;
+
+    return {
+      chequeReturnAccounts,
+      chequeReturnTotal,
+      creditLimitTotal: Math.round(creditLimitTotal),
+      creditLimitUsedPct,
+      missingGstCount,
+      monopolyExpiringCount,
+      avgDispatchTatDays,
+      dispatchedInvoiceCount: tatDays.length,
+    };
+  }, [scopedCustomers, invoices, scopedCustomerIds, dayOfMonth]);
 
   const totalOverdueAmount = useMemo(
     () => allPartners.reduce((sum, p) => sum + p.overdueAmount, 0),
@@ -886,6 +1147,85 @@ const Dashboard: React.FC = () => {
       }),
     [scopedSales, currentMtdBilled, dayOfMonth, filters.period],
   );
+
+  const cumulativeSparkline = useMemo(
+    () =>
+      computeCumulativeMtdSparkline({
+        dailySparkline: billedSparkline,
+        targetToDate,
+      }),
+    [billedSparkline, targetToDate],
+  );
+
+  const topSkusBundle = useMemo(
+    () =>
+      computeTopSellingSkus({
+        scopedCustomerIds,
+        invoices,
+        products,
+        cutoffEnd,
+        period: filters.period,
+        includeSuperAdminMargin: isOwnerSuperAdmin && showSuperAdminMargin,
+      }),
+    [scopedCustomerIds, invoices, products, dayOfMonth, filters.period, isOwnerSuperAdmin, showSuperAdminMargin],
+  );
+
+  // Period-accurate Cash Collected, Payment Count, CEI %, DSO, True Active 90D & AOV
+  const workingCapitalMetrics = useMemo(() => {
+    const monthStart = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), 1, 0, 0, 0, 0);
+    const mtdPayments = scopedPayments.filter((p) => {
+      const pd = parseLocalDate(p.date);
+      return !Number.isNaN(pd.getTime()) && pd >= monthStart && pd <= cutoffEnd;
+    });
+    const cashCollectedMtd = mtdPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    const collectionEfficiencyPct =
+      currentMtdBilled > 0
+        ? Math.min(200, Math.round((cashCollectedMtd / currentMtdBilled) * 100))
+        : cashCollectedMtd > 0
+          ? 100
+          : null;
+
+    // 90-day revenue velocity for DSO & Active 90D count
+    const d90Start = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), cutoffEnd.getDate() - 89, 0, 0, 0, 0);
+    const sales90d = scopedSales.filter((s) => {
+      const sd = parseLocalDate(s.date);
+      return !Number.isNaN(sd.getTime()) && sd >= d90Start && sd <= cutoffEnd;
+    });
+    const rev90d = sales90d.reduce((s, x) => s + (Number(x.amount) || 0), 0);
+    const effective90dRev = rev90d > 0 ? rev90d : currentMtdBilled;
+    const dsoDays =
+      effective90dRev > 0 ? Math.round((totalOutstandingAmount / effective90dRev) * (rev90d > 0 ? 90 : dayOfMonth)) : null;
+
+    const activePartners90d = allPartners.filter(
+      (p) => p.rolling90dRevenue > 0 || p.billedThisMonth > 0,
+    ).length;
+
+    const mtdInvoiceCount = periodLedgerStats.matchingSales.length;
+    const avgOrderValue =
+      mtdInvoiceCount > 0
+        ? Math.round(periodLedgerStats.sum / mtdInvoiceCount)
+        : sales90d.length > 0
+          ? Math.round(rev90d / sales90d.length)
+          : 0;
+
+    return {
+      cashCollectedMtd,
+      paymentCountMtd: mtdPayments.length,
+      collectionEfficiencyPct,
+      dsoDays,
+      activePartners90d,
+      mtdInvoiceCount,
+      avgOrderValue,
+    };
+  }, [
+    scopedPayments,
+    scopedSales,
+    currentMtdBilled,
+    totalOutstandingAmount,
+    allPartners,
+    periodLedgerStats,
+    dayOfMonth,
+  ]);
 
   const partnerActivityDots = useMemo(
     () => computePartnerActivityDots(scopedCustomers),
@@ -967,9 +1307,22 @@ const Dashboard: React.FC = () => {
     partnerActivityDots,
   ]);
 
+  // Index products bought per customer so global "Search accounts or products" actually matches products!
+  const productNamesByCustomer = useMemo(() => {
+    const map = new Map<string, string>();
+    invoices.forEach((inv) => {
+      const names = (inv.items || []).map((i) => i.productName).filter(Boolean).join(' ');
+      if (names) {
+        map.set(inv.customerId, `${map.get(inv.customerId) || ''} ${names}`.trim().toLowerCase());
+      }
+    });
+    return map;
+  }, [invoices]);
+
   const matchesSearch = (p: FranchisePartner, q: string) => {
     if (!q) return true;
-    return [p.name, p.contactName, p.territory, p.district || '', p.owner || 'Unassigned'].some((f) =>
+    const prodText = productNamesByCustomer.get(p.id) || '';
+    return [p.name, p.contactName, p.territory, p.district || '', p.owner || 'Unassigned', prodText].some((f) =>
       f.toLowerCase().includes(q),
     );
   };
@@ -994,13 +1347,10 @@ const Dashboard: React.FC = () => {
     const q = searchQuery.trim().toLowerCase();
     return allPartners.filter((p) => {
       if (!matchesSearch(p, q)) return false;
+      // P1 FIX: Use the exact same FIFO aging bucket assignment map as ReceivablesAgingCard!
       if (activeAgingBucket) {
         if (p.outstanding <= 0) return false;
-        const age = p.oldestOverdueDays ?? p.daysSinceLastOrder ?? 0;
-        if (activeAgingBucket === '0-30d' && age > 30) return false;
-        if (activeAgingBucket === '31-60d' && (age < 31 || age > 60)) return false;
-        if (activeAgingBucket === '61-90d' && (age < 61 || age > 90)) return false;
-        if (activeAgingBucket === '90d+' && age <= 90) return false;
+        if (receivablesAging.bucketKeyByCustomerId[p.id] !== activeAgingBucket) return false;
       }
       if (worklistTab === 'needs-action') return p.needsAction;
       if (worklistTab === 'my-work')
@@ -1011,7 +1361,7 @@ const Dashboard: React.FC = () => {
       if (worklistTab === 'zero-billed') return p.billedThisMonth <= 0;
       return true;
     });
-  }, [allPartners, worklistTab, searchQuery, currentUserName, activeAgingBucket]);
+  }, [allPartners, worklistTab, searchQuery, currentUserName, activeAgingBucket, receivablesAging.bucketKeyByCustomerId]);
 
   const attentionItems: AttentionItem[] = useMemo(() => {
     const customerById = new Map<string, Customer>();
@@ -1464,13 +1814,17 @@ const Dashboard: React.FC = () => {
             ? Math.round(scopeTarget * (g.accountCount / territoryDivisionCustomers.length))
             : 0);
 
-      const act = activityByExec.get(key) || {
-        callsLogged: 0,
-        connectedCalls: 0,
-        whatsappSent: 0,
-        quotesSent: 0,
-        emailsSent: 0,
-      };
+      const liveAct = opsPulse.activityTelemetryByOwner[key.toLowerCase()];
+      const act =
+        opsPulse.telemetrySource === 'activity_events' && liveAct
+          ? liveAct
+          : activityByExec.get(key) || {
+              callsLogged: 0,
+              connectedCalls: 0,
+              whatsappSent: 0,
+              quotesSent: 0,
+              emailsSent: 0,
+            };
       const collectionDenom = g.collectedMtd + g.overdueReceivables;
       const avgOrderValue =
         g.mtdOrderCount > 0
@@ -1502,8 +1856,11 @@ const Dashboard: React.FC = () => {
         emailsSent: act.emailsSent,
         newPartnersClosed: g.newPartnersClosed,
         avgOrderValue,
+        // P2 FIX: Never divide all repeat orders by quotes sent; cap strictly to new-partner conversions when quote tracking exists
         quoteWinRatePct:
-          act.quotesSent > 0 ? Math.min(100, Math.round((g.mtdOrderCount / act.quotesSent) * 100)) : null,
+          act.quotesSent > 0 && g.newPartnersClosed > 0
+            ? Math.min(100, Math.round((g.newPartnersClosed / act.quotesSent) * 100))
+            : null,
         breachedFollowUps: g.breachedFollowUps,
       });
     });
@@ -1531,17 +1888,67 @@ const Dashboard: React.FC = () => {
     filters.division,
     dayOfMonth,
     remainingDaysAfterToday,
+    opsPulse.activityTelemetryByOwner,
+    opsPulse.telemetrySource,
   ]);
-
-  const territories: TerritoryPerformance[] = useMemo(
-    () => aggregateNormalizedTerritories(allPartners, scopedMonthlyTarget),
-    [allPartners, scopedMonthlyTarget],
-  );
 
   const territoryCommandSummary = useMemo(
     () => computeTerritoryCommandData({ customers: scopedCustomers, scopeMode: 'all36' }),
     [scopedCustomers],
   );
+
+  // Enrich territory matrix rows with Monopoly/Vacant district counts & MTD collection %
+  const territories: TerritoryPerformance[] = useMemo(() => {
+    const base = aggregateNormalizedTerritories(allPartners, scopedMonthlyTarget);
+    const cmdByState = new Map(
+      territoryCommandSummary.rows.map((r) => [r.state.toLowerCase(), r]),
+    );
+    const monthStart = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), 1, 0, 0, 0, 0);
+    const collectedByCust = new Map<string, number>();
+    scopedPayments.forEach((p) => {
+      const pd = parseLocalDate(p.date);
+      if (!Number.isNaN(pd.getTime()) && pd >= monthStart && pd <= cutoffEnd) {
+        collectedByCust.set(p.customerId, (collectedByCust.get(p.customerId) ?? 0) + (Number(p.amount) || 0));
+      }
+    });
+
+    return base.map((t) => {
+      const rawSet = new Set(t.rawTerritories ?? [t.state]);
+      const statePartners = allPartners.filter((p) => rawSet.has(p.territory) || p.territory === t.state);
+      const activeAccountCount = statePartners.filter((p) => p.billedThisMonth > 0).length;
+      const collectedMtd = statePartners.reduce((s, p) => s + (collectedByCust.get(p.id) ?? 0), 0);
+      const denom = collectedMtd + t.overdueReceivables;
+      const cmd = cmdByState.get(t.state.toLowerCase()) || cmdByState.get(resolveMasterStateName(t.state).toLowerCase());
+      const customTarget = stateQuotas[t.state];
+      const hasCustom = Boolean(customTarget && customTarget > 0);
+      const allocatedTarget = hasCustom ? customTarget : t.allocatedTarget;
+      const targetPct = allocatedTarget && allocatedTarget > 0 ? (t.billed / allocatedTarget) * 100 : null;
+      const gap = allocatedTarget !== null ? t.billed - allocatedTarget : null;
+      return {
+        ...t,
+        allocatedTarget,
+        quotaSource: hasCustom ? ('custom' as const) : allocatedTarget !== null ? ('baseline-share' as const) : ('none' as const),
+        targetPct,
+        gap,
+        activeAccountCount,
+        collectedMtd: Math.round(collectedMtd),
+        collectionRatioPct: denom > 0 ? Math.round((collectedMtd / denom) * 100) : null,
+        monopolyCount: cmd?.monopolyCount,
+        nonMonopolyCount: cmd?.nonMonopolyCount,
+        vacantCount: cmd?.vacantCount,
+      };
+    });
+  }, [allPartners, scopedMonthlyTarget, territoryCommandSummary, scopedPayments, dayOfMonth, stateQuotas]);
+
+  const vacantWithActiveLeadsCount = useMemo(() => {
+    if (!opsPulse.growthBridge.available || opsPulse.growthBridge.activeLeadDistrictKeys.length === 0) return 0;
+    const leadSet = new Set(opsPulse.growthBridge.activeLeadDistrictKeys);
+    return territoryCommandSummary.vacantDistrictsList.filter((v) => {
+      const s = v.state.trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+      const d = v.district.trim().toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^a-z0-9]+/g, ' ');
+      return leadSet.has(`${s}::${d}`);
+    }).length;
+  }, [opsPulse.growthBridge, territoryCommandSummary]);
 
   const mtdSameDayComp = useMemo(
     () => buildMtdComparison(scopedSales, currentMtdBilled, cutoffEnd),
@@ -1831,15 +2238,9 @@ const Dashboard: React.FC = () => {
         }
       }
       if (item.partnerId && item.alertSignature) {
-        setResolvedAttentionMap((prev) => {
-          const next = { ...prev, [item.partnerId!]: item.alertSignature! };
-          try {
-            localStorage.setItem(RESOLVED_ATTENTION_STORAGE_KEY, JSON.stringify(next));
-          } catch {
-            // Ignore storage quota errors
-          }
-          return next;
-        });
+        const nextMap = { ...resolvedAttentionMap, [item.partnerId]: item.alertSignature };
+        setResolvedAttentionMap(nextMap);
+        void persistResolvedAlert(item.partnerId, item.alertSignature, nextMap, user);
       }
       addToast(`Marked ${item.partnerName || item.title} as resolved`, 'success');
     } catch (err: any) {
@@ -1849,11 +2250,7 @@ const Dashboard: React.FC = () => {
 
   const handleRestoreResolvedAttention = () => {
     setResolvedAttentionMap({});
-    try {
-      localStorage.removeItem(RESOLVED_ATTENTION_STORAGE_KEY);
-    } catch {
-      // Ignore storage errors
-    }
+    void clearAllResolvedAlerts();
     addToast('Restored resolved alerts to Action Queue', 'info');
   };
 
@@ -1917,18 +2314,82 @@ const Dashboard: React.FC = () => {
   };
 
   const handleUpdateExecutiveQuota = (owner: string, quota: number | null) => {
-    const updated = setExecutiveQuota(owner, quota);
-    setExecQuotas({ ...updated });
+    setExecQuotas((prev) => {
+      const next = { ...prev };
+      if (quota && quota > 0) next[owner] = quota;
+      else delete next[owner];
+      return next;
+    });
+    void persistExecutiveQuota(owner, quota, user?.id);
     addToast(
       quota ? `Updated monthly quota for ${owner} to ${formatLakh(quota)}` : `Reset ${owner} quota to baseline share`,
       'success',
     );
   };
 
+  const handleUpdateStateQuota = (stateName: string, quota: number | null) => {
+    const next = { ...stateQuotas };
+    if (quota && quota > 0) next[stateName] = quota;
+    else delete next[stateName];
+    setStateQuotas(next);
+    void persistStateQuota(stateName, quota, next, user?.id);
+    addToast(
+      quota ? `Set ${stateName} target to ${formatLakh(quota)}` : `Reset ${stateName} to baseline share`,
+      'success',
+    );
+  };
+
+  const applySavedViewPreset = (preset: string) => {
+    setActivePreset(preset);
+    const resetBase: DashboardFilters = {
+      period: 'this-month',
+      territory: 'all',
+      district: 'all',
+      division: 'all',
+      owner: 'all',
+      tier: 'all',
+      cohort: 'all',
+      paymentHealth: 'all',
+      dlStatus: 'all',
+    };
+    if (preset === 'my-overdue') {
+      setFilters({ ...resetBase, paymentHealth: 'overdue' });
+      setLedgerTab('queue');
+      setWorklistTab('past-due');
+    } else if (preset === 'silent-churn') {
+      setFilters({ ...resetBase, cohort: 'At-Risk' });
+      setLedgerTab('queue');
+      setWorklistTab('cooling');
+      setRadarExternalTab('churn');
+    } else if (preset === 'dl-expiring') {
+      setFilters({ ...resetBase, dlStatus: 'alert' });
+      setRadarExternalTab('dl-expiry');
+    } else if (preset === 'zero-billed') {
+      setFilters(resetBase);
+      setLedgerTab('queue');
+      setWorklistTab('zero-billed');
+    } else {
+      setFilters(resetBase);
+      setWorklistTab('needs-action');
+    }
+  };
+
   const handleUpdateExecutiveRole = (owner: string, role: ExecutiveRole) => {
-    const updated = setExecutiveRole(owner, role);
-    setExecRoles({ ...updated });
+    setExecRoles((prev) => ({ ...prev, [owner]: role }));
+    void persistExecutiveRole(owner, role, user?.id);
     addToast(`Updated ${owner} role to ${role}`, 'success');
+  };
+
+  const handleSaveTierThresholds = async () => {
+    const { platinum90d, gold90d, silver90d } = tierDraft;
+    if (!(platinum90d > gold90d && gold90d > silver90d && silver90d > 0)) {
+      addToast('Ensure Platinum > Gold > Silver > 0', 'error');
+      return;
+    }
+    setTierThresholds({ platinum90d, gold90d, silver90d });
+    await persistTierThresholds({ platinum90d, gold90d, silver90d }, user?.id);
+    setIsTierSettingsOpen(false);
+    addToast('Updated 90-day dynamic tier thresholds', 'success');
   };
 
   const handleSyncSuggestedTiers = async () => {
@@ -1954,7 +2415,7 @@ const Dashboard: React.FC = () => {
         const cust = customers.find((c) => c.id === id);
         if (!cust) return null;
         const custSales = sales.filter((s) => s.customerId === id);
-        const traj = computePartnerTrajectory(cust, custSales, cutoffEnd);
+        const traj = computePartnerTrajectory(cust, custSales, cutoffEnd, tierThresholds);
         return buildPartnerComparisonProfile({
           customer: cust,
           owner: extractOwnerTag(cust.tags),
@@ -1963,10 +2424,11 @@ const Dashboard: React.FC = () => {
           payments: allPayments.filter((p) => p.customerId === id),
           products,
           remarks: remarks.filter((r) => r.customerId === id),
+          includeSuperAdminMargin: isOwnerSuperAdmin && showSuperAdminMargin,
         });
       })
       .filter((x): x is PartnerComparisonData => x !== null);
-  }, [compareDrawerPartnerIds, customers, sales, invoices, allPayments, products, remarks, dayOfMonth]);
+  }, [compareDrawerPartnerIds, customers, sales, invoices, allPayments, products, remarks, dayOfMonth, tierThresholds, isOwnerSuperAdmin, showSuperAdminMargin]);
 
   const handleLogFollowUp = async (partnerId: string, note: string) => {
     try {
@@ -1980,9 +2442,7 @@ const Dashboard: React.FC = () => {
 
   const lastRefreshedLabel = useMemo(() => {
     if (!lastSyncedAt) return undefined;
-    const d = new Date(lastSyncedAt);
-    if (Number.isNaN(d.getTime())) return undefined;
-    return d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+    return formatIstTime(lastSyncedAt);
   }, [lastSyncedAt]);
 
   const scrollToLedger = () => {
@@ -1999,16 +2459,52 @@ const Dashboard: React.FC = () => {
 
   const activeFilterCount =
     (filters.territory !== 'all' ? 1 : 0) +
+    (filters.district !== 'all' ? 1 : 0) +
     (filters.division !== 'all' ? 1 : 0) +
-    (filters.owner !== 'all' ? 1 : 0);
+    (filters.owner !== 'all' ? 1 : 0) +
+    (filters.tier !== 'all' ? 1 : 0) +
+    (filters.cohort !== 'all' ? 1 : 0) +
+    (filters.paymentHealth !== 'all' ? 1 : 0) +
+    (filters.dlStatus !== 'all' ? 1 : 0);
 
   const prevMonthShort = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth() - 1, 1).toLocaleDateString('en-US', { month: 'short' });
   const activePartnersCount = scopedCustomers.filter((c) => (c.salesThisMonth || 0) > 0).length;
   const overduePartnersCount = allPartners.filter((p) => p.overdueAmount > 0).length;
   const receivablesPartnersCount = allPartners.filter((p) => p.outstanding > 0).length;
+  const silentChurnPartnersCount = allPartners.filter((p) => p.isSilentChurnRisk).length;
+  const silentChurnRevenueAtRisk = Math.round(
+    allPartners
+      .filter((p) => p.isSilentChurnRisk)
+      .reduce((s, p) => s + (p.rolling3mAvg > 0 ? p.rolling3mAvg : p.avg6MoSales), 0),
+  );
+  const dlAlertCount = attentionItems.filter((i) => i.filterCategories?.includes('dl-expiry')).length;
+
+  const monthDrilldownRows = useMemo(() => {
+    if (!selectedMonthBucket) return [];
+    const targetLabel = selectedMonthBucket.trim().toLowerCase();
+    const byCustomer = new Map<string, { id: string; name: string; territory: string; amount: number; count: number }>();
+    scopedSales.forEach((s) => {
+      const sd = parseLocalDate(s.date);
+      if (Number.isNaN(sd.getTime())) return;
+      const lbl = sd.toLocaleDateString('en-US', { month: 'short', year: '2-digit' }).toLowerCase();
+      if (lbl !== targetLabel) return;
+      const cust = scopedCustomers.find((c) => c.id === s.customerId);
+      const entry = byCustomer.get(s.customerId) || {
+        id: s.customerId,
+        name: cust?.firmName || 'Customer',
+        territory: cust?.state || 'Unspecified',
+        amount: 0,
+        count: 0,
+      };
+      entry.amount += Number(s.amount) || 0;
+      entry.count += 1;
+      byCustomer.set(s.customerId, entry);
+    });
+    return Array.from(byCustomer.values()).sort((a, b) => b.amount - a.amount);
+  }, [selectedMonthBucket, scopedSales, scopedCustomers]);
 
   return (
-    <div className="flex flex-col gap-3.5 rounded-2xl bg-[#F3F6FA] dark:bg-[#070D19] p-1 md:p-2 -mx-1 md:-mx-2">
+    <div className="flex flex-col gap-3 rounded-2xl bg-[#F4F6F9] dark:bg-[#070D19] p-1 md:p-2 pb-24 -mx-1 md:-mx-2">
       {authError && (
         <div className="rounded-lg border border-destructive/40 bg-destructive-soft p-4 text-destructive">
           <h3 className="font-semibold text-sm mb-1">Authentication Database Error</h3>
@@ -2087,8 +2583,8 @@ const Dashboard: React.FC = () => {
         </div>
       )}
 
-      {/* ZONE 1: Single-Row Sticky Command Ribbon (56px) */}
-      <header className="sticky top-0 z-20 flex min-h-[56px] items-center justify-between gap-2.5 rounded-xl border border-[#E2E8F0] dark:border-[#1E293B] bg-white/95 dark:bg-[#0F172A]/95 px-3.5 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.04)] backdrop-blur-md">
+      {/* ZONE 1: Single-Row Sticky Command Ribbon (z-30 so charts never bleed over!) */}
+      <header className="sticky top-0 z-30 flex min-h-[52px] items-center justify-between gap-2.5 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 px-3.5 py-1.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] backdrop-blur-md">
         {/* Left: Title + Live Status + Refresh */}
         <div className="flex min-w-0 items-center gap-2.5 shrink-0">
           <div className="min-w-0">
@@ -2137,7 +2633,7 @@ const Dashboard: React.FC = () => {
               aria-label="Territory"
               value={filters.territory}
               onChange={(e) => setFilters({ ...filters, territory: e.target.value })}
-              className="h-[34px] max-w-[132px] appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 pl-2 pr-6 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:border-[#1E3A8A] focus:outline-none"
+              className="h-[34px] max-w-[172px] appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 pl-2.5 pr-6 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:border-[#1E3A8A] focus:outline-none truncate"
             >
               {territoryOptions.map((o) => (
                 <option key={o.value} value={o.value}>{o.label}</option>
@@ -2172,6 +2668,142 @@ const Dashboard: React.FC = () => {
               ))}
             </select>
             <ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 size-3 text-slate-400" />
+          </div>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setIsAdvancedFiltersOpen((v) => !v)}
+              className="inline-flex h-[34px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 cursor-pointer whitespace-nowrap"
+              title="More filters & saved views"
+            >
+              <SlidersHorizontal className="size-3.5" />
+              <span>More</span>
+              {activeFilterCount > 0 && (
+                <span className="rounded-full bg-[#0F1E3D] px-1.5 text-[10px] font-bold text-white tabular-nums">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+
+            {isAdvancedFiltersOpen && (
+              <div className="absolute right-0 top-10 z-50 w-80 space-y-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3.5 shadow-xl text-xs">
+                <div className="flex items-center justify-between border-b border-border pb-2">
+                  <span className="font-bold text-foreground inline-flex items-center gap-1.5">
+                    <BookmarkCheck className="size-3.5 text-[#1E3A8A]" />
+                    Advanced Filters &amp; Views
+                  </span>
+                  <button type="button" onClick={() => setIsAdvancedFiltersOpen(false)} className="cursor-pointer">
+                    <X className="size-3.5 text-muted-foreground" />
+                  </button>
+                </div>
+
+                {/* 1-Click Saved Views */}
+                <div className="space-y-1.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Quick Views</span>
+                  <div className="flex flex-wrap gap-1">
+                    {[
+                      { id: 'default', label: 'All Active' },
+                      { id: 'my-overdue', label: 'Overdue AR' },
+                      { id: 'silent-churn', label: 'Silent Churn' },
+                      { id: 'dl-expiring', label: 'DL Alerts' },
+                      { id: 'zero-billed', label: '₹0 MTD' },
+                    ].map((pv) => (
+                      <button
+                        key={pv.id}
+                        type="button"
+                        onClick={() => {
+                          applySavedViewPreset(pv.id);
+                          setIsAdvancedFiltersOpen(false);
+                        }}
+                        className={`rounded-md px-2 py-1 text-[10.5px] font-semibold cursor-pointer ${
+                          activePreset === pv.id
+                            ? 'bg-[#0F1E3D] text-white'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
+                        }`}
+                      >
+                        {pv.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-1">
+                    <span className="text-[10px] font-semibold text-muted-foreground">District</span>
+                    <select
+                      value={filters.district}
+                      onChange={(e) => setFilters({ ...filters, district: e.target.value })}
+                      className="h-8 w-full rounded-md border border-border bg-background px-2 text-[11px]"
+                    >
+                      <option value="all">All Districts</option>
+                      {districtOptions.map((d) => <option key={d} value={d}>{d}</option>)}
+                    </select>
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[10px] font-semibold text-muted-foreground">Tier</span>
+                    <select
+                      value={filters.tier}
+                      onChange={(e) => setFilters({ ...filters, tier: e.target.value })}
+                      className="h-8 w-full rounded-md border border-border bg-background px-2 text-[11px]"
+                    >
+                      <option value="all">All Tiers</option>
+                      {['Platinum', 'Gold', 'Silver', 'Bronze', 'Dead'].map((tr) => <option key={tr} value={tr}>{tr}</option>)}
+                    </select>
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[10px] font-semibold text-muted-foreground">Cohort</span>
+                    <select
+                      value={filters.cohort}
+                      onChange={(e) => setFilters({ ...filters, cohort: e.target.value })}
+                      className="h-8 w-full rounded-md border border-border bg-background px-2 text-[11px]"
+                    >
+                      <option value="all">All Cohorts</option>
+                      {['Scaling', 'Steady', 'Slipping', 'At-Risk'].map((ch) => <option key={ch} value={ch}>{ch}</option>)}
+                    </select>
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[10px] font-semibold text-muted-foreground">Payment Health</span>
+                    <select
+                      value={filters.paymentHealth}
+                      onChange={(e) => setFilters({ ...filters, paymentHealth: e.target.value })}
+                      className="h-8 w-full rounded-md border border-border bg-background px-2 text-[11px]"
+                    >
+                      <option value="all">All</option>
+                      <option value="overdue">Overdue 31d+</option>
+                      <option value="credit-hold">Credit Hold</option>
+                      <option value="clear">Clear</option>
+                    </select>
+                  </label>
+                  <label className="col-span-2 space-y-1">
+                    <span className="text-[10px] font-semibold text-muted-foreground">DL 20B / 21B Compliance</span>
+                    <select
+                      value={filters.dlStatus}
+                      onChange={(e) => setFilters({ ...filters, dlStatus: e.target.value })}
+                      className="h-8 w-full rounded-md border border-border bg-background px-2 text-[11px]"
+                    >
+                      <option value="all">All Accounts</option>
+                      <option value="alert">Any DL Alert (Expired / &le;60d)</option>
+                      <option value="expired">Expired / On Hold</option>
+                      <option value="expiring">Expiring in &le;60d</option>
+                    </select>
+                  </label>
+                </div>
+
+                {activeFilterCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      applySavedViewPreset('default');
+                      setIsAdvancedFiltersOpen(false);
+                    }}
+                    className="w-full h-7 rounded-md border border-border text-[11px] font-semibold text-muted-foreground hover:bg-muted cursor-pointer"
+                  >
+                    Clear All Filters
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -2239,12 +2871,12 @@ const Dashboard: React.FC = () => {
               <button
                 type="button"
                 onClick={() => navigate('/call-mode')}
-                title={`Resume Call Mode${callSessionPrevDay ? ' (previous session)' : ''}: ${callModeSession.entityName}`}
+                title={`Resume Call Mode${callSessionPrevDay ? ' (previous session)' : ''}: ${callModeSession.lastEntityName || 'Active Session'}`}
                 className="inline-flex h-full items-center gap-1.5 pl-2.5 pr-2 text-xs font-bold hover:bg-emerald-700 cursor-pointer whitespace-nowrap"
               >
                 <Play className="size-3 fill-current shrink-0" />
-                <span className="max-w-[210px] truncate">
-                  Resume: {callModeSession.entityName}
+                <span className="max-w-[190px] truncate">
+                  Resume: {callModeSession.lastEntityName || 'Call Queue'}
                 </span>
               </button>
               <button
@@ -2264,6 +2896,44 @@ const Dashboard: React.FC = () => {
 
           <button
             type="button"
+            title="Open 1-page printable Boardroom PDF Snapshot"
+            onClick={() => {
+              const ok = openBoardroomPdfSnapshot({
+                scopeLabel,
+                periodMonthLabel,
+                generatedAt: new Date(),
+                billedMtd: currentMtdBilled,
+                target: scopedMonthlyTarget,
+                eomRunRate,
+                cashCollectedMtd: workingCapitalMetrics.cashCollectedMtd,
+                collectionEfficiencyPct: workingCapitalMetrics.collectionEfficiencyPct,
+                totalReceivables: totalOutstandingAmount,
+                overdue31Plus: receivablesAging.overdue31Plus,
+                dsoDays: workingCapitalMetrics.dsoDays,
+                dueIn7Days: receivablesAging.dueIn7Days,
+                activePartnersMtd: activePartnersCount,
+                activePartners90d: workingCapitalMetrics.activePartners90d,
+                totalPartners: scopedCustomers.length,
+                avgOrderValue: workingCapitalMetrics.avgOrderValue,
+                chequeReturnCount: complianceAndTatMetrics.chequeReturnAccounts,
+                missingGstCount: complianceAndTatMetrics.missingGstCount,
+                dlAlertCount,
+                monopolyExpiringCount: complianceAndTatMetrics.monopolyExpiringCount,
+                avgDispatchTatDays: complianceAndTatMetrics.avgDispatchTatDays,
+                territories,
+                executives,
+                topRiskPartners: allPartners.filter((p) => p.overdueAmount > 0 || p.isSilentChurnRisk),
+              });
+              if (!ok) addToast('Popup blocked — allow popups to print Boardroom PDF', 'error');
+            }}
+            className="hidden md:inline-flex h-[34px] shrink-0 items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+          >
+            <Printer className="size-3.5" />
+            <span className="hidden 2xl:inline">Board PDF</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setIsAddClientOpen(true)}
             className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-lg bg-[#0F1E3D] hover:bg-[#1E3A8A] dark:bg-blue-600 dark:hover:bg-blue-500 px-3 text-xs font-semibold text-white shadow-xs cursor-pointer whitespace-nowrap"
           >
@@ -2277,14 +2947,46 @@ const Dashboard: React.FC = () => {
         <DashboardSkeleton />
       ) : (
         <>
-          {/* ZONE 2: Executive Pulse KPI Strip (4 Compact Hero Cards, 1 Row) */}
+          {/* ZONE 1B: Dismissible Executive Morning Brief */}
+          <MorningBriefBar
+            monthLabel={periodMonthLabel}
+            billedMtd={currentMtdBilled}
+            target={scopedMonthlyTarget}
+            mtdDeltaPct={mtdSameDayComp.deltaPct}
+            prevMonthLabel={`${prevMonthShort} pace`}
+            revenueAtRisk={silentChurnRevenueAtRisk}
+            silentChurnCount={silentChurnPartnersCount}
+            overdueAmount={totalOverdueAmount}
+            dlAlertCount={dlAlertCount}
+            openProformasCount={opsPulse.proformaPipeline?.totalOpen ?? 0}
+            openProformasValue={opsPulse.proformaPipeline?.openValue ?? 0}
+            margSyncHoursAgo={opsPulse.margSyncHoursAgo}
+            latestMargSyncAt={opsPulse.latestMargSyncAt}
+            margSyncAvailable={opsPulse.margSyncAvailable}
+            onJumpChurn={() => setRadarExternalTab('churn')}
+            onJumpOverdue={() => setIntelligenceTab('aging')}
+            onJumpDl={() => setRadarExternalTab('dl-expiry')}
+            onJumpPipeline={() => setIntelligenceTab('ops')}
+            onJumpMargSync={() => navigate('/marg-sync')}
+          />
+
+          {/* ZONE 2: Calm MNC-Grade 5-Tile Executive Pulse KPI Strip */}
           <ExecutivePulseKpis
             billedMtd={authoritativeSales}
-            invoiceCount={scopedSales.length}
+            periodLabel={
+              filters.period === 'this-month'
+                ? 'Billed Sales (MTD)'
+                : filters.period === 'last-30d'
+                  ? 'Billed Sales (30D)'
+                  : filters.period === 'last-90d'
+                    ? 'Billed Sales (90D)'
+                    : 'Billed Sales (All)'
+            }
+            periodInvoiceCount={workingCapitalMetrics.mtdInvoiceCount}
             eomRunRate={eomRunRate}
             mtdDeltaPct={mtdSameDayComp.deltaPct}
             prevMonthLabel={`${prevMonthShort} pace`}
-            sparkline={billedSparkline}
+            cumulativeSparkline={cumulativeSparkline}
             target={{
               periodLabel: `${periodMonthLabel} (${scopeLabel})`,
               cutoffLabel: `Through ${shortMonthName} ${dayOfMonth} (Day ${dayOfMonth} of ${daysInMonth})`,
@@ -2303,15 +3005,24 @@ const Dashboard: React.FC = () => {
               source: 'Target from Settings',
               note: seasonalPacing.note,
             }}
+            cashCollectedMtd={workingCapitalMetrics.cashCollectedMtd}
+            paymentCountMtd={workingCapitalMetrics.paymentCountMtd}
+            collectionEfficiencyPct={workingCapitalMetrics.collectionEfficiencyPct}
             totalReceivables={totalOutstandingAmount}
             totalOverdue={totalOverdueAmount}
             overdueCount={overduePartnersCount}
             receivablesCount={receivablesPartnersCount}
+            dsoDays={workingCapitalMetrics.dsoDays}
+            dueIn7Days={receivablesAging.dueIn7Days}
             agingSegments={receivablesAging.kpiSegments}
-            activePartners={activePartnersCount}
+            activePartnersMtd={activePartnersCount}
+            activePartners90d={workingCapitalMetrics.activePartners90d}
             totalPartners={scopedCustomers.length}
+            avgOrderValue={workingCapitalMetrics.avgOrderValue}
+            zeroBilledCount={Math.max(0, scopedCustomers.length - activePartnersCount)}
             onInspectSales={() => setDrilldownKpi('billed-sales')}
             onInspectTarget={() => setDrilldownKpi('target-attainment')}
+            onInspectCollections={() => setIntelligenceTab('aging')}
             onInspectReceivables={() => setIntelligenceTab('aging')}
             onInspectActivation={() => setDrilldownKpi('active-partners')}
             onClickZeroBilled={() => {
@@ -2322,18 +3033,19 @@ const Dashboard: React.FC = () => {
             }}
           />
 
-          {/* ZONE 3: Asymmetric Command Stage (65% Left / 35% Right — Equal 440px Height on Desktop) */}
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 items-stretch">
-            {/* Left Canvas (8 cols): Unified 3-Tab Intelligence Canvas */}
-            <div className="xl:col-span-8 flex flex-col rounded-xl border border-[#E2E8F0] dark:border-[#1E293B] bg-white dark:bg-[#0F172A] shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden xl:h-[440px]">
+          {/* ZONE 3: Asymmetric Command Stage (67% Left / 33% Right — Clean z-0 Isolation) */}
+          <div className="isolate z-0 grid grid-cols-1 gap-3.5 xl:grid-cols-12 items-stretch">
+            {/* Left Canvas (8 cols): Unified 4-Tab Intelligence Canvas */}
+            <div className="xl:col-span-8 flex flex-col rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#0F172A] shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden xl:min-h-[480px]">
               {/* Single-Row Header with Segmented Tabs */}
-              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 px-4 py-2.5">
-                <div role="tablist" aria-label="Intelligence Canvas" className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5 text-[11px] font-semibold">
+              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 px-4 py-2">
+                <div role="tablist" aria-label="Intelligence Canvas" className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5 text-[11px] font-semibold overflow-x-auto">
                   {(
                     [
-                      { id: 'trajectory' as const, label: 'Sales Trajectory' },
-                      { id: 'aging' as const, label: 'Receivables & Aging' },
-                      { id: 'mix' as const, label: 'Division & Territory Mix' },
+                      { id: 'trajectory' as const, label: 'Revenue & Forecast' },
+                      { id: 'aging' as const, label: 'Working Capital & AR' },
+                      { id: 'mix' as const, label: 'Divisions, SKUs & Territory' },
+                      { id: 'ops' as const, label: 'Pipeline & Sync' },
                     ]
                   ).map((t) => (
                     <button
@@ -2357,7 +3069,7 @@ const Dashboard: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setActiveSelection(null)}
-                    className="inline-flex items-center gap-1 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 px-2.5 py-0.5 text-[11px] font-semibold text-[#1E3A8A] dark:text-blue-300 hover:bg-blue-100 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 px-2.5 py-0.5 text-[10.5px] font-semibold text-[#1E3A8A] dark:text-blue-300 hover:bg-blue-100 cursor-pointer"
                   >
                     <X className="size-3" />
                     Reset to Overall Company
@@ -2372,6 +3084,7 @@ const Dashboard: React.FC = () => {
                     embedded
                     range={trendRange}
                     series={activeTrendSeries}
+                    eomRunRate={eomRunRate}
                     customStartDate={customStartDate}
                     customEndDate={customEndDate}
                     activeSelection={activeSelection}
@@ -2380,6 +3093,9 @@ const Dashboard: React.FC = () => {
                     territories={territories}
                     onSelectEntity={handleSelectEntityFromTrend}
                     onViewFullRecord={() => handleOpenFullRecord(activeSelection)}
+                    onInspectBucket={(bucketLabel) => {
+                      if (activeTrendSeries.isMonthly) setSelectedMonthBucket(bucketLabel);
+                    }}
                     onCustomDateChange={(start, end) => {
                       setCustomStartDate(start);
                       setCustomEndDate(end);
@@ -2394,216 +3110,83 @@ const Dashboard: React.FC = () => {
                     buckets={receivablesAging.buckets}
                     totalOutstanding={receivablesAging.totalOutstanding}
                     overdue31Plus={receivablesAging.overdue31Plus}
+                    dueIn7Days={receivablesAging.dueIn7Days}
+                    dsoDays={workingCapitalMetrics.dsoDays}
+                    collectionEfficiencyPct={workingCapitalMetrics.collectionEfficiencyPct}
+                    weightedAvgAgeDays={receivablesAging.weightedAvgAgeDays}
+                    chequeReturnAccounts={complianceAndTatMetrics.chequeReturnAccounts}
+                    chequeReturnTotal={complianceAndTatMetrics.chequeReturnTotal}
+                    creditLimitUsedPct={complianceAndTatMetrics.creditLimitUsedPct}
+                    creditLimitTotal={complianceAndTatMetrics.creditLimitTotal}
+                    topDebtors={receivablesAging.topDebtors}
                     scopeLabel={scopeLabel}
                     activeBucketKey={activeAgingBucket}
                     onBucketClick={handleAgingBucketClick}
+                    onSelectDebtor={(partnerId) => openPartnerSidePanel(partnerId, 'invoices')}
                   />
                 )}
 
                 {intelligenceTab === 'mix' && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5 h-full">
-                    {/* Left Half: Horizontal Ranked Bar List (Division Revenue) */}
-                    <div className="flex flex-col gap-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <h3 className="text-[13px] font-semibold text-slate-900 dark:text-white">
-                            Division Revenue
-                          </h3>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {periodBadgeLabel} · Ranked share
-                          </p>
-                        </div>
-                        <span className="text-xs font-bold text-slate-900 dark:text-white tabular-nums">
-                          {formatLakh(authoritativeSales)}
-                        </span>
-                      </div>
+                  <DivisionTerritoryMixTab
+                    periodBadgeLabel={periodBadgeLabel}
+                    totalRevenue={authoritativeSales}
+                    divisionRevenueMix={divisionRevenueMix}
+                    topSkus={topSkusBundle.topSkus}
+                    avgSkusPerPartner={topSkusBundle.avgSkusPerPartner}
+                    singleSkuPartnerCount={topSkusBundle.singleSkuPartnerCount}
+                    territories={territories}
+                    territoryCommandSummary={territoryCommandSummary}
+                    growthBridge={opsPulse.growthBridge}
+                    vacantWithActiveLeadsCount={vacantWithActiveLeadsCount}
+                    activePartnersCount={activePartnersCount}
+                    totalPartnersCount={scopedCustomers.length}
+                    catalogSkuCount={products.length}
+                    isSuperAdmin={isOwnerSuperAdmin}
+                    showSuperAdminMargin={showSuperAdminMargin}
+                    onToggleSuperAdminMargin={() => setShowSuperAdminMargin((v) => !v)}
+                    onNavigateProducts={() => navigate('/products')}
+                    onNavigateTerritoryAnalytics={(focus) =>
+                      navigate(focus ? `/analytics?tab=territory&filter=${encodeURIComponent(focus)}` : '/analytics?tab=territory')
+                    }
+                    onNavigateLeads={() => navigate('/leads')}
+                    onExportVacantCsv={() => {
+                      exportVacantDistrictsMetaAdsCsv(territoryCommandSummary, 'all36');
+                      addToast(`Exported ${territoryCommandSummary.vacantDistrictCount} vacant districts for Meta Ads.`, 'success');
+                    }}
+                  />
+                )}
 
-                      {divisionRevenueMix.length === 0 || authoritativeSales <= 0 ? (
-                        <div className="rounded-lg border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-                          No billed division revenue in this scope.
-                        </div>
-                      ) : (
-                        <div className="flex flex-col gap-2.5">
-                          {divisionRevenueMix.map((slice, idx) => (
-                            <div key={slice.division} className="space-y-1">
-                              <div className="flex items-center justify-between text-xs tabular-nums">
-                                <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
-                                  {slice.division}
-                                </span>
-                                <span className="text-slate-600 dark:text-slate-300 shrink-0 ml-2">
-                                  <strong className="text-slate-900 dark:text-white">{formatLakh(slice.amount)}</strong> · {slice.sharePct}%
-                                </span>
-                              </div>
-                              <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                                <div
-                                  className={`h-full rounded-full ${
-                                    idx === 0
-                                      ? 'bg-[#1E3A8A] dark:bg-blue-500'
-                                      : idx === 1
-                                        ? 'bg-emerald-600 dark:bg-emerald-500'
-                                        : 'bg-indigo-500 dark:bg-indigo-400'
-                                  }`}
-                                  style={{ width: `${Math.max(3, slice.sharePct)}%` }}
-                                />
-                              </div>
-                            </div>
-                          ))}
-                          {divisionRevenueMix.length === 1 && /other/i.test(divisionRevenueMix[0].division) && (
-                            <div className="mt-1 space-y-3">
-                              <button
-                                type="button"
-                                onClick={() => navigate('/products')}
-                                className="w-full inline-flex items-center justify-center rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300 hover:bg-amber-100 cursor-pointer"
-                              >
-                                Tag products to divisions in /products to unlock split →
-                              </button>
-
-                              {/* Concise Executive Billing Summary so Left Half Stays Balanced */}
-                              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/35 p-3 space-y-2.5">
-                                <div className="flex items-center justify-between text-[11px]">
-                                  <span className="font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                    Top Billing Territories (MTD)
-                                  </span>
-                                  <span className="text-slate-500 dark:text-slate-400 tabular-nums">
-                                    {activePartnersCount} active · {Math.max(0, scopedCustomers.length - activePartnersCount)} zero-billed
-                                  </span>
-                                </div>
-                                <div className="space-y-1.5">
-                                  {territories
-                                    .filter((t) => t.billed > 0)
-                                    .sort((a, b) => b.billed - a.billed)
-                                    .slice(0, 3)
-                                    .map((t) => {
-                                      const share = authoritativeSales > 0 ? Math.round((t.billed / authoritativeSales) * 100) : 0;
-                                      return (
-                                        <div key={t.state} className="flex items-center justify-between gap-2 text-xs tabular-nums">
-                                          <span className="truncate font-medium text-slate-800 dark:text-slate-200">
-                                            {t.state}
-                                          </span>
-                                          <div className="flex items-center gap-2 shrink-0">
-                                            <div className="hidden sm:block h-1.5 w-16 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
-                                              <div
-                                                className="h-full rounded-full bg-[#1E3A8A] dark:bg-blue-500"
-                                                style={{ width: `${Math.max(6, share)}%` }}
-                                              />
-                                            </div>
-                                            <span className="font-semibold text-slate-900 dark:text-white w-14 text-right">
-                                              {formatLakh(t.billed)}
-                                            </span>
-                                          </div>
-                                        </div>
-                                      );
-                                    })}
-                                  {territories.every((t) => t.billed <= 0) && (
-                                    <p className="text-[11px] text-slate-500">No territory billing recorded yet.</p>
-                                  )}
-                                </div>
-                                <div className="flex items-center justify-between border-t border-slate-200/70 dark:border-slate-700/70 pt-2 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
-                                  <span>Catalog SKUs: <strong className="text-foreground">{products.length}</strong></span>
-                                  <span>Active Accounts: <strong className="text-emerald-700 dark:text-emerald-400">{activePartnersCount}/{scopedCustomers.length}</strong></span>
-                                </div>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Right Half: Territory Coverage Command */}
-                    <div className="flex flex-col justify-between gap-3 md:border-l md:border-slate-200 dark:md:border-slate-800 md:pl-5">
-                      <div>
-                        <h3 className="text-[13px] font-semibold text-slate-900 dark:text-white">
-                          Territory Coverage Command
-                        </h3>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          36 States &amp; UTs · {territoryCommandSummary.totalDistricts} Total Districts
-                        </p>
-                      </div>
-
-                      <div className="space-y-2.5">
-                        <div className="flex items-center justify-between rounded-lg border border-purple-200/70 dark:border-purple-900/50 bg-purple-50/50 dark:bg-purple-950/20 px-3 py-2.5">
-                          <div>
-                            <span className="inline-flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-purple-700 dark:text-purple-300">
-                              <Lock className="size-3" /> Monopoly Districts
-                            </span>
-                            <p className="text-lg font-bold text-slate-900 dark:text-white tabular-nums">
-                              {territoryCommandSummary.monopolyDistrictCount}
-                            </p>
-                          </div>
-                          <span className="text-xs font-bold text-purple-700 dark:text-purple-300 tabular-nums">
-                            {formatLakh(territoryCommandSummary.monopolyBusinessTotal)}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center justify-between rounded-lg border border-teal-200/70 dark:border-teal-900/50 bg-teal-50/50 dark:bg-teal-950/20 px-3 py-2.5">
-                          <div>
-                            <span className="inline-flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
-                              <Users className="size-3" /> Non-Monopoly
-                            </span>
-                            <p className="text-lg font-bold text-slate-900 dark:text-white tabular-nums">
-                              {territoryCommandSummary.nonMonopolyDistrictCount}{' '}
-                              <span className="text-[11px] font-medium text-slate-500">
-                                ({territoryCommandSummary.nonMonopolyPartnerCount} pts)
-                              </span>
-                            </p>
-                          </div>
-                          <span className="text-xs font-bold text-teal-700 dark:text-teal-300 tabular-nums">
-                            {formatLakh(territoryCommandSummary.nonMonopolyBusinessTotal)}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center justify-between rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/40 px-3 py-2.5">
-                          <div>
-                            <span className="inline-flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                              <MapPin className="size-3" /> Vacant Districts
-                            </span>
-                            <p className="text-lg font-bold text-slate-900 dark:text-white tabular-nums">
-                              {territoryCommandSummary.vacantDistrictCount}
-                            </p>
-                          </div>
-                          <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 tabular-nums">
-                            of {territoryCommandSummary.totalDistricts} total
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            exportVacantDistrictsMetaAdsCsv(territoryCommandSummary, 'all36');
-                            addToast(`Exported ${territoryCommandSummary.vacantDistrictCount} vacant districts for Meta Ads.`, 'success');
-                          }}
-                          className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-[11px] font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-                        >
-                          <Download className="size-3.5" />
-                          Export Vacant CSV
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => navigate('/analytics?tab=territory')}
-                          className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-[#0F1E3D] hover:bg-[#1E3A8A] dark:bg-blue-600 px-2.5 text-[11px] font-semibold text-white cursor-pointer whitespace-nowrap"
-                        >
-                          Open Command Block
-                          <ArrowRight className="size-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
+                {intelligenceTab === 'ops' && (
+                  <OpsGrowthBridgeTab
+                    opsPulse={opsPulse}
+                    vacantWithActiveLeadsCount={vacantWithActiveLeadsCount}
+                    missingGstCount={complianceAndTatMetrics.missingGstCount}
+                    dlAlertCount={dlAlertCount}
+                    monopolyExpiringCount={complianceAndTatMetrics.monopolyExpiringCount}
+                    avgDispatchTatDays={complianceAndTatMetrics.avgDispatchTatDays}
+                    dispatchedInvoiceCount={complianceAndTatMetrics.dispatchedInvoiceCount}
+                    onNavigateMargSync={() => navigate('/marg-sync')}
+                    onNavigateLeads={() => navigate('/leads')}
+                    onNavigateProformas={() => navigate('/leads/proformas')}
+                    onNavigateActivity={() => navigate('/activity')}
+                  />
                 )}
               </div>
             </div>
 
             {/* Right Rail (4 cols): Unified Priority Action Radar */}
-            <div className="xl:col-span-4 xl:h-[440px]">
+            <div className="xl:col-span-4 xl:h-[480px]">
               <PriorityActionRadar
                 items={attentionItems}
                 partners={allPartners}
                 assignableOwners={assignableOwners}
+                externalTab={radarExternalTab}
+                onExternalTabHandled={() => setRadarExternalTab(null)}
                 onViewAll={() => setIsActionQueueOpen(true)}
                 onSelectPartner={(partnerId) => openPartnerSidePanel(partnerId, 'overview')}
                 onItemAction={handleAttentionAction}
                 onAssignOwner={handleAssignOwner}
+                onMarkResolved={handleMarkAttentionResolved}
                 onLaunchCallMode={handleLaunchCallMode}
               />
             </div>
@@ -2629,7 +3212,7 @@ const Dashboard: React.FC = () => {
                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
-                    Action Queue ({worklistCounts.all})
+                    Action Queue ({visiblePartners.length})
                   </button>
                   <button
                     type="button"
@@ -2671,12 +3254,56 @@ const Dashboard: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  onClick={() => downloadPartnersCsv(visiblePartners)}
-                  disabled={visiblePartners.length === 0}
+                  onClick={() => {
+                    downloadDashboardXlsx({
+                      partners: visiblePartners,
+                      territories,
+                      executives,
+                      scopeLabel,
+                      periodMonthLabel,
+                      summaryKpis: [
+                        { Metric: 'Billed Sales MTD (INR)', Value: currentMtdBilled },
+                        { Metric: 'Monthly Target (INR)', Value: scopedMonthlyTarget },
+                        { Metric: 'EOM Run-Rate (INR)', Value: eomRunRate },
+                        { Metric: 'Cash Collected MTD (INR)', Value: workingCapitalMetrics.cashCollectedMtd },
+                        { Metric: 'CEI (%)', Value: workingCapitalMetrics.collectionEfficiencyPct ?? '' },
+                        { Metric: 'Total Receivables (INR)', Value: totalOutstandingAmount },
+                        { Metric: 'Overdue 31d+ (INR)', Value: receivablesAging.overdue31Plus },
+                        { Metric: 'DSO (Days)', Value: workingCapitalMetrics.dsoDays ?? '' },
+                        { Metric: 'Due Next 7d (INR)', Value: receivablesAging.dueIn7Days },
+                        { Metric: 'Active Partners 90D', Value: `${workingCapitalMetrics.activePartners90d}/${scopedCustomers.length}` },
+                        { Metric: 'Active Partners MTD', Value: activePartnersCount },
+                        { Metric: 'Avg Dispatch TAT (Days)', Value: complianceAndTatMetrics.avgDispatchTatDays ?? '' },
+                        { Metric: 'Missing GST Accounts', Value: complianceAndTatMetrics.missingGstCount },
+                        { Metric: 'DL 20B/21B Alerts', Value: dlAlertCount },
+                      ],
+                    });
+                    addToast('Downloaded multi-sheet Excel workbook (.xlsx)', 'success');
+                  }}
+                  disabled={allPartners.length === 0}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-50 cursor-pointer"
+                >
+                  <FileSpreadsheet className="size-3.5 text-emerald-700 dark:text-emerald-400" />
+                  Excel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (ledgerTab === 'queue') {
+                      downloadPartnersCsv(visiblePartners);
+                    } else if (matrixViewMode === 'territory') {
+                      downloadTerritoriesCsv(territories);
+                    } else if (matrixViewMode === 'executive') {
+                      downloadExecutivesCsv(executives);
+                    } else {
+                      downloadPartnersCsv(allPartners, 'partner-trajectory-matrix.csv');
+                    }
+                  }}
+                  disabled={ledgerTab === 'queue' ? visiblePartners.length === 0 : allPartners.length === 0}
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-50 cursor-pointer"
                 >
                   <Download className="size-3.5" />
-                  Export CSV
+                  CSV
                 </button>
               </div>
             </div>
@@ -2694,13 +3321,14 @@ const Dashboard: React.FC = () => {
                 onTabChange={setWorklistTab}
                 onRowClick={(partner) => openPartnerSidePanel(partner.id, 'overview')}
                 onAction={handlePartnerAction}
+                onLaunchCallMode={handleLaunchCallMode}
                 onAutoRouteUnassigned={handleAutoRouteUnassigned}
                 onExportCsv={() => downloadPartnersCsv(visiblePartners)}
                 onClearFilters={() => {
                   setSearchQuery('');
                   setActiveAgingBucket(null);
                   setWorklistTab('all');
-                  setFilters({ ...filters, territory: 'all', division: 'all', owner: 'all' });
+                  applySavedViewPreset('default');
                 }}
               />
             ) : (
@@ -2714,13 +3342,19 @@ const Dashboard: React.FC = () => {
                 viewMode={matrixViewMode}
                 activeSelection={activeSelection}
                 getEntityTrendSeries={(sel) => buildSelectionTrendSeries(sel, '1y')}
+                telemetrySource={opsPulse.telemetrySource}
                 dayOfMonth={dayOfMonth}
                 unassignedCount={unassignedCount}
                 unassignedOverdue={unassignedOverdue}
                 isRouting={isRoutingUnassigned}
                 isSyncingTiers={isSyncingTiers}
+                isSuperAdmin={isOwnerSuperAdmin}
                 allocationNote={`Planning estimate only: ${formatLakh(scopedMonthlyTarget)} monthly target split proportionally across normalized territories by 6-month baseline sales share. Territories with ₹0 baseline show "No target".`}
                 onViewModeChange={setMatrixViewMode}
+                onOpenTierSettings={() => {
+                  setTierDraft(tierThresholds);
+                  setIsTierSettingsOpen(true);
+                }}
                 onSelectEntity={(sel) => {
                   setActiveSelection(sel);
                   if (sel) {
@@ -2741,6 +3375,7 @@ const Dashboard: React.FC = () => {
                 }}
                 onAutoRouteUnassigned={handleAutoRouteUnassigned}
                 onUpdateQuota={handleUpdateExecutiveQuota}
+                onUpdateStateQuota={handleUpdateStateQuota}
                 onUpdateRole={handleUpdateExecutiveRole}
               />
             )}
@@ -2943,9 +3578,113 @@ const Dashboard: React.FC = () => {
       <PartnerComparisonDrawer
         open={compareDrawerPartnerIds.length >= 2}
         profiles={comparisonProfiles}
+        showSuperAdminMargin={isOwnerSuperAdmin && showSuperAdminMargin}
         onClose={() => setCompareDrawerPartnerIds([])}
         onSelectPartner={(partnerId) => openPartnerSidePanel(partnerId, 'overview')}
       />
+
+      {/* Monthly Bar Click Drilldown Modal (Works in Overall Company Scope!) */}
+      <OverlayDialog
+        open={selectedMonthBucket !== null}
+        variant="modal"
+        title={selectedMonthBucket ? `Sales Breakdown · ${selectedMonthBucket}` : 'Month Breakdown'}
+        description={`Scoped to ${scopeLabel} · Click any partner to inspect invoices`}
+        onClose={() => setSelectedMonthBucket(null)}
+      >
+        {monthDrilldownRows.length === 0 ? (
+          <p className="py-6 text-center text-xs text-muted-foreground">
+            No individual ledger sales rows recorded in {selectedMonthBucket}.
+          </p>
+        ) : (
+          <div className="divide-y divide-border">
+            {monthDrilldownRows.map((row) => (
+              <button
+                key={row.id}
+                type="button"
+                onClick={() => {
+                  setSelectedMonthBucket(null);
+                  openPartnerSidePanel(row.id, 'invoices');
+                }}
+                className="flex w-full items-center justify-between gap-2 py-2.5 px-1 text-left hover:bg-muted/50 rounded cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-foreground truncate">{row.name}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {row.territory} · {row.count} {row.count === 1 ? 'invoice' : 'invoices'}
+                  </p>
+                </div>
+                <span className="text-sm font-bold tabular-nums text-foreground shrink-0">
+                  {formatINR(row.amount)}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </OverlayDialog>
+
+      {/* Super Admin Configurable 90-Day Dynamic Tier Thresholds Modal */}
+      <OverlayDialog
+        open={isTierSettingsOpen}
+        variant="modal"
+        title="Configure 90-Day Dynamic Tier Cutoffs"
+        description="Customize realized 90-day billed revenue thresholds (persisted in Supabase once Phase 12 SQL runs)"
+        onClose={() => setIsTierSettingsOpen(false)}
+      >
+        <div className="space-y-3 text-xs">
+          <label className="block space-y-1">
+            <span className="font-semibold text-foreground">Platinum (≥ 90D ₹)</span>
+            <input
+              type="number"
+              min={1}
+              step={10000}
+              value={tierDraft.platinum90d}
+              onChange={(e) => setTierDraft((prev) => ({ ...prev, platinum90d: Number(e.target.value) || 0 }))}
+              className="h-9 w-full rounded-md border border-border bg-background px-3 tabular-nums"
+            />
+          </label>
+          <label className="block space-y-1">
+            <span className="font-semibold text-foreground">Gold (≥ 90D ₹)</span>
+            <input
+              type="number"
+              min={1}
+              step={10000}
+              value={tierDraft.gold90d}
+              onChange={(e) => setTierDraft((prev) => ({ ...prev, gold90d: Number(e.target.value) || 0 }))}
+              className="h-9 w-full rounded-md border border-border bg-background px-3 tabular-nums"
+            />
+          </label>
+          <label className="block space-y-1">
+            <span className="font-semibold text-foreground">Silver (≥ 90D ₹)</span>
+            <input
+              type="number"
+              min={1}
+              step={5000}
+              value={tierDraft.silver90d}
+              onChange={(e) => setTierDraft((prev) => ({ ...prev, silver90d: Number(e.target.value) || 0 }))}
+              className="h-9 w-full rounded-md border border-border bg-background px-3 tabular-nums"
+            />
+          </label>
+          <p className="text-[11px] text-muted-foreground">
+            Bronze: &gt; ₹0 or active ≤ 90d · Dead: ₹0 in 90d and &gt; 90d idle / never ordered.
+          </p>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setTierDraft(DEFAULT_TIER_THRESHOLDS)}
+              className="h-8 rounded-md border border-border px-3 text-xs font-medium text-foreground hover:bg-muted cursor-pointer"
+            >
+              Reset Defaults
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSaveTierThresholds()}
+              className="h-8 rounded-md bg-[#0F1E3D] px-3 text-xs font-semibold text-white hover:bg-[#1E3A8A] cursor-pointer"
+            >
+              Save Thresholds
+            </button>
+          </div>
+        </div>
+      </OverlayDialog>
 
       <AddClientDialog
         open={isAddClientOpen}

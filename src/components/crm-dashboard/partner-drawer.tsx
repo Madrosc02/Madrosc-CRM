@@ -12,8 +12,22 @@ import { OverlayDialog } from './overlay-dialog'
 import { StatusPill } from './panel'
 import type { FranchisePartner } from './types'
 
-const STATUS_LABEL = { overdue: 'Overdue', reactivation: 'Reactivation', upsell: 'Upsell ready' } as const
-const STATUS_TONE = { overdue: 'critical', reactivation: 'warning', upsell: 'info' } as const
+const STATUS_LABEL = {
+  overdue: 'Overdue',
+  reactivation: 'Reactivation',
+  cooling: 'Slipping',
+  onboarding: 'Onboarding',
+  active: 'Active',
+  upsell: 'Upsell ready',
+} as const
+const STATUS_TONE = {
+  overdue: 'critical',
+  reactivation: 'warning',
+  cooling: 'warning',
+  onboarding: 'neutral',
+  active: 'success',
+  upsell: 'info',
+} as const
 
 export type DrawerSection = 'overview' | 'invoices' | 'assign' | 'schedule'
 

@@ -8,6 +8,7 @@ import { StatusPill } from './panel'
 interface PartnerComparisonDrawerProps {
   open: boolean
   profiles: PartnerComparisonData[]
+  showSuperAdminMargin?: boolean
   onClose: () => void
   onSelectPartner: (partnerId: string) => void
 }
@@ -22,6 +23,7 @@ const COHORT_TONE = {
 export function PartnerComparisonDrawer({
   open,
   profiles,
+  showSuperAdminMargin = false,
   onClose,
   onSelectPartner,
 }: PartnerComparisonDrawerProps) {
@@ -142,7 +144,10 @@ export function PartnerComparisonDrawer({
                   <th scope="col" className="px-3 py-2 font-medium">Partner</th>
                   <th scope="col" className="px-3 py-2 font-medium">Product Category Mix</th>
                   <th scope="col" className="px-3 py-2 font-medium">Payment Discipline</th>
-                  <th scope="col" className="px-3 py-2 font-medium">Rate vs. PTR / Scheme</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Rate vs. MRP</th>
+                  {showSuperAdminMargin && (
+                    <th scope="col" className="px-3 py-2 font-medium text-right">Net Margin (Admin)</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -173,12 +178,21 @@ export function PartnerComparisonDrawer({
                     </td>
                     <td className="px-3 py-2.5 align-top tabular-nums">
                       <span className="font-semibold text-foreground block">
-                        {p.rateVariancePct !== null
-                          ? `${p.rateVariancePct >= 0 ? '+' : ''}${p.rateVariancePct}% vs PTR`
+                        {p.mrpRealizationPct !== null
+                          ? `${p.mrpRealizationPct}% of MRP`
                           : 'Not tracked'}
                       </span>
-                      <span className="text-[11px] text-muted-foreground">{p.rateVarianceNote}</span>
+                      <span className="text-[11px] text-muted-foreground">{p.rateSummaryNote}</span>
                     </td>
+                    {showSuperAdminMargin && (
+                      <td className="px-3 py-2.5 align-top text-right tabular-nums">
+                        <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                          {p.superAdminGrossMarginPct !== null && p.superAdminGrossMarginPct !== undefined
+                            ? `${p.superAdminGrossMarginPct}%`
+                            : '—'}
+                        </span>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

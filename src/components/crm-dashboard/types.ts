@@ -147,7 +147,13 @@ export interface AttentionItem {
 }
 
 export type PartnerTier = 'Platinum' | 'Gold' | 'Silver' | 'Bronze' | 'Dead'
-export type PartnerStatus = 'overdue' | 'reactivation' | 'upsell'
+export type PartnerStatus =
+  | 'overdue'
+  | 'reactivation'
+  | 'cooling'
+  | 'onboarding'
+  | 'active'
+  | 'upsell'
 export type WorklistTab =
   | 'needs-action'
   | 'my-work'
@@ -157,6 +163,86 @@ export type WorklistTab =
   | 'zero-billed'
   | 'all'
 export type PartnerActionType = 'open-overdue-invoices' | 'schedule-follow-up' | 'assign-owner'
+
+export interface TierThresholds {
+  platinum90d: number
+  gold90d: number
+  silver90d: number
+}
+
+export interface TopSkuMetric {
+  brandName: string
+  division: string
+  revenue: number
+  units: number
+  partnerCount: number
+  sharePct: number
+  /** Strictly populated only for Super Admin when margin mode is explicitly unlocked. */
+  grossMarginPct?: number | null
+}
+
+export interface DebtorSummaryRow {
+  partnerId: string
+  partnerName: string
+  territory: string
+  outstanding: number
+  overdueAmount: number
+  ageDays: number
+  bucketKey: ReceivablesAgingBucket['key']
+  shareOfTotalArPct: number
+  phone?: string
+  hasCreditHold?: boolean
+}
+
+export interface MargSyncRunSummary {
+  syncType: 'SALE_REGISTER' | 'STOCK_AND_BATCH' | 'RECEIPT_REGISTER'
+  syncDate: string
+  createdAt: string
+  status: string
+  unmatchedRows: number
+  matchedRows: number
+  totalRows: number
+  fileName: string
+}
+
+export interface ProformaPipelineSummary {
+  totalOpen: number
+  draftCount: number
+  pendingApprovalCount: number
+  approvedCount: number
+  sharedCount: number
+  openValue: number
+}
+
+export interface GrowthBridgeSummary {
+  totalOpenLeads: number
+  qualifiedCount: number
+  monopolyReservedCount: number
+  convertedMtdCount: number
+  pipelineValue: number
+  activeLeadDistrictKeys: string[]
+  available: boolean
+}
+
+export interface ExecutiveTelemetryRollup {
+  callsLogged: number
+  connectedCalls: number
+  whatsappSent: number
+  quotesSent: number
+  emailsSent: number
+}
+
+export interface DashboardOpsPulse {
+  margSyncRuns: MargSyncRunSummary[]
+  latestMargSyncAt: string | null
+  margSyncHoursAgo: number | null
+  margSyncAvailable: boolean
+  proformaPipeline: ProformaPipelineSummary | null
+  growthBridge: GrowthBridgeSummary
+  activityTelemetryByOwner: Record<string, ExecutiveTelemetryRollup>
+  telemetrySource: 'activity_events' | 'remarks_fallback'
+  fetchedAt: string
+}
 
 export interface PartnerMonthlyPoint {
   label: string
@@ -178,6 +264,9 @@ export interface FranchisePartner {
   overdueAmount: number
   oldestOverdueInvoiceNo?: string
   oldestOverdueDays?: number
+  agingBucketKey?: ReceivablesAgingBucket['key'] | null
+  lastOrderDate?: string | null
+  dueIn7DaysAmount?: number
   outstanding: number
   status: PartnerStatus
   needsAction: boolean
@@ -270,10 +359,18 @@ export interface TerritoryPerformance {
   rawTerritories?: string[]
   billed: number
   allocatedTarget: number | null
+  quotaSource?: 'custom' | 'baseline-share' | 'none'
   targetPct: number | null
   gap: number | null
   overdueReceivables: number
   accountCount: number
+  activeAccountCount?: number
+  monopolyCount?: number
+  nonMonopolyCount?: number
+  vacantCount?: number
+  collectedMtd?: number
+  collectionRatioPct?: number | null
+  momDeltaPct?: number | null
 }
 
 export interface FilterOption {
@@ -284,8 +381,13 @@ export interface FilterOption {
 export interface DashboardFilters {
   period: string
   territory: string
+  district: string
   division: string
   owner: string
+  tier: string
+  cohort: string
+  paymentHealth: string
+  dlStatus: string
 }
 
 export interface DashboardFilterOptions {

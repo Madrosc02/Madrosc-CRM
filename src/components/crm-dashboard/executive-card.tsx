@@ -1,5 +1,7 @@
+import { useNavigate } from 'react-router-dom'
 import { Fragment, useState } from 'react'
 import {
+  Activity,
   AlertTriangle,
   Check,
   Mail,
@@ -33,6 +35,7 @@ export interface ExecutiveMatrixProps {
   selectedOwner: string
   activeSelection?: DashboardSelection | null
   getEntityTrendSeries?: (selection: DashboardSelection) => SalesTrendSeries
+  telemetrySource?: 'activity_events' | 'remarks_fallback'
   dayOfMonth: number
   onSelectOwner: (owner: string) => void
   onSelectEntity?: (selection: DashboardSelection | null) => void
@@ -91,6 +94,7 @@ export function ExecutiveMatrixView({
   selectedOwner,
   activeSelection = null,
   getEntityTrendSeries,
+  telemetrySource = 'remarks_fallback',
   dayOfMonth,
   onSelectOwner,
   onSelectEntity,
@@ -99,6 +103,7 @@ export function ExecutiveMatrixView({
   onUpdateRole,
   onSelectPartner,
 }: ExecutiveMatrixProps) {
+  const navigate = useNavigate()
   const [editingOwner, setEditingOwner] = useState<string | null>(null)
   const [quotaInput, setQuotaInput] = useState('')
   const [coachingOwner, setCoachingOwner] = useState<string | null>(null)
@@ -147,8 +152,27 @@ export function ExecutiveMatrixView({
           No executive data matches the current filters.
         </p>
       ) : (
-        <div className="relative overflow-x-auto">
-          <table className="w-full min-w-0 text-left text-[13px]">
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-[11px] text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800 md:px-5">
+            <span className="inline-flex items-center gap-1.5">
+              <Activity className="size-3.5 text-[#1E3A8A] dark:text-blue-400" />
+              Telemetry source:{' '}
+              <strong className="text-slate-800 dark:text-slate-200">
+                {telemetrySource === 'activity_events'
+                  ? 'Immutable Activity Ledger (/activity)'
+                  : 'CRM Remarks Fallback'}
+              </strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => navigate('/activity')}
+              className="font-semibold text-[#1E3A8A] dark:text-blue-400 hover:underline cursor-pointer"
+            >
+              Open Activity Monitor →
+            </button>
+          </div>
+          <div className="relative overflow-x-auto">
+            <table className="w-full min-w-[820px] text-left text-[13px]">
             <thead className="sticky top-0 z-10 border-y border-[#C7D9F2] bg-[#EBF2FC] text-[10.5px] font-semibold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200">
               <tr>
                 <th scope="col" className="px-3 py-2.5">Executive &amp; 6M trend</th>
@@ -446,6 +470,7 @@ export function ExecutiveMatrixView({
               </tbody>
             </table>
           </div>
+        </>
       )}
 
       {/* Executive Coaching & Effort Diagnostics Drawer */}

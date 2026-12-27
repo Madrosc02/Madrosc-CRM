@@ -1,6 +1,13 @@
 import type { Customer, CustomerTier, Invoice, Payment, Product, Remark, Sale } from '../types'
+import type { TierThresholds } from '../components/crm-dashboard/types'
 import { parseActivityRemark, stripActivityPrefix, type ActivityChannel } from './activityTelemetry'
 import { getPcdBaselineCumulativeShare } from './pacingAndRouting'
+
+export const DEFAULT_PARTNER_TIER_THRESHOLDS: TierThresholds = {
+  platinum90d: 300_000,
+  gold90d: 150_000,
+  silver90d: 50_000,
+}
 
 export type PartnerCohort = 'Scaling' | 'Steady' | 'Slipping' | 'At-Risk'
 export type TierDelta = 'upgrade' | 'downgrade' | 'match'
@@ -47,8 +54,11 @@ export interface PartnerComparisonData {
   categoryMix: { segment: string; sharePct: number; amount: number }[]
   avgDaysToPay: number | null
   paymentDisciplineNote: string
-  rateVariancePct: number | null
-  rateVarianceNote: string
+  /** Non-sensitive average billed Rate as % of MRP (strictly Rate & MRP only). */
+  mrpRealizationPct: number | null
+  rateSummaryNote: string
+  /** Populated ONLY when explicitly requested by Super Admin (mirmehrajahmad31@gmail.com). */
+  superAdminGrossMarginPct?: number | null
   recentNotes: PartnerComparisonNote[]
 }
 
@@ -69,18 +79,23 @@ function parseLocalDate(dateStr: string): Date {
 }
 
 /**
- * Dynamic 90-day realized revenue tier governance:
- * - Platinum: >= ₹10.00L / 90d
- * - Gold: ₹5.00L – ₹9.99L / 90d
- * - Silver: ₹2.00L – ₹4.99L / 90d
+ * Dynamic 90-day realized revenue tier governance (configurable thresholds):
+ * Defaults calibrated for growing Indian PCD Pharma portfolios:
+ * - Platinum: >= ₹3.00L / 90d
+ * - Gold: ₹1.50L – ₹2.99L / 90d
+ * - Silver: ₹0.50L – ₹1.49L / 90d
  * - Bronze: > ₹0 (or active <= 90d)
  * - Dead: ₹0 in 90d AND > 90 days since last order
  */
-export function computeRecommendedTier(rolling90dRevenue: number, daysSinceLastOrder: number): CustomerTier {
-  if (rolling90dRevenue >= 1_000_000) return 'Platinum'
-  if (rolling90dRevenue >= 500_000) return 'Gold'
-  if (rolling90dRevenue >= 200_000) return 'Silver'
-  if (rolling90dRevenue <= 0 && daysSinceLastOrder > 90) return 'Dead'
+export function computeRecommendedTier(
+  rolling90dRevenue: number,
+  daysSinceLastOrder: number | null,
+  thresholds: TierThresholds = DEFAULT_PARTNER_TIER_THRESHOLDS,
+): CustomerTier {
+  if (rolling90dRevenue >= thresholds.platinum90d) return 'Platinum'
+  if (rolling90dRevenue >= thresholds.gold90d) return 'Gold'
+  if (rolling90dRevenue >= thresholds.silver90d) return 'Silver'
+  if (rolling90dRevenue <= 0 && (daysSinceLastOrder === null || daysSinceLastOrder > 90)) return 'Dead'
   return 'Bronze'
 }
 
@@ -88,6 +103,7 @@ export function computePartnerTrajectory(
   customer: Customer,
   customerSales: Sale[],
   cutoffEnd: Date,
+  tierThresholds: TierThresholds = DEFAULT_PARTNER_TIER_THRESHOLDS,
 ): PartnerTrajectoryMetrics {
   const dayOfMonth = cutoffEnd.getDate()
   const daysInMonth = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth() + 1, 0).getDate()
@@ -187,12 +203,20 @@ export function computePartnerTrajectory(
     }
   }
 
-  const daysSince = Number(customer.daysSinceLastOrder) || 0
-  const reorderCycleRatio = Math.round((daysSince / Math.max(1, avgReorderCycleDays)) * 10) / 10
+  const rawDaysSince =
+    customer.daysSinceLastOrder !== null && customer.daysSinceLastOrder !== undefined && Number.isFinite(customer.daysSinceLastOrder)
+      ? customer.daysSinceLastOrder
+      : null
+  const daysSince = rawDaysSince ?? 0
+  const reorderCycleRatio =
+    rawDaysSince === null ? 0 : Math.round((rawDaysSince / Math.max(1, avgReorderCycleDays)) * 10) / 10
 
-  // Behavioral RFM Cohort Segmentation
+  // Behavioral RFM Cohort Segmentation (null recency = never ordered, never falsely flagged "Ordered today")
   let cohort: PartnerCohort = 'Steady'
-  if (reorderCycleRatio > 1.5 || (effectiveCurrentMtd === 0 && daysSince >= 30)) {
+  if (
+    (rawDaysSince !== null && (reorderCycleRatio > 1.5 || (effectiveCurrentMtd === 0 && rawDaysSince >= 30))) ||
+    (effectiveCurrentMtd === 0 && rolling3mAvg > 0 && dayOfMonth >= 20)
+  ) {
     cohort = 'At-Risk'
   } else if (applesToApplesMomPct !== null && applesToApplesMomPct >= 20) {
     cohort = 'Scaling'
@@ -204,7 +228,7 @@ export function computePartnerTrajectory(
   }
 
   const currentTier: CustomerTier = customer.tier || 'Bronze'
-  const recommendedTier = computeRecommendedTier(rolling90dRevenue, daysSince)
+  const recommendedTier = computeRecommendedTier(rolling90dRevenue, rawDaysSince, tierThresholds)
   const tierDelta: TierDelta =
     TIER_RANK[recommendedTier] > TIER_RANK[currentTier]
       ? 'upgrade'
@@ -234,8 +258,18 @@ export function buildPartnerComparisonProfile(params: {
   payments: Payment[]
   products: Product[]
   remarks: Remark[]
+  includeSuperAdminMargin?: boolean
 }): PartnerComparisonData {
-  const { customer, owner, trajectory, invoices, payments, products, remarks } = params
+  const {
+    customer,
+    owner,
+    trajectory,
+    invoices,
+    payments,
+    products,
+    remarks,
+    includeSuperAdminMargin = false,
+  } = params
 
   // 1. Product Category Mix (from InvoiceItem -> Product.segment; fallback to tags)
   const productByBrand = new Map<string, Product>()
@@ -246,8 +280,10 @@ export function buildPartnerComparisonProfile(params: {
 
   const segmentTotals = new Map<string, number>()
   let totalItemAmount = 0
-  let catalogMatchedSum = 0
-  let invoiceRateSum = 0
+  let mrpMatchedSum = 0
+  let billedForMrpSum = 0
+  let purchaseMatchedSum = 0
+  let billedForMarginSum = 0
 
   invoices.forEach((inv) => {
     ;(inv.items || []).forEach((item) => {
@@ -257,9 +293,15 @@ export function buildPartnerComparisonProfile(params: {
       segmentTotals.set(segment, (segmentTotals.get(segment) ?? 0) + amt)
       totalItemAmount += amt
 
-      if (prod && prod.purchaseRate > 0 && item.quantity > 0 && item.rate > 0) {
-        catalogMatchedSum += prod.purchaseRate * item.quantity
-        invoiceRateSum += item.rate * item.quantity
+      const qty = Number(item.quantity) || 0
+      const rate = Number(item.rate) || 0
+      if (prod && prod.mrp > 0 && qty > 0 && rate > 0) {
+        mrpMatchedSum += prod.mrp * qty
+        billedForMrpSum += rate * qty
+      }
+      if (includeSuperAdminMargin && prod && prod.purchaseRate > 0 && qty > 0 && rate > 0) {
+        purchaseMatchedSum += prod.purchaseRate * qty
+        billedForMarginSum += rate * qty
       }
     })
   })
@@ -326,12 +368,18 @@ export function buildPartnerComparisonProfile(params: {
     paymentDisciplineNote = `Unpaid invoice aged ${oldestAge}d`
   }
 
-  // 3. Catalog Rate Variance vs PTR (never fabricate scheme %)
-  let rateVariancePct: number | null = null
-  let rateVarianceNote = 'Scheme / discount not tracked on invoice items'
-  if (catalogMatchedSum > 0) {
-    rateVariancePct = Math.round(((invoiceRateSum - catalogMatchedSum) / catalogMatchedSum) * 1000) / 10
-    rateVarianceNote = 'Billed rate vs. catalog PTR (matched SKUs)'
+  // 3. Strictly non-sensitive Rate vs. MRP realization (zero internal cost / PTR / PTS exposure)
+  let mrpRealizationPct: number | null = null
+  let rateSummaryNote = 'No MRP-matched invoice line items yet'
+  if (mrpMatchedSum > 0) {
+    mrpRealizationPct = Math.round((billedForMrpSum / mrpMatchedSum) * 1000) / 10
+    rateSummaryNote = 'Avg billed Rate as % of catalog MRP'
+  }
+
+  let superAdminGrossMarginPct: number | null | undefined = undefined
+  if (includeSuperAdminMargin && billedForMarginSum > 0) {
+    superAdminGrossMarginPct =
+      Math.round(((billedForMarginSum - purchaseMatchedSum) / billedForMarginSum) * 1000) / 10
   }
 
   // 4. Last 5 Call / WhatsApp / Email Notes
@@ -363,8 +411,9 @@ export function buildPartnerComparisonProfile(params: {
     categoryMix,
     avgDaysToPay,
     paymentDisciplineNote,
-    rateVariancePct,
-    rateVarianceNote,
+    mrpRealizationPct,
+    rateSummaryNote,
+    ...(includeSuperAdminMargin ? { superAdminGrossMarginPct: superAdminGrossMarginPct ?? null } : {}),
     recentNotes,
   }
 }

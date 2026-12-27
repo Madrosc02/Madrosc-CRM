@@ -1,5 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Bar,
+  CartesianGrid,
+  Cell,
+  ComposedChart,
+  LabelList,
+  Line,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
+import {
   ArrowRight,
   BarChart3,
   Building2,
@@ -15,7 +28,7 @@ import {
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { formatDisplayDate, formatLakh, formatLakhAxis, fromLakh, toLakh } from './format'
+import { formatDisplayDate, formatLakh, formatLakhAxis } from './format'
 import { Panel, StatusPill } from './panel'
 import type {
   DashboardSelection,
@@ -27,78 +40,13 @@ import type {
 } from './types'
 
 const RANGE_TABS: { value: TrendRange; label: string }[] = [
-  { value: '7d', label: '7 Days' },
-  { value: '1m', label: '1 Month' },
-  { value: '3m', label: '3 Months' },
-  { value: '6m', label: '6 Months' },
-  { value: '1y', label: '1 Year' },
+  { value: '7d', label: '7D' },
+  { value: '1m', label: '1M' },
+  { value: '3m', label: '3M' },
+  { value: '6m', label: '6M' },
+  { value: '1y', label: '1Y' },
   { value: 'custom', label: 'Custom' },
 ]
-
-const GRID_LINES = 5
-
-function niceAxisMax(maxValue: number): number {
-  const maxLakh = toLakh(maxValue)
-  if (maxLakh <= 0) return fromLakh(5)
-  const step = maxLakh <= 5 ? 1 : maxLakh <= 25 ? 5 : 10
-  return fromLakh(Math.max(step, Math.ceil(maxLakh / step) * step))
-}
-
-function buildMonotoneSplinePath(coords: { x: number; y: number }[], maxY: number): {
-  linePath: string
-  areaPath: string
-} {
-  if (coords.length === 0) return { linePath: '', areaPath: '' }
-  if (coords.length === 1) {
-    const p = coords[0]
-    return {
-      linePath: `M ${p.x.toFixed(2)} ${p.y.toFixed(2)}`,
-      areaPath: `M ${p.x.toFixed(2)} ${maxY} L ${p.x.toFixed(2)} ${p.y.toFixed(2)} L ${p.x.toFixed(2)} ${maxY} Z`,
-    }
-  }
-
-  const n = coords.length
-  const dxs: number[] = []
-  const dys: number[] = []
-  const slopes: number[] = []
-
-  for (let i = 0; i < n - 1; i++) {
-    const dx = coords[i + 1].x - coords[i].x
-    const dy = coords[i + 1].y - coords[i].y
-    dxs.push(dx)
-    dys.push(dy)
-    slopes.push(dx !== 0 ? dy / dx : 0)
-  }
-
-  const tangents: number[] = [slopes[0]]
-  for (let i = 1; i < n - 1; i++) {
-    if (slopes[i - 1] * slopes[i] <= 0) {
-      tangents.push(0)
-    } else {
-      const w1 = 2 * dxs[i] + dxs[i - 1]
-      const w2 = dxs[i] + 2 * dxs[i - 1]
-      tangents.push((w1 + w2) / (w1 / slopes[i - 1] + w2 / slopes[i]))
-    }
-  }
-  tangents.push(slopes[n - 2])
-
-  let linePath = `M ${coords[0].x.toFixed(2)} ${coords[0].y.toFixed(2)}`
-  for (let i = 0; i < n - 1; i++) {
-    const dx = dxs[i] / 3
-    const p0 = coords[i]
-    const p1 = coords[i + 1]
-    const cp1x = p0.x + dx
-    const cp1y = Math.max(0, Math.min(maxY, p0.y + tangents[i] * dx))
-    const cp2x = p1.x - dx
-    const cp2y = Math.max(0, Math.min(maxY, p1.y - tangents[i + 1] * dx))
-    linePath += ` C ${cp1x.toFixed(2)} ${cp1y.toFixed(2)}, ${cp2x.toFixed(2)} ${cp2y.toFixed(2)}, ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`
-  }
-
-  const first = coords[0]
-  const last = coords[n - 1]
-  const areaPath = `${linePath} L ${last.x.toFixed(2)} ${maxY} L ${first.x.toFixed(2)} ${maxY} Z`
-  return { linePath, areaPath }
-}
 
 const SELECTION_TYPE_LABEL: Record<DashboardSelection['type'], string> = {
   executive: 'Executive',
@@ -109,6 +57,7 @@ const SELECTION_TYPE_LABEL: Record<DashboardSelection['type'], string> = {
 interface SalesTrendCardProps {
   range: TrendRange
   series: SalesTrendSeries
+  eomRunRate?: number
   customStartDate?: string
   customEndDate?: string
   activeSelection: DashboardSelection | null
@@ -118,13 +67,104 @@ interface SalesTrendCardProps {
   embedded?: boolean
   onSelectEntity: (selection: DashboardSelection | null) => void
   onViewFullRecord: () => void
+  onInspectBucket?: (bucketLabel: string) => void
   onCustomDateChange?: (start: string, end: string) => void
   onRangeChange: (range: TrendRange) => void
+}
+
+interface ChartDatum {
+  label: string
+  value: number
+  forecastExtra: number
+  forecastTotal: number
+  collections: number
+  rollingAvg: number | null
+  isPartial: boolean
+}
+
+function CustomTooltip({
+  active,
+  payload,
+  showCollections,
+  showRollingAvg,
+  monthlyTarget,
+}: {
+  active?: boolean
+  payload?: Array<{ payload: ChartDatum }>
+  showCollections: boolean
+  showRollingAvg: boolean
+  monthlyTarget?: number
+}) {
+  if (!active || !payload || payload.length === 0) return null
+  const d = payload[0].payload
+  const varPct =
+    monthlyTarget && monthlyTarget > 0
+      ? Math.round(((d.value - monthlyTarget) / monthlyTarget) * 100)
+      : null
+
+  return (
+    <div className="min-w-[180px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white/98 dark:bg-slate-900/98 p-2.5 text-[11px] shadow-lg backdrop-blur-xs">
+      <div className="mb-1.5 flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-1">
+        <span className="font-bold text-slate-900 dark:text-white">{d.label}</span>
+        {d.isPartial && (
+          <span className="rounded bg-blue-50 dark:bg-blue-950/60 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#1E3A8A] dark:text-blue-300">
+            MTD Partial
+          </span>
+        )}
+      </div>
+      <div className="space-y-1 tabular-nums">
+        <div className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+            <span className="size-2 rounded-xs bg-[#1E3A8A] dark:bg-blue-500" />
+            Billed
+          </span>
+          <strong className="text-slate-900 dark:text-white">{formatLakh(d.value)}</strong>
+        </div>
+        {d.isPartial && d.forecastExtra > 0 && (
+          <div className="flex items-center justify-between gap-4">
+            <span className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+              <span className="size-2 rounded-xs border border-dashed border-[#1E3A8A] bg-blue-100 dark:bg-blue-900/40" />
+              EOM Forecast
+            </span>
+            <span className="font-semibold text-[#1E3A8A] dark:text-blue-300">{formatLakh(d.forecastTotal)}</span>
+          </div>
+        )}
+        {showCollections && (
+          <div className="flex items-center justify-between gap-4">
+            <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+              <span className="h-0.5 w-2.5 rounded-full bg-emerald-600" />
+              Collected
+            </span>
+            <strong className="text-emerald-700 dark:text-emerald-400">{formatLakh(d.collections)}</strong>
+          </div>
+        )}
+        {showRollingAvg && d.rollingAvg !== null && (
+          <div className="flex items-center justify-between gap-4">
+            <span className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+              <span className="h-0.5 w-2.5 border-t border-dashed border-amber-500" />
+              3M Avg
+            </span>
+            <span className="font-medium text-amber-700 dark:text-amber-300">{formatLakh(d.rollingAvg)}</span>
+          </div>
+        )}
+        {monthlyTarget && monthlyTarget > 0 && (
+          <div className="mt-1 flex items-center justify-between gap-4 border-t border-slate-100 dark:border-slate-800 pt-1">
+            <span className="text-slate-500 dark:text-slate-400">vs Target ({formatLakh(monthlyTarget)})</span>
+            <span className={cn('font-semibold', varPct !== null && varPct >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400')}>
+              {varPct !== null ? `${varPct >= 0 ? '+' : ''}${varPct}%` : '—'}
+            </span>
+          </div>
+        )}
+      </div>
+      <p className="mt-1.5 text-[9.5px] text-slate-400 dark:text-slate-500">Click bar to drill into details</p>
+    </div>
+  )
 }
 
 export function SalesTrendCard({
   range,
   series,
+  eomRunRate,
   customStartDate,
   customEndDate,
   activeSelection,
@@ -134,89 +174,75 @@ export function SalesTrendCard({
   embedded = false,
   onSelectEntity,
   onViewFullRecord,
+  onInspectBucket,
   onCustomDateChange,
   onRangeChange,
 }: SalesTrendCardProps) {
   const [chartType, setChartType] = useState<'bar' | 'line'>('bar')
   const [showCollections, setShowCollections] = useState(false)
+  const [showRollingAvg, setShowRollingAvg] = useState(false)
+  const [trimLeadingZeros, setTrimLeadingZeros] = useState(true)
 
-  const comparePoints = series.comparisonSeries?.points
   const showTargetLine = Boolean(series.isMonthly && series.monthlyTarget && series.monthlyTarget > 0)
   const collectionsTotal = series.points.reduce((sum, p) => sum + (p.collections ?? 0), 0)
-
-  const maxValue = Math.max(
-    0,
-    ...series.points.map((p) => p.value),
-    ...(showCollections ? series.points.map((p) => p.collections ?? 0) : [0]),
-    ...(comparePoints ? comparePoints.map((p) => p.value) : [0]),
-    ...(showTargetLine && series.monthlyTarget ? [series.monthlyTarget] : [0]),
-  )
-  const axisMax = niceAxisMax(maxValue)
-  const gridValues = Array.from({ length: GRID_LINES + 1 }, (_, i) => (axisMax / GRID_LINES) * (GRID_LINES - i))
-  const hasPartial = series.points.some((p) => p.isPartial)
   const comp = series.mtdComparison
-  const targetBottomPct =
-    showTargetLine && series.monthlyTarget && axisMax > 0
-      ? Math.min(98, Math.max(2, (series.monthlyTarget / axisMax) * 100))
-      : null
+
+  const leadingZeroCount = useMemo(() => {
+    if (!series.isMonthly || series.points.length <= 4) return 0
+    let count = 0
+    for (const p of series.points) {
+      if (p.value <= 0 && (p.collections ?? 0) <= 0 && !p.isPartial) count += 1
+      else break
+    }
+    return count < series.points.length - 3 ? count : 0
+  }, [series.points, series.isMonthly])
+
+  const chartData = useMemo<ChartDatum[]>(() => {
+    const basePoints =
+      trimLeadingZeros && leadingZeroCount > 0
+        ? series.points.slice(leadingZeroCount)
+        : series.points
+
+    return basePoints.map((pt, idx) => {
+      const windowStart = Math.max(0, idx - 2)
+      const slice = basePoints.slice(windowStart, idx + 1)
+      const avg = slice.length > 0 ? Math.round(slice.reduce((s, p) => s + p.value, 0) / slice.length) : null
+      const forecastTotal =
+        pt.isPartial && series.isMonthly && eomRunRate && eomRunRate > pt.value && !activeSelection
+          ? eomRunRate
+          : pt.value
+      const forecastExtra = Math.max(0, forecastTotal - pt.value)
+
+      return {
+        label: pt.label,
+        value: Math.round(pt.value),
+        forecastExtra: Math.round(forecastExtra),
+        forecastTotal: Math.round(forecastTotal),
+        collections: Math.round(pt.collections ?? 0),
+        rollingAvg: avg,
+        isPartial: Boolean(pt.isPartial),
+      }
+    })
+  }, [series.points, trimLeadingZeros, leadingZeroCount, series.isMonthly, eomRunRate, activeSelection])
 
   const canInspectRecord =
     activeSelection !== null && (activeSelection.type === 'executive' || activeSelection.type === 'partner')
 
-  const svgW = 1000
-  const svgH = 240
-
-  const salesLineCoords =
-    series.points.length > 0 && axisMax > 0
-      ? series.points.map((pt, idx) => {
-          const x = ((idx + 0.5) / series.points.length) * 100
-          const yPct = 100 - Math.min(100, Math.max(0, (pt.value / axisMax) * 100))
-          return {
-            x,
-            y: yPct,
-            svgX: (x / 100) * svgW,
-            svgY: (yPct / 100) * svgH,
-            val: pt.value,
-            label: pt.label,
-            isPartial: pt.isPartial,
-            collectionsVal: pt.collections ?? 0,
-          }
-        })
-      : []
-
-  const salesSpline = buildMonotoneSplinePath(
-    salesLineCoords.map((c) => ({ x: c.svgX, y: c.svgY })),
-    svgH,
-  )
-
-  const collectionsLineCoords =
-    showCollections && series.points.length > 0 && axisMax > 0
-      ? series.points.map((pt, idx) => {
-          const x = ((idx + 0.5) / series.points.length) * 100
-          const val = pt.collections ?? 0
-          const yPct = 100 - Math.min(100, Math.max(0, (val / axisMax) * 100))
-          return {
-            x,
-            y: yPct,
-            svgX: (x / 100) * svgW,
-            svgY: (yPct / 100) * svgH,
-            val,
-            label: pt.label,
-          }
-        })
-      : []
-
-  const collectionsSpline = buildMonotoneSplinePath(
-    collectionsLineCoords.map((c) => ({ x: c.svgX, y: c.svgY })),
-    svgH,
-  )
+  const handleBarSelect = (datum?: ChartDatum) => {
+    if (!datum) return
+    if (canInspectRecord) {
+      onViewFullRecord()
+    } else if (onInspectBucket) {
+      onInspectBucket(datum.label)
+    }
+  }
 
   const toolbarControls = (
     <div className="flex flex-wrap items-center gap-1.5">
       <div
         role="group"
         aria-label="Chart type"
-        className="flex items-center gap-0.5 rounded-md border border-border bg-muted/60 p-0.5 text-[11px]"
+        className="flex items-center gap-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-0.5 text-[11px]"
       >
         <button
           type="button"
@@ -225,8 +251,8 @@ export function SalesTrendCard({
           className={cn(
             'inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
             chartType === 'bar'
-              ? 'bg-card text-foreground shadow-xs'
-              : 'text-muted-foreground hover:text-foreground',
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+              : 'text-slate-500 hover:text-slate-800 dark:text-slate-400',
           )}
         >
           <BarChart3 className="size-3" aria-hidden="true" />
@@ -239,8 +265,8 @@ export function SalesTrendCard({
           className={cn(
             'inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
             chartType === 'line'
-              ? 'bg-card text-foreground shadow-xs'
-              : 'text-muted-foreground hover:text-foreground',
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+              : 'text-slate-500 hover:text-slate-800 dark:text-slate-400',
           )}
         >
           <TrendingUp className="size-3" aria-hidden="true" />
@@ -254,25 +280,41 @@ export function SalesTrendCard({
         aria-checked={showCollections}
         onClick={() => setShowCollections((prev) => !prev)}
         className={cn(
-          'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+          'inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
           showCollections
-            ? 'border-emerald-600/50 bg-emerald-500/12 text-emerald-700 dark:border-emerald-400/50 dark:text-emerald-300'
-            : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground',
+            ? 'border-emerald-500/50 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50',
         )}
       >
-        <span
-          aria-hidden="true"
-          className={cn(
-            'flex size-3 items-center justify-center rounded-full border transition-colors',
-            showCollections
-              ? 'border-emerald-600 bg-emerald-600 text-white dark:border-emerald-400 dark:bg-emerald-500'
-              : 'border-muted-foreground/40 bg-transparent',
-          )}
-        >
-          {showCollections && <Check className="size-2 stroke-[3]" />}
-        </span>
+        <span className={cn('size-2 rounded-full', showCollections ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-600')} />
         Collections
       </button>
+
+      <button
+        type="button"
+        role="switch"
+        aria-checked={showRollingAvg}
+        onClick={() => setShowRollingAvg((prev) => !prev)}
+        className={cn(
+          'inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+          showRollingAvg
+            ? 'border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50',
+        )}
+      >
+        3M Avg
+      </button>
+
+      {leadingZeroCount > 0 && (
+        <button
+          type="button"
+          onClick={() => setTrimLeadingZeros((v) => !v)}
+          className="inline-flex h-7 items-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 text-[10.5px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+          title="Hide or show empty months before your first recorded invoice"
+        >
+          {trimLeadingZeros ? `Full ${series.points.length}M` : 'Trim empty'}
+        </button>
+      )}
 
       <SearchableScopeCombobox
         activeSelection={activeSelection}
@@ -285,7 +327,7 @@ export function SalesTrendCard({
       <div
         role="tablist"
         aria-label="Trend range"
-        className="flex max-w-full gap-0.5 overflow-x-auto rounded-md border border-border bg-muted/60 p-0.5"
+        className="flex max-w-full gap-0.5 overflow-x-auto rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-0.5"
       >
         {RANGE_TABS.map((tab) => {
           const isActive = tab.value === range
@@ -298,11 +340,11 @@ export function SalesTrendCard({
               aria-controls="sales-trend-chart"
               onClick={() => onRangeChange(tab.value)}
               className={cn(
-                'shrink-0 rounded px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
-                isActive ? 'bg-[#1E3A8A] text-white shadow-xs dark:bg-blue-600' : 'text-foreground/80 hover:bg-card',
+                'shrink-0 rounded px-2 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer',
+                isActive ? 'bg-[#0F1E3D] text-white dark:bg-blue-600' : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700',
               )}
             >
-              {tab.value === 'custom' ? 'Custom' : tab.value.toUpperCase()}
+              {tab.label}
             </button>
           )
         })}
@@ -311,333 +353,317 @@ export function SalesTrendCard({
   )
 
   const chartBody = (
-      <div className={cn('flex flex-col', embedded ? 'gap-2.5 h-full min-h-0' : 'gap-4')}>
-        {embedded && (
-          <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
-            {toolbarControls}
-          </div>
-        )}
-        {/* Same-day MTD vs Previous Month Same-Day Summary + Persistent Scope Indicator Pill */}
-        {comp && (
-          <div className={cn('flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 text-[11px]', embedded ? 'py-1.5 shrink-0' : 'py-2.5 text-xs gap-3')}>
-            <div className="flex flex-wrap items-center gap-3">
-              {activeSelection === null ? (
-                <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-card px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                  <Building2 className="size-3 shrink-0 text-primary" aria-hidden="true" />
-                  <span>
-                    Scope: <strong className="text-foreground">Madrosc Pharma (Overall Company)</strong>
-                  </span>
-                </span>
-              ) : (
-                <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-blue-600/12 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 ring-1 ring-blue-600/25 dark:bg-blue-500/20 dark:text-blue-300 dark:ring-blue-400/30">
-                  <span>
-                    Filtered by {SELECTION_TYPE_LABEL[activeSelection.type]}: {activeSelection.name}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onSelectEntity(null)}
-                    className="ml-1 inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.2 text-[10px] font-semibold text-blue-800 hover:bg-blue-600/15 dark:text-blue-200 dark:hover:bg-blue-400/20 cursor-pointer"
-                  >
-                    <X className="size-2.5" aria-hidden="true" />
-                    Reset to Company
-                  </button>
-                </span>
-              )}
+    <div className={cn('isolate flex flex-col', embedded ? 'gap-2 h-full min-h-0' : 'gap-4')}>
+      {embedded && (
+        <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+          {toolbarControls}
+        </div>
+      )}
 
-              <div className="flex flex-wrap items-center gap-2">
-                <div>
-                  <span className="text-muted-foreground">{comp.currentLabel}: </span>
-                  <span className="font-bold text-foreground tabular-nums">{formatLakh(comp.currentValue)}</span>
-                </div>
-                <span className="text-muted-foreground">vs.</span>
-                <div>
-                  <span className="text-muted-foreground">{comp.previousLabel}: </span>
-                  <span className="font-bold text-foreground tabular-nums">
-                    {comp.hasPreviousLedger ? formatLakh(comp.previousValue) : 'No prior daily ledger'}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {comp.hasPreviousLedger && (
-                <StatusPill tone={comp.deltaAmount >= 0 ? 'info' : 'warning'}>
-                  <span className="inline-flex items-center gap-1 tabular-nums">
-                    {comp.deltaAmount >= 0 ? (
-                      <TrendingUp className="size-3" aria-hidden="true" />
-                    ) : (
-                      <TrendingDown className="size-3" aria-hidden="true" />
-                    )}
-                    {comp.deltaAmount >= 0 ? '+' : '-'}
-                    {formatLakh(Math.abs(comp.deltaAmount))}
-                    {comp.deltaPct !== null ? ` (${comp.deltaPct >= 0 ? '+' : ''}${comp.deltaPct}%)` : ''} same-day pace
-                  </span>
-                </StatusPill>
-              )}
-
-              {canInspectRecord && (
+      {/* Compact Same-Day Pace Strip */}
+      {comp && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-800/40 px-3 py-1.5 text-[11px] shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            {activeSelection === null ? (
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-slate-600 dark:text-slate-300">
+                <Building2 className="size-3 shrink-0 text-[#1E3A8A] dark:text-blue-400" aria-hidden="true" />
+                <strong className="text-slate-900 dark:text-white">Overall Company</strong>
+              </span>
+            ) : (
+              <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-blue-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#1E3A8A] ring-1 ring-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:ring-blue-800/60">
+                {SELECTION_TYPE_LABEL[activeSelection.type]}: {activeSelection.name}
                 <button
                   type="button"
-                  onClick={onViewFullRecord}
-                  className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground shadow-xs hover:bg-primary/90 cursor-pointer"
+                  onClick={() => onSelectEntity(null)}
+                  className="inline-flex items-center hover:text-rose-600 cursor-pointer"
+                  aria-label="Reset scope to Overall Company"
                 >
-                  View Full Record
-                  <ArrowRight className="size-3" aria-hidden="true" />
+                  <X className="size-2.5" />
                 </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {range === 'custom' && onCustomDateChange ? (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-foreground">
-              <input
-                type="date"
-                aria-label="Start date"
-                value={customStartDate || series.startDate}
-                onChange={(e) => onCustomDateChange(e.target.value, customEndDate || series.endDate)}
-                className="rounded-md border border-border bg-card px-2 py-1 text-xs text-foreground"
-              />
-              <span className="text-muted-foreground">to</span>
-              <input
-                type="date"
-                aria-label="End date"
-                value={customEndDate || series.endDate}
-                onChange={(e) => onCustomDateChange(customStartDate || series.startDate, e.target.value)}
-                className="rounded-md border border-border bg-card px-2 py-1 text-xs text-foreground"
-              />
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 text-xs text-foreground">
-              <DateChip isoDate={series.startDate} />
-              <span className="text-muted-foreground">to</span>
-              <DateChip isoDate={series.endDate} />
-            </div>
-          )}
-
-          <ul className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground" aria-label="Legend">
-            <li className="flex items-center gap-1.5">
-              <span
-                aria-hidden="true"
-                className={cn(
-                  chartType === 'line'
-                    ? 'inline-block h-0.5 w-4 rounded-full bg-primary'
-                    : 'size-2.5 rounded-sm bg-gradient-to-t from-primary/65 to-primary',
-                )}
-              />
-              {activeSelection ? `${activeSelection.name} sales` : 'Billed sales'}
-            </li>
-            {hasPartial && chartType === 'bar' && (
-              <li className="flex items-center gap-1.5">
-                <span aria-hidden="true" className="size-2.5 rounded-sm border border-primary/40 bg-gradient-to-t from-chart-2/60 to-chart-2" />
-                Current MTD (partial)
-              </li>
+              </span>
             )}
-            {showCollections && (
-              <li className="flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-300">
-                <span aria-hidden="true" className="inline-block h-0.5 w-4 rounded-full bg-emerald-600 dark:bg-emerald-400" />
-                Collections ({formatLakh(collectionsTotal)})
-              </li>
-            )}
-            {showTargetLine && series.monthlyTarget && (
-              <li className="flex items-center gap-1.5 font-medium text-slate-600 dark:text-slate-300">
-                <span aria-hidden="true" className="w-3.5 border-t-2 border-dashed border-slate-500 dark:border-slate-400" />
-                Target ({formatLakh(series.monthlyTarget)})
-              </li>
-            )}
-          </ul>
-        </div>
-
-        <figure id="sales-trend-chart" role="tabpanel" className={cn('flex flex-col', embedded && 'flex-1 min-h-0 justify-end')}>
-          <figcaption className="sr-only">
-            {`${series.subtitle}. ${series.points.map((p) => `${p.label}: ${formatLakh(p.value)}`).join(', ')}.`}
-          </figcaption>
-          <div aria-hidden="true" className="flex gap-2">
-            <div className={cn('flex w-10 shrink-0 flex-col justify-between text-right text-[10px] text-muted-foreground tabular-nums', embedded ? 'h-48' : 'h-56 md:h-64')}>
-              {gridValues.map((value, idx) => (
-                <span key={`${idx}-${value}`} className="-translate-y-1/2 leading-none first:translate-y-0 last:-translate-y-full">
-                  {formatLakhAxis(value)}
-                </span>
-              ))}
-            </div>
-            <div className={cn('relative flex-1', embedded ? 'h-48' : 'h-56 md:h-64')}>
-              <div className="absolute inset-0 flex flex-col justify-between">
-                {gridValues.map((value, idx) => (
-                  <div key={`${idx}-${value}`} className="border-t border-dashed border-border first:border-solid last:border-solid" />
-                ))}
-              </div>
-
-              {targetBottomPct !== null && series.monthlyTarget && (
-                <div
-                  className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-dashed border-slate-500/75 dark:border-slate-400/70"
-                  style={{ bottom: `${targetBottomPct}%` }}
-                >
-                  <span
-                    className={cn(
-                      'absolute left-1.5 rounded bg-card/95 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 shadow-xs ring-1 ring-border dark:text-slate-200 tabular-nums',
-                      targetBottomPct > 86 ? 'top-1' : '-translate-y-full -mt-0.5',
-                    )}
-                  >
-                    Target {formatLakh(series.monthlyTarget)}
-                  </span>
-                </div>
-              )}
-
-              {chartType === 'bar' ? (
-                <div className="relative z-20 flex h-full items-end justify-around gap-1 px-1">
-                  {series.points.map((point) => {
-                    const collectionsVal = point.collections ?? 0
-                    const tooltipParts = [
-                      `${point.label} Sales: ${formatLakh(point.value)}${point.isPartial ? ' (partial MTD)' : ''}`,
-                      ...(showCollections ? [`Collections: ${formatLakh(collectionsVal)}`] : []),
-                      ...(showTargetLine && series.monthlyTarget ? [`Target: ${formatLakh(series.monthlyTarget)}`] : []),
-                      ...(canInspectRecord ? ['Click to view full record'] : []),
-                    ]
-
-                    return (
-                      <div key={point.label} className="flex h-full w-full max-w-14 items-end justify-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (canInspectRecord) onViewFullRecord()
-                          }}
-                          title={tooltipParts.join(' · ')}
-                          className={cn(
-                            'w-full rounded-t-md transition-[height,filter] duration-500 hover:brightness-110',
-                            canInspectRecord ? 'cursor-pointer' : 'cursor-default',
-                            point.isPartial
-                              ? 'border border-primary/40 bg-gradient-to-t from-chart-2/55 to-chart-2'
-                              : 'bg-gradient-to-t from-primary/65 via-primary/90 to-primary',
-                          )}
-                          style={{
-                            height: `${axisMax > 0 ? Math.max(point.value > 0 ? 3 : 0, (point.value / axisMax) * 100) : 0}%`,
-                          }}
-                        />
-                      </div>
-                    )
-                  })}
-                </div>
-              ) : (
-                <div className="relative z-20 h-full px-1">
-                  <svg
-                    viewBox={`0 0 ${svgW} ${svgH}`}
-                    preserveAspectRatio="none"
-                    className="size-full overflow-visible"
-                  >
-                    <defs>
-                      <linearGradient id="sales-trend-area-grad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.26" />
-                        <stop offset="100%" stopColor="var(--primary)" stopOpacity="0.02" />
-                      </linearGradient>
-                    </defs>
-                    {salesSpline.areaPath && (
-                      <path d={salesSpline.areaPath} fill="url(#sales-trend-area-grad)" />
-                    )}
-                    {salesSpline.linePath && (
-                      <path
-                        d={salesSpline.linePath}
-                        fill="none"
-                        stroke="var(--primary)"
-                        strokeWidth="2.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                    )}
-                  </svg>
-                  {salesLineCoords.map((pt) => {
-                    const tooltipParts = [
-                      `${pt.label} Sales: ${formatLakh(pt.val)}${pt.isPartial ? ' (partial MTD)' : ''}`,
-                      ...(showCollections ? [`Collections: ${formatLakh(pt.collectionsVal)}`] : []),
-                      ...(showTargetLine && series.monthlyTarget ? [`Target: ${formatLakh(series.monthlyTarget)}`] : []),
-                      ...(canInspectRecord ? ['Click to view full record'] : []),
-                    ]
-                    return (
-                      <button
-                        key={pt.label}
-                        type="button"
-                        onClick={() => {
-                          if (canInspectRecord) onViewFullRecord()
-                        }}
-                        title={tooltipParts.join(' · ')}
-                        className={cn(
-                          'absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-card shadow-xs transition-transform hover:scale-125',
-                          canInspectRecord ? 'cursor-pointer' : 'cursor-default',
-                          pt.isPartial ? 'bg-primary ring-2 ring-primary/25' : 'bg-primary',
-                        )}
-                        style={{
-                          left: `${pt.x}%`,
-                          top: `${pt.y}%`,
-                        }}
-                      />
-                    )
-                  })}
-                </div>
-              )}
-
-              {showCollections && collectionsLineCoords.length > 0 && (
-                <div className="pointer-events-none absolute inset-0 z-30 px-1">
-                  <svg
-                    viewBox={`0 0 ${svgW} ${svgH}`}
-                    preserveAspectRatio="none"
-                    className="size-full overflow-visible"
-                  >
-                    {collectionsSpline.linePath && (
-                      <path
-                        d={collectionsSpline.linePath}
-                        fill="none"
-                        stroke="#059669"
-                        strokeWidth="2.25"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                    )}
-                  </svg>
-                  {collectionsLineCoords.map((pt) => (
-                    <div
-                      key={`col-${pt.label}`}
-                      title={`${pt.label} Collections: ${formatLakh(pt.val)}`}
-                      className="pointer-events-auto absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-card bg-emerald-600 shadow-xs transition-transform hover:scale-125 dark:bg-emerald-400"
-                      style={{
-                        left: `${pt.x}%`,
-                        top: `${pt.y}%`,
-                      }}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-          <div aria-hidden="true" className="flex gap-2">
-            <div className="w-10 shrink-0" />
-            <div className="flex flex-1 justify-around gap-1 px-1 pt-2">
-              {series.points.map((point) => (
-                <span
-                  key={point.label}
-                  className={cn(
-                    'w-full max-w-14 truncate text-center text-[10px] md:text-xs',
-                    point.isPartial ? 'font-medium text-primary' : 'text-muted-foreground',
-                  )}
-                >
-                  {point.label}
-                </span>
-              ))}
-            </div>
-          </div>
-        </figure>
-
-        {(series.footnote || series.partialNote) && !embedded && (
-          <div className="flex flex-col justify-between gap-1 text-xs text-muted-foreground sm:flex-row">
-            <span>
-              {series.footnote}
-              {showCollections ? ` · Collections in window: ${formatLakh(collectionsTotal)}` : ''}
+            <span className="text-slate-300 dark:text-slate-700">|</span>
+            <span className="tabular-nums text-slate-600 dark:text-slate-300">
+              {comp.currentLabel}: <strong className="text-slate-900 dark:text-white">{formatLakh(comp.currentValue)}</strong> vs. {comp.previousLabel}:{' '}
+              <strong className="text-slate-900 dark:text-white">
+                {comp.hasPreviousLedger ? formatLakh(comp.previousValue) : 'No prior ledger'}
+              </strong>
             </span>
-            <span>{series.partialNote}</span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {comp.hasPreviousLedger && (
+              <StatusPill tone={comp.deltaAmount >= 0 ? 'success' : 'warning'}>
+                <span className="inline-flex items-center gap-1 tabular-nums text-[10.5px]">
+                  {comp.deltaAmount >= 0 ? <TrendingUp className="size-3" /> : <TrendingDown className="size-3" />}
+                  {comp.deltaAmount >= 0 ? '+' : '-'}
+                  {formatLakh(Math.abs(comp.deltaAmount))}
+                  {comp.deltaPct !== null ? ` (${comp.deltaPct >= 0 ? '+' : ''}${comp.deltaPct}%)` : ''}
+                </span>
+              </StatusPill>
+            )}
+            {canInspectRecord && (
+              <button
+                type="button"
+                onClick={onViewFullRecord}
+                className="inline-flex items-center gap-1 rounded-md bg-[#0F1E3D] px-2 py-0.5 text-[10.5px] font-semibold text-white hover:bg-[#1E3A8A] cursor-pointer"
+              >
+                Record <ArrowRight className="size-3" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Date Range + Legend */}
+      <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 text-[11px]">
+        {range === 'custom' && onCustomDateChange ? (
+          <div className="flex flex-wrap items-center gap-1.5 text-foreground">
+            <input
+              type="date"
+              aria-label="Start date"
+              value={customStartDate || series.startDate}
+              onChange={(e) => onCustomDateChange(e.target.value, customEndDate || series.endDate)}
+              className="h-7 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 text-[11px]"
+            />
+            <span className="text-slate-400">to</span>
+            <input
+              type="date"
+              aria-label="End date"
+              value={customEndDate || series.endDate}
+              onChange={(e) => onCustomDateChange(customStartDate || series.startDate, e.target.value)}
+              className="h-7 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 text-[11px]"
+            />
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400">
+            <DateChip isoDate={series.startDate} />
+            <span>to</span>
+            <DateChip isoDate={series.endDate} />
           </div>
         )}
+
+        <ul className="flex flex-wrap items-center gap-3 text-[10.5px] text-slate-500 dark:text-slate-400" aria-label="Legend">
+          <li className="flex items-center gap-1.5">
+            <span className="size-2 rounded-xs bg-[#1E3A8A] dark:bg-blue-500" />
+            {activeSelection ? `${activeSelection.name}` : 'Billed sales'}
+          </li>
+          {!activeSelection && chartData.some((d) => d.forecastExtra > 0) && chartType === 'bar' && (
+            <li className="flex items-center gap-1.5">
+              <span className="size-2 rounded-xs border border-dashed border-[#1E3A8A] bg-blue-100 dark:bg-blue-900/50" />
+              EOM forecast
+            </li>
+          )}
+          {showCollections && (
+            <li className="flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
+              <span className="h-0.5 w-3 rounded-full bg-emerald-600" />
+              Collected ({formatLakh(collectionsTotal)})
+            </li>
+          )}
+          {showRollingAvg && (
+            <li className="flex items-center gap-1.5 text-amber-700 dark:text-amber-400">
+              <span className="w-3 border-t-2 border-dashed border-amber-500" />
+              3M avg
+            </li>
+          )}
+          {showTargetLine && series.monthlyTarget && (
+            <li className="flex items-center gap-1.5 font-medium text-slate-600 dark:text-slate-300">
+              <span className="w-3 border-t-2 border-dashed border-slate-500" />
+              Target ({formatLakh(series.monthlyTarget)})
+            </li>
+          )}
+        </ul>
       </div>
+
+      {/* Recharts Isolated Container — ZERO z-index bleed over sticky header! */}
+      <div
+        id="sales-trend-chart"
+        role="tabpanel"
+        className={cn('relative w-full min-w-0 flex-1', embedded ? 'min-h-[255px]' : 'h-72 md:h-80')}
+      >
+        <ResponsiveContainer width="100%" height="100%">
+          {chartType === 'bar' ? (
+            <ComposedChart data={chartData} margin={{ top: 22, right: 12, left: -4, bottom: 2 }}>
+              <defs>
+                <linearGradient id="madroscBarSolid" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#1E3A8A" stopOpacity={0.95} />
+                  <stop offset="100%" stopColor="#1E3A8A" stopOpacity={0.72} />
+                </linearGradient>
+                <linearGradient id="madroscBarPartial" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#3B82F6" stopOpacity={0.78} />
+                  <stop offset="100%" stopColor="#60A5FA" stopOpacity={0.55} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
+              <XAxis
+                dataKey="label"
+                tick={{ fontSize: 11, fill: '#64748B' }}
+                axisLine={{ stroke: '#E2E8F0' }}
+                tickLine={false}
+              />
+              <YAxis
+                tickFormatter={formatLakhAxis}
+                tick={{ fontSize: 10.5, fill: '#64748B' }}
+                axisLine={false}
+                tickLine={false}
+                width={48}
+              />
+              <Tooltip
+                cursor={{ fill: 'rgba(15, 30, 61, 0.04)' }}
+                content={
+                  <CustomTooltip
+                    showCollections={showCollections}
+                    showRollingAvg={showRollingAvg}
+                    monthlyTarget={showTargetLine ? series.monthlyTarget : undefined}
+                  />
+                }
+              />
+              {showTargetLine && series.monthlyTarget && (
+                <ReferenceLine
+                  y={series.monthlyTarget}
+                  stroke="#475569"
+                  strokeDasharray="5 4"
+                  strokeWidth={1.5}
+                  label={{
+                    value: `Target ${formatLakh(series.monthlyTarget)}`,
+                    position: 'insideTopLeft',
+                    fontSize: 10,
+                    fontWeight: 600,
+                    fill: '#475569',
+                  }}
+                />
+              )}
+              <Bar
+                dataKey="value"
+                stackId="sales"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={46}
+                isAnimationActive={false}
+                className="cursor-pointer"
+                onClick={(barData: unknown) => {
+                  const rec = barData as { payload?: ChartDatum } | undefined
+                  handleBarSelect(rec?.payload)
+                }}
+              >
+                {chartData.map((entry) => (
+                  <Cell
+                    key={entry.label}
+                    fill={entry.isPartial ? 'url(#madroscBarPartial)' : 'url(#madroscBarSolid)'}
+                  />
+                ))}
+                <LabelList
+                  dataKey="value"
+                  position="top"
+                  formatter={(v: unknown) => {
+                    const num = Number(v) || 0
+                    if (num <= 0 || chartData.length > 14) return ''
+                    return formatLakhAxis(num)
+                  }}
+                  style={{ fontSize: 10, fontWeight: 600, fill: '#334155' }}
+                />
+              </Bar>
+              <Bar
+                dataKey="forecastExtra"
+                stackId="sales"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={46}
+                fill="rgba(59, 130, 246, 0.16)"
+                stroke="#3B82F6"
+                strokeDasharray="3 3"
+                strokeWidth={1}
+                isAnimationActive={false}
+              />
+              {showCollections && (
+                <Line
+                  type="monotone"
+                  dataKey="collections"
+                  stroke="#059669"
+                  strokeWidth={2.25}
+                  dot={{ r: 3, fill: '#059669', strokeWidth: 0 }}
+                  activeDot={{ r: 5 }}
+                  isAnimationActive={false}
+                />
+              )}
+              {showRollingAvg && (
+                <Line
+                  type="monotone"
+                  dataKey="rollingAvg"
+                  stroke="#D97706"
+                  strokeWidth={1.75}
+                  strokeDasharray="4 4"
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              )}
+            </ComposedChart>
+          ) : (
+            <ComposedChart data={chartData} margin={{ top: 20, right: 12, left: -4, bottom: 2 }}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
+              <XAxis
+                dataKey="label"
+                tick={{ fontSize: 11, fill: '#64748B' }}
+                axisLine={{ stroke: '#E2E8F0' }}
+                tickLine={false}
+              />
+              <YAxis
+                tickFormatter={formatLakhAxis}
+                tick={{ fontSize: 10.5, fill: '#64748B' }}
+                axisLine={false}
+                tickLine={false}
+                width={48}
+              />
+              <Tooltip
+                content={
+                  <CustomTooltip
+                    showCollections={showCollections}
+                    showRollingAvg={showRollingAvg}
+                    monthlyTarget={showTargetLine ? series.monthlyTarget : undefined}
+                  />
+                }
+              />
+              {showTargetLine && series.monthlyTarget && (
+                <ReferenceLine
+                  y={series.monthlyTarget}
+                  stroke="#475569"
+                  strokeDasharray="5 4"
+                  strokeWidth={1.5}
+                />
+              )}
+              <Line
+                type="monotone"
+                dataKey="value"
+                stroke="#1E3A8A"
+                strokeWidth={2.5}
+                dot={{ r: 3.5, fill: '#1E3A8A', stroke: '#FFFFFF', strokeWidth: 1.5 }}
+                activeDot={{ r: 5.5 }}
+                isAnimationActive={false}
+              />
+              {showCollections && (
+                <Line
+                  type="monotone"
+                  dataKey="collections"
+                  stroke="#059669"
+                  strokeWidth={2.2}
+                  dot={{ r: 3, fill: '#059669', strokeWidth: 0 }}
+                  isAnimationActive={false}
+                />
+              )}
+              {showRollingAvg && (
+                <Line
+                  type="monotone"
+                  dataKey="rollingAvg"
+                  stroke="#D97706"
+                  strokeWidth={1.75}
+                  strokeDasharray="4 4"
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              )}
+            </ComposedChart>
+          )}
+        </ResponsiveContainer>
+      </div>
+    </div>
   )
 
   if (embedded) return chartBody
@@ -647,7 +673,6 @@ export function SalesTrendCard({
       id="sales-trend"
       title="Sales Trend"
       subtitle={series.subtitle}
-      headerClassName="rounded-t-lg border-b border-blue-200 bg-blue-50/85 pb-3.5 dark:border-blue-800/45 dark:bg-blue-950/35"
       action={toolbarControls}
     >
       {chartBody}
@@ -760,72 +785,38 @@ function SearchableScopeCombobox({
 
     if (activeTab === 'clients' || activeTab === 'all') {
       if (activeTab === 'all' && filteredPartners.length > 0) {
-        rows.push({
-          kind: 'header',
-          key: 'hdr-clients',
-          label: `Clients (${filteredPartners.length})`,
-          height: HEADER_ROW_HEIGHT,
-        })
+        rows.push({ kind: 'header', key: 'hdr-clients', label: `Clients (${filteredPartners.length})`, height: HEADER_ROW_HEIGHT })
       }
       for (const partner of filteredPartners) {
-        rows.push({
-          kind: 'partner',
-          key: `partner-${partner.id}`,
-          partner,
-          height: ITEM_ROW_HEIGHT,
-        })
+        rows.push({ kind: 'partner', key: `partner-${partner.id}`, partner, height: ITEM_ROW_HEIGHT })
       }
     }
 
     if (activeTab === 'executives' || activeTab === 'all') {
       if (activeTab === 'all' && filteredExecs.length > 0) {
-        rows.push({
-          kind: 'header',
-          key: 'hdr-execs',
-          label: `Executives (${filteredExecs.length})`,
-          height: HEADER_ROW_HEIGHT,
-        })
+        rows.push({ kind: 'header', key: 'hdr-execs', label: `Executives (${filteredExecs.length})`, height: HEADER_ROW_HEIGHT })
       }
       for (const exec of filteredExecs) {
         const id = exec.isUnassigned ? 'unassigned' : exec.owner
-        rows.push({
-          kind: 'exec',
-          key: `exec-${id}`,
-          exec,
-          id,
-          height: ITEM_ROW_HEIGHT,
-        })
+        rows.push({ kind: 'exec', key: `exec-${id}`, exec, id, height: ITEM_ROW_HEIGHT })
       }
     }
 
     if (activeTab === 'territories' || activeTab === 'all') {
       if (activeTab === 'all' && filteredTerritories.length > 0) {
-        rows.push({
-          kind: 'header',
-          key: 'hdr-territories',
-          label: `Territories (${filteredTerritories.length})`,
-          height: HEADER_ROW_HEIGHT,
-        })
+        rows.push({ kind: 'header', key: 'hdr-territories', label: `Territories (${filteredTerritories.length})`, height: HEADER_ROW_HEIGHT })
       }
       for (const territory of filteredTerritories) {
-        rows.push({
-          kind: 'territory',
-          key: `terr-${territory.state}`,
-          territory,
-          height: ITEM_ROW_HEIGHT,
-        })
+        rows.push({ kind: 'territory', key: `terr-${territory.state}`, territory, height: ITEM_ROW_HEIGHT })
       }
     }
 
     return rows
   }, [activeTab, filteredPartners, filteredExecs, filteredTerritories])
 
-  // Reset scroll offset when tab, query, or open state changes
   useEffect(() => {
     setScrollTop(0)
-    if (listRef.current) {
-      listRef.current.scrollTop = 0
-    }
+    if (listRef.current) listRef.current.scrollTop = 0
   }, [activeTab, q, open])
 
   const { offsets, totalHeight, visibleStart, visibleEnd } = useMemo(() => {
@@ -837,14 +828,10 @@ function SearchableScopeCombobox({
     const tot = offs[virtualRows.length]
 
     let start = 0
-    while (start < virtualRows.length && offs[start + 1] <= scrollTop) {
-      start++
-    }
+    while (start < virtualRows.length && offs[start + 1] <= scrollTop) start++
     let end = start
     const maxBottom = scrollTop + LIST_VIEWPORT_HEIGHT
-    while (end < virtualRows.length && offs[end] < maxBottom) {
-      end++
-    }
+    while (end < virtualRows.length && offs[end] < maxBottom) end++
 
     return {
       offsets: offs,
@@ -856,7 +843,7 @@ function SearchableScopeCombobox({
 
   const triggerLabel = activeSelection
     ? `${SELECTION_TYPE_LABEL[activeSelection.type]}: ${activeSelection.name}`
-    : 'Madrosc Pharma (Overall Company)'
+    : 'Overall Company'
 
   const pick = (sel: DashboardSelection | null) => {
     onSelect(sel)
@@ -866,8 +853,8 @@ function SearchableScopeCombobox({
 
   const tabs: { key: ScopeTab; label: string; count: number }[] = [
     { key: 'clients', label: 'Clients', count: filteredPartners.length },
-    { key: 'executives', label: 'Executives', count: filteredExecs.length },
-    { key: 'territories', label: 'Territories', count: filteredTerritories.length },
+    { key: 'executives', label: 'Execs', count: filteredExecs.length },
+    { key: 'territories', label: 'States', count: filteredTerritories.length },
     { key: 'all', label: 'All', count: totalAllCount },
   ]
 
@@ -879,48 +866,44 @@ function SearchableScopeCombobox({
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
         className={cn(
-          'inline-flex h-8 min-w-[260px] max-w-full sm:max-w-[320px] items-center justify-between gap-2 rounded-md border px-2.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer',
+          'inline-flex h-7 min-w-[140px] max-w-[230px] items-center justify-between gap-1.5 rounded-md border px-2 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer',
           activeSelection
-            ? 'border-blue-600/50 bg-blue-50/70 text-blue-800 dark:border-blue-400/50 dark:bg-blue-950/40 dark:text-blue-200'
-            : 'border-border bg-card text-foreground hover:bg-muted/50',
+            ? 'border-blue-600/50 bg-blue-50/70 text-[#1E3A8A] dark:border-blue-400/50 dark:bg-blue-950/40 dark:text-blue-200'
+            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50',
         )}
       >
-        <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
-          <Building2 className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+        <span className="inline-flex min-w-0 items-center gap-1 truncate">
+          <Building2 className="size-3 shrink-0 text-[#1E3A8A] dark:text-blue-400" aria-hidden="true" />
           <span className="truncate">{triggerLabel}</span>
         </span>
-        <ChevronDown className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} aria-hidden="true" />
+        <ChevronDown className={cn('size-3 shrink-0 text-slate-400 transition-transform', open && 'rotate-180')} />
       </button>
 
       {open && (
         <div
           role="listbox"
-          aria-label="Filter Sales Trend by Company, Executive, Partner, or Territory"
-          className="absolute right-0 z-50 mt-1.5 w-[360px] sm:w-[400px] max-w-[92vw] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"
+          aria-label="Filter Sales Trend scope"
+          className="absolute right-0 z-50 mt-1.5 w-[340px] max-w-[92vw] overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-foreground shadow-xl"
         >
-          {/* Pinned Top Reset Option */}
           <div className="border-b border-border bg-muted/30 p-1.5">
             <button
               type="button"
               onClick={() => pick(null)}
               className={cn(
                 'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer',
-                activeSelection === null
-                  ? 'bg-primary/12 font-semibold text-primary'
-                  : 'text-foreground hover:bg-muted',
+                activeSelection === null ? 'bg-primary/12 font-semibold text-primary' : 'text-foreground hover:bg-muted',
               )}
             >
               <span className="inline-flex min-w-0 items-center gap-2 truncate">
-                <Building2 className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                <Building2 className="size-3.5 shrink-0 text-primary" />
                 <span className="truncate">Madrosc Pharma (Overall Company)</span>
               </span>
               {activeSelection === null && <Check className="size-3.5 shrink-0 text-primary" />}
             </button>
           </div>
 
-          {/* Search Input */}
           <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-            <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <Search className="size-3.5 shrink-0 text-muted-foreground" />
             <input
               ref={inputRef}
               type="text"
@@ -930,161 +913,99 @@ function SearchableScopeCombobox({
               className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
             {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                className="text-muted-foreground hover:text-foreground cursor-pointer"
-                aria-label="Clear search"
-              >
+              <button type="button" onClick={() => setQuery('')} className="text-muted-foreground hover:text-foreground cursor-pointer">
                 <X className="size-3.5" />
               </button>
             )}
           </div>
 
-          {/* Segmented Tabs with Live Counts */}
-          <div
-            role="tablist"
-            aria-label="Filter scope category"
-            className="grid grid-cols-4 gap-1 border-b border-border bg-muted/35 p-1.5"
-          >
-            {tabs.map((tab) => {
-              const isTabActive = activeTab === tab.key
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={isTabActive}
-                  onClick={() => setActiveTab(tab.key)}
-                  className={cn(
-                    'inline-flex items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
-                    isTabActive
-                      ? 'bg-card text-foreground shadow-xs ring-1 ring-border/70 font-semibold'
-                      : 'text-muted-foreground hover:text-foreground hover:bg-muted/60',
-                  )}
-                >
-                  <span>{tab.label}</span>
-                  <span
-                    className={cn(
-                      'rounded px-1 py-0.2 text-[10px] font-semibold tabular-nums',
-                      isTabActive
-                        ? 'bg-primary/12 text-primary'
-                        : 'bg-muted text-muted-foreground',
-                    )}
-                  >
-                    {tab.count}
-                  </span>
-                </button>
-              )
-            })}
+          <div role="tablist" className="grid grid-cols-4 gap-1 border-b border-border bg-muted/35 p-1.5">
+            {tabs.map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === tab.key}
+                onClick={() => setActiveTab(tab.key)}
+                className={cn(
+                  'inline-flex items-center justify-center gap-1 rounded-md px-1 py-1 text-[10.5px] font-medium cursor-pointer',
+                  activeTab === tab.key ? 'bg-card text-foreground shadow-xs font-semibold' : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <span>{tab.label}</span>
+                <span className="text-[9.5px] tabular-nums opacity-75">{tab.count}</span>
+              </button>
+            ))}
           </div>
 
-          {/* Virtualized / Windowed Scrollable List Body */}
           <div
             ref={listRef}
             onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-            className="max-h-[260px] overflow-y-auto p-1.5 custom-scrollbar"
+            className="max-h-[260px] overflow-y-auto p-1.5"
           >
             {virtualRows.length === 0 ? (
-              <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-                No {activeTab === 'all' ? 'clients, executives, or territories' : activeTab} match &ldquo;{query}&rdquo;.
-              </p>
+              <p className="px-3 py-6 text-center text-xs text-muted-foreground">No matches found.</p>
             ) : (
               <div style={{ height: totalHeight, position: 'relative' }}>
                 <div style={{ transform: `translateY(${offsets[visibleStart]}px)` }}>
                   {virtualRows.slice(visibleStart, visibleEnd).map((row) => {
                     if (row.kind === 'header') {
                       return (
-                        <div
-                          key={row.key}
-                          style={{ height: row.height }}
-                          className="flex items-center px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground"
-                        >
+                        <div key={row.key} style={{ height: row.height }} className="flex items-center px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                           {row.label}
                         </div>
                       )
                     }
-
                     if (row.kind === 'partner') {
-                      const partner = row.partner
-                      const isSelected =
-                        activeSelection?.type === 'partner' && activeSelection.id === partner.id
+                      const p = row.partner
                       return (
                         <button
                           key={row.key}
                           type="button"
                           style={{ height: row.height }}
-                          onClick={() => pick({ type: 'partner', id: partner.id, name: partner.name })}
-                          className={cn(
-                            'flex w-full items-center justify-between gap-2 rounded-md px-2.5 text-left text-xs transition-colors cursor-pointer',
-                            isSelected
-                              ? 'bg-primary/10 font-semibold text-primary'
-                              : 'text-foreground hover:bg-muted',
-                          )}
+                          onClick={() => pick({ type: 'partner', id: p.id, name: p.name })}
+                          className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 text-left text-xs hover:bg-muted cursor-pointer"
                         >
                           <span className="inline-flex min-w-0 items-center gap-2 truncate">
-                            <Users className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                            <span className="truncate">{partner.name}</span>
+                            <Users className="size-3.5 shrink-0 text-muted-foreground" />
+                            <span className="truncate">{p.name}</span>
                           </span>
-                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground max-w-[120px] truncate">
-                            {partner.territory}
-                            {partner.owner ? ` · ${partner.owner}` : ''}
-                          </span>
+                          <span className="shrink-0 text-[10px] text-muted-foreground truncate max-w-[100px]">{p.territory}</span>
                         </button>
                       )
                     }
-
                     if (row.kind === 'exec') {
                       const exec = row.exec
-                      const isSelected =
-                        activeSelection?.type === 'executive' && activeSelection.id === row.id
                       return (
                         <button
                           key={row.key}
                           type="button"
                           style={{ height: row.height }}
                           onClick={() => pick({ type: 'executive', id: row.id, name: exec.owner })}
-                          className={cn(
-                            'flex w-full items-center justify-between gap-2 rounded-md px-2.5 text-left text-xs transition-colors cursor-pointer',
-                            isSelected
-                              ? 'bg-primary/10 font-semibold text-primary'
-                              : 'text-foreground hover:bg-muted',
-                          )}
+                          className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 text-left text-xs hover:bg-muted cursor-pointer"
                         >
                           <span className="inline-flex min-w-0 items-center gap-2 truncate">
-                            <UserCheck className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                            <UserCheck className="size-3.5 shrink-0 text-muted-foreground" />
                             <span className="truncate">{exec.owner}</span>
                           </span>
-                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-foreground tabular-nums">
-                            {formatLakh(exec.billedMtd)} MTD
-                          </span>
+                          <span className="shrink-0 text-[10px] font-semibold tabular-nums">{formatLakh(exec.billedMtd)}</span>
                         </button>
                       )
                     }
-
                     const terr = row.territory
-                    const isSelected =
-                      activeSelection?.type === 'territory' && activeSelection.id === terr.state
                     return (
                       <button
                         key={row.key}
                         type="button"
                         style={{ height: row.height }}
                         onClick={() => pick({ type: 'territory', id: terr.state, name: terr.state })}
-                        className={cn(
-                          'flex w-full items-center justify-between gap-2 rounded-md px-2.5 text-left text-xs transition-colors cursor-pointer',
-                          isSelected
-                            ? 'bg-primary/10 font-semibold text-primary'
-                            : 'text-foreground hover:bg-muted',
-                        )}
+                        className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 text-left text-xs hover:bg-muted cursor-pointer"
                       >
                         <span className="inline-flex min-w-0 items-center gap-2 truncate">
-                          <MapPin className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                          <MapPin className="size-3.5 shrink-0 text-muted-foreground" />
                           <span className="truncate">{terr.state}</span>
                         </span>
-                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-foreground tabular-nums">
-                          {formatLakh(terr.billed)}
-                        </span>
+                        <span className="shrink-0 text-[10px] font-semibold tabular-nums">{formatLakh(terr.billed)}</span>
                       </button>
                     )
                   })}
@@ -1100,8 +1021,8 @@ function SearchableScopeCombobox({
 
 function DateChip({ isoDate }: { isoDate: string }) {
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1.5">
-      <Calendar className="size-3.5 text-muted-foreground" aria-hidden="true" />
+    <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 px-1.5 py-0.5 text-[10.5px] tabular-nums">
+      <Calendar className="size-3 text-slate-400" aria-hidden="true" />
       <time dateTime={isoDate}>{formatDisplayDate(isoDate)}</time>
     </span>
   )

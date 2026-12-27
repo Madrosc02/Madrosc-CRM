@@ -1,16 +1,20 @@
 import { Fragment, useMemo, useState } from 'react'
 import {
   ArrowDownRight,
+  ArrowUpDown,
   ArrowUpRight,
   BarChart3,
+  Check,
   ChevronDown,
   ChevronRight,
   GitCompareArrows,
   Info,
+  Pencil,
   RefreshCw,
   Sparkles,
   Table2,
   UserCheck,
+  X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { formatOrderRecency } from '@/lib/orderRecency'
@@ -31,7 +35,8 @@ import type {
 
 export type MatrixViewMode = 'territory' | 'partner' | 'executive'
 type MatrixDisplayMode = 'table' | 'chart'
-type SortKey = 'gap' | 'billed' | 'overdue'
+type SortKey = 'gap' | 'billed' | 'overdue' | 'state' | 'pct' | 'coll' | 'accounts'
+type PartnerSortKey = 'r90' | 'name' | 'mom' | 'mtd' | 'tier'
 type CohortFilter = 'all' | PartnerCohort
 
 const COHORT_TONE: Record<PartnerCohort, 'info' | 'warning' | 'critical'> = {
@@ -50,14 +55,17 @@ interface TerritoryCardProps {
   viewMode?: MatrixViewMode
   activeSelection?: DashboardSelection | null
   getEntityTrendSeries?: (selection: DashboardSelection) => SalesTrendSeries
+  telemetrySource?: 'activity_events' | 'remarks_fallback'
   dayOfMonth?: number
   unassignedCount?: number
   unassignedOverdue?: number
   isRouting?: boolean
   allocationNote?: string
   isSyncingTiers?: boolean
+  isSuperAdmin?: boolean
   embedded?: boolean
   onViewModeChange?: (mode: MatrixViewMode) => void
+  onOpenTierSettings?: () => void
   onSelectEntity?: (selection: DashboardSelection | null) => void
   onViewFullRecord?: (selection: DashboardSelection) => void
   onSelectTerritory?: (stateName: string) => void
@@ -67,6 +75,7 @@ interface TerritoryCardProps {
   onSelectOwner?: (owner: string) => void
   onAutoRouteUnassigned?: () => void
   onUpdateQuota?: (owner: string, quota: number | null) => void
+  onUpdateStateQuota?: (stateName: string, quota: number | null) => void
   onUpdateRole?: (owner: string, role: ExecutiveRole) => void
 }
 
@@ -79,14 +88,17 @@ export function TerritoryCard({
   viewMode: controlledViewMode,
   activeSelection = null,
   getEntityTrendSeries,
+  telemetrySource = 'remarks_fallback',
   dayOfMonth = 1,
   unassignedCount = 0,
   unassignedOverdue = 0,
   isRouting = false,
   allocationNote,
   isSyncingTiers = false,
+  isSuperAdmin = false,
   embedded = false,
   onViewModeChange,
+  onOpenTierSettings,
   onSelectEntity,
   onViewFullRecord,
   onSelectTerritory,
@@ -96,6 +108,7 @@ export function TerritoryCard({
   onSelectOwner,
   onAutoRouteUnassigned,
   onUpdateQuota,
+  onUpdateStateQuota,
   onUpdateRole,
 }: TerritoryCardProps) {
   const [internalViewMode, setInternalViewMode] = useState<MatrixViewMode>('territory')
@@ -106,31 +119,57 @@ export function TerritoryCard({
   }
   const [displayMode, setDisplayMode] = useState<MatrixDisplayMode>('table')
   const [sortBy, setSortBy] = useState<SortKey>('gap')
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
+  const [partnerSortBy, setPartnerSortBy] = useState<PartnerSortKey>('r90')
+  const [partnerSortDir, setPartnerSortDir] = useState<'asc' | 'desc'>('desc')
+  const [editingState, setEditingState] = useState<string | null>(null)
+  const [stateQuotaInput, setStateQuotaInput] = useState('')
   const [showMethod, setShowMethod] = useState(false)
   const [cohortFilter, setCohortFilter] = useState<CohortFilter>('all')
   const [selectedCompareIds, setSelectedCompareIds] = useState<string[]>([])
   const [hideZeroRows, setHideZeroRows] = useState<boolean>(true)
 
+  const toggleTerritorySort = (key: SortKey) => {
+    if (sortBy === key) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
+    } else {
+      setSortBy(key)
+      setSortDir(key === 'gap' || key === 'state' ? 'asc' : 'desc')
+    }
+  }
+
+  const togglePartnerSort = (key: PartnerSortKey) => {
+    if (partnerSortBy === key) {
+      setPartnerSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
+    } else {
+      setPartnerSortBy(key)
+      setPartnerSortDir(key === 'name' ? 'asc' : 'desc')
+    }
+  }
+
   const territoryFilterResult = useMemo(() => {
+    const dir = sortDir === 'asc' ? 1 : -1
     const copy = [...territories]
     copy.sort((a, b) => {
+      if (sortBy === 'state') return a.state.localeCompare(b.state) * dir
       if (sortBy === 'gap') {
         if (a.gap === null && b.gap === null) return b.billed - a.billed
         if (a.gap === null) return 1
         if (b.gap === null) return -1
-        return a.gap - b.gap
+        return (a.gap - b.gap) * dir
       }
-      if (sortBy === 'overdue') {
-        return b.overdueReceivables - a.overdueReceivables
-      }
-      return b.billed - a.billed
+      if (sortBy === 'overdue') return (b.overdueReceivables - a.overdueReceivables) * -dir
+      if (sortBy === 'pct') return ((a.targetPct ?? -1) - (b.targetPct ?? -1)) * dir
+      if (sortBy === 'coll') return ((a.collectionRatioPct ?? -1) - (b.collectionRatioPct ?? -1)) * dir
+      if (sortBy === 'accounts') return (a.accountCount - b.accountCount) * dir
+      return (a.billed - b.billed) * dir
     })
     return filterActiveMatrixRows(
       copy,
       (t) => t.billed > 0 || (t.allocatedTarget !== null && t.allocatedTarget > 0) || t.overdueReceivables > 0,
       hideZeroRows,
     )
-  }, [territories, sortBy, hideZeroRows])
+  }, [territories, sortBy, sortDir, hideZeroRows])
   const sortedTerritories = territoryFilterResult.visible
 
   const cohortCounts = useMemo(() => {
@@ -148,15 +187,23 @@ export function TerritoryCard({
   }, [partners])
 
   const partnerFilterResult = useMemo(() => {
+    const dir = partnerSortDir === 'asc' ? 1 : -1
+    const tierOrder: Record<string, number> = { Platinum: 4, Gold: 3, Silver: 2, Bronze: 1, Dead: 0 }
     const list =
       cohortFilter === 'all' ? partners : partners.filter((p) => p.cohort === cohortFilter)
-    const sorted = [...list].sort((a, b) => b.rolling90dRevenue - a.rolling90dRevenue || b.billedThisMonth - a.billedThisMonth)
+    const sorted = [...list].sort((a, b) => {
+      if (partnerSortBy === 'name') return a.name.localeCompare(b.name) * dir
+      if (partnerSortBy === 'mom') return ((a.momDeltaPct ?? -9999) - (b.momDeltaPct ?? -9999)) * dir
+      if (partnerSortBy === 'mtd') return (a.billedThisMonth - b.billedThisMonth) * dir
+      if (partnerSortBy === 'tier') return ((tierOrder[a.recommendedTier] ?? 0) - (tierOrder[b.recommendedTier] ?? 0)) * dir
+      return (a.rolling90dRevenue - b.rolling90dRevenue) * dir || (b.billedThisMonth - a.billedThisMonth)
+    })
     return filterActiveMatrixRows(
       sorted,
       (p) => p.billedThisMonth > 0 || p.rolling90dRevenue > 0 || p.overdueAmount > 0 || p.avg6MoSales > 0,
       hideZeroRows,
     )
-  }, [partners, cohortFilter, hideZeroRows])
+  }, [partners, cohortFilter, hideZeroRows, partnerSortBy, partnerSortDir])
   const filteredPartners = partnerFilterResult.visible
 
   const activeHiddenCount =
@@ -305,6 +352,15 @@ export function TerritoryCard({
 
           {viewMode === 'partner' && (
             <>
+              {isSuperAdmin && onOpenTierSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenTierSettings}
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-card px-2 text-[11px] font-semibold text-foreground hover:bg-muted cursor-pointer"
+                >
+                  Edit Tiers
+                </button>
+              )}
               {onSyncSuggestedTiers && tierMismatchCount > 0 && (
                 <button
                   type="button"
@@ -411,17 +467,47 @@ export function TerritoryCard({
               })}
             />
           ) : (
-            <div className={cn('relative overflow-auto', embedded && 'max-h-[460px]')}>
-              <table className="w-full min-w-[700px] text-left text-[13px]">
-                <thead className="sticky top-0 z-10 border-y border-[#C7D9F2] bg-[#EBF2FC] text-[11px] font-semibold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200">
+            <div className="relative overflow-x-auto">
+              <table className="w-full min-w-[820px] text-left text-[13px]">
+                <thead className="sticky top-0 z-10 border-y border-[#C7D9F2] bg-[#EBF2FC] text-[10.5px] font-semibold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200">
                   <tr>
-                    <th scope="col" className="px-5 py-2.5">Territory</th>
-                    <th scope="col" className="px-3 py-2.5 text-right">Billed sales</th>
-                    <th scope="col" className="px-3 py-2.5 text-right">Allocated target</th>
-                    <th scope="col" className="px-3 py-2.5 text-right">% of target</th>
-                    <th scope="col" className="px-3 py-2.5 text-right">Gap to target</th>
-                    <th scope="col" className="px-3 py-2.5 text-right">Overdue receivables</th>
-                    <th scope="col" className="px-5 py-2.5 text-right">Accounts</th>
+                    <th scope="col" className="px-4 py-2.5">
+                      <button type="button" onClick={() => toggleTerritorySort('state')} className="inline-flex items-center gap-1 uppercase tracking-wider font-semibold cursor-pointer hover:text-primary">
+                        Territory <ArrowUpDown className="size-2.5 opacity-60" />
+                      </button>
+                    </th>
+                    <th scope="col" className="px-3 py-2.5 text-right">
+                      <button type="button" onClick={() => toggleTerritorySort('billed')} className="inline-flex items-center justify-end gap-1 w-full uppercase tracking-wider font-semibold cursor-pointer hover:text-primary">
+                        Billed sales <ArrowUpDown className="size-2.5 opacity-60" />
+                      </button>
+                    </th>
+                    <th scope="col" className="px-3 py-2.5 text-right">Target</th>
+                    <th scope="col" className="px-3 py-2.5 text-right">
+                      <button type="button" onClick={() => toggleTerritorySort('pct')} className="inline-flex items-center justify-end gap-1 w-full uppercase tracking-wider font-semibold cursor-pointer hover:text-primary">
+                        % of target <ArrowUpDown className="size-2.5 opacity-60" />
+                      </button>
+                    </th>
+                    <th scope="col" className="px-3 py-2.5 text-right">
+                      <button type="button" onClick={() => toggleTerritorySort('gap')} className="inline-flex items-center justify-end gap-1 w-full uppercase tracking-wider font-semibold cursor-pointer hover:text-primary">
+                        Gap <ArrowUpDown className="size-2.5 opacity-60" />
+                      </button>
+                    </th>
+                    <th scope="col" className="px-3 py-2.5 text-right">
+                      <button type="button" onClick={() => toggleTerritorySort('coll')} className="inline-flex items-center justify-end gap-1 w-full uppercase tracking-wider font-semibold cursor-pointer hover:text-primary">
+                        Coll. % <ArrowUpDown className="size-2.5 opacity-60" />
+                      </button>
+                    </th>
+                    <th scope="col" className="px-3 py-2.5 text-right">
+                      <button type="button" onClick={() => toggleTerritorySort('overdue')} className="inline-flex items-center justify-end gap-1 w-full uppercase tracking-wider font-semibold cursor-pointer hover:text-primary">
+                        Overdue AR <ArrowUpDown className="size-2.5 opacity-60" />
+                      </button>
+                    </th>
+                    <th scope="col" className="px-3 py-2.5 text-right">Mono / Vac</th>
+                    <th scope="col" className="px-4 py-2.5 text-right">
+                      <button type="button" onClick={() => toggleTerritorySort('accounts')} className="inline-flex items-center justify-end gap-1 w-full uppercase tracking-wider font-semibold cursor-pointer hover:text-primary">
+                        Accts <ArrowUpDown className="size-2.5 opacity-60" />
+                      </button>
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -445,7 +531,7 @@ export function TerritoryCard({
                           isExpanded && 'bg-primary/8 ring-1 ring-inset ring-primary/30',
                         )}
                       >
-                        <td className="px-5 py-3 font-semibold text-foreground">
+                        <td className="px-4 py-2.5 font-semibold text-foreground">
                           <span className="inline-flex items-center gap-1.5">
                             {t.state}
                             {isExpanded ? (
@@ -455,16 +541,63 @@ export function TerritoryCard({
                             )}
                           </span>
                         </td>
-                        <td className="px-3 py-3 text-right font-semibold tabular-nums text-foreground">
+                        <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-foreground">
                           {formatLakh(t.billed)}
                         </td>
-                        <td className="px-3 py-3 text-right tabular-nums text-muted-foreground">
-                          {t.allocatedTarget !== null ? formatLakh(t.allocatedTarget) : 'No target'}
+                        <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground" onClick={(e) => { if (editingState === t.state) e.stopPropagation() }}>
+                          {editingState === t.state && onUpdateStateQuota ? (
+                            <form
+                              className="inline-flex items-center justify-end gap-1"
+                              onSubmit={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                const val = Number(stateQuotaInput)
+                                onUpdateStateQuota(t.state, Number.isFinite(val) && val > 0 ? val : null)
+                                setEditingState(null)
+                              }}
+                            >
+                              <input
+                                type="number"
+                                min={0}
+                                step={25000}
+                                autoFocus
+                                value={stateQuotaInput}
+                                onChange={(e) => setStateQuotaInput(e.target.value)}
+                                className="h-6 w-20 rounded border border-primary bg-card px-1 text-right text-xs text-foreground"
+                              />
+                              <button type="submit" className="text-emerald-600 hover:text-emerald-700 cursor-pointer" title="Save state target">
+                                <Check className="size-3.5" />
+                              </button>
+                              <button type="button" onClick={() => setEditingState(null)} className="text-muted-foreground hover:text-foreground cursor-pointer" title="Cancel">
+                                <X className="size-3.5" />
+                              </button>
+                            </form>
+                          ) : (
+                            <span className="inline-flex items-center justify-end gap-1">
+                              <span className={t.quotaSource === 'custom' ? 'font-semibold text-foreground' : undefined}>
+                                {t.allocatedTarget !== null ? formatLakh(t.allocatedTarget) : 'No target'}
+                              </span>
+                              {onUpdateStateQuota && (
+                                <button
+                                  type="button"
+                                  title={`Edit custom monthly target for ${t.state}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    setEditingState(t.state)
+                                    setStateQuotaInput(t.allocatedTarget ? String(Math.round(t.allocatedTarget)) : '')
+                                  }}
+                                  className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+                                >
+                                  <Pencil className="size-2.5" />
+                                </button>
+                              )}
+                            </span>
+                          )}
                         </td>
-                        <td className="px-3 py-3 text-right tabular-nums">
+                        <td className="px-3 py-2.5 text-right tabular-nums">
                           {t.targetPct !== null ? (
                             <div
-                              className="relative ml-auto inline-flex w-28 items-center justify-end overflow-hidden rounded-md border border-border/60 bg-muted/40 px-2.5 py-1"
+                              className="relative ml-auto inline-flex w-24 items-center justify-end overflow-hidden rounded-md border border-border/60 bg-muted/40 px-2 py-0.5"
                               title={`${Math.round(t.targetPct)}% of allocated target`}
                             >
                               <div
@@ -500,7 +633,7 @@ export function TerritoryCard({
                         </td>
                         <td
                           className={cn(
-                            'px-3 py-3 text-right font-semibold tabular-nums',
+                            'px-3 py-2.5 text-right font-semibold tabular-nums',
                             t.gap === null
                               ? 'text-muted-foreground'
                               : isBehind
@@ -510,19 +643,35 @@ export function TerritoryCard({
                         >
                           {t.gap !== null ? `${t.gap >= 0 ? '+' : '-'}${formatLakh(Math.abs(t.gap))}` : '—'}
                         </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-xs text-muted-foreground">
+                          {t.collectionRatioPct !== null && t.collectionRatioPct !== undefined
+                            ? `${t.collectionRatioPct}%`
+                            : '—'}
+                        </td>
                         <td
                           className={cn(
-                            'px-3 py-3 text-right font-medium tabular-nums',
+                            'px-3 py-2.5 text-right font-medium tabular-nums',
                             t.overdueReceivables > 0 ? 'text-destructive' : 'text-muted-foreground',
                           )}
                         >
                           {t.overdueReceivables > 0 ? formatLakh(t.overdueReceivables) : '—'}
                         </td>
-                        <td className="px-5 py-3 text-right tabular-nums text-muted-foreground">{t.accountCount}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-xs text-muted-foreground">
+                          {t.monopolyCount !== undefined ? (
+                            <span>
+                              <strong className="text-foreground">{t.monopolyCount}</strong> / {t.vacantCount ?? 0}
+                            </span>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-muted-foreground">
+                          {t.activeAccountCount !== undefined ? `${t.activeAccountCount}/${t.accountCount}` : t.accountCount}
+                        </td>
                       </tr>
                       {isExpanded && inlineSeries && (
                         <tr className="bg-muted/20">
-                          <td colSpan={7} className="px-4 py-3 md:px-5">
+                          <td colSpan={9} className="px-4 py-3 md:px-5">
                             <InlineEntityAccordion
                               entityTitle={t.state}
                               entitySubtitle={`${t.accountCount} account${t.accountCount === 1 ? '' : 's'} · Allocated target ${t.allocatedTarget !== null ? formatLakh(t.allocatedTarget) : 'No target'}`}
@@ -637,19 +786,39 @@ export function TerritoryCard({
               })}
             />
           ) : (
-            <div className={cn('relative overflow-auto', embedded && 'max-h-[460px]')}>
+            <div className="relative overflow-x-auto">
               <table className="w-full min-w-[920px] text-left text-[13px]">
                 <thead className="sticky top-0 z-10 border-y border-[#C7D9F2] bg-[#EBF2FC] text-[11px] font-semibold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200">
                   <tr>
                     <th scope="col" className="w-10 pl-5 pr-2 py-2.5">
                       <span className="sr-only">Compare</span>
                     </th>
-                    <th scope="col" className="px-3 py-2.5">Franchise partner</th>
-                    <th scope="col" className="px-3 py-2.5">6M order trend</th>
+                    <th scope="col" className="px-3 py-2.5">
+                      <button type="button" onClick={() => togglePartnerSort('name')} className="inline-flex items-center gap-1 uppercase tracking-wider font-semibold cursor-pointer hover:text-primary">
+                        Franchise partner <ArrowUpDown className="size-2.5 opacity-60" />
+                      </button>
+                    </th>
+                    <th scope="col" className="px-3 py-2.5">
+                      <button type="button" onClick={() => togglePartnerSort('mom')} className="inline-flex items-center gap-1 uppercase tracking-wider font-semibold cursor-pointer hover:text-primary">
+                        6M order trend <ArrowUpDown className="size-2.5 opacity-60" />
+                      </button>
+                    </th>
                     <th scope="col" className="px-3 py-2.5">Cohort &amp; cycle</th>
-                    <th scope="col" className="px-3 py-2.5 text-right">MTD vs. 3M avg</th>
-                    <th scope="col" className="px-3 py-2.5 text-right">90D realized</th>
-                    <th scope="col" className="px-5 py-2.5">Tier governance</th>
+                    <th scope="col" className="px-3 py-2.5 text-right">
+                      <button type="button" onClick={() => togglePartnerSort('mtd')} className="inline-flex items-center justify-end gap-1 w-full uppercase tracking-wider font-semibold cursor-pointer hover:text-primary">
+                        MTD vs. 3M avg <ArrowUpDown className="size-2.5 opacity-60" />
+                      </button>
+                    </th>
+                    <th scope="col" className="px-3 py-2.5 text-right">
+                      <button type="button" onClick={() => togglePartnerSort('r90')} className="inline-flex items-center justify-end gap-1 w-full uppercase tracking-wider font-semibold cursor-pointer hover:text-primary">
+                        90D realized <ArrowUpDown className="size-2.5 opacity-60" />
+                      </button>
+                    </th>
+                    <th scope="col" className="px-5 py-2.5">
+                      <button type="button" onClick={() => togglePartnerSort('tier')} className="inline-flex items-center gap-1 uppercase tracking-wider font-semibold cursor-pointer hover:text-primary">
+                        Tier governance <ArrowUpDown className="size-2.5 opacity-60" />
+                      </button>
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -852,6 +1021,7 @@ export function TerritoryCard({
             selectedOwner={selectedOwner}
             activeSelection={activeSelection}
             getEntityTrendSeries={getEntityTrendSeries}
+            telemetrySource={telemetrySource}
             dayOfMonth={dayOfMonth}
             onSelectOwner={(owner) => onSelectOwner?.(owner)}
             onSelectEntity={onSelectEntity}

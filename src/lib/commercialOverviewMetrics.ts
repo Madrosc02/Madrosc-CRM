@@ -1,9 +1,11 @@
 import type { Customer, Invoice, Payment, Product, Sale } from '@/types'
 import type {
+  DebtorSummaryRow,
   DivisionRevenueSlice,
   KpiAgingSegment,
   KpiPartnerDot,
   ReceivablesAgingBucket,
+  TopSkuMetric,
 } from '@/components/crm-dashboard/types'
 
 const DAY_MS = 1000 * 60 * 60 * 24
@@ -25,17 +27,28 @@ function toLocalIsoDate(d: Date): string {
 
 function normalizeTherapeuticDivision(raw?: string | null): string | null {
   if (!raw) return null
-  const lower = raw.trim().toLowerCase()
-  if (!lower) return null
-  if (lower.includes('cardio') || lower.includes('diab')) return 'Cardio-Diabetic'
-  if (lower.includes('antibio') || lower.includes('infect')) return 'Antibiotics'
-  if (lower.includes('gastro')) return 'Gastroenterology'
-  if (lower.includes('ortho') || lower.includes('neuro')) return 'Ortho-Neuro'
-  if (lower.includes('pedi')) return 'Pediatrics'
-  if (lower.includes('derm')) return 'Dermatology'
-  if (lower.includes('critical') || lower.includes('icu')) return 'Critical Care'
-  if (lower.includes('gyna') || lower.includes('gyne')) return 'Gynecology'
-  if (lower.includes('nutra') || lower.includes('vitamin') || lower.includes('general')) return 'General'
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const lower = trimmed.toLowerCase()
+  if (lower.includes('cardio') || lower.includes('cardiac') || lower.includes('diab')) return 'Cardio-Diabetic'
+  if (lower.includes('antibio') || lower.includes('anti-infect') || lower.includes('infect')) return 'Antibiotics'
+  if (lower.includes('gastro') || lower.includes('ppi') || lower.includes('hepa')) return 'Gastroenterology'
+  if (lower.includes('ortho') || lower.includes('neuro') || lower.includes('pain') || lower.includes('nsaid')) return 'Ortho-Neuro'
+  if (lower.includes('pedi') || lower.includes('paed')) return 'Pediatrics'
+  if (lower.includes('derm') || lower.includes('skin') || lower.includes('cosme')) return 'Dermatology'
+  if (lower.includes('critical') || lower.includes('icu') || lower.includes('inject')) return 'Critical Care & Inject.'
+  if (lower.includes('gyna') || lower.includes('gyne') || lower.includes('obs')) return 'Gynecology'
+  if (lower.includes('resp') || lower.includes('pulmo') || lower.includes('ent') || lower.includes('cough')) return 'Respiratory / ENT'
+  if (lower.includes('ophth') || lower.includes('eye')) return 'Ophthalmic'
+  if (lower.includes('dent') || lower.includes('oral')) return 'Dental'
+  if (lower.includes('urol') || lower.includes('nephro')) return 'Urology / Nephro'
+  if (lower.includes('ayur') || lower.includes('herb') || lower.includes('unani')) return 'Ayurvedic / Herbal'
+  if (lower.includes('vet')) return 'Veterinary'
+  if (lower.includes('nutra') || lower.includes('vitamin') || lower.includes('general')) return 'General / Nutra'
+  // Preserve genuine custom division/segment names instead of collapsing them into "Other"
+  if (trimmed.length >= 3 && trimmed.length <= 28 && !/^(n\/?a|none|other|misc|-+)$/i.test(trimmed)) {
+    return trimmed
+  }
   return null
 }
 
@@ -200,6 +213,10 @@ export function computeReceivablesAgingBuckets(params: {
   kpiSegments: KpiAgingSegment[]
   totalOutstanding: number
   overdue31Plus: number
+  dueIn7Days: number
+  bucketKeyByCustomerId: Record<string, ReceivablesAgingBucket['key']>
+  topDebtors: DebtorSummaryRow[]
+  weightedAvgAgeDays: number | null
 } {
   const { scopedCustomers, invoices, payments, cutoffEnd } = params
   const nowMs = cutoffEnd.getTime()
@@ -230,6 +247,8 @@ export function computeReceivablesAgingBuckets(params: {
     '61-90d': new Set(),
     '90d+': new Set(),
   }
+  const bucketKeyByCustomerId: Record<string, ReceivablesAgingBucket['key']> = {}
+  const debtorCandidates: Array<Omit<DebtorSummaryRow, 'shareOfTotalArPct'>> = []
 
   const pickBucket = (ageDays: number): ReceivablesAgingBucket['key'] => {
     if (ageDays > 90) return '90d+'
@@ -239,6 +258,8 @@ export function computeReceivablesAgingBuckets(params: {
   }
 
   let totalOutstanding = 0
+  let dueIn7Days = 0
+  let weightedAgeNumerator = 0
 
   for (const cust of scopedCustomers) {
     const outstanding = Math.max(0, Number(cust.outstandingBalance) || 0)
@@ -246,10 +267,17 @@ export function computeReceivablesAgingBuckets(params: {
     totalOutstanding += outstanding
 
     const custInvoices = (invByCustomer.get(cust.id) || [])
-      .map((inv) => ({
-        ms: parseLocalDate(inv.date).getTime(),
-        rem: Number(inv.totalAmount) || 0,
-      }))
+      .map((inv) => {
+        const ms = parseLocalDate(inv.date).getTime()
+        const explicitDueMs = inv.dueDate ? parseLocalDate(inv.dueDate).getTime() : NaN
+        const creditDays = Number(inv.creditDays) || 30
+        const dueMs = !Number.isNaN(explicitDueMs) ? explicitDueMs : ms + creditDays * DAY_MS
+        return {
+          ms,
+          dueMs,
+          rem: Number(inv.totalAmount) || 0,
+        }
+      })
       .filter((i) => !Number.isNaN(i.ms) && i.rem > 0)
       .sort((a, b) => a.ms - b.ms)
 
@@ -277,9 +305,18 @@ export function computeReceivablesAgingBuckets(params: {
 
     const unpaidSlices = custInvoices.filter((i) => i.rem > 0)
     let toAllocate = outstanding
+    let oldestAgeForCust = 0
+    let custOverdueAmt = 0
+    let worstBucket: ReceivablesAgingBucket['key'] = '0-30d'
+    const bucketRank: Record<ReceivablesAgingBucket['key'], number> = {
+      '0-30d': 0,
+      '31-60d': 1,
+      '61-90d': 2,
+      '90d+': 3,
+    }
 
     const sourceSlices =
-      unpaidSlices.length > 0 ? unpaidSlices : custInvoices.map((i) => ({ ms: i.ms, rem: i.rem }))
+      unpaidSlices.length > 0 ? unpaidSlices : custInvoices.map((i) => ({ ms: i.ms, dueMs: i.dueMs, rem: i.rem }))
 
     for (const slice of sourceSlices) {
       if (toAllocate <= 0) break
@@ -289,15 +326,43 @@ export function computeReceivablesAgingBuckets(params: {
       const key = pickBucket(ageDays)
       bucketAmounts[key] += alloc
       bucketAccounts[key].add(cust.id)
+      weightedAgeNumerator += alloc * ageDays
+      if (ageDays > oldestAgeForCust) oldestAgeForCust = ageDays
+      if (ageDays > 30) custOverdueAmt += alloc
+      if (bucketRank[key] > bucketRank[worstBucket]) worstBucket = key
+      const daysUntilDue = Math.ceil((slice.dueMs - nowMs) / DAY_MS)
+      if (daysUntilDue >= 0 && daysUntilDue <= 7) {
+        dueIn7Days += alloc
+      }
       toAllocate -= alloc
     }
 
     if (toAllocate > 0) {
-      const fallbackDays = Math.max(0, Number(cust.daysSinceLastOrder) || 0)
-      const key = pickBucket(cust.flag === 'Red' && fallbackDays <= 30 ? 45 : fallbackDays)
+      const rawDays =
+        cust.daysSinceLastOrder !== null && cust.daysSinceLastOrder !== undefined && Number.isFinite(cust.daysSinceLastOrder)
+          ? Math.max(0, Number(cust.daysSinceLastOrder))
+          : 0
+      const key = pickBucket(rawDays)
       bucketAmounts[key] += toAllocate
       bucketAccounts[key].add(cust.id)
+      weightedAgeNumerator += toAllocate * rawDays
+      if (rawDays > oldestAgeForCust) oldestAgeForCust = rawDays
+      if (rawDays > 30) custOverdueAmt += toAllocate
+      if (bucketRank[key] > bucketRank[worstBucket]) worstBucket = key
     }
+
+    bucketKeyByCustomerId[cust.id] = worstBucket
+    debtorCandidates.push({
+      partnerId: cust.id,
+      partnerName: cust.firmName || cust.name,
+      territory: cust.state || 'Unspecified',
+      outstanding: Math.round(outstanding),
+      overdueAmount: Math.round(custOverdueAmt),
+      ageDays: oldestAgeForCust,
+      bucketKey: worstBucket,
+      phone: cust.contact,
+      hasCreditHold: cust.flag === 'Red' || (cust.tags || []).some((t) => t.toLowerCase().includes('credit hold')),
+    })
   }
 
   const meta: {
@@ -331,12 +396,24 @@ export function computeReceivablesAgingBuckets(params: {
   }))
 
   const overdue31Plus = buckets[1].amount + buckets[2].amount + buckets[3].amount
+  const roundedTotal = Math.round(totalOutstanding)
+  const topDebtors: DebtorSummaryRow[] = debtorCandidates
+    .sort((a, b) => b.overdueAmount - a.overdueAmount || b.outstanding - a.outstanding)
+    .slice(0, 5)
+    .map((d) => ({
+      ...d,
+      shareOfTotalArPct: roundedTotal > 0 ? Math.round((d.outstanding / roundedTotal) * 100) : 0,
+    }))
 
   return {
     buckets,
     kpiSegments,
-    totalOutstanding: Math.round(totalOutstanding),
+    totalOutstanding: roundedTotal,
     overdue31Plus,
+    dueIn7Days: Math.round(dueIn7Days),
+    bucketKeyByCustomerId,
+    topDebtors,
+    weightedAvgAgeDays: roundedTotal > 0 ? Math.round(weightedAgeNumerator / roundedTotal) : null,
   }
 }
 
@@ -404,6 +481,161 @@ export function computeBilledSalesSparkline(params: {
     label: p.label,
     value: byDay.get(p.key) ?? p.value,
   }))
+}
+
+/**
+ * Converts daily MTD sales into a smooth cumulative curve vs. linear/seasonal pace reference
+ * (replaces jagged single-spike EKG sparklines on KPI Card 1).
+ */
+export function computeCumulativeMtdSparkline(params: {
+  dailySparkline: { label: string; value: number }[]
+  targetToDate: number
+}): { label: string; value: number; pace: number }[] {
+  const { dailySparkline, targetToDate } = params
+  if (dailySparkline.length === 0) return []
+  let running = 0
+  const n = dailySparkline.length
+  return dailySparkline.map((pt, idx) => {
+    running += Number(pt.value) || 0
+    const pace = n > 0 ? Math.round((targetToDate * (idx + 1)) / n) : 0
+    return {
+      label: pt.label,
+      value: Math.round(running),
+      pace,
+    }
+  })
+}
+
+/**
+ * Computes Top 5 selling SKUs & average distinct SKU basket breadth from invoice line items.
+ * Super Admin margin % is computed ONLY when includeSuperAdminMargin === true.
+ */
+export function computeTopSellingSkus(params: {
+  scopedCustomerIds: Set<string>
+  invoices: Invoice[]
+  products: Product[]
+  cutoffEnd: Date
+  period: string
+  includeSuperAdminMargin?: boolean
+}): {
+  topSkus: TopSkuMetric[]
+  avgSkusPerPartner: number
+  singleSkuPartnerCount: number
+  totalMatchedRevenue: number
+} {
+  const {
+    scopedCustomerIds,
+    invoices,
+    products,
+    cutoffEnd,
+    period,
+    includeSuperAdminMargin = false,
+  } = params
+
+  let cutoffStart: Date | null = null
+  if (period === 'this-month') {
+    cutoffStart = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), 1, 0, 0, 0, 0)
+  } else if (period === 'last-30d') {
+    cutoffStart = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), cutoffEnd.getDate() - 29, 0, 0, 0, 0)
+  } else if (period === 'last-90d') {
+    cutoffStart = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), cutoffEnd.getDate() - 89, 0, 0, 0, 0)
+  }
+
+  const productByBrand = new Map<string, Product>()
+  products.forEach((p) => {
+    if (p.brandName) productByBrand.set(p.brandName.trim().toLowerCase(), p)
+  })
+
+  const skuAgg = new Map<
+    string,
+    {
+      brandName: string
+      division: string
+      revenue: number
+      units: number
+      partners: Set<string>
+      costSum: number
+      matchedRevForMargin: number
+    }
+  >()
+  const skusByPartner = new Map<string, Set<string>>()
+  let totalMatchedRevenue = 0
+
+  for (const inv of invoices) {
+    if (!scopedCustomerIds.has(inv.customerId)) continue
+    const d = parseLocalDate(inv.date)
+    if (Number.isNaN(d.getTime()) || d > cutoffEnd) continue
+    if (cutoffStart && d < cutoffStart) continue
+
+    for (const item of inv.items || []) {
+      const rawName = (item.productName || '').trim()
+      if (!rawName) continue
+      const key = rawName.toLowerCase()
+      const qty = Number(item.quantity) || 0
+      const rate = Number(item.rate) || 0
+      const amt = Number(item.amount) || qty * rate
+      if (amt <= 0) continue
+
+      const prod = productByBrand.get(key)
+      const div = normalizeTherapeuticDivision(prod?.segment) || 'General / Nutra'
+      const entry = skuAgg.get(key) || {
+        brandName: prod?.brandName || rawName,
+        division: div,
+        revenue: 0,
+        units: 0,
+        partners: new Set<string>(),
+        costSum: 0,
+        matchedRevForMargin: 0,
+      }
+      entry.revenue += amt
+      entry.units += qty
+      entry.partners.add(inv.customerId)
+      if (includeSuperAdminMargin && prod && prod.purchaseRate > 0 && qty > 0) {
+        entry.costSum += prod.purchaseRate * qty
+        entry.matchedRevForMargin += amt
+      }
+      skuAgg.set(key, entry)
+      totalMatchedRevenue += amt
+
+      const pSet = skusByPartner.get(inv.customerId) || new Set<string>()
+      pSet.add(key)
+      skusByPartner.set(inv.customerId, pSet)
+    }
+  }
+
+  const topSkus: TopSkuMetric[] = Array.from(skuAgg.values())
+    .sort((a, b) => b.revenue - a.revenue)
+    .slice(0, 5)
+    .map((s) => ({
+      brandName: s.brandName,
+      division: s.division,
+      revenue: Math.round(s.revenue),
+      units: Math.round(s.units),
+      partnerCount: s.partners.size,
+      sharePct: totalMatchedRevenue > 0 ? Math.round((s.revenue / totalMatchedRevenue) * 100) : 0,
+      ...(includeSuperAdminMargin
+        ? {
+            grossMarginPct:
+              s.matchedRevForMargin > 0
+                ? Math.round(((s.matchedRevForMargin - s.costSum) / s.matchedRevForMargin) * 1000) / 10
+                : null,
+          }
+        : {}),
+    }))
+
+  const partnerCounts = Array.from(skusByPartner.values()).map((set) => set.size)
+  const avgSkusPerPartner =
+    partnerCounts.length > 0
+      ? Math.round((partnerCounts.reduce((a, b) => a + b, 0) / partnerCounts.length) * 10) / 10
+      : 0
+  const singleSkuPartnerCount = partnerCounts.filter((c) => c <= 2).length
+
+  return {
+    topSkus,
+    avgSkusPerPartner,
+    singleSkuPartnerCount,
+    totalMatchedRevenue: Math.round(totalMatchedRevenue),
+  }
 }
 
 /**

@@ -1,9 +1,22 @@
-import { useState } from 'react'
-import { AlertTriangle, ChevronRight, Download, SearchX, Sparkles, TrendingDown, TrendingUp } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import {
+  AlertTriangle,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  MessageCircle,
+  PhoneCall,
+  SearchX,
+  Sparkles,
+  TrendingDown,
+  TrendingUp,
+} from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { normalizeTerritoryName } from '@/lib/commercialCockpitHelpers'
 import { formatOrderRecency } from '@/lib/orderRecency'
 import { getOverdueFollowUpDays } from '@/lib/workspace'
+import { buildWhatsAppUrl } from '../../utils'
 import { formatDisplayDate, formatINR, formatLakh } from './format'
 import { Panel, StatusPill, type StatusTone } from './panel'
 import type { FranchisePartner, PartnerActionType, PartnerStatus, WorklistTab } from './types'
@@ -11,6 +24,9 @@ import type { FranchisePartner, PartnerActionType, PartnerStatus, WorklistTab } 
 const STATUS_META: Record<PartnerStatus, { label: string; tone: StatusTone }> = {
   overdue: { label: 'Overdue', tone: 'critical' },
   reactivation: { label: 'Reactivation', tone: 'warning' },
+  cooling: { label: 'Slipping', tone: 'warning' },
+  onboarding: { label: 'Onboarding', tone: 'neutral' },
+  active: { label: 'Active', tone: 'success' },
   upsell: { label: 'Upsell ready', tone: 'info' },
 }
 
@@ -22,9 +38,12 @@ const TIER_PILL_CLASSES: Record<string, string> = {
   Dead: 'bg-rose-50 text-rose-700 ring-1 ring-rose-200/70 dark:bg-rose-950/40 dark:text-rose-300 dark:ring-rose-800/40',
 }
 
+type SortField = 'default' | 'name' | 'trend' | 'overdue' | 'outstanding' | 'followup'
+
 function getRowAccentClass(partner: FranchisePartner, isFollowUpBreached: boolean): string {
   if (partner.status === 'overdue' || isFollowUpBreached) return 'border-l-[3px] border-l-rose-500'
-  if (partner.status === 'reactivation') return 'border-l-[3px] border-l-amber-400'
+  if (partner.status === 'reactivation' || partner.status === 'cooling') return 'border-l-[3px] border-l-amber-400'
+  if (partner.status === 'onboarding') return 'border-l-[3px] border-l-slate-300 dark:border-l-slate-700'
   return 'border-l-[3px] border-l-emerald-500'
 }
 
@@ -52,6 +71,7 @@ interface FranchiseTableProps {
   onTabChange: (tab: WorklistTab) => void
   onRowClick: (partner: FranchisePartner) => void
   onAction: (partner: FranchisePartner, action: PartnerActionType) => void
+  onLaunchCallMode?: (partnerId: string) => void
   onAutoRouteUnassigned?: () => void
   onExportCsv: () => void
   onClearFilters: () => void
@@ -71,17 +91,61 @@ export function FranchiseTable({
   onTabChange,
   onRowClick,
   onAction,
+  onLaunchCallMode,
   onAutoRouteUnassigned,
   onExportCsv,
   onClearFilters,
 }: FranchiseTableProps) {
-  const [showAll, setShowAll] = useState(false)
+  const [sortField, setSortField] = useState<SortField>('default')
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
+  const [pageSize, setPageSize] = useState<number>(25)
+  const [page, setPage] = useState<number>(1)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [bulkOwner, setBulkOwner] = useState<string>('')
   const [isBulkApplying, setIsBulkApplying] = useState(false)
-  const visibleRows = showAll || embedded ? partners : partners.slice(0, 12)
+
+  const handleSort = (field: SortField) => {
+    setPage(1)
+    if (sortField === field) {
+      setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'))
+    } else {
+      setSortField(field)
+      setSortDir(field === 'name' || field === 'followup' ? 'asc' : 'desc')
+    }
+  }
+
+  const sortedPartners = useMemo(() => {
+    if (sortField === 'default') return partners
+    const dir = sortDir === 'asc' ? 1 : -1
+    return [...partners].sort((a, b) => {
+      if (sortField === 'name') return a.name.localeCompare(b.name) * dir
+      if (sortField === 'overdue') return (a.overdueAmount - b.overdueAmount) * dir
+      if (sortField === 'outstanding') return (a.outstanding - b.outstanding) * dir
+      if (sortField === 'trend') {
+        const av = a.momDeltaPct ?? -9999
+        const bv = b.momDeltaPct ?? -9999
+        return (av - bv) * dir
+      }
+      if (sortField === 'followup') {
+        const at = a.nextDueDate ? new Date(a.nextDueDate).getTime() : Number.MAX_SAFE_INTEGER
+        const bt = b.nextDueDate ? new Date(b.nextDueDate).getTime() : Number.MAX_SAFE_INTEGER
+        return (at - bt) * dir
+      }
+      return 0
+    })
+  }, [partners, sortField, sortDir])
+
+  const totalPages = pageSize === 0 ? 1 : Math.max(1, Math.ceil(sortedPartners.length / pageSize))
+  const safePage = Math.min(page, totalPages)
+  const visibleRows = useMemo(() => {
+    if (pageSize === 0) return sortedPartners
+    const start = (safePage - 1) * pageSize
+    return sortedPartners.slice(start, start + pageSize)
+  }, [sortedPartners, safePage, pageSize])
+
   const allVisibleSelected =
     visibleRows.length > 0 && visibleRows.every((r) => selectedIds.includes(r.id))
+  const showOwnerColumn = assignableOwners.length > 1 || counts.unassigned > 0
 
   const toggleSelectAll = () => {
     if (allVisibleSelected) {
@@ -117,14 +181,28 @@ export function FranchiseTable({
     { value: 'all', label: 'All accounts', count: counts.all },
   ]
 
+  const SortHeader = ({ field, label, align = 'left' }: { field: SortField; label: string; align?: 'left' | 'right' }) => {
+    const active = sortField === field
+    return (
+      <button
+        type="button"
+        onClick={() => handleSort(field)}
+        className={cn(
+          'inline-flex items-center gap-1 uppercase tracking-wider font-semibold cursor-pointer hover:text-[#0F1E3D] dark:hover:text-white',
+          align === 'right' && 'justify-end w-full',
+          active && 'text-[#1E3A8A] dark:text-blue-400',
+        )}
+      >
+        <span>{label}</span>
+        <ArrowUpDown className={cn('size-2.5 shrink-0', active ? 'opacity-100' : 'opacity-45')} />
+      </button>
+    )
+  }
+
   const bodyContent = (
     <>
-      <div className={cn('flex flex-wrap items-center justify-between gap-2 px-4 pb-2.5 pt-2.5 md:px-5', embedded && 'border-b border-border/70')}>
-        <div
-          role="tablist"
-          aria-label="Filter action queue"
-          className="flex gap-1 overflow-x-auto"
-        >
+      <div className={cn('flex flex-wrap items-center justify-between gap-2 px-4 pb-2.5 pt-2.5 md:px-5', embedded && 'border-b border-slate-200/80 dark:border-slate-800')}>
+        <div role="tablist" aria-label="Filter action queue" className="flex gap-1 overflow-x-auto">
           {tabs.map((tab) => {
             const isActive = tab.value === activeTab
             return (
@@ -134,22 +212,22 @@ export function FranchiseTable({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => {
-                  setShowAll(false)
+                  setPage(1)
                   setSelectedIds([])
                   onTabChange(tab.value)
                 }}
                 className={cn(
                   'inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer',
                   isActive
-                    ? 'bg-[#1E3A8A] text-white dark:bg-blue-600'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-muted hover:text-foreground',
+                    ? 'bg-[#0F1E3D] text-white dark:bg-blue-600'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800',
                 )}
               >
                 <span>{tab.label}</span>
                 <span
                   className={cn(
                     'rounded px-1 py-0.2 text-[10px] font-semibold tabular-nums',
-                    isActive ? 'bg-white/20 text-white' : 'bg-muted text-muted-foreground',
+                    isActive ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400',
                   )}
                 >
                   {tab.count}
@@ -172,7 +250,7 @@ export function FranchiseTable({
         )}
       </div>
 
-      {/* Bulk Assign Floating Clinical-Navy Action Bar */}
+      {/* Bulk Assign Floating Action Bar */}
       {selectedIds.length > 0 && onBulkAssignOwner && (
         <div className="mx-4 my-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#0F1E3D] px-3.5 py-2 text-xs text-white shadow-md md:mx-5">
           <div className="flex items-center gap-2 font-semibold tabular-nums">
@@ -182,20 +260,15 @@ export function FranchiseTable({
             <span>{selectedIds.length === 1 ? 'partner' : 'partners'} selected</span>
           </div>
           <div className="relative flex flex-wrap items-center gap-2">
-            <label htmlFor="bulk-assign-select" className="sr-only">
-              Select executive to assign
-            </label>
             <select
-              id="bulk-assign-select"
+              aria-label="Select executive to assign"
               value={bulkOwner}
               onChange={(e) => setBulkOwner(e.target.value)}
-              className="h-7 rounded-md border border-white/25 bg-white/10 px-2 text-xs font-medium text-white focus:outline-none focus:ring-1 focus:ring-emerald-400"
+              className="h-7 rounded-md border border-white/25 bg-white/10 px-2 text-xs font-medium text-white focus:outline-none"
             >
               <option value="" className="text-slate-900">Select Executive…</option>
               {assignableOwners.map((owner) => (
-                <option key={owner} value={owner} className="text-slate-900">
-                  {owner}
-                </option>
+                <option key={owner} value={owner} className="text-slate-900">{owner}</option>
               ))}
             </select>
             <button
@@ -221,7 +294,8 @@ export function FranchiseTable({
         <EmptyState searchQuery={searchQuery} activeTab={activeTab} onClearFilters={onClearFilters} />
       ) : (
         <>
-          <div className={cn('relative hidden overflow-x-auto overflow-y-auto md:block', embedded && 'max-h-[460px]')}>
+          {/* No nested inner scroll trap — natural page scrolling with sticky soft steel-blue header */}
+          <div className="relative hidden overflow-x-auto md:block">
             <table className="w-full min-w-[820px] xl:min-w-0 text-left text-[12.5px]">
               <thead className="sticky top-0 z-10 border-y border-[#C7D9F2] bg-[#EBF2FC] text-[10px] font-semibold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200">
                 <tr>
@@ -236,210 +310,290 @@ export function FranchiseTable({
                       />
                     </th>
                   )}
-                  <th scope="col" className="px-2.5 py-2.5">Franchise partner</th>
-                  <th scope="col" className="px-2 py-2.5">Territory</th>
-                  <th scope="col" className="px-2 py-2.5">3M Trend</th>
-                  <th scope="col" className="px-2 py-2.5 text-right">Overdue</th>
-                  <th scope="col" className="px-2 py-2.5 text-right">Outstanding</th>
-                  <th scope="col" className="px-2 py-2.5">Owner</th>
-                  <th scope="col" className="px-2 py-2.5">Follow-up</th>
+                  <th scope="col" className="px-2.5 py-2.5">
+                    <SortHeader field="name" label="Franchise partner" />
+                  </th>
+                  <th scope="col" className="px-2 py-2.5">Territory &amp; recency</th>
+                  <th scope="col" className="px-2 py-2.5">
+                    <SortHeader field="trend" label="6M trend" />
+                  </th>
+                  <th scope="col" className="px-2 py-2.5 text-right">
+                    <SortHeader field="overdue" label="Overdue" align="right" />
+                  </th>
+                  <th scope="col" className="px-2 py-2.5 text-right">
+                    <SortHeader field="outstanding" label="Outstanding" align="right" />
+                  </th>
+                  {showOwnerColumn && <th scope="col" className="px-2 py-2.5">Owner</th>}
+                  <th scope="col" className="px-2 py-2.5">
+                    <SortHeader field="followup" label="Follow-up" />
+                  </th>
                   <th scope="col" className="px-2 py-2.5">Status</th>
-                  <th scope="col" className="pl-2 pr-3 py-2.5 text-right">Next action</th>
+                  <th scope="col" className="pl-2 pr-3 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {visibleRows.map((partner) => {
                   const followUpOverdueDays = getOverdueFollowUpDays(partner.nextDueDate)
                   const isFollowUpBreached = followUpOverdueDays > 0
                   const isChecked = selectedIds.includes(partner.id)
                   const cleanTerritory = normalizeTerritoryName(partner.territory)
+                  const waUrl = partner.phone
+                    ? buildWhatsAppUrl(
+                        partner.phone,
+                        `Namaste ${partner.name}, checking in from Madrosc Pharma regarding your orders and latest Rate List.`,
+                      )
+                    : null
+
                   return (
-                  <tr
-                    key={partner.id}
-                    onClick={() => onRowClick(partner)}
-                    className={cn(
-                      'cursor-pointer transition-colors hover:bg-blue-50/40 dark:hover:bg-slate-800/40',
-                      isChecked && 'bg-blue-50/75 dark:bg-blue-950/35',
-                      getRowAccentClass(partner, isFollowUpBreached),
-                    )}
-                  >
-                    {onBulkAssignOwner && (
-                      <td className="w-8 pl-3 pr-1.5 py-2" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => toggleRowSelect(partner.id)}
-                          aria-label={`Select ${partner.name}`}
-                          className="size-3.5 rounded border-slate-300 text-primary focus:ring-primary cursor-pointer"
-                        />
+                    <tr
+                      key={partner.id}
+                      onClick={() => onRowClick(partner)}
+                      className={cn(
+                        'cursor-pointer transition-colors hover:bg-blue-50/40 dark:hover:bg-slate-800/40',
+                        isChecked && 'bg-blue-50/75 dark:bg-blue-950/35',
+                        getRowAccentClass(partner, isFollowUpBreached),
+                      )}
+                    >
+                      {onBulkAssignOwner && (
+                        <td className="w-8 pl-3 pr-1.5 py-2" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleRowSelect(partner.id)}
+                            aria-label={`Select ${partner.name}`}
+                            className="size-3.5 rounded border-slate-300 text-primary focus:ring-primary cursor-pointer"
+                          />
+                        </td>
+                      )}
+                      <td className="max-w-[190px] px-2.5 py-2">
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            onRowClick(partner)
+                          }}
+                          title={`${partner.name}${partner.contactName ? ` · ${partner.contactName}` : ''}`}
+                          className="flex w-full min-w-0 flex-col text-left cursor-pointer"
+                        >
+                          <span className="truncate font-semibold text-slate-900 dark:text-white leading-tight">{partner.name}</span>
+                          <PartnerMetaLine partner={partner} />
+                        </button>
                       </td>
-                    )}
-                    <td className="max-w-[175px] px-2.5 py-2">
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          onRowClick(partner)
-                        }}
-                        title={`${partner.name}${partner.contactName ? ` · ${partner.contactName}` : ''}`}
-                        className="flex w-full min-w-0 flex-col text-left focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
-                      >
-                        <span className="truncate font-semibold text-foreground leading-tight">{partner.name}</span>
-                        <PartnerMetaLine partner={partner} />
-                      </button>
-                    </td>
-                    <td className="max-w-[130px] px-2 py-2 text-foreground/80">
-                      <div className="flex min-w-0 flex-col leading-tight">
-                        <span className="truncate" title={cleanTerritory}>{cleanTerritory}</span>
-                        <span className={cn('text-[10.5px] tabular-nums', partner.daysSinceLastOrder === null ? 'text-slate-400 dark:text-slate-500 italic' : 'text-muted-foreground')}>
-                          {formatOrderRecency(partner.daysSinceLastOrder)}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="px-2 py-2">
-                      <TrajectorySparkline partner={partner} />
-                    </td>
-                    <td className="px-2 py-2 text-right tabular-nums whitespace-nowrap">
-                      {partner.overdueAmount > 0 ? (
-                        <div className="flex flex-col items-end gap-0.5 leading-tight">
-                          <span className="inline-flex items-center rounded bg-rose-50 px-1.5 py-0.5 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-200/70 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-800/50">
-                            {formatINR(partner.overdueAmount)}
-                          </span>
-                          <span className="text-[10px] text-destructive">
-                            {partner.oldestOverdueInvoiceNo
-                              ? `${partner.oldestOverdueInvoiceNo} · ${partner.oldestOverdueDays ?? 0}d`
-                              : '>30d'}
+                      <td className="max-w-[135px] px-2 py-2 text-slate-700 dark:text-slate-300">
+                        <div className="flex min-w-0 flex-col leading-tight">
+                          <span className="truncate" title={cleanTerritory}>{cleanTerritory}</span>
+                          <span
+                            className={cn(
+                              'text-[10.5px] tabular-nums',
+                              partner.daysSinceLastOrder === null
+                                ? 'text-slate-400 dark:text-slate-500 italic'
+                                : 'text-slate-500 dark:text-slate-400',
+                            )}
+                          >
+                            {formatOrderRecency(partner.daysSinceLastOrder)}
                           </span>
                         </div>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      )}
-                    </td>
-                    <td className="px-2 py-2 text-right font-medium tabular-nums text-foreground whitespace-nowrap">
-                      {formatINR(partner.outstanding)}
-                    </td>
-                    <td className="max-w-[100px] px-2 py-2 text-xs">
-                      {partner.owner ? (
-                        <span className="block truncate font-medium text-foreground" title={partner.owner}>
-                          {partner.owner}
-                        </span>
-                      ) : (
-                        <span className="inline-block rounded bg-destructive-soft px-1.5 py-0.5 text-[10.5px] font-semibold text-destructive whitespace-nowrap">
-                          Unassigned
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-2 py-2 text-[11.5px] tabular-nums whitespace-nowrap">
-                      {partner.nextDueDate ? (
-                        isFollowUpBreached ? (
-                          <div className="flex flex-col gap-0.5 leading-tight">
-                            <span className="inline-flex items-center gap-1 font-semibold text-destructive">
-                              <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
-                              {formatDisplayDate(partner.nextDueDate.slice(0, 10))}
+                      </td>
+                      <td className="px-2 py-2">
+                        <TrajectorySparkline partner={partner} />
+                      </td>
+                      <td className="px-2 py-2 text-right tabular-nums whitespace-nowrap">
+                        {partner.overdueAmount > 0 ? (
+                          <div className="flex flex-col items-end gap-0.5 leading-tight">
+                            <span className="inline-flex items-center rounded bg-rose-50 px-1.5 py-0.5 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-200/70 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-800/50">
+                              {formatINR(partner.overdueAmount)}
                             </span>
-                            <span className="text-[9.5px] font-bold uppercase tracking-wide text-destructive">
-                              {followUpOverdueDays}d late
+                            <span className="text-[10px] text-rose-600 dark:text-rose-400">
+                              {partner.oldestOverdueInvoiceNo
+                                ? `${partner.oldestOverdueInvoiceNo} · ${partner.oldestOverdueDays ?? 0}d`
+                                : '31d+'}
                             </span>
                           </div>
                         ) : (
-                          <span className="text-muted-foreground">
-                            {formatDisplayDate(partner.nextDueDate.slice(0, 10))}
-                          </span>
-                        )
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-2 py-2 text-right font-medium tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                        {formatINR(partner.outstanding)}
+                      </td>
+                      {showOwnerColumn && (
+                        <td className="max-w-[96px] px-2 py-2 text-xs">
+                          {partner.owner ? (
+                            <span className="block truncate font-medium text-slate-700 dark:text-slate-300" title={partner.owner}>
+                              {partner.owner}
+                            </span>
+                          ) : (
+                            <span className="inline-block rounded bg-rose-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-rose-700 dark:bg-rose-950/50 dark:text-rose-300 whitespace-nowrap">
+                              Unassigned
+                            </span>
+                          )}
+                        </td>
                       )}
-                    </td>
-                    <td className="px-2 py-2 whitespace-nowrap">
-                      <StatusPill tone={STATUS_META[partner.status].tone}>{STATUS_META[partner.status].label}</StatusPill>
-                    </td>
-                    <td className="pl-2 pr-3 py-2 text-right whitespace-nowrap">
-                      <ActionLink partner={partner} onAction={onAction} />
-                    </td>
-                  </tr>
+                      <td className="px-2 py-2 text-[11.5px] tabular-nums whitespace-nowrap">
+                        {partner.nextDueDate ? (
+                          isFollowUpBreached ? (
+                            <div className="flex flex-col gap-0.5 leading-tight">
+                              <span className="inline-flex items-center gap-1 font-semibold text-rose-700 dark:text-rose-400">
+                                <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                                {formatDisplayDate(partner.nextDueDate.slice(0, 10))}
+                              </span>
+                              <span className="text-[9.5px] font-semibold text-rose-600 dark:text-rose-400">
+                                {followUpOverdueDays}d overdue
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-slate-500 dark:text-slate-400">
+                              {formatDisplayDate(partner.nextDueDate.slice(0, 10))}
+                            </span>
+                          )
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-2 py-2 whitespace-nowrap">
+                        <StatusPill tone={STATUS_META[partner.status].tone}>
+                          {STATUS_META[partner.status].label}
+                        </StatusPill>
+                      </td>
+                      <td className="pl-2 pr-3 py-2 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        <div className="inline-flex items-center gap-1">
+                          {waUrl && (
+                            <a
+                              href={waUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={`WhatsApp ${partner.name}`}
+                              className="inline-flex size-6 items-center justify-center rounded border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white"
+                            >
+                              <MessageCircle className="size-3" />
+                            </a>
+                          )}
+                          {onLaunchCallMode && (
+                            <button
+                              type="button"
+                              onClick={() => onLaunchCallMode(partner.id)}
+                              title={`Call ${partner.name}`}
+                              className="inline-flex size-6 items-center justify-center rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#1E3A8A] dark:text-blue-300 hover:bg-[#0F1E3D] hover:text-white cursor-pointer"
+                            >
+                              <PhoneCall className="size-3" />
+                            </button>
+                          )}
+                          <ActionLink partner={partner} onAction={onAction} />
+                        </div>
+                      </td>
+                    </tr>
                   )
                 })}
               </tbody>
             </table>
           </div>
 
+          {/* Mobile Card List */}
           <ul className="flex flex-col divide-y divide-border border-t border-border md:hidden">
             {visibleRows.map((partner) => {
               const followUpOverdueDays = getOverdueFollowUpDays(partner.nextDueDate)
               const isFollowUpBreached = followUpOverdueDays > 0
               return (
-              <li
-                key={partner.id}
-                className={cn(
-                  'flex flex-col gap-3 px-4 py-4',
-                  getRowAccentClass(partner, isFollowUpBreached),
-                )}
-              >
-                <button
-                  type="button"
-                  onClick={() => onRowClick(partner)}
-                  className="flex items-start justify-between gap-3 text-left"
+                <li
+                  key={partner.id}
+                  className={cn(
+                    'flex flex-col gap-3 px-4 py-4',
+                    getRowAccentClass(partner, isFollowUpBreached),
+                  )}
                 >
-                  <span className="flex min-w-0 flex-col">
-                    <span className="font-semibold text-foreground">{partner.name}</span>
-                    <PartnerMetaLine partner={partner} />
-                  </span>
-                  <StatusPill tone={STATUS_META[partner.status].tone}>{STATUS_META[partner.status].label}</StatusPill>
-                </button>
-                <dl className="grid grid-cols-3 gap-2 text-xs">
-                  <div className="flex flex-col gap-0.5">
-                    <dt className="text-muted-foreground">Overdue now</dt>
-                    <dd className="tabular-nums">
-                      {partner.overdueAmount > 0 ? (
-                        <span className="inline-flex items-center rounded bg-rose-50 px-1.5 py-0.5 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-200/70 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-800/50">
-                          {formatINR(partner.overdueAmount)}
-                        </span>
-                      ) : (
-                        <span className="font-semibold text-foreground">—</span>
-                      )}
-                    </dd>
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <dt className="text-muted-foreground">Follow-up due</dt>
-                    <dd className={cn('font-medium tabular-nums', isFollowUpBreached ? 'text-destructive font-semibold' : 'text-foreground')}>
-                      {partner.nextDueDate ? (
-                        <>
-                          {formatDisplayDate(partner.nextDueDate.slice(0, 10))}
-                          {isFollowUpBreached ? ` (${followUpOverdueDays}d late)` : ''}
-                        </>
-                      ) : (
-                        '—'
-                      )}
-                    </dd>
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <dt className="text-muted-foreground">Owner</dt>
-                    <dd className={cn('font-medium', partner.owner ? 'text-foreground' : 'text-destructive font-semibold')}>
-                      {partner.owner ?? 'Unassigned'}
-                    </dd>
-                  </div>
-                </dl>
-                <TrajectorySparkline partner={partner} />
-                <ActionLink partner={partner} onAction={onAction} />
-              </li>
+                  <button
+                    type="button"
+                    onClick={() => onRowClick(partner)}
+                    className="flex items-start justify-between gap-3 text-left"
+                  >
+                    <span className="flex min-w-0 flex-col">
+                      <span className="font-semibold text-foreground">{partner.name}</span>
+                      <PartnerMetaLine partner={partner} />
+                    </span>
+                    <StatusPill tone={STATUS_META[partner.status].tone}>
+                      {STATUS_META[partner.status].label}
+                    </StatusPill>
+                  </button>
+                  <dl className="grid grid-cols-3 gap-2 text-xs">
+                    <div className="flex flex-col gap-0.5">
+                      <dt className="text-muted-foreground">Overdue</dt>
+                      <dd className="tabular-nums font-semibold">
+                        {partner.overdueAmount > 0 ? (
+                          <span className="text-rose-700 dark:text-rose-400">{formatINR(partner.overdueAmount)}</span>
+                        ) : '—'}
+                      </dd>
+                    </div>
+                    <div className="flex flex-col gap-0.5">
+                      <dt className="text-muted-foreground">Follow-up</dt>
+                      <dd className={cn('font-medium tabular-nums', isFollowUpBreached ? 'text-rose-700 font-semibold' : 'text-foreground')}>
+                        {partner.nextDueDate ? (
+                          <>
+                            {formatDisplayDate(partner.nextDueDate.slice(0, 10))}
+                            {isFollowUpBreached ? ` (${followUpOverdueDays}d overdue)` : ''}
+                          </>
+                        ) : '—'}
+                      </dd>
+                    </div>
+                    <div className="flex flex-col gap-0.5">
+                      <dt className="text-muted-foreground">Owner</dt>
+                      <dd className={cn('font-medium truncate', partner.owner ? 'text-foreground' : 'text-rose-700 font-semibold')}>
+                        {partner.owner ?? 'Unassigned'}
+                      </dd>
+                    </div>
+                  </dl>
+                  <TrajectorySparkline partner={partner} />
+                  <ActionLink partner={partner} onAction={onAction} />
+                </li>
               )
             })}
           </ul>
 
-          {!embedded && partners.length > 12 && (
-            <div className="flex items-center justify-between border-t border-border px-4 py-2.5 md:px-5">
-              <span className="text-xs text-muted-foreground">
-                Showing {visibleRows.length} of {partners.length} matching partners
+          {/* Clean Pagination Footer */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 dark:border-slate-800 px-4 py-2.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            <div className="flex items-center gap-2">
+              <span>
+                Showing <strong className="text-slate-800 dark:text-slate-200">{visibleRows.length}</strong> of{' '}
+                <strong className="text-slate-800 dark:text-slate-200">{sortedPartners.length}</strong> partners
               </span>
-              <button
-                type="button"
-                onClick={() => setShowAll((prev) => !prev)}
-                className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+              <select
+                aria-label="Rows per page"
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value))
+                  setPage(1)
+                }}
+                className="h-6 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 text-[10.5px] font-medium text-slate-700 dark:text-slate-200"
               >
-                {showAll ? 'Show fewer' : `View all ${partners.length}`}
-              </button>
+                <option value={25}>25 / page</option>
+                <option value={50}>50 / page</option>
+                <option value={0}>Show all</option>
+              </select>
             </div>
-          )}
+
+            {pageSize > 0 && totalPages > 1 && (
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex h-6 items-center gap-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 font-medium text-slate-700 dark:text-slate-200 disabled:opacity-40 cursor-pointer"
+                >
+                  <ChevronLeft className="size-3" /> Prev
+                </button>
+                <span className="px-1 font-medium text-slate-700 dark:text-slate-200">
+                  {safePage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="inline-flex h-6 items-center gap-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 font-medium text-slate-700 dark:text-slate-200 disabled:opacity-40 cursor-pointer"
+                >
+                  Next <ChevronRight className="size-3" />
+                </button>
+              </div>
+            )}
+          </div>
         </>
       )}
 
@@ -456,20 +610,17 @@ export function FranchiseTable({
       id="franchise-follow-ups"
       title="Action Queue"
       subtitle={subtitle ?? 'Prioritized by overdue collectibles & commercial blockers'}
-      headerClassName="rounded-t-lg border-b border-amber-200 bg-amber-50/80 pb-3.5 dark:border-amber-800/45 dark:bg-amber-950/35"
       bodyClassName="px-0 pb-0 pt-3 md:px-0 md:pb-0"
       action={
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onExportCsv}
-            disabled={partners.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-          >
-            <Download className="size-3.5" aria-hidden="true" />
-            Export CSV
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onExportCsv}
+          disabled={partners.length === 0}
+          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50 cursor-pointer"
+        >
+          <Download className="size-3.5" aria-hidden="true" />
+          Export CSV
+        </button>
       }
     >
       {bodyContent}
@@ -494,14 +645,14 @@ function TrajectorySparkline({ partner }: { partner: FranchisePartner }) {
             <span
               key={pt.label}
               className={cn(
-                'w-2 rounded-t-[2px] transition-all',
+                'w-1.5 rounded-t-[2px] transition-all',
                 pt.amount === 0
-                  ? 'bg-muted-foreground/25'
+                  ? 'bg-slate-200 dark:bg-slate-700'
                   : pt.isPartial
                     ? partner.isSilentChurnRisk
-                      ? 'bg-destructive/80'
-                      : 'bg-primary'
-                    : 'bg-chart-1/75',
+                      ? 'bg-rose-500'
+                      : 'bg-[#1E3A8A] dark:bg-blue-400'
+                    : 'bg-slate-400 dark:bg-slate-500',
               )}
               style={{ height: `${pct}%` }}
             />
@@ -513,7 +664,7 @@ function TrajectorySparkline({ partner }: { partner: FranchisePartner }) {
           <span
             className={cn(
               'inline-flex items-center gap-0.5 text-[11px] font-semibold tabular-nums',
-              delta <= -25 ? 'text-destructive' : delta < 0 ? 'text-warning' : 'text-primary',
+              delta <= -25 ? 'text-rose-700 dark:text-rose-400' : delta < 0 ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400',
             )}
           >
             {delta >= 0 ? (
@@ -524,10 +675,14 @@ function TrajectorySparkline({ partner }: { partner: FranchisePartner }) {
             {delta >= 0 ? `+${delta}%` : `${delta}%`}
           </span>
         ) : (
-          <span className="text-[11px] text-muted-foreground">No baseline</span>
+          <span className="text-[10.5px] text-slate-400">No baseline</span>
         )}
-        <span className="text-[10px] text-muted-foreground tabular-nums">
-          {partner.isSilentChurnRisk ? 'Silent churn' : `Avg ${formatLakh(partner.avg6MoSales)}`}
+        <span className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+          {partner.daysSinceLastOrder === null
+            ? 'No orders'
+            : partner.isSilentChurnRisk
+              ? 'Silent churn'
+              : `Avg ${formatLakh(partner.avg6MoSales)}`}
         </span>
       </div>
     </div>
@@ -537,7 +692,7 @@ function TrajectorySparkline({ partner }: { partner: FranchisePartner }) {
 function PartnerMetaLine({ partner }: { partner: FranchisePartner }) {
   const contact = partner.contactName || 'Primary'
   return (
-    <span className="mt-0.5 inline-flex max-w-full items-center gap-1 text-[11px] text-muted-foreground">
+    <span className="mt-0.5 inline-flex max-w-full items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
       <span className="truncate">{contact}</span>
       {partner.tier && (
         <span
@@ -565,7 +720,11 @@ function ActionLink({
       ? 'Invoices'
       : partner.nextAction.type === 'assign-owner'
         ? 'Assign'
-        : 'Follow-up'
+        : partner.status === 'onboarding'
+          ? 'Onboard'
+          : partner.status === 'reactivation' || partner.status === 'cooling'
+            ? 'Revive'
+            : 'Follow-up'
   return (
     <button
       type="button"
@@ -574,7 +733,7 @@ function ActionLink({
         event.stopPropagation()
         onAction(partner, partner.nextAction.type)
       }}
-      className="relative inline-flex items-center gap-0.5 text-xs font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary cursor-pointer whitespace-nowrap"
+      className="relative inline-flex items-center gap-0.5 pl-1 text-[11.5px] font-semibold text-[#1E3A8A] dark:text-blue-400 hover:underline cursor-pointer whitespace-nowrap"
     >
       {compactLabel}
       <ChevronRight className="size-3.5" aria-hidden="true" />
