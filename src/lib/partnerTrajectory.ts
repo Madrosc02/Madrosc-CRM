@@ -179,7 +179,8 @@ export function computePartnerTrajectory(
     applesToApplesMomPct = Math.round(((effectiveCurrentMtd - prevSameDayMtd) / prevSameDayMtd) * 100)
   } else if (rolling3mAvg > 0 && effectiveCurrentMtd > 0) {
     applesToApplesMomPct = Math.round(((effectiveCurrentMtd - expectedMtdFrom3m) / expectedMtdFrom3m) * 100)
-  } else {
+  } else if (effectiveCurrentMtd === 0 && nonZeroPrior3.length >= 2) {
+    // Only show a prior-month trend if there were at least 2 active months (prevents single-month "+200%" illusions!)
     const prevFullMonth = monthBuckets[4]?.amount ?? 0
     if (rolling3mAvg > 0 && prevFullMonth > 0) {
       applesToApplesMomPct = Math.round(((prevFullMonth - rolling3mAvg) / rolling3mAvg) * 100)

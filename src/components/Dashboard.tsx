@@ -2508,7 +2508,7 @@ const Dashboard: React.FC = () => {
   }, [selectedMonthBucket, scopedSales, scopedCustomers]);
 
   return (
-    <div className="flex flex-col gap-3 rounded-2xl bg-[#F4F6F9] dark:bg-[#070D19] p-1 md:p-2 pb-24 -mx-1 md:-mx-2">
+    <div className="flex min-w-0 max-w-full flex-col gap-3 rounded-2xl bg-[#F1F5F9] dark:bg-[#070D19] p-1 md:p-2 pb-24 -mx-1 md:-mx-2">
       {authError && (
         <div className="rounded-lg border border-destructive/40 bg-destructive-soft p-4 text-destructive">
           <h3 className="font-semibold text-sm mb-1">Authentication Database Error</h3>
@@ -2587,363 +2587,362 @@ const Dashboard: React.FC = () => {
         </div>
       )}
 
-      {/* ZONE 1: Single-Row Sticky Command Ribbon (z-30 so charts never bleed over!) */}
-      <header className="sticky top-0 z-30 flex min-h-[52px] items-center justify-between gap-2.5 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 px-3.5 py-1.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] backdrop-blur-md">
-        {/* Left: Title + Live Status + Refresh */}
-        <div className="flex min-w-0 items-center gap-2.5 shrink-0">
-          <div className="min-w-0">
-            <h1 className="text-[17px] font-bold tracking-tight text-slate-900 dark:text-white leading-tight truncate">
-              Commercial Overview
-            </h1>
-            <p className="flex items-center gap-1.5 text-[10.5px] font-medium text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
-              <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              <span>
-                {isDemoMode ? 'Demo' : 'Live'} · {scopedCustomers.length} accts
-                {lastRefreshedLabel ? ` · ${lastRefreshedLabel}` : ''}
-              </span>
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={retryLoadData}
-            title="Refresh live data"
-            aria-label="Refresh live data"
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
-          >
-            <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-
-        {/* Center: Compact Single-Row Filters (collapses cleanly below xl) */}
-        <div className="hidden xl:flex items-center gap-1.5 min-w-0">
-          <div className="relative">
-            <Calendar className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-slate-500" />
-            <select
-              aria-label="Period"
-              value={filters.period}
-              onChange={(e) => setFilters({ ...filters, period: e.target.value })}
-              className="h-[34px] appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 pl-8 pr-7 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:border-[#1E3A8A] focus:outline-none"
-            >
-              <option value="this-month">This month ({shortMonthName})</option>
-              <option value="last-30d">Last 30 days</option>
-              <option value="last-90d">Last 90 days</option>
-              <option value="all">All recorded</option>
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 size-3 text-slate-400" />
-          </div>
-
-          <div className="relative">
-            <select
-              aria-label="Territory"
-              value={filters.territory}
-              onChange={(e) => setFilters({ ...filters, territory: e.target.value })}
-              className="h-[34px] max-w-[172px] appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 pl-2.5 pr-6 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:border-[#1E3A8A] focus:outline-none truncate"
-            >
-              {territoryOptions.map((o) => (
-                <option key={o.value} value={o.value}>{o.label}</option>
-              ))}
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 size-3 text-slate-400" />
-          </div>
-
-          <div className="relative">
-            <select
-              aria-label="Division"
-              value={filters.division}
-              onChange={(e) => setFilters({ ...filters, division: e.target.value })}
-              className="h-[34px] appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 pl-2.5 pr-7 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:border-[#1E3A8A] focus:outline-none"
-            >
-              {divisionOptions.map((o) => (
-                <option key={o.value} value={o.value}>{o.label}</option>
-              ))}
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 size-3 text-slate-400" />
-          </div>
-
-          <div className="relative">
-            <select
-              aria-label="Sales Executive"
-              value={filters.owner}
-              onChange={(e) => setFilters({ ...filters, owner: e.target.value })}
-              className="h-[34px] max-w-[122px] appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 pl-2 pr-6 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:border-[#1E3A8A] focus:outline-none"
-            >
-              {ownerOptions.map((o) => (
-                <option key={o.value} value={o.value}>{o.label}</option>
-              ))}
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 size-3 text-slate-400" />
-          </div>
-
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setIsAdvancedFiltersOpen((v) => !v)}
-              className="inline-flex h-[34px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 cursor-pointer whitespace-nowrap"
-              title="More filters & saved views"
-            >
-              <SlidersHorizontal className="size-3.5" />
-              <span>More</span>
-              {activeFilterCount > 0 && (
-                <span className="rounded-full bg-[#0F1E3D] px-1.5 text-[10px] font-bold text-white tabular-nums">
-                  {activeFilterCount}
+      {/* ZONE 1: Two-Tier Zero-Overlap Sticky Command Header (z-30 so charts never bleed over!) */}
+      <header className="sticky top-0 z-30 flex flex-col rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 shadow-[0_2px_6px_rgba(15,23,42,0.05)] backdrop-blur-md">
+        {/* Row 1: Title + Live/IST Status + Primary Actions */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+          {/* Left: Title + Live Status + Refresh */}
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="min-w-0">
+              <h1 className="text-[17px] font-bold tracking-tight text-slate-900 dark:text-white leading-tight truncate">
+                Commercial Overview
+              </h1>
+              <p className="flex items-center gap-1.5 text-[10.5px] font-medium text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                <span>
+                  {isDemoMode ? 'Demo' : 'Live'} · {scopedCustomers.length} accts
+                  {lastRefreshedLabel ? ` · ${lastRefreshedLabel}` : ''}
                 </span>
-              )}
-            </button>
-
-            {isAdvancedFiltersOpen && (
-              <div className="absolute right-0 top-10 z-50 w-80 space-y-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3.5 shadow-xl text-xs">
-                <div className="flex items-center justify-between border-b border-border pb-2">
-                  <span className="font-bold text-foreground inline-flex items-center gap-1.5">
-                    <BookmarkCheck className="size-3.5 text-[#1E3A8A]" />
-                    Advanced Filters &amp; Views
-                  </span>
-                  <button type="button" onClick={() => setIsAdvancedFiltersOpen(false)} className="cursor-pointer">
-                    <X className="size-3.5 text-muted-foreground" />
-                  </button>
-                </div>
-
-                {/* 1-Click Saved Views */}
-                <div className="space-y-1.5">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Quick Views</span>
-                  <div className="flex flex-wrap gap-1">
-                    {[
-                      { id: 'default', label: 'All Active' },
-                      { id: 'my-overdue', label: 'Overdue AR' },
-                      { id: 'silent-churn', label: 'Silent Churn' },
-                      { id: 'dl-expiring', label: 'DL Alerts' },
-                      { id: 'zero-billed', label: '₹0 MTD' },
-                    ].map((pv) => (
-                      <button
-                        key={pv.id}
-                        type="button"
-                        onClick={() => {
-                          applySavedViewPreset(pv.id);
-                          setIsAdvancedFiltersOpen(false);
-                        }}
-                        className={`rounded-md px-2 py-1 text-[10.5px] font-semibold cursor-pointer ${
-                          activePreset === pv.id
-                            ? 'bg-[#0F1E3D] text-white'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
-                        }`}
-                      >
-                        {pv.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="space-y-1">
-                    <span className="text-[10px] font-semibold text-muted-foreground">District</span>
-                    <select
-                      value={filters.district}
-                      onChange={(e) => setFilters({ ...filters, district: e.target.value })}
-                      className="h-8 w-full rounded-md border border-border bg-background px-2 text-[11px]"
-                    >
-                      <option value="all">All Districts</option>
-                      {districtOptions.map((d) => <option key={d} value={d}>{d}</option>)}
-                    </select>
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-[10px] font-semibold text-muted-foreground">Tier</span>
-                    <select
-                      value={filters.tier}
-                      onChange={(e) => setFilters({ ...filters, tier: e.target.value })}
-                      className="h-8 w-full rounded-md border border-border bg-background px-2 text-[11px]"
-                    >
-                      <option value="all">All Tiers</option>
-                      {['Platinum', 'Gold', 'Silver', 'Bronze', 'Dead'].map((tr) => <option key={tr} value={tr}>{tr}</option>)}
-                    </select>
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-[10px] font-semibold text-muted-foreground">Cohort</span>
-                    <select
-                      value={filters.cohort}
-                      onChange={(e) => setFilters({ ...filters, cohort: e.target.value })}
-                      className="h-8 w-full rounded-md border border-border bg-background px-2 text-[11px]"
-                    >
-                      <option value="all">All Cohorts</option>
-                      {['Scaling', 'Steady', 'Slipping', 'At-Risk'].map((ch) => <option key={ch} value={ch}>{ch}</option>)}
-                    </select>
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-[10px] font-semibold text-muted-foreground">Payment Health</span>
-                    <select
-                      value={filters.paymentHealth}
-                      onChange={(e) => setFilters({ ...filters, paymentHealth: e.target.value })}
-                      className="h-8 w-full rounded-md border border-border bg-background px-2 text-[11px]"
-                    >
-                      <option value="all">All</option>
-                      <option value="overdue">Overdue 31d+</option>
-                      <option value="credit-hold">Credit Hold</option>
-                      <option value="clear">Clear</option>
-                    </select>
-                  </label>
-                  <label className="col-span-2 space-y-1">
-                    <span className="text-[10px] font-semibold text-muted-foreground">DL 20B / 21B Compliance</span>
-                    <select
-                      value={filters.dlStatus}
-                      onChange={(e) => setFilters({ ...filters, dlStatus: e.target.value })}
-                      className="h-8 w-full rounded-md border border-border bg-background px-2 text-[11px]"
-                    >
-                      <option value="all">All Accounts</option>
-                      <option value="alert">Any DL Alert (Expired / &le;60d)</option>
-                      <option value="expired">Expired / On Hold</option>
-                      <option value="expiring">Expiring in &le;60d</option>
-                    </select>
-                  </label>
-                </div>
-
-                {activeFilterCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      applySavedViewPreset('default');
-                      setIsAdvancedFiltersOpen(false);
-                    }}
-                    className="w-full h-7 rounded-md border border-border text-[11px] font-semibold text-muted-foreground hover:bg-muted cursor-pointer"
-                  >
-                    Clear All Filters
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Right: Compact Filters Popover (<xl) + Resume Call Pill + Add Client */}
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="relative xl:hidden">
-            <button
-              type="button"
-              onClick={() => setIsFilterPopoverOpen((v) => !v)}
-              className="inline-flex h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
-            >
-              <Filter className="size-3.5" />
-              <span>Filters</span>
-              {activeFilterCount > 0 && (
-                <span className="rounded-full bg-[#1E3A8A] px-1.5 text-[10px] font-bold text-white tabular-nums">
-                  {activeFilterCount}
-                </span>
-              )}
-            </button>
-            {isFilterPopoverOpen && (
-              <div className="absolute right-0 top-10 z-40 w-64 space-y-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 shadow-xl text-xs">
-                <div className="flex items-center justify-between border-b border-border pb-1.5">
-                  <span className="font-bold text-foreground">Filter Dashboard</span>
-                  <button type="button" onClick={() => setIsFilterPopoverOpen(false)} className="cursor-pointer">
-                    <X className="size-3.5 text-muted-foreground" />
-                  </button>
-                </div>
-                <select
-                  value={filters.period}
-                  onChange={(e) => setFilters({ ...filters, period: e.target.value })}
-                  className="h-8 w-full rounded-md border border-border bg-background px-2"
-                >
-                  <option value="this-month">This month ({periodMonthLabel})</option>
-                  <option value="last-30d">Last 30 days</option>
-                  <option value="last-90d">Last 90 days</option>
-                  <option value="all">All recorded sales</option>
-                </select>
-                <select
-                  value={filters.territory}
-                  onChange={(e) => setFilters({ ...filters, territory: e.target.value })}
-                  className="h-8 w-full rounded-md border border-border bg-background px-2"
-                >
-                  {territoryOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                </select>
-                <select
-                  value={filters.division}
-                  onChange={(e) => setFilters({ ...filters, division: e.target.value })}
-                  className="h-8 w-full rounded-md border border-border bg-background px-2"
-                >
-                  {divisionOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                </select>
-                <select
-                  value={filters.owner}
-                  onChange={(e) => setFilters({ ...filters, owner: e.target.value })}
-                  className="h-8 w-full rounded-md border border-border bg-background px-2"
-                >
-                  {ownerOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                </select>
-              </div>
-            )}
-          </div>
-
-          {callModeSession && (
-            <div className="inline-flex h-[34px] items-center rounded-full bg-emerald-600 text-white shadow-xs overflow-hidden">
-              <button
-                type="button"
-                onClick={() => navigate('/call-mode')}
-                title={`Resume Call Mode${callSessionPrevDay ? ' (previous session)' : ''}: ${callModeSession.lastEntityName || 'Active Session'}`}
-                className="inline-flex h-full items-center gap-1.5 pl-2.5 pr-2 text-xs font-bold hover:bg-emerald-700 cursor-pointer whitespace-nowrap"
-              >
-                <Play className="size-3 fill-current shrink-0" />
-                <span className="max-w-[190px] truncate">
-                  Resume: {callModeSession.lastEntityName || 'Call Queue'}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  restartCallSession();
-                  navigate('/call-mode?start=1');
-                }}
-                title="Restart from #1"
-                aria-label="Restart Call Mode from #1"
-                className="inline-flex h-full items-center justify-center border-l border-white/25 px-2 hover:bg-emerald-700 cursor-pointer"
-              >
-                <RotateCcw className="size-3" />
-              </button>
+              </p>
             </div>
-          )}
+            <button
+              type="button"
+              onClick={retryLoadData}
+              title="Refresh live data"
+              aria-label="Refresh live data"
+              className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+            >
+              <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
 
-          <button
-            type="button"
-            title="Open 1-page printable Boardroom PDF Snapshot"
-            onClick={() => {
-              const ok = openBoardroomPdfSnapshot({
-                scopeLabel,
-                periodMonthLabel,
-                generatedAt: new Date(),
-                billedMtd: currentMtdBilled,
-                target: scopedMonthlyTarget,
-                eomRunRate,
-                cashCollectedMtd: workingCapitalMetrics.cashCollectedMtd,
-                collectionEfficiencyPct: workingCapitalMetrics.collectionEfficiencyPct,
-                totalReceivables: totalOutstandingAmount,
-                overdue31Plus: receivablesAging.overdue31Plus,
-                dsoDays: workingCapitalMetrics.dsoDays,
-                dueIn7Days: receivablesAging.dueIn7Days,
-                activePartnersMtd: activePartnersCount,
-                activePartners90d: workingCapitalMetrics.activePartners90d,
-                totalPartners: scopedCustomers.length,
-                avgOrderValue: workingCapitalMetrics.avgOrderValue,
-                chequeReturnCount: complianceAndTatMetrics.chequeReturnAccounts,
-                missingGstCount: complianceAndTatMetrics.missingGstCount,
-                dlAlertCount,
-                monopolyExpiringCount: complianceAndTatMetrics.monopolyExpiringCount,
-                avgDispatchTatDays: complianceAndTatMetrics.avgDispatchTatDays,
-                territories,
-                executives,
-                topRiskPartners: allPartners.filter((p) => p.overdueAmount > 0 || p.isSilentChurnRisk),
-              });
-              if (!ok) addToast('Popup blocked — allow popups to print Boardroom PDF', 'error');
-            }}
-            className="hidden md:inline-flex h-[34px] shrink-0 items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-          >
-            <Printer className="size-3.5" />
-            <span className="hidden 2xl:inline">Board PDF</span>
-          </button>
+          {/* Right: Resume Call Pill + Board PDF + Add Client */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="relative md:hidden">
+              <button
+                type="button"
+                onClick={() => setIsFilterPopoverOpen((v) => !v)}
+                className="inline-flex h-[32px] items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
+              >
+                <Filter className="size-3.5" />
+                <span>Filters</span>
+                {activeFilterCount > 0 && (
+                  <span className="rounded-full bg-[#1E3A8A] px-1.5 text-[10px] font-bold text-white tabular-nums">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
+              {isFilterPopoverOpen && (
+                <div className="absolute right-0 top-9 z-40 w-64 space-y-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 shadow-xl text-xs">
+                  <div className="flex items-center justify-between border-b border-border pb-1.5">
+                    <span className="font-bold text-foreground">Filter Dashboard</span>
+                    <button type="button" onClick={() => setIsFilterPopoverOpen(false)} className="cursor-pointer">
+                      <X className="size-3.5 text-muted-foreground" />
+                    </button>
+                  </div>
+                  <select
+                    value={filters.period}
+                    onChange={(e) => setFilters({ ...filters, period: e.target.value })}
+                    className="h-8 w-full rounded-md border border-border bg-background px-2"
+                  >
+                    <option value="this-month">This month ({periodMonthLabel})</option>
+                    <option value="last-30d">Last 30 days</option>
+                    <option value="last-90d">Last 90 days</option>
+                    <option value="all">All recorded sales</option>
+                  </select>
+                  <select
+                    value={filters.territory}
+                    onChange={(e) => setFilters({ ...filters, territory: e.target.value })}
+                    className="h-8 w-full rounded-md border border-border bg-background px-2"
+                  >
+                    {territoryOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                  <select
+                    value={filters.division}
+                    onChange={(e) => setFilters({ ...filters, division: e.target.value })}
+                    className="h-8 w-full rounded-md border border-border bg-background px-2"
+                  >
+                    {divisionOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                  <select
+                    value={filters.owner}
+                    onChange={(e) => setFilters({ ...filters, owner: e.target.value })}
+                    className="h-8 w-full rounded-md border border-border bg-background px-2"
+                  >
+                    {ownerOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                </div>
+              )}
+            </div>
 
-          <button
-            type="button"
-            onClick={() => setIsAddClientOpen(true)}
-            className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-lg bg-[#0F1E3D] hover:bg-[#1E3A8A] dark:bg-blue-600 dark:hover:bg-blue-500 px-3 text-xs font-semibold text-white shadow-xs cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="size-3.5" />
-            <span className="hidden sm:inline">Add Client</span>
-          </button>
+            {callModeSession && (
+              <div className="inline-flex h-[32px] items-center rounded-full bg-emerald-600 text-white shadow-xs overflow-hidden max-w-[260px]">
+                <button
+                  type="button"
+                  onClick={() => navigate('/call-mode')}
+                  title={`Resume Call Mode${callSessionPrevDay ? ' (previous session)' : ''}: ${callModeSession.lastEntityName || 'Active Session'}`}
+                  className="inline-flex h-full min-w-0 items-center gap-1.5 pl-2.5 pr-2 text-xs font-bold hover:bg-emerald-700 cursor-pointer whitespace-nowrap"
+                >
+                  <Play className="size-3 fill-current shrink-0" />
+                  <span className="truncate">
+                    Resume: {callModeSession.lastEntityName || 'Call Queue'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    restartCallSession();
+                    navigate('/call-mode?start=1');
+                  }}
+                  title="Restart from #1"
+                  aria-label="Restart Call Mode from #1"
+                  className="inline-flex h-full shrink-0 items-center justify-center border-l border-white/25 px-2 hover:bg-emerald-700 cursor-pointer"
+                >
+                  <RotateCcw className="size-3" />
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              title="Open 1-page printable Boardroom PDF Snapshot"
+              onClick={() => {
+                const ok = openBoardroomPdfSnapshot({
+                  scopeLabel,
+                  periodMonthLabel,
+                  generatedAt: new Date(),
+                  billedMtd: currentMtdBilled,
+                  target: scopedMonthlyTarget,
+                  eomRunRate,
+                  cashCollectedMtd: workingCapitalMetrics.cashCollectedMtd,
+                  collectionEfficiencyPct: workingCapitalMetrics.collectionEfficiencyPct,
+                  totalReceivables: totalOutstandingAmount,
+                  overdue31Plus: receivablesAging.overdue31Plus,
+                  dsoDays: workingCapitalMetrics.dsoDays,
+                  dueIn7Days: receivablesAging.dueIn7Days,
+                  activePartnersMtd: activePartnersCount,
+                  activePartners90d: workingCapitalMetrics.activePartners90d,
+                  totalPartners: scopedCustomers.length,
+                  avgOrderValue: workingCapitalMetrics.avgOrderValue,
+                  chequeReturnCount: complianceAndTatMetrics.chequeReturnAccounts,
+                  missingGstCount: complianceAndTatMetrics.missingGstCount,
+                  dlAlertCount,
+                  monopolyExpiringCount: complianceAndTatMetrics.monopolyExpiringCount,
+                  avgDispatchTatDays: complianceAndTatMetrics.avgDispatchTatDays,
+                  territories,
+                  executives,
+                  topRiskPartners: allPartners.filter((p) => p.overdueAmount > 0 || p.isSilentChurnRisk),
+                });
+                if (!ok) addToast('Popup blocked — allow popups to print Boardroom PDF', 'error');
+              }}
+              className="hidden md:inline-flex h-[32px] shrink-0 items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+            >
+              <Printer className="size-3.5" />
+              <span>Board PDF</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsAddClientOpen(true)}
+              className="inline-flex h-[32px] shrink-0 items-center gap-1.5 rounded-lg bg-[#0F1E3D] hover:bg-[#1E3A8A] dark:bg-blue-600 dark:hover:bg-blue-500 px-3 text-xs font-semibold text-white shadow-xs cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="size-3.5" />
+              <span className="hidden sm:inline">Add Client</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Row 2: Dedicated Zero-Collision Filter Ribbon */}
+        <div className="hidden md:flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-900/50 px-3.5 py-1.5 rounded-b-xl">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <div className="relative">
+              <Calendar className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 size-3 text-slate-500" />
+              <select
+                aria-label="Period"
+                value={filters.period}
+                onChange={(e) => setFilters({ ...filters, period: e.target.value })}
+                className="h-[30px] appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 pl-7 pr-6 text-[11.5px] font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:border-[#1E3A8A] focus:outline-none"
+              >
+                <option value="this-month">This month ({shortMonthName})</option>
+                <option value="last-30d">Last 30 days</option>
+                <option value="last-90d">Last 90 days</option>
+                <option value="all">All recorded</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 size-3 text-slate-400" />
+            </div>
+
+            <div className="relative">
+              <select
+                aria-label="Territory"
+                value={filters.territory}
+                onChange={(e) => setFilters({ ...filters, territory: e.target.value })}
+                className="h-[30px] max-w-[176px] appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 pl-2.5 pr-6 text-[11.5px] font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:border-[#1E3A8A] focus:outline-none truncate"
+              >
+                {territoryOptions.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 size-3 text-slate-400" />
+            </div>
+
+            <div className="relative">
+              <select
+                aria-label="Division"
+                value={filters.division}
+                onChange={(e) => setFilters({ ...filters, division: e.target.value })}
+                className="h-[30px] appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 pl-2.5 pr-6 text-[11.5px] font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:border-[#1E3A8A] focus:outline-none"
+              >
+                {divisionOptions.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 size-3 text-slate-400" />
+            </div>
+
+            <div className="relative">
+              <select
+                aria-label="Sales Executive"
+                value={filters.owner}
+                onChange={(e) => setFilters({ ...filters, owner: e.target.value })}
+                className="h-[30px] max-w-[140px] appearance-none rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 pl-2.5 pr-6 text-[11.5px] font-semibold text-slate-800 dark:text-slate-100 cursor-pointer focus:border-[#1E3A8A] focus:outline-none truncate"
+              >
+                {ownerOptions.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 size-3 text-slate-400" />
+            </div>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setIsAdvancedFiltersOpen((v) => !v)}
+                className="inline-flex h-[30px] items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-[11.5px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 cursor-pointer whitespace-nowrap"
+                title="More filters & saved views"
+              >
+                <SlidersHorizontal className="size-3" />
+                <span>More Filters</span>
+                {activeFilterCount > 0 && (
+                  <span className="rounded-full bg-[#1E3A8A] px-1.5 text-[10px] font-bold text-white tabular-nums">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
+
+              {isAdvancedFiltersOpen && (
+                <div className="absolute left-0 top-9 z-50 w-80 space-y-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3.5 shadow-xl text-xs">
+                  <div className="flex items-center justify-between border-b border-border pb-2">
+                    <span className="font-bold text-foreground inline-flex items-center gap-1.5">
+                      <BookmarkCheck className="size-3.5 text-[#1E3A8A]" />
+                      Advanced Filters
+                    </span>
+                    <button type="button" onClick={() => setIsAdvancedFiltersOpen(false)} className="cursor-pointer">
+                      <X className="size-3.5 text-muted-foreground" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-1">
+                      <span className="text-[10px] font-semibold text-muted-foreground">District</span>
+                      <select
+                        value={filters.district}
+                        onChange={(e) => setFilters({ ...filters, district: e.target.value })}
+                        className="h-8 w-full rounded-md border border-border bg-background px-2 text-[11px]"
+                      >
+                        <option value="all">All Districts</option>
+                        {districtOptions.map((d) => <option key={d} value={d}>{d}</option>)}
+                      </select>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[10px] font-semibold text-muted-foreground">Tier</span>
+                      <select
+                        value={filters.tier}
+                        onChange={(e) => setFilters({ ...filters, tier: e.target.value })}
+                        className="h-8 w-full rounded-md border border-border bg-background px-2 text-[11px]"
+                      >
+                        <option value="all">All Tiers</option>
+                        {['Platinum', 'Gold', 'Silver', 'Bronze', 'Dead'].map((tr) => <option key={tr} value={tr}>{tr}</option>)}
+                      </select>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[10px] font-semibold text-muted-foreground">Cohort</span>
+                      <select
+                        value={filters.cohort}
+                        onChange={(e) => setFilters({ ...filters, cohort: e.target.value })}
+                        className="h-8 w-full rounded-md border border-border bg-background px-2 text-[11px]"
+                      >
+                        <option value="all">All Cohorts</option>
+                        {['Scaling', 'Steady', 'Slipping', 'At-Risk'].map((ch) => <option key={ch} value={ch}>{ch}</option>)}
+                      </select>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[10px] font-semibold text-muted-foreground">Payment Health</span>
+                      <select
+                        value={filters.paymentHealth}
+                        onChange={(e) => setFilters({ ...filters, paymentHealth: e.target.value })}
+                        className="h-8 w-full rounded-md border border-border bg-background px-2 text-[11px]"
+                      >
+                        <option value="all">All</option>
+                        <option value="overdue">Overdue 31d+</option>
+                        <option value="credit-hold">Credit Hold</option>
+                        <option value="clear">Clear</option>
+                      </select>
+                    </label>
+                    <label className="col-span-2 space-y-1">
+                      <span className="text-[10px] font-semibold text-muted-foreground">DL 20B / 21B Compliance</span>
+                      <select
+                        value={filters.dlStatus}
+                        onChange={(e) => setFilters({ ...filters, dlStatus: e.target.value })}
+                        className="h-8 w-full rounded-md border border-border bg-background px-2 text-[11px]"
+                      >
+                        <option value="all">All Accounts</option>
+                        <option value="alert">Any DL Alert (Expired / &le;60d)</option>
+                        <option value="expired">Expired / On Hold</option>
+                        <option value="expiring">Expiring in &le;60d</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  {activeFilterCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        applySavedViewPreset('default');
+                        setIsAdvancedFiltersOpen(false);
+                      }}
+                      className="w-full h-7 rounded-md border border-border text-[11px] font-semibold text-muted-foreground hover:bg-muted cursor-pointer"
+                    >
+                      Clear All Filters
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 1-Click Quick Preset Pills */}
+          <div className="hidden lg:flex items-center gap-1 shrink-0">
+            {[
+              { id: 'default', label: 'All' },
+              { id: 'my-overdue', label: 'Overdue' },
+              { id: 'silent-churn', label: 'Churn' },
+              { id: 'dl-expiring', label: 'DL Alerts' },
+              { id: 'zero-billed', label: '₹0 MTD' },
+            ].map((pv) => (
+              <button
+                key={pv.id}
+                type="button"
+                onClick={() => applySavedViewPreset(pv.id)}
+                className={`rounded-md px-2 py-1 text-[10.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  activePreset === pv.id
+                    ? 'bg-[#0F1E3D] text-white dark:bg-blue-600'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+                }`}
+              >
+                {pv.label}
+              </button>
+            ))}
+          </div>
         </div>
       </header>
 

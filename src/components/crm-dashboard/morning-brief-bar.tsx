@@ -86,7 +86,7 @@ export const MorningBriefBar: React.FC<MorningBriefBarProps> = ({
     <div
       role="status"
       aria-label="Morning Executive Brief"
-      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#0F172A] px-3.5 py-2 text-[11.5px] shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200/70 dark:border-slate-800 border-l-[3px] border-l-[#1E3A8A] dark:border-l-blue-500 bg-gradient-to-r from-[#1E3A8A]/[0.05] via-white to-white dark:from-blue-500/[0.10] dark:via-[#0F172A] dark:to-[#0F172A] px-3.5 py-2 text-[11.5px] shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
     >
       <div className="flex flex-wrap items-center gap-2 min-w-0">
         <span className="inline-flex items-center gap-1 rounded-md bg-[#0F1E3D] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white dark:bg-blue-600 shrink-0">
