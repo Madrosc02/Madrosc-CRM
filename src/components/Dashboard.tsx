@@ -5,15 +5,14 @@ import {
   Calendar,
   ChevronDown,
   Download,
+  Eye,
   FileSpreadsheet,
   Filter,
   FlaskConical,
-  Play,
-  Plus,
   Printer,
   RefreshCw,
-  RotateCcw,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
@@ -28,7 +27,15 @@ import { useCallModeSession } from '../hooks/useCallModeSession';
 import { DashboardSkeleton } from './crm-dashboard/dashboard-skeleton';
 import { DivisionTerritoryMixTab } from './crm-dashboard/division-territory-mix-tab';
 import { EntityRecordDrawer, type FullRecordTarget } from './crm-dashboard/entity-record-drawer';
+import { ExecutiveMyDayDesk } from './crm-dashboard/executive-my-day-desk';
 import { ExecutivePulseKpis } from './crm-dashboard/executive-pulse-kpis';
+import { FounderControlStrip } from './crm-dashboard/founder-control-strip';
+import {
+  decideProformaApproval,
+  decideRateApproval,
+  fetchFounderControlData,
+  type FounderControlSnapshot,
+} from '../services/founderControlApi';
 import { openBoardroomPdfSnapshot } from './crm-dashboard/boardroom-snapshot-print';
 import {
   downloadDashboardXlsx,
@@ -496,13 +503,21 @@ const Dashboard: React.FC = () => {
     addRemark,
     openDetailModal,
   } = useApp();
-  const { user, userRole, authError, session, signOut } = useAuth();
+  const {
+    user,
+    userRole,
+    enterpriseRole,
+    userDisplayName,
+    userAuthorities,
+    authError,
+    session,
+    signOut,
+  } = useAuth();
   const { addToast } = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const {
     session: callModeSession,
-    isFromPreviousDay: callSessionPrevDay,
     restartSession: restartCallSession,
   } = useCallModeSession('partner_crm');
 
@@ -577,7 +592,61 @@ const Dashboard: React.FC = () => {
     loadResolvedAttentionMap(),
   );
 
-  const isOwnerSuperAdmin = user?.email?.toLowerCase() === 'mirmehrajahmad31@gmail.com';
+  const isOwnerSuperAdmin =
+    user?.email?.toLowerCase() === 'mirmehrajahmad31@gmail.com' ||
+    enterpriseRole === 'super_admin';
+  const isAdminOrManager =
+    isOwnerSuperAdmin ||
+    enterpriseRole === 'sales_manager' ||
+    userRole === 'admin' ||
+    userRole === 'manager';
+  const canExportData =
+    isAdminOrManager || userAuthorities?.can_export_data === true;
+
+  const [previewExecName, setPreviewExecName] = useState<string | null>(null);
+  const [founderSnapshot, setFounderSnapshot] = useState<FounderControlSnapshot>({
+    rateApprovals: [],
+    proformaApprovals: [],
+    pendingSignupsCount: 0,
+    inventoryRisk: { nearExpiryCount: 0, zeroStockCount: 0, totalAtRiskQty: 0, available: false },
+    teamPulseToday: {
+      activeRepsCount: 0,
+      totalDials: 0,
+      connectedCalls: 0,
+      whatsappSent: 0,
+      connectRatePct: null,
+      byExec: {},
+      available: false,
+    },
+    incentiveSlabs: [],
+    openLeads: [],
+    myRateDecisions: [],
+  });
+
+  const refreshFounderSnapshot = async () => {
+    const snap = await fetchFounderControlData({
+      isDemoMode,
+      isAdminOrManager,
+      isSuperAdmin: isOwnerSuperAdmin,
+      currentExecName: previewExecName || userDisplayName || user?.email?.split('@')[0] || '',
+    });
+    setFounderSnapshot(snap);
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchFounderControlData({
+      isDemoMode,
+      isAdminOrManager,
+      isSuperAdmin: isOwnerSuperAdmin,
+      currentExecName: previewExecName || userDisplayName || user?.email?.split('@')[0] || '',
+    }).then((snap) => {
+      if (!cancelled) setFounderSnapshot(snap);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDemoMode, isAdminOrManager, isOwnerSuperAdmin, previewExecName, userDisplayName, user?.email, lastSyncedAt]);
 
   // Persist key dashboard filters in URL query params so bookmarks & reloads keep state
   useEffect(() => {
@@ -2507,6 +2576,130 @@ const Dashboard: React.FC = () => {
     return Array.from(byCustomer.values()).sort((a, b) => b.amount - a.amount);
   }, [selectedMonthBucket, scopedSales, scopedCustomers]);
 
+  const top5RevenueSharePct = useMemo(() => {
+    const total = allPartners.reduce((s, p) => s + p.billedThisMonth, 0);
+    if (total <= 0) return 0;
+    const top5 = [...allPartners]
+      .sort((a, b) => b.billedThisMonth - a.billedThisMonth)
+      .slice(0, 5)
+      .reduce((s, p) => s + p.billedThisMonth, 0);
+    return Math.round((top5 / total) * 100);
+  }, [allPartners]);
+
+  const top5ArSharePct = useMemo(() => {
+    if (totalOutstandingAmount <= 0) return 0;
+    return receivablesAging.topDebtors.reduce((s, d) => s + d.shareOfTotalArPct, 0);
+  }, [receivablesAging.topDebtors, totalOutstandingAmount]);
+
+  // Role-isolated Sales Executive My Day Desk (strictly allocated parties + leads only!)
+  const shouldShowExecDesk = !isAdminOrManager || Boolean(previewExecName);
+  const effectiveExecName = (
+    previewExecName ||
+    userDisplayName ||
+    currentUserName ||
+    'Executive'
+  ).trim();
+
+  const matchesExecIdentity = (candidate: string | null | undefined, target: string): boolean => {
+    const c = String(candidate ?? '').trim().toLowerCase();
+    const t = target.trim().toLowerCase();
+    if (!c || !t) return false;
+    return c === t || c.includes(t) || t.includes(c);
+  };
+
+  if (shouldShowExecDesk && !loading) {
+    const execPartners = territoryDivisionPartners.filter((p) =>
+      matchesExecIdentity(p.owner, effectiveExecName) ||
+      (!previewExecName && currentUserName && matchesExecIdentity(p.owner, currentUserName)),
+    );
+    const execPartnerIds = new Set(execPartners.map((p) => p.id));
+    const monthStart = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), 1, 0, 0, 0, 0);
+    const execCollectedMtd = allPayments
+      .filter((pay) => {
+        if (!execPartnerIds.has(pay.customerId)) return false;
+        const pd = parseLocalDate(pay.date);
+        return !Number.isNaN(pd.getTime()) && pd >= monthStart && pd <= cutoffEnd;
+      })
+      .reduce((s, pay) => s + (Number(pay.amount) || 0), 0);
+
+    const execRow = executives.find(
+      (e) => !e.isUnassigned && (matchesExecIdentity(e.owner, effectiveExecName) || (!previewExecName && currentUserName && matchesExecIdentity(e.owner, currentUserName))),
+    );
+    const execLeads = founderSnapshot.openLeads.filter(
+      (l) =>
+        matchesExecIdentity(l.assignedTo, effectiveExecName) ||
+        (!previewExecName && currentUserName && matchesExecIdentity(l.assignedTo, currentUserName)),
+    );
+    const execRateDecisions = founderSnapshot.myRateDecisions.filter(
+      (r) =>
+        matchesExecIdentity(r.requestedBy, effectiveExecName) ||
+        (!previewExecName && currentUserName && matchesExecIdentity(r.requestedBy, currentUserName)),
+    );
+    const execDlCount = execPartners.filter((p) => {
+      const flag = dlFlagByPartnerId.get(p.id);
+      return flag === 'expired' || flag === 'expiring';
+    }).length;
+    const pulseEntry =
+      founderSnapshot.teamPulseToday.byExec[effectiveExecName.toLowerCase()] ||
+      founderSnapshot.teamPulseToday.byExec[currentUserName.toLowerCase()] ||
+      { dials: 0, connected: 0, whatsapp: 0 };
+
+    return (
+      <>
+        <ExecutiveMyDayDesk
+          execDisplayName={effectiveExecName}
+          isPreviewMode={Boolean(previewExecName && isOwnerSuperAdmin)}
+          previewExitButton={
+            previewExecName && isOwnerSuperAdmin ? (
+              <button
+                type="button"
+                onClick={() => setPreviewExecName(null)}
+                className="rounded-md bg-indigo-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-800 cursor-pointer"
+              >
+                Exit Preview → Founder Control Tower
+              </button>
+            ) : undefined
+          }
+          partners={execPartners}
+          allocatedLeads={execLeads}
+          incentiveSlabs={founderSnapshot.incentiveSlabs}
+          myRateDecisions={execRateDecisions}
+          personalQuota={execRow?.quota ?? execQuotas[effectiveExecName] ?? 0}
+          collectedMtd={execCollectedMtd}
+          callsToday={pulseEntry.dials}
+          connectedToday={pulseEntry.connected}
+          dlAlertCount={execDlCount}
+          resumeSessionName={callModeSession?.lastEntityName || null}
+          lastRefreshedAt={lastSyncedAt || undefined}
+          onResumeCallMode={() => navigate('/call-mode')}
+          onRestartCallMode={() => {
+            restartCallSession();
+            navigate('/call-mode?start=1');
+          }}
+          onLaunchPartnerCall={handleLaunchCallMode}
+          onOpenPartnerDrawer={(partnerId) => openPartnerSidePanel(partnerId, 'overview')}
+          onOpenLeadsCallMode={() => navigate('/leads/call-mode')}
+        />
+        <PartnerDrawer
+          partner={selectedPartner}
+          initialSection={drawerSection}
+          partnerInvoices={selectedPartnerInvoices}
+          partnerTasks={selectedPartnerTasks}
+          availableOwners={availableOwners}
+          isDemoMode={isDemoMode}
+          onClose={() => setSelectedPartnerId(null)}
+          onAssignOwner={handleAssignOwner}
+          onToggleCreditHold={handleToggleCreditHold}
+          onRecordPayment={handleRecordPayment}
+          onCreateTask={handleCreateTaskInline}
+          onToggleTask={handleToggleTaskInline}
+          onOpenFullProfile={(partner, tab) => handleOpenFullProfile(partner.id, tab)}
+          onLogFollowUp={handleLogFollowUp}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="flex min-w-0 max-w-full flex-col gap-3 rounded-2xl bg-[#F1F5F9] dark:bg-[#070D19] p-1 md:p-2 pb-24 -mx-1 md:-mx-2">
       {authError && (
@@ -2591,12 +2784,18 @@ const Dashboard: React.FC = () => {
       <header className="sticky top-0 z-30 flex flex-col rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 shadow-[0_2px_6px_rgba(15,23,42,0.05)] backdrop-blur-md">
         {/* Row 1: Title + Live/IST Status + Primary Actions */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
-          {/* Left: Title + Live Status + Refresh */}
+          {/* Left: Title + Role Badge + Live Status + Refresh */}
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="min-w-0">
-              <h1 className="text-[17px] font-bold tracking-tight text-slate-900 dark:text-white leading-tight truncate">
-                Commercial Overview
-              </h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-[17px] font-bold tracking-tight text-slate-900 dark:text-white leading-tight truncate">
+                  {isOwnerSuperAdmin ? 'Founder Control Tower' : 'Team Performance Cockpit'}
+                </h1>
+                <span className="hidden sm:inline-flex items-center gap-1 rounded-md bg-[#0F1E3D]/8 px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-[#0F1E3D] dark:bg-blue-500/20 dark:text-blue-300">
+                  <ShieldCheck className="size-3" />
+                  {isOwnerSuperAdmin ? 'Owner' : 'Manager'}
+                </span>
+              </div>
               <p className="flex items-center gap-1.5 text-[10.5px] font-medium text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
                 <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
                 <span>
@@ -2616,7 +2815,7 @@ const Dashboard: React.FC = () => {
             </button>
           </div>
 
-          {/* Right: Resume Call Pill + Board PDF + Add Client */}
+          {/* Right: Owner / Manager Controls (NO Resume Call Mode, NO + Add Client!) */}
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <div className="relative md:hidden">
               <button
@@ -2675,31 +2874,20 @@ const Dashboard: React.FC = () => {
               )}
             </div>
 
-            {callModeSession && (
-              <div className="inline-flex h-[32px] items-center rounded-full bg-emerald-600 text-white shadow-xs overflow-hidden max-w-[260px]">
-                <button
-                  type="button"
-                  onClick={() => navigate('/call-mode')}
-                  title={`Resume Call Mode${callSessionPrevDay ? ' (previous session)' : ''}: ${callModeSession.lastEntityName || 'Active Session'}`}
-                  className="inline-flex h-full min-w-0 items-center gap-1.5 pl-2.5 pr-2 text-xs font-bold hover:bg-emerald-700 cursor-pointer whitespace-nowrap"
+            {isOwnerSuperAdmin && availableOwners.length > 0 && (
+              <div className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 px-2 h-[32px]">
+                <Eye className="size-3.5 text-indigo-700 dark:text-indigo-300 shrink-0" />
+                <select
+                  aria-label="Preview dashboard as Sales Executive"
+                  value={previewExecName || ''}
+                  onChange={(e) => setPreviewExecName(e.target.value || null)}
+                  className="bg-transparent text-[11.5px] font-semibold text-indigo-900 dark:text-indigo-200 focus:outline-none cursor-pointer max-w-[140px]"
                 >
-                  <Play className="size-3 fill-current shrink-0" />
-                  <span className="truncate">
-                    Resume: {callModeSession.lastEntityName || 'Call Queue'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    restartCallSession();
-                    navigate('/call-mode?start=1');
-                  }}
-                  title="Restart from #1"
-                  aria-label="Restart Call Mode from #1"
-                  className="inline-flex h-full shrink-0 items-center justify-center border-l border-white/25 px-2 hover:bg-emerald-700 cursor-pointer"
-                >
-                  <RotateCcw className="size-3" />
-                </button>
+                  <option value="">View: Owner (All)</option>
+                  {availableOwners.map((o) => (
+                    <option key={o} value={o}>Preview as: {o}</option>
+                  ))}
+                </select>
               </div>
             )}
 
@@ -2735,19 +2923,10 @@ const Dashboard: React.FC = () => {
                 });
                 if (!ok) addToast('Popup blocked — allow popups to print Boardroom PDF', 'error');
               }}
-              className="hidden md:inline-flex h-[32px] shrink-0 items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+              className="hidden md:inline-flex h-[32px] shrink-0 items-center gap-1 rounded-lg bg-[#0F1E3D] hover:bg-[#1E3A8A] dark:bg-blue-600 dark:hover:bg-blue-500 px-3 text-xs font-semibold text-white shadow-xs cursor-pointer whitespace-nowrap"
             >
               <Printer className="size-3.5" />
               <span>Board PDF</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsAddClientOpen(true)}
-              className="inline-flex h-[32px] shrink-0 items-center gap-1.5 rounded-lg bg-[#0F1E3D] hover:bg-[#1E3A8A] dark:bg-blue-600 dark:hover:bg-blue-500 px-3 text-xs font-semibold text-white shadow-xs cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="size-3.5" />
-              <span className="hidden sm:inline">Add Client</span>
             </button>
           </div>
         </div>
@@ -2971,6 +3150,44 @@ const Dashboard: React.FC = () => {
             onJumpDl={() => setRadarExternalTab('dl-expiry')}
             onJumpPipeline={() => setIntelligenceTab('ops')}
             onJumpMargSync={() => navigate('/marg-sync')}
+          />
+
+          {/* ZONE 1C: Founder Control Tower Signals (Approvals, Concentration Risk, Team Pulse, Stock/Expiry Vault) */}
+          <FounderControlStrip
+            snapshot={founderSnapshot}
+            isSuperAdmin={isOwnerSuperAdmin}
+            top5RevenueSharePct={top5RevenueSharePct}
+            top5ArSharePct={top5ArSharePct}
+            unassignedCount={unassignedCount}
+            unassignedExposure={unassignedOverdue}
+            onApproveRate={async (id) => {
+              const ok = await decideRateApproval(id, 'Approved', user?.email?.split('@')[0] || 'Owner');
+              addToast(ok ? 'Special rate request approved' : 'Failed to approve rate request', ok ? 'success' : 'error');
+              if (ok) await refreshFounderSnapshot();
+            }}
+            onRejectRate={async (id) => {
+              const ok = await decideRateApproval(id, 'Rejected', user?.email?.split('@')[0] || 'Owner');
+              addToast(ok ? 'Special rate request rejected' : 'Failed to reject rate request', ok ? 'info' : 'error');
+              if (ok) await refreshFounderSnapshot();
+            }}
+            onApproveProforma={async (id) => {
+              const ok = await decideProformaApproval(id, 'Approved');
+              addToast(ok ? 'Proforma approved' : 'Failed to approve proforma', ok ? 'success' : 'error');
+              if (ok) await refreshFounderSnapshot();
+            }}
+            onRejectProforma={async (id) => {
+              const ok = await decideProformaApproval(id, 'Draft');
+              addToast(ok ? 'Proforma returned to Draft' : 'Failed to update proforma', ok ? 'info' : 'error');
+              if (ok) await refreshFounderSnapshot();
+            }}
+            onNavigateActivity={() => navigate('/activity')}
+            onNavigateAdminUsers={() => navigate('/admin')}
+            onNavigatePurchase={() => navigate('/purchase')}
+            onJumpUnassigned={() => {
+              setLedgerTab('queue');
+              setWorklistTab('unassigned');
+              scrollToLedger();
+            }}
           />
 
           {/* ZONE 2: Calm MNC-Grade 5-Tile Executive Pulse KPI Strip */}
@@ -3255,6 +3472,8 @@ const Dashboard: React.FC = () => {
                     className="h-8 w-52 sm:w-64 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 pl-8 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-[#1E3A8A] focus:outline-none"
                   />
                 </div>
+                {canExportData && (
+                  <>
                 <button
                   type="button"
                   onClick={() => {
@@ -3308,6 +3527,8 @@ const Dashboard: React.FC = () => {
                   <Download className="size-3.5" />
                   CSV
                 </button>
+                  </>
+                )}
               </div>
             </div>
 
