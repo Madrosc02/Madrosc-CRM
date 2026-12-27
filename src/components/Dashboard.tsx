@@ -950,7 +950,7 @@ const Dashboard: React.FC = () => {
           (traj.cohort === 'Slipping' || (traj.cohort === 'At-Risk' && avg6MoSales >= 50000));
 
         const hasCreditHold =
-          c.flag === 'Red' || (c.tags || []).some((t) => t.toLowerCase().includes('credit hold'));
+          c.flag === 'Red' || (c.tags || []).some((t) => String(t ?? '').toLowerCase().includes('credit hold'));
         const taskInfo = nextTaskByCustomer.get(c.id);
         const isPastDue = overdueAmount > 0 || Boolean(taskInfo?.hasPastDueTask);
         const needsAction =
@@ -1015,7 +1015,7 @@ const Dashboard: React.FC = () => {
         .filter(Boolean)
         .map((iso) => new Date(iso.length === 10 ? `${iso}T00:00:00` : iso).getTime())
         .filter((ms) => !Number.isNaN(ms));
-      const tagsLower = (c.tags || []).map((t) => t.trim().toLowerCase());
+      const tagsLower = (c.tags || []).map((t) => String(t ?? '').trim().toLowerCase());
       const hasHold = tagsLower.some((t) => t === 'dl hold' || t === 'compliance hold');
       if (dates.length === 0) {
         map.set(c.id, hasHold ? 'expired' : 'valid');
@@ -1323,7 +1323,7 @@ const Dashboard: React.FC = () => {
     if (!q) return true;
     const prodText = productNamesByCustomer.get(p.id) || '';
     return [p.name, p.contactName, p.territory, p.district || '', p.owner || 'Unassigned', prodText].some((f) =>
-      f.toLowerCase().includes(q),
+      String(f ?? '').toLowerCase().includes(q),
     );
   };
 
@@ -1426,7 +1426,7 @@ const Dashboard: React.FC = () => {
         dlDates.length > 0
           ? Math.min(...dlDates.map((ms) => Math.ceil((ms - todayStartMs) / (1000 * 60 * 60 * 24))))
           : null;
-      const tagsLower = (customer?.tags || []).map((t) => t.trim().toLowerCase());
+      const tagsLower = (customer?.tags || []).map((t) => String(t ?? '').trim().toLowerCase());
       const hasDlTag = tagsLower.some((t) => /(dl\s*expiry|dl\s*renewal|dl\s*hold|compliance\s*hold|drug\s*license|20b|21b)/i.test(t));
       const hasDlHoldTag = tagsLower.some((t) => t === 'dl hold' || t === 'compliance hold');
       const hasDlTask = parsedTasks.some(
@@ -1814,7 +1814,7 @@ const Dashboard: React.FC = () => {
             ? Math.round(scopeTarget * (g.accountCount / territoryDivisionCustomers.length))
             : 0);
 
-      const liveAct = opsPulse.activityTelemetryByOwner[key.toLowerCase()];
+      const liveAct = opsPulse.activityTelemetryByOwner[String(key ?? '').toLowerCase()];
       const act =
         opsPulse.telemetrySource === 'activity_events' && liveAct
           ? liveAct
@@ -1901,7 +1901,7 @@ const Dashboard: React.FC = () => {
   const territories: TerritoryPerformance[] = useMemo(() => {
     const base = aggregateNormalizedTerritories(allPartners, scopedMonthlyTarget);
     const cmdByState = new Map(
-      territoryCommandSummary.rows.map((r) => [r.state.toLowerCase(), r]),
+      territoryCommandSummary.rows.map((r) => [String(r.state ?? '').toLowerCase(), r]),
     );
     const monthStart = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), 1, 0, 0, 0, 0);
     const collectedByCust = new Map<string, number>();
@@ -1918,7 +1918,11 @@ const Dashboard: React.FC = () => {
       const activeAccountCount = statePartners.filter((p) => p.billedThisMonth > 0).length;
       const collectedMtd = statePartners.reduce((s, p) => s + (collectedByCust.get(p.id) ?? 0), 0);
       const denom = collectedMtd + t.overdueReceivables;
-      const cmd = cmdByState.get(t.state.toLowerCase()) || cmdByState.get(resolveMasterStateName(t.state).toLowerCase());
+      const stateKey = String(t.state ?? '').toLowerCase();
+      const resolvedState = resolveMasterStateName(t.state);
+      const cmd =
+        cmdByState.get(stateKey) ||
+        (resolvedState ? cmdByState.get(resolvedState.toLowerCase()) : undefined);
       const customTarget = stateQuotas[t.state];
       const hasCustom = Boolean(customTarget && customTarget > 0);
       const allocatedTarget = hasCustom ? customTarget : t.allocatedTarget;
@@ -1944,8 +1948,8 @@ const Dashboard: React.FC = () => {
     if (!opsPulse.growthBridge.available || opsPulse.growthBridge.activeLeadDistrictKeys.length === 0) return 0;
     const leadSet = new Set(opsPulse.growthBridge.activeLeadDistrictKeys);
     return territoryCommandSummary.vacantDistrictsList.filter((v) => {
-      const s = v.state.trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ');
-      const d = v.district.trim().toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^a-z0-9]+/g, ' ');
+      const s = String(v.state ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+      const d = String(v.district ?? '').trim().toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^a-z0-9]+/g, ' ');
       return leadSet.has(`${s}::${d}`);
     }).length;
   }, [opsPulse.growthBridge, territoryCommandSummary]);

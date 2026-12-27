@@ -754,8 +754,8 @@ function SearchableScopeCombobox({
       executives.filter(
         (e) =>
           !q ||
-          e.owner.toLowerCase().includes(q) ||
-          e.role.toLowerCase().includes(q),
+          String(e.owner ?? '').toLowerCase().includes(q) ||
+          String(e.role ?? '').toLowerCase().includes(q),
       ),
     [executives, q],
   )
@@ -765,15 +765,15 @@ function SearchableScopeCombobox({
       sortedPartners.filter(
         (p) =>
           !q ||
-          p.name.toLowerCase().includes(q) ||
-          p.territory.toLowerCase().includes(q) ||
-          (p.owner || '').toLowerCase().includes(q),
+          String(p.name ?? '').toLowerCase().includes(q) ||
+          String(p.territory ?? '').toLowerCase().includes(q) ||
+          String(p.owner ?? '').toLowerCase().includes(q),
       ),
     [sortedPartners, q],
   )
 
   const filteredTerritories = useMemo(
-    () => sortedTerritories.filter((t) => !q || t.state.toLowerCase().includes(q)),
+    () => sortedTerritories.filter((t) => !q || String(t.state ?? '').toLowerCase().includes(q)),
     [sortedTerritories, q],
   )
 
