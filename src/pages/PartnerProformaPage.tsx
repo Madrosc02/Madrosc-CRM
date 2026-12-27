@@ -39,6 +39,8 @@ import { extractPartnerMeta, isValidGstin } from '../lib/partnerMetadata';
 import { openProformaPrintWindow } from '../lib/proformaPrint';
 import { searchProductsSmart } from '../lib/smartProductSearch';
 import { MargProductSelectModal } from '../components/leads/MargProductSelectModal';
+import { loadPcdProductOverrides } from '../lib/pcdUnitEconomics';
+import { supabase } from '../lib/supabase';
 import { sanitizePharmaText } from '../lib/textSanitizer';
 import { getEnterpriseSettings } from '../lib/workspace';
 import { logCrmActivity } from '../services/activityLogger';
@@ -149,11 +151,70 @@ const PartnerProformaPage: React.FC = () => {
     };
   }, [isSuperAdmin, hasPurchaseAccess, isDemoMode]);
 
-  // Catalog map (Rate List fallback using appProducts.purchaseRate = legacy Franchise Selling Rate)
+  // Live override tick (refreshes when user edits product rates/MRP on /products)
+  const [overrideTick, setOverrideTick] = useState(0);
+  useEffect(() => {
+    const onUpdate = () => setOverrideTick((t) => t + 1);
+    window.addEventListener('pcd-product-overrides-updated', onUpdate);
+    return () => window.removeEventListener('pcd-product-overrides-updated', onUpdate);
+  }, []);
+
+  // Latest non-cost batch MRP/PTS/PTR from Marg Daily Sync (product_batches)
+  const [batchPricingMap, setBatchPricingMap] = useState<
+    Map<string, { mrp: number; ptr: number; pts: number }>
+  >(new Map());
+  useEffect(() => {
+    if (isDemoMode) {
+      setBatchPricingMap(new Map());
+      return;
+    }
+    let active = true;
+    void supabase
+      .from('product_batches')
+      .select('product_id, mrp, ptr, pts, last_synced_at')
+      .order('last_synced_at', { ascending: false })
+      .limit(2000)
+      .then(
+        ({ data, error }) => {
+          if (!active || error || !Array.isArray(data)) return;
+          const next = new Map<string, { mrp: number; ptr: number; pts: number }>();
+          for (const row of data) {
+            const pid = row.product_id as string;
+            if (!pid) continue;
+            const prev = next.get(pid) || { mrp: 0, ptr: 0, pts: 0 };
+            const bMrp = Number(row.mrp) || 0;
+            const bPtr = Number(row.ptr) || 0;
+            const bPts = Number(row.pts) || 0;
+            if (prev.mrp <= 0 && bMrp > 0) prev.mrp = bMrp;
+            if (prev.ptr <= 0 && bPtr > 0) prev.ptr = bPtr;
+            if (prev.pts <= 0 && bPts > 0) prev.pts = bPts;
+            next.set(pid, prev);
+          }
+          setBatchPricingMap(next);
+        },
+        () => {
+          // Ignore if product_batches table is unavailable
+        },
+      );
+    return () => {
+      active = false;
+    };
+  }, [isDemoMode]);
+
+  // Catalog map (Rate List fallback using appProducts.purchaseRate = legacy Franchise Selling Rate + /products overrides)
   const appProductRateMap = useMemo(() => {
     const m = new Map<string, number>();
+    const overrides = loadPcdProductOverrides();
     for (const p of appProducts || []) {
-      const rate = Number(p.purchaseRate) || 0;
+      const ov = overrides[p.id] || {};
+      const rate =
+        Number(ov.netPcdRate) > 0
+          ? Number(ov.netPcdRate)
+          : Number(ov.pts) > 0
+            ? Number(ov.pts)
+            : Number(ov.ptr) > 0
+              ? Number(ov.ptr)
+              : Number(p.purchaseRate) || 0;
       if (rate > 0) {
         m.set(`id:${p.id}`, rate);
         const bk = normProductKey(p.brandName);
@@ -161,34 +222,129 @@ const PartnerProformaPage: React.FC = () => {
       }
     }
     return m;
-  }, [appProducts]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appProducts, overrideTick]);
 
   const effectiveCatalog = useMemo<PitchCatalogProduct[]>(() => {
-    if (canonicalProducts.length > 0) return canonicalProducts;
-    return (appProducts || [])
-      .filter((p) => p.status !== 'Inactive')
-      .map((p) => ({
-        id: p.id,
-        brandName: p.brandName,
-        composition: p.composition,
-        segment: p.segment || 'General',
-        packing: p.packing,
-        hsnCode: p.hsnCode || '30049099',
-        gstPercentage: Number(p.gstPercentage) || 5,
-        mrp: Number(p.mrp) || 0,
-        ptr: Number(p.purchaseRate) || 0,
-        pts: Number(p.purchaseRate) || 0,
-        schemeLabel: 'Net',
-        stockQty: null,
-        stockStatus: 'In Stock' as const,
-        clinicalUses: p.clinicalUses || [],
-        lifecycleTag: p.lifecycleTag || 'Standard',
-        peakSeasonMonths: p.peakSeasonMonths || [],
-        indicationSummary: p.indicationSummary,
-        searchKeywords: p.searchKeywords || [],
-        status: p.status,
-      }));
-  }, [canonicalProducts, appProducts]);
+    const overrides = loadPcdProductOverrides();
+    const appById = new Map<string, (typeof appProducts)[number]>();
+    const appByName = new Map<string, (typeof appProducts)[number]>();
+    for (const ap of appProducts || []) {
+      if (!String(ap.brandName || '').trim() || ap.status === 'Inactive') continue;
+      appById.set(ap.id, ap);
+      const key = normProductKey(ap.brandName);
+      if (key) appByName.set(key, ap);
+    }
+
+    const baseList: PitchCatalogProduct[] =
+      canonicalProducts.length > 0
+        ? canonicalProducts
+        : (appProducts || [])
+            .filter((p) => p.status !== 'Inactive' && String(p.brandName || '').trim().length > 0)
+            .map((p) => ({
+              id: p.id,
+              brandName: p.brandName,
+              composition: p.composition,
+              segment: p.segment || 'General',
+              packing: p.packing,
+              hsnCode: p.hsnCode || '30049099',
+              gstPercentage: Number(p.gstPercentage) || 5,
+              mrp: Number(p.mrp) || 0,
+              ptr: Number(p.purchaseRate) || 0,
+              pts: Number(p.purchaseRate) || 0,
+              schemeLabel: 'Net',
+              stockQty: null,
+              stockStatus: 'In Stock' as const,
+              clinicalUses: p.clinicalUses || [],
+              lifecycleTag: p.lifecycleTag || 'Standard',
+              peakSeasonMonths: p.peakSeasonMonths || [],
+              indicationSummary: p.indicationSummary,
+              searchKeywords: p.searchKeywords || [],
+              status: p.status,
+            }));
+
+    // Strictly drop blank/ghost product rows and enrich missing MRP / Rate from products, product_batches, & /products overrides
+    // (NEVER reads landingCost or vendorName from overrides.)
+    return baseList
+      .filter((p) => String(p.brandName || '').trim().length > 0 && p.status !== 'Inactive')
+      .map((p) => {
+        const cleanBrand = String(p.brandName || '').trim();
+        const ap = appById.get(p.id) || appByName.get(normProductKey(cleanBrand));
+        const batch = batchPricingMap.get(p.id) || (ap ? batchPricingMap.get(ap.id) : undefined);
+        const ov = overrides[p.id] || (ap ? overrides[ap.id] : undefined) || {};
+
+        const mrp =
+          Number(p.mrp) > 0
+            ? Number(p.mrp)
+            : Number(batch?.mrp) > 0
+              ? Number(batch!.mrp)
+              : Number(ap?.mrp) > 0
+                ? Number(ap!.mrp)
+                : 0;
+
+        const rawAppRate = Number(ap?.purchaseRate) || 0;
+        const appRateIsSelling = rawAppRate > 0 && (mrp <= 0 || rawAppRate >= mrp * 0.35);
+
+        const ovNetRate = Number(ov.netPcdRate) > 0 ? Number(ov.netPcdRate) : 0;
+        const ovPts = Number(ov.pts) > 0 ? Number(ov.pts) : 0;
+        const ovPtr = Number(ov.ptr) > 0 ? Number(ov.ptr) : 0;
+
+        const pts =
+          Number(p.pts) > 0
+            ? Number(p.pts)
+            : ovNetRate > 0
+              ? ovNetRate
+              : ovPts > 0
+                ? ovPts
+                : Number(batch?.pts) > 0
+                  ? Number(batch!.pts)
+                  : Number(p.ptr) > 0
+                    ? Number(p.ptr)
+                    : Number(batch?.ptr) > 0
+                      ? Number(batch!.ptr)
+                      : ovPtr > 0
+                        ? ovPtr
+                        : appRateIsSelling
+                          ? rawAppRate
+                          : 0;
+
+        const ptr =
+          Number(p.ptr) > 0
+            ? Number(p.ptr)
+            : ovPtr > 0
+              ? ovPtr
+              : Number(batch?.ptr) > 0
+                ? Number(batch!.ptr)
+                : pts;
+
+        const schemeLabel =
+          p.schemeLabel && p.schemeLabel !== 'Net'
+            ? p.schemeLabel
+            : ov.schemeLabel
+              ? String(ov.schemeLabel).trim()
+              : p.schemeLabel || 'Net';
+
+        return {
+          ...p,
+          brandName: cleanBrand,
+          composition: p.composition || ap?.composition || '',
+          packing: p.packing || ap?.packing || '',
+          hsnCode: p.hsnCode || ap?.hsnCode || '30049099',
+          gstPercentage:
+            Number(p.gstPercentage) > 0
+              ? Number(p.gstPercentage)
+              : Number(ov.gstPercentage) > 0
+                ? Number(ov.gstPercentage)
+                : Number(ap?.gstPercentage) || 5,
+          mrp,
+          pts,
+          ptr,
+          schemeLabel,
+        };
+      })
+      .sort((a, b) => a.brandName.localeCompare(b.brandName, undefined, { sensitivity: 'base' }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canonicalProducts, appProducts, batchPricingMap, overrideTick]);
 
   // Active URL params & selected client
   const paramCustomerId = searchParams.get('customerId') || '';
@@ -283,6 +439,7 @@ const PartnerProformaPage: React.FC = () => {
   const [margModalOpen, setMargModalOpen] = useState(false);
   const [margInitialQuery, setMargInitialQuery] = useState('');
   const [autoOpenNextItem, setAutoOpenNextItem] = useState(true);
+  const [margSavePromptOpen, setMargSavePromptOpen] = useState(false);
 
   // Refs for Marg-style keyboard navigation
   const customerBoxRef = useRef<HTMLDivElement | null>(null);
@@ -943,9 +1100,73 @@ const PartnerProformaPage: React.FC = () => {
     }
   };
 
-  // Global keyboard shortcuts (F2 Product Master, Ctrl+S, Ctrl+P, End, Alt+F)
+  // Global keyboard shortcuts (Marg ERP Esc finish/back flow, F2 Product Master, Ctrl+S, Ctrl+P, End, Alt+F)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (margSavePromptOpen) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setMargSavePromptOpen(false);
+          window.setTimeout(() => addInputRef.current?.focus(), 20);
+        } else if (e.key === 'Enter' || e.key.toLowerCase() === 's') {
+          e.preventDefault();
+          setMargSavePromptOpen(false);
+          void handleSave();
+        } else if (e.key.toLowerCase() === 'p') {
+          e.preventDefault();
+          setMargSavePromptOpen(false);
+          handleDownloadPdf();
+        } else if (e.key.toLowerCase() === 'f') {
+          e.preventDefault();
+          setMargSavePromptOpen(false);
+          jumpToFreight();
+        }
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        // 1. Close open overlays/dropdowns first (handled inside MargProductSelectModal when open)
+        if (margModalOpen) return;
+        if (historyOpen) {
+          e.preventDefault();
+          setHistoryOpen(false);
+          return;
+        }
+        if (customerMenuOpen) {
+          e.preventDefault();
+          setCustomerMenuOpen(false);
+          return;
+        }
+        if (addMenuOpen) {
+          e.preventDefault();
+          setAddMenuOpen(false);
+          return;
+        }
+        // 2. From any row cell -> back out to product entry bar (Marg ERP step-back)
+        const active = document.activeElement as HTMLElement | null;
+        if (active && active !== addInputRef.current && active.tagName === 'INPUT') {
+          const isFreightInput =
+            active === freightInputRef.current || active === freightNoteRef.current;
+          if (!isFreightInput) {
+            e.preventDefault();
+            addInputRef.current?.focus();
+            return;
+          }
+        }
+        // 3. From search bar with typed text -> clear query first
+        if (active === addInputRef.current && addSearch.trim()) {
+          e.preventDefault();
+          setAddSearch('');
+          return;
+        }
+        // 4. Marg ERP classic Esc-to-Finish: prompt Save / Print PDF / Freight
+        if (items.length > 0) {
+          e.preventDefault();
+          setMargSavePromptOpen(true);
+        }
+        return;
+      }
+
       if (e.key === 'F2') {
         e.preventDefault();
         setAddMenuOpen(false);
@@ -1364,6 +1585,9 @@ const PartnerProformaPage: React.FC = () => {
             <kbd className="font-mono font-bold">F2</kbd> Product Master (Marg)
           </span>
           <span className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 font-medium text-foreground">
+            <kbd className="font-mono font-bold">Esc</kbd> Back / Finish &amp; Save
+          </span>
+          <span className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 font-medium text-foreground">
             <kbd className="font-mono font-bold">End</kbd> / <kbd className="font-mono font-bold">Alt+F</kbd> → Freight
           </span>
           <label className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-0.5 font-medium text-foreground cursor-pointer select-none">
@@ -1594,9 +1818,22 @@ const PartnerProformaPage: React.FC = () => {
                       />
                     </td>
 
-                    {/* MRP */}
-                    <td className="px-2 py-2.5 align-top text-right font-mono text-[11.5px] text-muted-foreground tabular-nums">
-                      {row.mrp && row.mrp > 0 ? formatINR(row.mrp) : '—'}
+                    {/* MRP (auto-populated from Products / Marg Batches; editable if unset) */}
+                    <td className="px-1.5 py-2 align-top">
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={row.mrp && row.mrp > 0 ? String(row.mrp) : ''}
+                        placeholder="—"
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const v = raw === '' ? 0 : Math.max(0, Number(raw) || 0);
+                          updateRow(row.rowId, { mrp: v });
+                        }}
+                        title="Auto-loaded from Products / Marg Sync (editable if missing)"
+                        className="h-8 w-full rounded-lg border border-transparent hover:border-border focus:border-blue-500 bg-transparent focus:bg-background px-1.5 text-right font-mono text-[11.5px] text-muted-foreground focus:text-foreground tabular-nums focus:outline-none"
+                      />
                     </td>
 
                     {/* Editable Rate (₹) */}
@@ -2389,6 +2626,86 @@ const PartnerProformaPage: React.FC = () => {
           window.setTimeout(() => addInputRef.current?.focus(), 20);
         }}
       />
+
+      {/* Marg ERP-style Esc Finish / Save Prompt */}
+      {margSavePromptOpen && (
+        <div
+          className="fixed inset-0 z-[95] flex items-center justify-center bg-black/50 backdrop-blur-[1px] p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-border bg-card shadow-2xl overflow-hidden">
+            <div className="border-b border-border bg-muted/50 px-5 py-3.5 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-extrabold text-foreground">Finish Proforma Bill?</h3>
+                <p className="text-[11px] text-muted-foreground">
+                  {totals.billedLineCount}/{totals.lineCount} billed · Grand Total{' '}
+                  <strong className="font-mono text-foreground">{formatINR(totals.grandTotal)}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMargSavePromptOpen(false)}
+                className="rounded-lg p-1 text-muted-foreground hover:bg-muted cursor-pointer"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="p-4 grid grid-cols-1 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMargSavePromptOpen(false);
+                  void handleSave();
+                }}
+                className="inline-flex h-10 items-center justify-between rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-700 px-4 text-xs font-bold text-white cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Save className="size-3.5" /> Save Proforma
+                </span>
+                <kbd className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-[10px]">Enter / S</kbd>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMargSavePromptOpen(false);
+                  handleDownloadPdf();
+                }}
+                className="inline-flex h-10 items-center justify-between rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 px-4 text-xs font-bold text-blue-800 dark:text-blue-200 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Printer className="size-3.5" /> Download PDF / Print
+                </span>
+                <kbd className="rounded border border-blue-300 dark:border-blue-700 px-1.5 py-0.5 font-mono text-[10px]">P</kbd>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMargSavePromptOpen(false);
+                  jumpToFreight();
+                }}
+                className="inline-flex h-10 items-center justify-between rounded-xl border border-border bg-background hover:bg-muted px-4 text-xs font-semibold text-foreground cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Truck className="size-3.5" /> Add Freight / Transporter
+                </span>
+                <kbd className="rounded border border-border px-1.5 py-0.5 font-mono text-[10px]">F</kbd>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMargSavePromptOpen(false);
+                  window.setTimeout(() => addInputRef.current?.focus(), 20);
+                }}
+                className="inline-flex h-9 items-center justify-between rounded-xl px-4 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+              >
+                <span>Keep Editing Sheet</span>
+                <kbd className="rounded border border-border px-1.5 py-0.5 font-mono text-[10px]">Esc</kbd>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

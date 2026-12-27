@@ -236,7 +236,7 @@ export function openProformaPrintWindow(params: {
       padding: 20px;
       font-family: 'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, Arial, sans-serif;
       color: #0f172a;
-      background: #eef2f7;
+      background: #f1f5f9;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
@@ -247,26 +247,28 @@ export function openProformaPrintWindow(params: {
       justify-content: space-between;
       align-items: center;
       gap: 10px;
-      background: #0f1e3d;
-      color: #e2e8f0;
+      background: #ffffff;
+      color: #0f172a;
+      border: 1px solid #cbd5e1;
       padding: 10px 16px;
       border-radius: 10px;
-      box-shadow: 0 6px 20px rgba(15, 30, 61, 0.18);
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
     }
-    .toolbar-info { font-size: 12px; font-weight: 600; }
+    .toolbar-info { font-size: 12px; font-weight: 700; color: #1e293b; }
     .toolbar-actions { display: flex; gap: 8px; }
     .btn {
-      border: 1px solid rgba(255,255,255,0.22);
-      background: rgba(255,255,255,0.08);
-      color: #fff;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #0f172a;
       padding: 7px 14px;
       border-radius: 7px;
       font-weight: 700;
       font-size: 12px;
       cursor: pointer;
     }
-    .btn-primary { background: #2563eb; border-color: #3b82f6; }
-    .btn-primary:hover { background: #1d4ed8; }
+    .btn:hover { background: #f8fafc; }
+    .btn-primary { background: #0f172a; border-color: #0f172a; color: #ffffff; }
+    .btn-primary:hover { background: #1e293b; }
 
     .sheet {
       position: relative;
@@ -274,58 +276,59 @@ export function openProformaPrintWindow(params: {
       margin: 0 auto;
       background: #ffffff;
       border: 1px solid #cbd5e1;
-      border-radius: 10px;
+      border-radius: 6px;
       overflow: hidden;
-      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.07);
     }
     .accent-bar {
-      height: 5px;
-      background: linear-gradient(90deg, #1d4ed8 0%, #0ea5e9 55%, #10b981 100%);
+      height: 3px;
+      background: #0f172a;
     }
     .masthead {
-      background: linear-gradient(125deg, #0b1630 0%, #0f1e3d 55%, #17305e 100%);
-      color: #ffffff;
-      padding: 20px 26px 18px;
+      background: #ffffff;
+      color: #0f172a;
+      padding: 20px 26px 15px;
       display: flex;
       justify-content: space-between;
       align-items: flex-start;
       gap: 20px;
+      border-bottom: 1.5px solid #0f172a;
     }
     .brand-block { display: flex; gap: 14px; align-items: flex-start; }
     .logo-badge {
-      width: 50px;
-      height: 50px;
-      border-radius: 12px;
-      background: linear-gradient(135deg, #2563eb, #0ea5e9);
-      color: #fff;
+      width: 48px;
+      height: 48px;
+      border-radius: 10px;
+      background: #0f172a;
+      color: #ffffff;
       font-weight: 900;
-      font-size: 24px;
+      font-size: 22px;
       display: flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      box-shadow: 0 4px 14px rgba(37,99,235,0.4);
     }
     .logo-img {
-      width: 50px;
-      height: 50px;
+      width: 52px;
+      height: 52px;
       object-fit: contain;
-      border-radius: 10px;
+      border-radius: 8px;
+      border: 1px solid #e2e8f0;
       background: #fff;
       padding: 3px;
       flex-shrink: 0;
     }
-    .co-name { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; margin: 0; line-height: 1.15; }
-    .co-sub { font-size: 10.5px; color: #cbd5e1; margin-top: 4px; line-height: 1.5; max-width: 430px; }
+    .co-name { font-size: 21px; font-weight: 800; letter-spacing: -0.025em; margin: 0; line-height: 1.15; color: #0f172a; }
+    .co-sub { font-size: 10.5px; color: #475569; margin-top: 3px; line-height: 1.48; max-width: 430px; }
     .co-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
     .co-chip {
-      font-size: 9.5px;
+      font-size: 9.2px;
       font-weight: 700;
-      padding: 2px 7px;
+      padding: 1.5px 6px;
       border-radius: 4px;
-      background: rgba(255,255,255,0.12);
-      border: 1px solid rgba(255,255,255,0.18);
-      color: #f1f5f9;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      color: #1e293b;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }
 
@@ -336,12 +339,12 @@ export function openProformaPrintWindow(params: {
     }
     .doc-badge {
       display: inline-block;
-      font-size: 10.5px;
+      font-size: 10px;
       font-weight: 800;
-      letter-spacing: 0.14em;
+      letter-spacing: 0.16em;
       text-transform: uppercase;
-      color: #bae6fd;
-      margin-bottom: 3px;
+      color: #475569;
+      margin-bottom: 2px;
     }
     .doc-no {
       font-size: 20px;
@@ -349,23 +352,23 @@ export function openProformaPrintWindow(params: {
       letter-spacing: -0.02em;
       font-variant-numeric: tabular-nums;
       margin: 0;
-      color: #ffffff;
+      color: #0f172a;
     }
     .doc-meta-rows {
-      margin-top: 7px;
-      font-size: 10.5px;
-      line-height: 1.55;
-      color: #cbd5e1;
+      margin-top: 6px;
+      font-size: 10.2px;
+      line-height: 1.52;
+      color: #475569;
     }
-    .doc-meta-rows strong { color: #ffffff; font-weight: 700; }
+    .doc-meta-rows strong { color: #0f172a; font-weight: 700; }
     .status-pill {
       display: inline-block;
       margin-top: 6px;
       padding: 2px 10px;
       border-radius: 999px;
-      font-size: 9.5px;
+      font-size: 9px;
       font-weight: 800;
-      letter-spacing: 0.05em;
+      letter-spacing: 0.06em;
       text-transform: uppercase;
       background: ${statusStyle.bg};
       color: ${statusStyle.color};
@@ -387,7 +390,7 @@ export function openProformaPrintWindow(params: {
       text-transform: uppercase;
     }
 
-    .body-pad { padding: 16px 26px 20px; position: relative; z-index: 2; }
+    .body-pad { padding: 14px 26px 20px; position: relative; z-index: 2; }
 
     .info-grid {
       display: grid;
@@ -395,20 +398,20 @@ export function openProformaPrintWindow(params: {
       gap: 10px;
     }
     .info-card {
-      border: 1px solid #dbe4f0;
-      border-radius: 8px;
+      border: 1px solid #d5dce6;
+      border-radius: 6px;
       padding: 9px 11px;
-      background: #f8fafc;
-      font-size: 10.5px;
+      background: #ffffff;
+      font-size: 10.2px;
       line-height: 1.48;
     }
     .info-card h4 {
       margin: 0 0 5px;
-      font-size: 9px;
+      font-size: 8.6px;
       font-weight: 800;
-      letter-spacing: 0.09em;
+      letter-spacing: 0.1em;
       text-transform: uppercase;
-      color: #1e3a8a;
+      color: #475569;
       border-bottom: 1px solid #e2e8f0;
       padding-bottom: 3px;
     }
@@ -422,9 +425,9 @@ export function openProformaPrintWindow(params: {
       margin-top: 2px;
       font-size: 8.5px;
       font-weight: 700;
-      color: #1d4ed8;
-      background: #eff6ff;
-      border: 1px solid #bfdbfe;
+      color: #047857;
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
       border-radius: 3px;
       padding: 0 4px;
     }
@@ -439,20 +442,20 @@ export function openProformaPrintWindow(params: {
     table.items thead { display: table-header-group; }
     table.items tr { page-break-inside: avoid; }
     table.items th {
-      background: #eaf1fb;
-      color: #162e59;
+      background: #f1f5f9;
+      color: #0f172a;
       font-weight: 800;
       text-align: left;
       padding: 7px 6px;
-      font-size: 9px;
+      font-size: 8.8px;
       text-transform: uppercase;
-      letter-spacing: 0.04em;
-      border-bottom: 2px solid #1e3a8a;
-      border-right: 1px solid #d7e2f1;
+      letter-spacing: 0.05em;
+      border-bottom: 1.5px solid #0f172a;
+      border-right: 1px solid #e2e8f0;
     }
     table.items th:last-child, table.items td:last-child { border-right: none; }
     table.items th.num, table.items td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    table.items tbody tr:nth-child(even) td { background: #f8fafc; }
+    table.items tbody tr:nth-child(even) td { background: #fafafa; }
     table.items td {
       padding: 6px 6px;
       border-bottom: 1px solid #e2e8f0;
@@ -463,10 +466,10 @@ export function openProformaPrintWindow(params: {
     .brand { font-weight: 700; color: #0f172a; font-size: 10.5px; }
     .salt { font-size: 8.9px; color: #475569; margin-top: 1px; line-height: 1.32; }
     table.items tfoot td {
-      background: #f1f5f9;
+      background: #f8fafc;
       font-weight: 800;
       font-size: 10px;
-      border-top: 2px solid #94a3b8;
+      border-top: 1.5px solid #0f172a;
       padding: 6px;
     }
 
@@ -479,20 +482,20 @@ export function openProformaPrintWindow(params: {
       page-break-inside: avoid;
     }
     .words-box {
-      border: 1px solid #c7d9f2;
-      border-left: 4px solid #1d4ed8;
-      border-radius: 6px;
+      border: 1px solid #d5dce6;
+      border-left: 3px solid #0f172a;
+      border-radius: 5px;
       padding: 8px 11px;
-      background: #f4f8ff;
-      font-size: 10.5px;
+      background: #f8fafc;
+      font-size: 10.3px;
       margin-bottom: 10px;
     }
     .words-label {
-      font-size: 8.5px;
+      font-size: 8.2px;
       text-transform: uppercase;
-      letter-spacing: 0.08em;
+      letter-spacing: 0.09em;
       font-weight: 800;
-      color: #1e40af;
+      color: #475569;
     }
     .words-val { font-weight: 800; color: #0f172a; margin-top: 2px; }
 
@@ -518,36 +521,37 @@ export function openProformaPrintWindow(params: {
 
     .totals-card {
       border: 1px solid #cbd5e1;
-      border-radius: 8px;
+      border-radius: 6px;
       overflow: hidden;
       background: #ffffff;
     }
     table.totals { width: 100%; border-collapse: collapse; font-size: 10.5px; }
-    table.totals td { padding: 5px 10px; border-bottom: 1px solid #f1f5f9; }
+    table.totals td { padding: 5.5px 10px; border-bottom: 1px solid #f1f5f9; }
     table.totals td.num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
     table.totals tr.grand td {
-      background: #0f1e3d;
-      color: #ffffff;
+      background: #f1f5f9;
+      color: #0f172a;
       font-size: 13.5px;
       font-weight: 900;
       padding: 9px 10px;
-      border: none;
+      border-top: 2px solid #0f172a;
+      border-bottom: 2px solid #0f172a;
     }
 
     .terms-box {
       border: 1px solid #e2e8f0;
-      border-radius: 6px;
+      border-radius: 5px;
       padding: 8px 10px;
-      font-size: 9.5px;
+      font-size: 9.3px;
       line-height: 1.48;
       color: #334155;
-      background: #fafcff;
+      background: #ffffff;
     }
     .terms-box h4 {
       margin: 0 0 3px;
-      font-size: 8.5px;
+      font-size: 8.3px;
       text-transform: uppercase;
-      letter-spacing: 0.08em;
+      letter-spacing: 0.09em;
       color: #475569;
     }
 
@@ -558,8 +562,8 @@ export function openProformaPrintWindow(params: {
       gap: 20px;
       margin-top: 16px;
       padding-top: 10px;
-      border-top: 1px dashed #cbd5e1;
-      font-size: 9.3px;
+      border-top: 1px solid #cbd5e1;
+      font-size: 9.2px;
       color: #475569;
       page-break-inside: avoid;
     }
@@ -568,9 +572,9 @@ export function openProformaPrintWindow(params: {
     .sign-line {
       margin-top: 34px;
       padding-top: 4px;
-      border-top: 1.5px solid #0f1e3d;
+      border-top: 1.25px solid #0f172a;
       font-weight: 800;
-      color: #0f1e3d;
+      color: #0f172a;
       font-size: 10px;
     }
     .audit-stamp {

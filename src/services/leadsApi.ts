@@ -740,11 +740,21 @@ export async function fetchPitchCatalogProductsFromDb(): Promise<PitchCatalogPro
   const overrides = loadPcdProductOverrides();
 
   const safeMap = (r: any): PitchCatalogProduct => {
-    // PHASE 5A: Strict Single Source of Truth — zero invented 0.714/0.90 formulas, zero local override drift.
-    const mrp = Number(r.mrp) || 0;
-    const ptr = Number(r.ptr) > 0 ? Number(r.ptr) : 0;
-    const pts = Number(r.pts) > 0 ? Number(r.pts) : ptr;
-    const schemeLabel = r.scheme_text ? String(r.scheme_text).trim() : 'Net';
+    const ov = overrides[r.id] || {};
+    const dbMrp = Number(r.mrp) || 0;
+    const mrp = dbMrp > 0 ? dbMrp : 0;
+    const dbPtr = Number(r.ptr) > 0 ? Number(r.ptr) : 0;
+    const dbPts = Number(r.pts) > 0 ? Number(r.pts) : 0;
+    const ovNetRate = Number(ov.netPcdRate) > 0 ? Number(ov.netPcdRate) : 0;
+    const ovPts = Number(ov.pts) > 0 ? Number(ov.pts) : 0;
+    const ovPtr = Number(ov.ptr) > 0 ? Number(ov.ptr) : 0;
+    const ptr = dbPtr > 0 ? dbPtr : ovPtr > 0 ? ovPtr : ovNetRate;
+    const pts = dbPts > 0 ? dbPts : ovNetRate > 0 ? ovNetRate : ovPts > 0 ? ovPts : ptr;
+    const schemeLabel = r.scheme_text
+      ? String(r.scheme_text).trim()
+      : ov.schemeLabel
+        ? String(ov.schemeLabel).trim()
+        : 'Net';
     const medicalUses = Array.isArray(r.medical_uses)
       ? r.medical_uses
       : Array.isArray(r.clinical_uses)
@@ -772,7 +782,7 @@ export async function fetchPitchCatalogProductsFromDb(): Promise<PitchCatalogPro
         : 'In Stock';
     return {
       id: r.id,
-      brandName: r.brand_name,
+      brandName: String(r.brand_name || '').trim(),
       composition: r.composition || '',
       mrp,
       ptr,
@@ -780,7 +790,7 @@ export async function fetchPitchCatalogProductsFromDb(): Promise<PitchCatalogPro
       packing: r.packing || '10x10',
       segment: r.segment || 'General',
       hsnCode: r.hsn_code || '3004',
-      gstPercentage: Number(r.gst_percentage) || 12,
+      gstPercentage: Number(r.gst_percentage) || Number(ov.gstPercentage) || 12,
       schemeLabel,
       stockQty,
       stockStatus,
@@ -795,9 +805,11 @@ export async function fetchPitchCatalogProductsFromDb(): Promise<PitchCatalogPro
     };
   };
 
+  const hasValidBrand = (p: PitchCatalogProduct) => Boolean(p.brandName && p.brandName.trim().length > 0);
+
   const rpcRes = await supabase.rpc('fetch_pitch_catalog_products');
   if (!rpcRes.error && Array.isArray(rpcRes.data)) {
-    return rpcRes.data.map(safeMap);
+    return rpcRes.data.map(safeMap).filter(hasValidBrand);
   }
 
   // Fallback to explicit safe column projection (never SELECT * and never purchase_rate/vendor_name/manufacturer)
@@ -816,10 +828,13 @@ export async function fetchPitchCatalogProductsFromDb(): Promise<PitchCatalogPro
       .select('id, brand_name, composition, mrp, packing, segment, hsn_code, gst_percentage, status')
       .order('brand_name', { ascending: true });
     if (basic.error) return [];
-    return (basic.data || []).filter((r: any) => r.status !== 'Inactive').map(safeMap);
+    return (basic.data || [])
+      .filter((r: any) => r.status !== 'Inactive')
+      .map(safeMap)
+      .filter(hasValidBrand);
   }
 
-  return (data || []).map(safeMap);
+  return (data || []).map(safeMap).filter(hasValidBrand);
 }
 
 // ============================================================================
