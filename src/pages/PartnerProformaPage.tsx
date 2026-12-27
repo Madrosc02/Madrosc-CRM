@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -37,6 +38,7 @@ import { computeDefaultFreeQty, numberToIndianWords } from '../lib/leadsEngine';
 import { extractPartnerMeta, isValidGstin } from '../lib/partnerMetadata';
 import { openProformaPrintWindow } from '../lib/proformaPrint';
 import { searchProductsSmart } from '../lib/smartProductSearch';
+import { MargProductSelectModal } from '../components/leads/MargProductSelectModal';
 import { sanitizePharmaText } from '../lib/textSanitizer';
 import { getEnterpriseSettings } from '../lib/workspace';
 import { logCrmActivity } from '../services/activityLogger';
@@ -277,11 +279,16 @@ const PartnerProformaPage: React.FC = () => {
   const [addSearch, setAddSearch] = useState('');
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [highlightedIdx, setHighlightedIdx] = useState(0);
+  const [addDropdownStyle, setAddDropdownStyle] = useState<React.CSSProperties | null>(null);
+  const [margModalOpen, setMargModalOpen] = useState(false);
+  const [margInitialQuery, setMargInitialQuery] = useState('');
+  const [autoOpenNextItem, setAutoOpenNextItem] = useState(true);
 
   // Refs for Marg-style keyboard navigation
   const customerBoxRef = useRef<HTMLDivElement | null>(null);
   const addInputRef = useRef<HTMLInputElement | null>(null);
   const addContainerRef = useRef<HTMLDivElement | null>(null);
+  const addDropdownRef = useRef<HTMLDivElement | null>(null);
   const qtyRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const freeRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const rateRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -295,16 +302,69 @@ const PartnerProformaPage: React.FC = () => {
   // Click-outside close for dropdowns
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
-      if (customerBoxRef.current && !customerBoxRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (customerBoxRef.current && !customerBoxRef.current.contains(target)) {
         setCustomerMenuOpen(false);
       }
-      if (addContainerRef.current && !addContainerRef.current.contains(e.target as Node)) {
+      if (
+        addContainerRef.current &&
+        !addContainerRef.current.contains(target) &&
+        !(addDropdownRef.current && addDropdownRef.current.contains(target))
+      ) {
         setAddMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
+
+  // Portal positioning for inline product dropdown (prevents clipping by overflow-x-auto table)
+  const updateAddDropdownPosition = useCallback(() => {
+    const anchor = addInputRef.current;
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const width = Math.min(Math.max(rect.width, 460), window.innerWidth - 16);
+    let left = rect.left;
+    if (left + width > window.innerWidth - 8) {
+      left = Math.max(8, window.innerWidth - width - 8);
+    }
+    const spaceBelow = window.innerHeight - rect.bottom - 14;
+    const spaceAbove = rect.top - 14;
+    const openUpward = spaceBelow < 240 && spaceAbove > spaceBelow;
+
+    if (openUpward) {
+      setAddDropdownStyle({
+        position: 'fixed',
+        left,
+        bottom: window.innerHeight - rect.top + 6,
+        width,
+        zIndex: 85,
+      });
+    } else {
+      setAddDropdownStyle({
+        position: 'fixed',
+        left,
+        top: rect.bottom + 6,
+        width,
+        zIndex: 85,
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!addMenuOpen) {
+      setAddDropdownStyle(null);
+      return;
+    }
+    updateAddDropdownPosition();
+    const onMove = () => updateAddDropdownPosition();
+    window.addEventListener('scroll', onMove, true);
+    window.addEventListener('resize', onMove);
+    return () => {
+      window.removeEventListener('scroll', onMove, true);
+      window.removeEventListener('resize', onMove);
+    };
+  }, [addMenuOpen, updateAddDropdownPosition, addSearch, items.length]);
 
   const jumpToFreight = useCallback(() => {
     freightSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -595,13 +655,25 @@ const PartnerProformaPage: React.FC = () => {
   // Smart product autocomplete
   const filteredProducts = useMemo(() => {
     const q = addSearch.trim();
-    const list = q ? searchProductsSmart(effectiveCatalog, q) : effectiveCatalog;
+    const list = q ? searchProductsSmart(effectiveCatalog, q).map((m) => m.item) : effectiveCatalog;
     return list.slice(0, 28);
   }, [effectiveCatalog, addSearch]);
 
   useEffect(() => {
     setHighlightedIdx(0);
   }, [addSearch, filteredProducts.length]);
+
+  const resolveCatalogListRate = useCallback(
+    (p: PitchCatalogProduct): number =>
+      Number(p.pts) > 0
+        ? Number(p.pts)
+        : Number(p.ptr) > 0
+          ? Number(p.ptr)
+          : appProductRateMap.get(`id:${p.id}`) ||
+            appProductRateMap.get(`name:${normProductKey(p.brandName)}`) ||
+            0,
+    [appProductRateMap],
+  );
 
   const selectCustomer = (cust: Customer) => {
     setSelectedCustomerId(cust.id);
@@ -628,6 +700,8 @@ const PartnerProformaPage: React.FC = () => {
     setItems((prevItems) => [...prevItems, newRow]);
     setAddSearch('');
     setAddMenuOpen(false);
+    setMargModalOpen(false);
+    setMargInitialQuery('');
     // Focus blank Qty immediately — NEVER invent a default quantity
     window.setTimeout(() => {
       qtyRefs.current[rowId]?.focus();
@@ -869,10 +943,15 @@ const PartnerProformaPage: React.FC = () => {
     }
   };
 
-  // Global keyboard shortcuts (Ctrl+S, Ctrl+P, End, Alt+F)
+  // Global keyboard shortcuts (F2 Product Master, Ctrl+S, Ctrl+P, End, Alt+F)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      if (e.key === 'F2') {
+        e.preventDefault();
+        setAddMenuOpen(false);
+        setMargInitialQuery(addSearch.trim());
+        setMargModalOpen(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         void handleSave();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
@@ -881,7 +960,7 @@ const PartnerProformaPage: React.FC = () => {
       } else if ((e.ctrlKey && e.key === 'Enter') || (e.altKey && e.key.toLowerCase() === 'f')) {
         e.preventDefault();
         jumpToFreight();
-      } else if (e.key === 'End' && !(e.target instanceof HTMLTextAreaElement)) {
+      } else if (e.key === 'End' && !margModalOpen && !(e.target instanceof HTMLTextAreaElement)) {
         const tag = (e.target as HTMLElement)?.tagName;
         if (tag !== 'INPUT' || (e.target as HTMLInputElement).value === '') {
           e.preventDefault();
@@ -1282,8 +1361,20 @@ const PartnerProformaPage: React.FC = () => {
             <kbd className="font-mono font-bold">Enter</kbd> Next cell
           </span>
           <span className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 font-medium text-foreground">
-            Empty <kbd className="font-mono font-bold">Enter</kbd> / <kbd className="font-mono font-bold">End</kbd> → Freight
+            <kbd className="font-mono font-bold">F2</kbd> Product Master (Marg)
           </span>
+          <span className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 font-medium text-foreground">
+            <kbd className="font-mono font-bold">End</kbd> / <kbd className="font-mono font-bold">Alt+F</kbd> → Freight
+          </span>
+          <label className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-0.5 font-medium text-foreground cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={autoOpenNextItem}
+              onChange={(e) => setAutoOpenNextItem(e.target.checked)}
+              className="size-3 accent-blue-600"
+            />
+            Auto-open Product Master after Disc%
+          </label>
           <span className="hidden sm:inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 font-medium text-foreground">
             <kbd className="font-mono font-bold">Ctrl+S</kbd> Save · <kbd className="font-mono font-bold">Ctrl+P</kbd> PDF
           </span>
@@ -1563,6 +1654,10 @@ const PartnerProformaPage: React.FC = () => {
                             if (nextRow) {
                               qtyRefs.current[nextRow.rowId]?.focus();
                               qtyRefs.current[nextRow.rowId]?.select();
+                            } else if (autoOpenNextItem) {
+                              setAddMenuOpen(false);
+                              setMargInitialQuery('');
+                              setMargModalOpen(true);
                             } else {
                               addInputRef.current?.focus();
                             }
@@ -1667,90 +1762,145 @@ const PartnerProformaPage: React.FC = () => {
                             setAddMenuOpen(false);
                           } else if (e.key === 'Enter') {
                             e.preventDefault();
-                            // Marg ERP flow: empty Enter jumps cursor straight to Freight at the bottom!
                             if (!addSearch.trim()) {
-                              jumpToFreight();
+                              if (items.length === 0) {
+                                setAddMenuOpen(false);
+                                setMargInitialQuery('');
+                                setMargModalOpen(true);
+                              } else {
+                                jumpToFreight();
+                              }
                               return;
                             }
                             const pick = filteredProducts[highlightedIdx];
-                            if (pick) addProductRow(pick);
+                            if (pick) {
+                              addProductRow(pick);
+                            } else {
+                              setAddMenuOpen(false);
+                              setMargInitialQuery(addSearch.trim());
+                              setMargModalOpen(true);
+                            }
                           }
                         }}
-                        placeholder="Type brand name or salt to add product... (Press Enter on empty to jump to Freight →)"
+                        placeholder="Type brand initials or salt... (Enter adds match · F2 opens Product Master)"
                         className="h-9 w-full rounded-xl border border-blue-300 dark:border-blue-800 bg-background pl-9 pr-3 text-xs font-medium text-foreground shadow-xs placeholder:text-muted-foreground focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
                       />
 
-                      {addMenuOpen && (
-                        <div className="absolute left-0 right-0 top-10 z-50 rounded-xl border border-border bg-popover shadow-2xl overflow-hidden">
-                          <div className="flex items-center justify-between border-b border-border bg-muted/40 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                            <span>Select Product ({filteredProducts.length})</span>
-                            <span>Rate &amp; MRP Only · ↑↓ Enter</span>
-                          </div>
-                          <div className="max-h-72 overflow-y-auto">
-                            {filteredProducts.length === 0 ? (
-                              <div className="px-4 py-5 text-center text-xs text-muted-foreground">
-                                No matching active products found.
-                              </div>
-                            ) : (
-                              filteredProducts.map((p, i) => {
-                                const prev = lookupClientPreviousRate(clientRateMemory, p.id, p.brandName);
-                                const listRate =
-                                  Number(p.pts) > 0
-                                    ? Number(p.pts)
-                                    : Number(p.ptr) > 0
-                                      ? Number(p.ptr)
-                                      : appProductRateMap.get(`id:${p.id}`) ||
-                                        appProductRateMap.get(`name:${normProductKey(p.brandName)}`) ||
-                                        0;
-                                const costSig = lookupCostSignal(p.id, p.brandName);
-
-                                return (
+                      {addMenuOpen &&
+                        addDropdownStyle &&
+                        typeof document !== 'undefined' &&
+                        createPortal(
+                          <div
+                            ref={addDropdownRef}
+                            style={addDropdownStyle}
+                            className="rounded-xl border border-border bg-popover shadow-2xl overflow-hidden"
+                          >
+                            <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/60 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                              <span>Matching Products ({filteredProducts.length})</span>
+                              <button
+                                type="button"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  setAddMenuOpen(false);
+                                  setMargInitialQuery(addSearch.trim());
+                                  setMargModalOpen(true);
+                                }}
+                                className="rounded bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-blue-700 cursor-pointer normal-case"
+                              >
+                                Open Product Master (F2) →
+                              </button>
+                            </div>
+                            <div className="max-h-72 overflow-y-auto">
+                              {filteredProducts.length === 0 ? (
+                                <div className="px-4 py-5 text-center text-xs text-muted-foreground space-y-2">
+                                  <div>No matching active products found for &ldquo;{addSearch.trim()}&rdquo;.</div>
                                   <button
-                                    key={p.id}
                                     type="button"
-                                    onMouseEnter={() => setHighlightedIdx(i)}
-                                    onClick={() => addProductRow(p)}
-                                    className={`flex w-full items-center justify-between gap-3 border-b border-border/50 px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
-                                      i === highlightedIdx
-                                        ? 'bg-blue-50 dark:bg-blue-950/60'
-                                        : 'hover:bg-muted/50'
-                                    }`}
+                                    onMouseDown={(e) => {
+                                      e.preventDefault();
+                                      setAddMenuOpen(false);
+                                      setMargInitialQuery(addSearch.trim());
+                                      setMargModalOpen(true);
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 cursor-pointer"
                                   >
-                                    <div className="min-w-0 flex-1">
-                                      <div className="flex flex-wrap items-center gap-1.5">
-                                        <span className="font-bold text-foreground">{p.brandName}</span>
-                                        <span className="rounded bg-muted px-1.5 py-0 text-[10px] font-medium text-muted-foreground">
-                                          {p.packing}
-                                        </span>
-                                        {prev && (
-                                          <span className="rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 px-1.5 py-0 text-[9.5px] font-bold text-blue-700 dark:text-blue-300">
-                                            Prev {formatINR(prev.rate)}
-                                          </span>
-                                        )}
-                                        {costSig?.costIncreased && (
-                                          <span className="rounded bg-orange-100 dark:bg-orange-950/60 px-1.5 py-0 text-[9.5px] font-bold text-orange-800 dark:text-orange-200">
-                                            Cost ↑
-                                          </span>
-                                        )}
-                                      </div>
-                                      <div className="truncate text-[10.5px] text-muted-foreground">{p.composition}</div>
-                                    </div>
-                                    <div className="shrink-0 text-right font-mono tabular-nums">
-                                      <div className="font-bold text-foreground">
-                                        Rate {listRate > 0 ? formatINR(listRate) : '—'}
-                                      </div>
-                                      <div className="text-[10px] text-muted-foreground">
-                                        MRP {p.mrp > 0 ? formatINR(p.mrp) : '—'} · GST {p.gstPercentage || 5}%
-                                      </div>
-                                    </div>
+                                    Browse All in Product Master (F2)
                                   </button>
-                                );
-                              })
-                            )}
-                          </div>
-                        </div>
-                      )}
+                                </div>
+                              ) : (
+                                filteredProducts.map((p, i) => {
+                                  const prev = lookupClientPreviousRate(clientRateMemory, p.id, p.brandName);
+                                  const listRate = resolveCatalogListRate(p);
+                                  const costSig = lookupCostSignal(p.id, p.brandName);
+
+                                  return (
+                                    <button
+                                      key={p.id}
+                                      type="button"
+                                      onMouseEnter={() => setHighlightedIdx(i)}
+                                      onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        addProductRow(p);
+                                      }}
+                                      className={`flex w-full items-center justify-between gap-3 border-b border-border/50 px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
+                                        i === highlightedIdx
+                                          ? 'bg-blue-50 dark:bg-blue-950/60'
+                                          : 'hover:bg-muted/50'
+                                      }`}
+                                    >
+                                      <div className="min-w-0 flex-1">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <span className="font-bold text-foreground">{p.brandName}</span>
+                                          <span className="rounded bg-muted px-1.5 py-0 text-[10px] font-medium text-muted-foreground">
+                                            {p.packing}
+                                          </span>
+                                          {prev && (
+                                            <span className="rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 px-1.5 py-0 text-[9.5px] font-bold text-blue-700 dark:text-blue-300">
+                                              Prev {formatINR(prev.rate)}
+                                            </span>
+                                          )}
+                                          {costSig?.costIncreased && (
+                                            <span className="rounded bg-orange-100 dark:bg-orange-950/60 px-1.5 py-0 text-[9.5px] font-bold text-orange-800 dark:text-orange-200">
+                                              Cost ↑
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="truncate text-[10.5px] text-muted-foreground">{p.composition}</div>
+                                      </div>
+                                      <div className="shrink-0 text-right font-mono tabular-nums">
+                                        <div className="font-bold text-foreground">
+                                          Rate {listRate > 0 ? formatINR(listRate) : '—'}
+                                        </div>
+                                        <div className="text-[10px] text-muted-foreground">
+                                          MRP {p.mrp > 0 ? formatINR(p.mrp) : '—'} · GST {p.gstPercentage || 5}%
+                                        </div>
+                                      </div>
+                                    </button>
+                                  );
+                                })
+                              )}
+                            </div>
+                            <div className="flex items-center justify-between border-t border-border bg-muted/40 px-3 py-1 text-[10px] text-muted-foreground">
+                              <span>↑↓ Navigate · Enter Add (→ Qty) · Esc Close</span>
+                              <span>Rate &amp; MRP only</span>
+                            </div>
+                          </div>,
+                          document.body,
+                        )}
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        setMargInitialQuery(addSearch.trim());
+                        setMargModalOpen(true);
+                      }}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-blue-300 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-950/70 px-3 text-xs font-bold text-blue-700 dark:text-blue-300 cursor-pointer"
+                    >
+                      <Search className="size-3.5" />
+                      Product Master (F2)
+                    </button>
 
                     <button
                       type="button"
@@ -2225,6 +2375,20 @@ const PartnerProformaPage: React.FC = () => {
           </div>
         </div>
       )}
+      {/* Marg ERP-style Full Product Master Selection Overlay (Rate & MRP only) */}
+      <MargProductSelectModal
+        isOpen={margModalOpen}
+        initialQuery={margInitialQuery}
+        products={effectiveCatalog}
+        rateResolver={resolveCatalogListRate}
+        prevRateLookup={(p) => lookupClientPreviousRate(clientRateMemory, p.id, p.brandName)?.rate ?? null}
+        costIncreasedLookup={(p) => Boolean(lookupCostSignal(p.id, p.brandName)?.costIncreased)}
+        onSelect={addProductRow}
+        onClose={() => {
+          setMargModalOpen(false);
+          window.setTimeout(() => addInputRef.current?.focus(), 20);
+        }}
+      />
     </div>
   );
 };

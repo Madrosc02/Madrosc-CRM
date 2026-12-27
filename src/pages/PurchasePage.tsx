@@ -2264,6 +2264,7 @@ export const PurchasePage: React.FC = () => {
         isOpen={manualPoOpen}
         onClose={() => setManualPoOpen(false)}
         manufacturers={manufacturers}
+        approvals={approvals}
         existingOrders={purchaseOrders}
         onSaved={() => void fetchData()}
         onQuickAddManufacturer={() => setQuickMfgModalOpen(true)}

@@ -122,10 +122,13 @@ export function searchProductsSmart<T extends SearchableProductLike>(
     return items.map((item) => ({ item, score: 1, matchReason: null }));
   }
 
-  const tokens = query
+  const rawTokens = query
     .split(/\s+/)
     .map((t) => t.trim())
-    .filter((t) => t.length >= 2);
+    .filter(Boolean);
+  const tokens = rawTokens.length > 1
+    ? rawTokens
+    : rawTokens.filter((t) => t.length >= 2);
 
   // Detect matching synonym rules (both full-phrase and per-token)
   const activeRules = INDIAN_PHARMA_SYNONYMS.filter(
@@ -139,23 +142,37 @@ export function searchProductsSmart<T extends SearchableProductLike>(
   for (const item of items) {
     const haystack = buildHaystack(item, includeManufacturer);
     const brandLower = (item.brandName || '').toLowerCase();
+    const words = haystack.split(/[^a-z0-9.]+/).filter(Boolean);
     let score = 0;
     let matchReason: string | null = null;
 
-    // 1. Direct brand match
-    if (brandLower.includes(query)) {
+    // 1. Direct brand prefix / substring match
+    if (brandLower.startsWith(query)) {
+      score += 140;
+    } else if (brandLower.includes(query)) {
       score += 100;
     } else if (haystack.includes(query)) {
       score += 65;
     }
 
-    // 2. Order-independent multi-token match
+    // 2. Order-independent multi-token & word-initial match
     if (tokens.length > 0 && score === 0) {
-      const matchedTokens = tokens.filter((tok) => haystack.includes(tok));
-      if (matchedTokens.length === tokens.length) {
+      const tokenMatchesWordStart = (tok: string) => words.some((w) => w.startsWith(tok));
+      const tokenMatchesAnywhere = (tok: string) =>
+        tok.length >= 2 ? tokenMatchesWordStart(tok) || haystack.includes(tok) : tokenMatchesWordStart(tok);
+
+      const matchedPrefixTokens = tokens.filter(tokenMatchesWordStart);
+      const matchedTokens = tokens.filter(tokenMatchesAnywhere);
+      if (matchedPrefixTokens.length === tokens.length) {
+        score += 80;
+      } else if (matchedTokens.length === tokens.length) {
         score += 55;
-      } else if (matchedTokens.length > 0) {
-        score += matchedTokens.length * 18;
+      } else {
+        // Only award partial matches for meaningful tokens (>= 2 chars) so single letters like 'd'/'a' don't match every row
+        const meaningfulPartial = matchedTokens.filter((tok) => tok.length >= 2);
+        if (meaningfulPartial.length > 0) {
+          score += meaningfulPartial.length * 18;
+        }
       }
     }
 

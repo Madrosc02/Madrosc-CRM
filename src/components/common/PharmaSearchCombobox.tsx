@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Search, X } from 'lucide-react';
 
 export interface PharmaSearchOption {
@@ -25,6 +26,7 @@ interface PharmaSearchComboboxProps {
   loading?: boolean;
   disableLocalFilter?: boolean;
   inputClassName?: string;
+  hideIcon?: boolean;
   autoFocus?: boolean;
   inputRef?: React.RefObject<HTMLInputElement | null>;
 }
@@ -52,9 +54,10 @@ function renderHighlighted(text: string, tokens: string[]): React.ReactNode {
     .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   if (escaped.length === 0) return text;
   const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
+  const exactRegex = new RegExp(`^(?:${escaped.join('|')})$`, 'i');
   const parts = text.split(regex);
   return parts.map((part, idx) =>
-    regex.test(part) ? (
+    exactRegex.test(part) ? (
       <strong key={idx} className="font-extrabold text-primary">
         {part}
       </strong>
@@ -76,16 +79,19 @@ export const PharmaSearchCombobox: React.FC<PharmaSearchComboboxProps> = ({
   loading = false,
   disableLocalFilter = false,
   inputClassName,
+  hideIcon = false,
   autoFocus = false,
   inputRef,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
   const internalInputRef = useRef<HTMLInputElement>(null);
   const activeRef = inputRef || internalInputRef;
   const listRef = useRef<HTMLDivElement>(null);
 
   const [open, setOpen] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState(0);
+  const [dropdownStyle, setDropdownStyle] = useState<React.CSSProperties | null>(null);
 
   const tokens = useMemo(
     () => value.trim().toLowerCase().split(/\s+/).filter(Boolean),
@@ -120,13 +126,64 @@ export const PharmaSearchCombobox: React.FC<PharmaSearchComboboxProps> = ({
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+      const target = e.target as Node;
+      if (containerRef.current && containerRef.current.contains(target)) return;
+      if (dropdownRef.current && dropdownRef.current.contains(target)) return;
+      setOpen(false);
     };
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
+
+  const showDropdown = open && !disabled && value.trim().length >= minChars;
+
+  const updateDropdownPosition = useCallback(() => {
+    const anchor = containerRef.current;
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const minWidth = Math.max(rect.width, 320);
+    const maxWidth = Math.min(minWidth, window.innerWidth - 16);
+    let left = rect.left;
+    if (left + maxWidth > window.innerWidth - 8) {
+      left = Math.max(8, window.innerWidth - maxWidth - 8);
+    }
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const openUpward = spaceBelow < 220 && spaceAbove > spaceBelow;
+
+    if (openUpward) {
+      setDropdownStyle({
+        position: 'fixed',
+        left,
+        bottom: window.innerHeight - rect.top + 6,
+        width: maxWidth,
+        zIndex: 120,
+      });
+    } else {
+      setDropdownStyle({
+        position: 'fixed',
+        left,
+        top: rect.bottom + 6,
+        width: maxWidth,
+        zIndex: 120,
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!showDropdown) {
+      setDropdownStyle(null);
+      return;
+    }
+    updateDropdownPosition();
+    const onMove = () => updateDropdownPosition();
+    window.addEventListener('scroll', onMove, true);
+    window.addEventListener('resize', onMove);
+    return () => {
+      window.removeEventListener('scroll', onMove, true);
+      window.removeEventListener('resize', onMove);
+    };
+  }, [showDropdown, updateDropdownPosition, filtered.length]);
 
   useEffect(() => {
     if (!open || !listRef.current) return;
@@ -165,11 +222,11 @@ export const PharmaSearchCombobox: React.FC<PharmaSearchComboboxProps> = ({
     }
   };
 
-  const showDropdown = open && !disabled && value.trim().length >= minChars;
-
   return (
     <div ref={containerRef} className="relative w-full">
-      <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+      {!hideIcon && (
+        <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+      )}
       <input
         ref={activeRef as React.RefObject<HTMLInputElement>}
         type="text"
@@ -187,10 +244,12 @@ export const PharmaSearchCombobox: React.FC<PharmaSearchComboboxProps> = ({
         placeholder={placeholder}
         className={
           inputClassName ||
-          'w-full rounded-lg border border-slate-300 dark:border-input bg-white dark:bg-background pl-9 pr-9 py-2 text-[13px] font-medium text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus-visible:outline-none focus:ring-2 focus:ring-primary/15 disabled:opacity-50'
+          `w-full rounded-lg border border-slate-300 dark:border-input bg-white dark:bg-background ${
+            hideIcon ? 'pl-2.5' : 'pl-9'
+          } pr-9 py-2 text-[13px] font-medium text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus-visible:outline-none focus:ring-2 focus:ring-primary/15 disabled:opacity-50`
         }
       />
-      {value && !disabled && (
+      {value && !disabled && !hideIcon && (
         <button
           type="button"
           onClick={() => {
@@ -205,73 +264,81 @@ export const PharmaSearchCombobox: React.FC<PharmaSearchComboboxProps> = ({
         </button>
       )}
 
-      {showDropdown && (
-        <div className="absolute left-0 right-0 top-full z-[60] mt-1.5 overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
-          {loading && filtered.length === 0 ? (
-            <div className="px-4 py-3 text-xs text-muted-foreground">
-              Searching database...
-            </div>
-          ) : filtered.length === 0 ? (
-            <div className="px-4 py-3 text-xs text-muted-foreground">
-              No matches found for &ldquo;{value.trim()}&rdquo;
-            </div>
-          ) : (
-            <div ref={listRef} className="max-h-80 overflow-y-auto divide-y divide-border">
-              {grouped.map(([groupLabel, entries]) => (
-                <div key={groupLabel}>
-                  <div className="sticky top-0 bg-muted/85 backdrop-blur px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                    {groupLabel}
-                  </div>
-                  <div className="divide-y divide-border/50">
-                    {entries.map(({ option, flatIndex }) => {
-                      const active = flatIndex === highlightIdx;
-                      return (
-                        <button
-                          key={option.id}
-                          type="button"
-                          data-idx={flatIndex}
-                          onMouseEnter={() => setHighlightIdx(flatIndex)}
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            commitSelect(option);
-                          }}
-                          className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                            active ? 'bg-primary/10' : 'hover:bg-muted/50'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium text-foreground truncate">
-                              {renderHighlighted(option.label, tokens)}
-                            </div>
-                            {option.sublabel && (
-                              <div className="text-[10px] text-muted-foreground truncate mt-0.5">
-                                {renderHighlighted(option.sublabel, tokens)}
+      {showDropdown &&
+        dropdownStyle &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={dropdownRef}
+            style={dropdownStyle}
+            className="overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
+          >
+            {loading && filtered.length === 0 ? (
+              <div className="px-4 py-3 text-xs text-muted-foreground">
+                Searching database...
+              </div>
+            ) : filtered.length === 0 ? (
+              <div className="px-4 py-3 text-xs text-muted-foreground">
+                No matches found for &ldquo;{value.trim()}&rdquo;
+              </div>
+            ) : (
+              <div ref={listRef} className="max-h-80 overflow-y-auto divide-y divide-border">
+                {grouped.map(([groupLabel, entries]) => (
+                  <div key={groupLabel}>
+                    <div className="sticky top-0 bg-muted/95 backdrop-blur px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                      {groupLabel}
+                    </div>
+                    <div className="divide-y divide-border/50">
+                      {entries.map(({ option, flatIndex }) => {
+                        const active = flatIndex === highlightIdx;
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            data-idx={flatIndex}
+                            onMouseEnter={() => setHighlightIdx(flatIndex)}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              commitSelect(option);
+                            }}
+                            className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                              active ? 'bg-primary/10' : 'hover:bg-muted/50'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-foreground truncate">
+                                {renderHighlighted(option.label, tokens)}
                               </div>
+                              {option.sublabel && (
+                                <div className="text-[10px] text-muted-foreground truncate mt-0.5">
+                                  {renderHighlighted(option.sublabel, tokens)}
+                                </div>
+                              )}
+                            </div>
+                            {option.badge && (
+                              <span
+                                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  BADGE_CLASSES[option.badgeTone || 'slate']
+                                }`}
+                              >
+                                {option.badge}
+                              </span>
                             )}
-                          </div>
-                          {option.badge && (
-                            <span
-                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                BADGE_CLASSES[option.badgeTone || 'slate']
-                              }`}
-                            >
-                              {option.badge}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
+            )}
+            <div className="border-t border-border bg-muted/40 px-3 py-1 text-[10px] text-muted-foreground flex items-center justify-between">
+              <span>↑↓ navigate · Enter to select · Esc to close</span>
+              <span>{filtered.length} shown</span>
             </div>
-          )}
-          <div className="border-t border-border bg-muted/40 px-3 py-1 text-[10px] text-muted-foreground flex items-center justify-between">
-            <span>↑↓ navigate · Enter to select · Esc to close</span>
-            <span>{filtered.length} shown</span>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };

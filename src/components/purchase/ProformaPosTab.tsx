@@ -376,20 +376,40 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
   };
 
   const approvalComboOptions = useMemo<PharmaSearchOption[]>(() => {
-    if (!manufacturerId) return [];
-    return approvals
-      .filter((a) => a.manufacturer_id === manufacturerId)
-      .map((a) => ({
+    const selectedList = manufacturerId
+      ? approvals.filter((a) => a.manufacturer_id === manufacturerId)
+      : [];
+    const otherList = manufacturerId
+      ? approvals.filter((a) => a.manufacturer_id !== manufacturerId)
+      : approvals;
+    const ordered = [...selectedList, ...otherList];
+
+    return ordered.map((a) => {
+      const isSelectedMfg = Boolean(manufacturerId) && a.manufacturer_id === manufacturerId;
+      const mfgName = a.manufacturer?.manufacturer_name || '';
+      return {
         id: a.id,
-        group: 'Manufacturer Approved Salts',
+        group: isSelectedMfg
+          ? `Approved by ${mfgName || 'Selected Plant'}`
+          : manufacturerId
+            ? 'Other Approved Plants (switches/shows plant)'
+            : 'Approved Salts (auto-selects plant)',
         label: a.raw_composition,
-        sublabel: `${a.packing || a.dosage_form || '—'} · HSN ${a.hsn_code || '3004'} · MOQ ${a.moq ?? '—'}`,
+        sublabel: [
+          !isSelectedMfg ? mfgName : '',
+          a.packing || a.dosage_form || '—',
+          `HSN ${a.hsn_code || '3004'}`,
+          `MOQ ${a.moq ?? '—'}`,
+        ]
+          .filter(Boolean)
+          .join(' · '),
         badge: a.quoted_rate ? `₹${Number(a.quoted_rate).toFixed(2)}` : 'Quote?',
         badgeTone: a.quoted_rate ? 'emerald' : 'amber',
-        searchText: `${a.raw_composition} ${a.normalized_composition} ${a.packing || ''}`,
+        searchText: `${a.raw_composition} ${a.normalized_composition} ${mfgName} ${a.packing || ''}`,
         value: a.raw_composition,
         payload: a,
-      }));
+      };
+    });
   }, [approvals, manufacturerId]);
 
   const catalogComboOptions = useMemo<PharmaSearchOption[]>(() => {
@@ -412,6 +432,10 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
   }, [canonicalProducts]);
 
   const addFromApproval = (a: ManufacturerApprovalWithVendor) => {
+    if (!manufacturerId && a.manufacturer_id) {
+      setManufacturerId(a.manufacturer_id);
+      addToast(`Selected manufacturer: ${a.manufacturer?.manufacturer_name || 'Plant'}.`, 'info');
+    }
     const stale = isQuoteStale(a.rate_updated_at);
     const lastRate = lastPoRateByComposition.get(a.normalized_composition);
     if (stale) {
@@ -1213,8 +1237,7 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
                     if (opt.payload) addFromApproval(opt.payload as ManufacturerApprovalWithVendor);
                   }}
                   options={approvalComboOptions}
-                  disabled={!manufacturerId}
-                  placeholder={manufacturerId ? 'Type salt initials e.g. acec para, cef...' : 'Select a manufacturer first'}
+                  placeholder={manufacturerId ? 'Type salt initials e.g. acec para, cef...' : 'Type salt initials e.g. acec para, cef (auto-selects plant)...'}
                   inputClassName="w-full rounded-lg border border-input bg-background pl-9 pr-8 py-2 text-xs text-foreground disabled:opacity-50"
                 />
               </div>
@@ -1271,12 +1294,46 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
                         />
                       </td>
                       <td className="px-2 py-1.5">
-                        <input
-                          type="text"
+                        <PharmaSearchCombobox
+                          hideIcon
                           value={it.composition}
-                          onChange={(e) => updateItemField(idx, 'composition', e.target.value)}
-                          placeholder="Approved composition..."
-                          className="w-full rounded border border-input bg-background px-2 py-1 text-[11px]"
+                          onChange={(val) => updateItemField(idx, 'composition', val)}
+                          onSelect={(opt) => {
+                            const a = opt.payload as ManufacturerApprovalWithVendor | undefined;
+                            if (!a) return;
+                            if (!manufacturerId && a.manufacturer_id) {
+                              setManufacturerId(a.manufacturer_id);
+                              addToast(`Selected manufacturer: ${a.manufacturer?.manufacturer_name || 'Plant'}.`, 'info');
+                            } else if (manufacturerId && a.manufacturer_id !== manufacturerId) {
+                              addToast(`Filled composition & rate from ${a.manufacturer?.manufacturer_name || 'another plant'}.`, 'info');
+                            }
+                            setItems((prev) =>
+                              prev.map((row, i) =>
+                                i === idx
+                                  ? computeLineItem(
+                                      {
+                                        ...row,
+                                        approval_id: a.id,
+                                        composition: a.raw_composition,
+                                        dosage_form: a.dosage_form || row.dosage_form || 'Tablet',
+                                        packing: a.packing || row.packing || '10x10',
+                                        hsn_code: a.hsn_code || row.hsn_code || '3004',
+                                        batch_qty: a.moq || row.batch_qty || 500,
+                                        unit_rate: Number(a.quoted_rate) || row.unit_rate || 0,
+                                        gst_percent:
+                                          a.gst_percent !== null && a.gst_percent !== undefined
+                                            ? Number(a.gst_percent)
+                                            : row.gst_percent,
+                                      },
+                                      i + 1,
+                                    )
+                                  : row,
+                              ),
+                            );
+                          }}
+                          options={approvalComboOptions}
+                          placeholder="Type salt initials e.g. acec, cef..."
+                          inputClassName="w-full rounded border border-input bg-background px-2 py-1 text-[11px]"
                         />
                       </td>
                       <td className="px-2 py-1.5">

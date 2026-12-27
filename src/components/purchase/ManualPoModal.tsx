@@ -18,6 +18,7 @@ import { PharmaSearchCombobox, type PharmaSearchOption } from '../common/PharmaS
 import type {
   CompanySnapshot,
   Manufacturer,
+  ManufacturerApprovalWithVendor,
   ManufacturerSnapshot,
   PurchaseGstMode,
   PurchaseOrder,
@@ -35,6 +36,7 @@ interface ManualPoModalProps {
   isOpen: boolean;
   onClose: () => void;
   manufacturers: Manufacturer[];
+  approvals?: ManufacturerApprovalWithVendor[];
   existingOrders: PurchaseOrder[];
   onSaved: () => void;
   onQuickAddManufacturer: () => void;
@@ -111,6 +113,7 @@ export const ManualPoModal: React.FC<ManualPoModalProps> = ({
   isOpen,
   onClose,
   manufacturers,
+  approvals = [],
   existingOrders,
   onSaved,
   onQuickAddManufacturer,
@@ -194,6 +197,38 @@ export const ManualPoModal: React.FC<ManualPoModalProps> = ({
     [canonicalProducts],
   );
 
+  const compositionOptions: PharmaSearchOption[] = useMemo(() => {
+    const sorted = manufacturerId
+      ? [
+          ...approvals.filter((a) => a.manufacturer_id === manufacturerId),
+          ...approvals.filter((a) => a.manufacturer_id !== manufacturerId),
+        ]
+      : approvals;
+    return sorted.map((a) => {
+      const isSelectedMfg = Boolean(manufacturerId) && a.manufacturer_id === manufacturerId;
+      const mfgName = a.manufacturer?.manufacturer_name || '';
+      return {
+        id: `appr-${a.id}`,
+        group: isSelectedMfg
+          ? `Approved by ${mfgName || 'Selected Plant'}`
+          : 'Approved Compositions (auto-selects plant)',
+        label: a.raw_composition,
+        sublabel: [
+          mfgName,
+          a.packing || a.dosage_form || '',
+          a.moq ? `MOQ ${a.moq}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        badge: a.quoted_rate ? `₹${Number(a.quoted_rate).toFixed(2)}` : 'Quote?',
+        badgeTone: a.quoted_rate ? 'emerald' : 'amber',
+        searchText: `${a.raw_composition} ${a.normalized_composition} ${mfgName} ${a.packing || ''}`,
+        value: a.raw_composition,
+        payload: a,
+      };
+    });
+  }, [approvals, manufacturerId]);
+
   const totals = useMemo(() => {
     let subtotal = 0;
     let totalTax = 0;
@@ -252,6 +287,26 @@ export const ManualPoModal: React.FC<ManualPoModalProps> = ({
       hsnCode: prod.hsnCode || '3004',
       mrp: prod.mrp ? String(prod.mrp) : '',
       gstPercent: prod.gstPercentage ?? 5,
+    });
+  };
+
+  const handleSelectApprovalComposition = (rowId: string, opt: PharmaSearchOption) => {
+    const appr = opt.payload as ManufacturerApprovalWithVendor | undefined;
+    if (!appr) return;
+    if (!manufacturerId && appr.manufacturer_id) {
+      setManufacturerId(appr.manufacturer_id);
+    }
+    updateRow(rowId, {
+      composition: appr.raw_composition,
+      dosageForm: appr.dosage_form || 'Tablet',
+      packing: appr.packing || '10*10 Alu-Alu',
+      hsnCode: appr.hsn_code || '3004',
+      qty: appr.moq ? String(appr.moq) : '500',
+      unitRate: appr.quoted_rate ? String(appr.quoted_rate) : '',
+      gstPercent:
+        appr.gst_percent !== null && appr.gst_percent !== undefined
+          ? Number(appr.gst_percent)
+          : 5,
     });
   };
 
@@ -678,6 +733,7 @@ export const ManualPoModal: React.FC<ManualPoModalProps> = ({
                         <td className="px-2 py-1.5 align-top space-y-1">
                           {productOptions.length > 0 ? (
                             <PharmaSearchCombobox
+                              hideIcon
                               options={productOptions}
                               value={r.brandName}
                               onChange={(val) => updateRow(r.id, { brandName: val })}
@@ -697,13 +753,25 @@ export const ManualPoModal: React.FC<ManualPoModalProps> = ({
                           )}
                         </td>
                         <td className="px-2 py-1.5 align-top">
-                          <input
-                            type="text"
-                            value={r.composition}
-                            onChange={(e) => updateRow(r.id, { composition: e.target.value })}
-                            placeholder="Optional salt..."
-                            className="w-full rounded border border-slate-300 dark:border-border bg-background px-1.5 py-1 text-[11px]"
-                          />
+                          {compositionOptions.length > 0 ? (
+                            <PharmaSearchCombobox
+                              hideIcon
+                              options={compositionOptions}
+                              value={r.composition}
+                              onChange={(val) => updateRow(r.id, { composition: val })}
+                              onSelect={(opt) => handleSelectApprovalComposition(r.id, opt)}
+                              placeholder="Type salt initials (e.g. cef, acec)..."
+                              inputClassName="w-full rounded border border-slate-300 dark:border-border bg-background px-1.5 py-1 text-[11px]"
+                            />
+                          ) : (
+                            <input
+                              type="text"
+                              value={r.composition}
+                              onChange={(e) => updateRow(r.id, { composition: e.target.value })}
+                              placeholder="Optional salt..."
+                              className="w-full rounded border border-slate-300 dark:border-border bg-background px-1.5 py-1 text-[11px]"
+                            />
+                          )}
                         </td>
                         <td className="px-2 py-1.5 align-top">
                           <select

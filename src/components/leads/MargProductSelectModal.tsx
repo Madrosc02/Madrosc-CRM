@@ -9,7 +9,10 @@ interface MargProductSelectModalProps {
   isOpen: boolean;
   initialQuery?: string;
   products: PitchCatalogProduct[];
-  rateBasis: 'PTS' | 'PTR';
+  rateBasis?: 'PTS' | 'PTR';
+  rateResolver?: (product: PitchCatalogProduct) => number;
+  prevRateLookup?: (product: PitchCatalogProduct) => number | null;
+  costIncreasedLookup?: (product: PitchCatalogProduct) => boolean;
   onSelect: (product: PitchCatalogProduct) => void;
   onClose: () => void;
 }
@@ -76,7 +79,9 @@ export const MargProductSelectModal: React.FC<MargProductSelectModalProps> = ({
   isOpen,
   initialQuery = '',
   products,
-  rateBasis,
+  rateResolver,
+  prevRateLookup,
+  costIncreasedLookup,
   onSelect,
   onClose,
 }) => {
@@ -140,7 +145,7 @@ export const MargProductSelectModal: React.FC<MargProductSelectModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[1px] p-3 sm:p-6"
+      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 backdrop-blur-[1px] p-3 sm:p-6"
       onKeyDown={handleKeyDown}
     >
       <div className="w-full max-w-5xl h-[86vh] rounded-2xl border border-border bg-card shadow-2xl flex flex-col overflow-hidden">
@@ -206,12 +211,15 @@ export const MargProductSelectModal: React.FC<MargProductSelectModalProps> = ({
                 filtered.map((product, idx) => {
                   const isActive = idx === activeIndex;
                   const stock = getStockPill(product);
-                  const displayRate =
-                    Number(product.ptr) > 0
+                  const displayRate = rateResolver
+                    ? rateResolver(product)
+                    : Number(product.ptr) > 0
                       ? Number(product.ptr)
                       : Number(product.pts) > 0
                         ? Number(product.pts)
                         : Number(product.mrp) || 0;
+                  const prevRate = prevRateLookup ? prevRateLookup(product) : null;
+                  const costUp = costIncreasedLookup ? costIncreasedLookup(product) : false;
                   return (
                     <tr
                       key={product.id}
@@ -225,11 +233,21 @@ export const MargProductSelectModal: React.FC<MargProductSelectModalProps> = ({
                       }`}
                     >
                       <td className="px-4 py-2.5">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-extrabold text-foreground">{sanitizePharmaText(product.brandName)}</span>
                           <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
                             {sanitizePharmaText(product.packing)}
                           </span>
+                          {prevRate !== null && prevRate > 0 && (
+                            <span className="rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 px-1.5 py-0.5 text-[10px] font-bold text-blue-700 dark:text-blue-300">
+                              Prev {formatINR(prevRate)}
+                            </span>
+                          )}
+                          {costUp && (
+                            <span className="rounded bg-orange-100 dark:bg-orange-950/60 px-1.5 py-0.5 text-[10px] font-bold text-orange-800 dark:text-orange-200">
+                              Cost ↑
+                            </span>
+                          )}
                           {NEAR_EXPIRY_PILL(product)}
                           {isActive && (
                             <CornerDownLeft className="size-3.5 text-primary shrink-0" />
@@ -268,7 +286,7 @@ export const MargProductSelectModal: React.FC<MargProductSelectModalProps> = ({
         {/* Footer Shortcut Legend */}
         <div className="px-4 py-2 border-t border-border bg-muted/40 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
           <span>
-            Active Rate Basis: <strong className="text-foreground">{rateBasis}</strong> (Exact live values from Products master)
+            Pricing: <strong className="text-foreground">Rate &amp; MRP only</strong> (Exact live values from Products master)
           </span>
           <span className="font-mono">
             <kbd className="rounded border border-border bg-background px-1.5 py-0.5">↑↓</kbd> Move{' '}
