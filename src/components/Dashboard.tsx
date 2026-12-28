@@ -3400,7 +3400,7 @@ const Dashboard: React.FC = () => {
                     dispatchedInvoiceCount={complianceAndTatMetrics.dispatchedInvoiceCount}
                     onNavigateMargSync={() => navigate('/marg-sync')}
                     onNavigateLeads={() => navigate('/leads')}
-                    onNavigateProformas={() => navigate('/leads/proformas')}
+                    onNavigateProformas={() => navigate('/proforma')}
                     onNavigateActivity={() => navigate('/activity')}
                   />
                 )}

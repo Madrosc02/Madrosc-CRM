@@ -7,6 +7,7 @@ import type { SkuHistoricalDeal } from '../../lib/proformaCommandHub';
 interface LastDealHistoryPopoverProps {
   brandName: string;
   deals: SkuHistoricalDeal[];
+  entityLabel?: string;
   onApplyRate: (rate: number, source: SkuHistoricalDeal['source']) => void;
   onClose: () => void;
 }
@@ -14,6 +15,7 @@ interface LastDealHistoryPopoverProps {
 export const LastDealHistoryPopover: React.FC<LastDealHistoryPopoverProps> = ({
   brandName,
   deals,
+  entityLabel = 'Party',
   onApplyRate,
   onClose,
 }) => {
@@ -62,7 +64,7 @@ export const LastDealHistoryPopover: React.FC<LastDealHistoryPopoverProps> = ({
           {deals.length === 0 ? (
             <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
               <Clock className="mx-auto mb-1.5 size-6 text-slate-300 dark:text-slate-600" />
-              No prior invoice or proforma rates found for this SKU &amp; Party.
+              No prior {entityLabel === 'Lead' ? 'lead quote' : 'invoice or proforma'} rates found for this SKU &amp; {entityLabel}.
             </div>
           ) : (
             deals.map((d, idx) => (

@@ -120,8 +120,11 @@ export function createDefaultLeadProformas(isDemo: boolean): LeadProforma[] {
   return [
     {
       id: 'demo-pi-1',
-      proformaNumber: 'PI-2026-0001',
+      proformaNumber: 'LPI-2026-0001',
+      workspace: 'acquisition',
       leadId: 'demo-lead-1',
+      customerId: null,
+      entityContext: 'LEAD',
       billToFirm: 'Doaba Healthcare Distributors',
       billToContact: 'Vikas Sharma',
       billToPhone: '9815423019',
@@ -173,8 +176,11 @@ export function createDefaultLeadProformas(isDemo: boolean): LeadProforma[] {
     },
     {
       id: 'demo-pi-2',
-      proformaNumber: 'PI-2026-0002',
+      proformaNumber: 'LPI-2026-0002',
+      workspace: 'acquisition',
       leadId: 'demo-lead-13',
+      customerId: null,
+      entityContext: 'LEAD',
       billToFirm: 'Ambala Pharma Syndicate',
       billToContact: 'Rohit Bansal',
       billToPhone: '9896044321',

@@ -1,8 +1,34 @@
-import type { Invoice, LeadProforma, PitchCatalogProduct, ProformaItem } from '../types';
+import type { Invoice, LeadProforma, PitchCatalogProduct, ProformaItem, ProformaWorkspace } from '../types';
 import type { EnterpriseSettings } from './workspace';
 import { formatINR } from './currencyFormat';
 import { computeDefaultFreeQty, numberToIndianWords } from './leadsEngine';
 import { sanitizePharmaText } from './textSanitizer';
+
+export type ProformaWorkspaceMode = ProformaWorkspace;
+
+export function resolveProformaWorkspace(
+  p: Pick<LeadProforma, 'workspace' | 'entityContext' | 'customerId' | 'leadId' | 'proformaNumber'>,
+): ProformaWorkspaceMode {
+  if (p.workspace === 'acquisition' || p.workspace === 'partner_crm') {
+    return p.workspace;
+  }
+  if (p.customerId) return 'partner_crm';
+  if (p.leadId) return 'acquisition';
+  if (String(p.proformaNumber || '').trim().toUpperCase().startsWith('LPI-')) {
+    return 'acquisition';
+  }
+  if (p.entityContext === 'LEAD') return 'acquisition';
+  return 'partner_crm';
+}
+
+export function filterProformasByWorkspace(
+  proformas: LeadProforma[],
+  workspaceMode: ProformaWorkspaceMode,
+): LeadProforma[] {
+  return (proformas || []).filter(
+    (p) => !p.deletedAt && resolveProformaWorkspace(p) === workspaceMode,
+  );
+}
 
 export type RateMemorySource = 'last_invoice' | 'last_proforma' | 'rate_list' | 'unset';
 
@@ -185,6 +211,54 @@ export function detectTaxTypeForSupply(
   const buyerKey = resolveStateKey(buyerState, buyerGstin);
   if (!buyerKey) return 'IGST';
   return sellerKey === buyerKey ? 'CGST_SGST' : 'IGST';
+}
+
+/**
+ * Builds rate memory strictly from prior Acquisition LPIs quoted to the SAME leadId.
+ * NEVER touches Partner CRM invoices or partner proformas.
+ */
+export function buildLeadRateMemoryMap(
+  leadId: string,
+  acquisitionProformas: LeadProforma[],
+): Map<string, ClientPreviousRateEntry> {
+  const map = new Map<string, ClientPreviousRateEntry>();
+  if (!leadId) return map;
+
+  const sameLeadProformas = (acquisitionProformas || [])
+    .filter(
+      (p) =>
+        !p.deletedAt &&
+        p.status !== 'Cancelled' &&
+        resolveProformaWorkspace(p) === 'acquisition' &&
+        p.leadId === leadId,
+    )
+    .slice()
+    .sort((a, b) => (new Date(b.createdAt).getTime() || 0) - (new Date(a.createdAt).getTime() || 0));
+
+  for (const pf of sameLeadProformas) {
+    for (const it of pf.items || []) {
+      const rate = Number(it.appliedRate) || 0;
+      if (rate <= 0) continue;
+      const entry: ClientPreviousRateEntry = {
+        rate,
+        discountPct: Math.max(0, Number(it.discountPct) || 0),
+        freeQty: Math.max(0, Number(it.freeQty) || 0),
+        qty: Math.max(0, Number(it.qty) || 0),
+        date: pf.createdAt || '',
+        refNo: pf.proformaNumber || 'LPI',
+        source: 'proforma',
+      };
+      if (it.productId && !map.has(`id:${it.productId}`)) {
+        map.set(`id:${it.productId}`, entry);
+      }
+      const bn = normProductKey(it.brandName);
+      if (bn && !map.has(`name:${bn}`)) {
+        map.set(`name:${bn}`, entry);
+      }
+    }
+  }
+
+  return map;
 }
 
 export function buildClientRateMemoryMap(
@@ -628,19 +702,42 @@ export function computePartnerProformaTotals(params: {
   };
 }
 
-export function nextPartnerProformaNumber(existing: LeadProforma[]): string {
-  const year = new Date().getFullYear();
-  let maxSeq = 100;
-  for (const p of existing) {
-    const m = String(p.proformaNumber || '').match(/(\d+)$/);
-    if (m) {
-      const n = Number(m[1]);
+export function nextWorkspaceProformaNumber(
+  existing: LeadProforma[],
+  workspaceMode: ProformaWorkspaceMode,
+  referenceYear: number = new Date().getFullYear(),
+): string {
+  const prefix = workspaceMode === 'acquisition' ? 'LPI' : 'PI';
+  const prefixRe = workspaceMode === 'acquisition' ? /^LPI-\d{4}-(\d+)$/i : /^PI-\d{4}-(\d+)$/i;
+  let maxSeq = workspaceMode === 'acquisition' ? 0 : 100;
+
+  for (const p of existing || []) {
+    if (resolveProformaWorkspace(p) !== workspaceMode) continue;
+    const rawNo = String(p.proformaNumber || '').trim();
+    const strictMatch = rawNo.match(prefixRe);
+    if (strictMatch) {
+      const n = Number(strictMatch[1]);
       if (Number.isFinite(n) && n > maxSeq && n < 999999) {
         maxSeq = n;
       }
+      continue;
+    }
+    if (workspaceMode === 'partner_crm' && !/^LPI-/i.test(rawNo)) {
+      const fallbackMatch = rawNo.match(/(\d+)$/);
+      if (fallbackMatch) {
+        const n = Number(fallbackMatch[1]);
+        if (Number.isFinite(n) && n > maxSeq && n < 999999) {
+          maxSeq = n;
+        }
+      }
     }
   }
-  return `PI-${year}-${String(maxSeq + 1).padStart(4, '0')}`;
+
+  return `${prefix}-${referenceYear}-${String(maxSeq + 1).padStart(4, '0')}`;
+}
+
+export function nextPartnerProformaNumber(existing: LeadProforma[]): string {
+  return nextWorkspaceProformaNumber(existing, 'partner_crm');
 }
 
 export function formatShortDateIN(dateStr?: string | null): string {
@@ -672,9 +769,12 @@ export function buildPartnerWhatsAppText(
       ? `Freight: ${formatINR(proforma.freightAmount || 0)}${proforma.freightGstPct ? ` (+${proforma.freightGstPct}% GST)` : ''}${proforma.freightNote ? ` · ${proforma.freightNote}` : ''}`
       : null;
 
+  const isAcquisition = resolveProformaWorkspace(proforma) === 'acquisition';
+  const docLabel = isAcquisition ? 'LPI No' : 'PI No';
+
   return [
-    `*${company.legalCompanyName || 'MADROSC PHARMA'} — PROFORMA INVOICE*`,
-    `PI No: *${proforma.proformaNumber}* | Valid Till: *${validDate}*`,
+    `*${company.legalCompanyName || 'MADROSC PHARMA'} — ${isAcquisition ? 'LEAD PROFORMA QUOTE' : 'PROFORMA INVOICE'}*`,
+    `${docLabel}: *${proforma.proformaNumber}* | Valid Till: *${validDate}*`,
     `Bill To: *${proforma.billToFirm}* (${[proforma.billToDistrict, proforma.billToState].filter(Boolean).join(', ')})`,
     `--------------------------------`,
     ...itemLines,

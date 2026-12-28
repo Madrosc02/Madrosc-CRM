@@ -80,6 +80,7 @@ import {
   matchesNewLeadsWindow,
   type NewLeadsWindowId,
 } from '../../lib/leadQueueRules';
+import { filterProformasByWorkspace } from '../../lib/partnerProforma';
 import type {
   Lead,
   LeadActivityType,
@@ -452,17 +453,22 @@ export const AcquisitionCallModePage: React.FC = () => {
     return exactMine.length > 0 ? exactMine : activeLeads;
   }, [activeLeads, isSuperAdmin, enterpriseRole, execName]);
 
+  const acquisitionProformas = useMemo(
+    () => filterProformasByWorkspace(leadProformas, 'acquisition'),
+    [leadProformas],
+  );
+
   // Strict zero-action / zero-remark touched IDs across ALL 5 interaction tables
   const touchedLeadIds = useMemo(
     () =>
       buildTouchedLeadIds({
         leads: activeLeads,
         leadActivities,
-        leadProformas,
+        leadProformas: acquisitionProformas,
         sampleDispatches,
         rateApprovals,
       }),
-    [activeLeads, leadActivities, leadProformas, sampleDispatches, rateApprovals],
+    [activeLeads, leadActivities, acquisitionProformas, sampleDispatches, rateApprovals],
   );
 
   const queues = useMemo(() => {
@@ -617,7 +623,7 @@ export const AcquisitionCallModePage: React.FC = () => {
       return { callsMade: 0, totalInteractions: 0, lastDateLabel: null as string | null };
     }
     const acts = leadActivities.filter((a) => a.leadId === currentLead.id);
-    const proformasForLead = leadProformas.filter((p) => p.leadId === currentLead.id);
+    const proformasForLead = acquisitionProformas.filter((p) => p.leadId === currentLead.id);
     const callsFromActs = acts.filter((a) => a.activityType === 'Call').length;
     const callsMade = Math.max(callsFromActs, currentLead.callAttempts || 0);
     const totalInteractions = acts.length + proformasForLead.length;
@@ -629,7 +635,7 @@ export const AcquisitionCallModePage: React.FC = () => {
       ? new Date(latestTs).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
       : null;
     return { callsMade, totalInteractions, lastDateLabel };
-  }, [currentLead, leadActivities, leadProformas]);
+  }, [currentLead, leadActivities, acquisitionProformas]);
 
   const leadActivitiesFiltered = useMemo(() => {
     if (!currentLead) return [];
@@ -685,11 +691,11 @@ export const AcquisitionCallModePage: React.FC = () => {
   const leadSavedProformas = useMemo(
     () =>
       currentLead
-        ? leadProformas
+        ? acquisitionProformas
             .filter((p) => p.leadId === currentLead.id)
             .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
         : [],
-    [leadProformas, currentLead],
+    [acquisitionProformas, currentLead],
   );
 
   const leadApprovalHistory = useMemo(
@@ -2411,7 +2417,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                     className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-primary-foreground hover:bg-primary-hover cursor-pointer"
                   >
                     <Plus className="size-3.5" />
-                    New Proforma
+                    New Lead Quote
                   </button>
                 </div>
 
@@ -2446,7 +2452,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                               })}
                             </td>
                             <td className="px-3 py-2.5">
-                              {pf.items.length} SKU(s) · {pf.rateBasis}
+                              {pf.items.length} SKU(s)
                             </td>
                             <td className="px-3 py-2.5 text-right font-mono font-bold text-foreground">
                               {formatINR(pf.grandTotal)}

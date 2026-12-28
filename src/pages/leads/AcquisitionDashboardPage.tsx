@@ -64,6 +64,7 @@ import {
   buildTouchedLeadIds,
   isStrictScheduledLead,
 } from '../../lib/leadQueueRules';
+import { filterProformasByWorkspace } from '../../lib/partnerProforma';
 import FadeIn from '../../components/ui/FadeIn';
 
 type DateRangePreset = 'today' | '7d' | '30d' | 'month' | 'quarter';
@@ -336,7 +337,8 @@ export const AcquisitionDashboardPage: React.FC = () => {
       }
       return a.activityType === 'Call' || a.activityType === 'Note' || Boolean(a.notes?.trim());
     });
-    const scopedProformas = leadProformas.filter((p) => {
+    const acquisitionProformas = filterProformasByWorkspace(leadProformas, 'acquisition');
+    const scopedProformas = acquisitionProformas.filter((p) => {
       if (!p.leadId) return false;
       if (effectiveExecScope !== 'ALL') {
         const byExec = p.createdBy?.toLowerCase() === effectiveExecScope.toLowerCase();
@@ -469,7 +471,7 @@ export const AcquisitionDashboardPage: React.FC = () => {
     const touchedIds = buildTouchedLeadIds({
       leads: execLeads,
       leadActivities,
-      leadProformas,
+      leadProformas: acquisitionProformas,
       sampleDispatches,
       rateApprovals,
     });
@@ -605,7 +607,7 @@ export const AcquisitionDashboardPage: React.FC = () => {
       buildTouchedLeadIds({
         leads: execLeads,
         leadActivities,
-        leadProformas,
+        leadProformas: filterProformasByWorkspace(leadProformas, 'acquisition'),
         sampleDispatches,
         rateApprovals,
       }),
@@ -1011,8 +1013,8 @@ export const AcquisitionDashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* PHASE 6A: Unpaid Proformas (>48h Follow-Up) */}
-      <UnpaidProformasAlertPanel proformas={leadProformas} />
+      {/* PHASE 6A: Unpaid Proformas (>48h Follow-Up) — strictly scoped to Acquisition */}
+      <UnpaidProformasAlertPanel proformas={filterProformasByWorkspace(leadProformas, 'acquisition')} />
 
       {/* ROW 3 — EXECUTIVE CHARTS ROW (2 SIDE-BY-SIDE CARDS) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

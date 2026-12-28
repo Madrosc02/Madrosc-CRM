@@ -34,6 +34,7 @@ import {
 } from '../lib/leadsEngine';
 import { inferDosageForm, loadPcdProductOverrides } from '../lib/pcdUnitEconomics';
 import { upsertStructuredTag } from '../lib/partnerMetadata';
+import { resolveProformaWorkspace, type ProformaWorkspaceMode } from '../lib/partnerProforma';
 import * as leadsApi from '../services/leadsApi';
 import {
   AcquisitionBattlecard,
@@ -284,6 +285,14 @@ interface LeadsContextType {
   saveLeadProforma: (
     proforma: Omit<LeadProforma, 'id' | 'createdAt' | 'updatedAt' | 'isDemo'> & { id?: string },
   ) => Promise<LeadProforma>;
+  recordAcquisitionProformaActivity: (params: {
+    leadId: string;
+    proformaNumber: string;
+    status: ProformaStatus;
+    grandTotal: number;
+    actionLabel: 'proforma_created' | 'quote_sent';
+    notes?: string;
+  }) => Promise<void>;
   cancelLeadProforma: (proformaId: string, reason: string) => Promise<LeadProforma>;
   markLeadProformaConverted: (proformaId: string, margBillNo: string) => Promise<LeadProforma>;
   updateLeadProformaStatus: (proformaId: string, status: ProformaStatus) => Promise<LeadProforma>;
@@ -541,6 +550,12 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       const canFetchPitchCatalog =
         workspaceAccess === 'leads_acquisition' || workspaceAccess === 'both';
+      const proformaScope: ProformaWorkspaceMode | undefined =
+        workspaceAccess === 'partner_crm'
+          ? 'partner_crm'
+          : workspaceAccess === 'leads_acquisition'
+            ? 'acquisition'
+            : undefined;
 
       const [
         leadsRes,
@@ -575,9 +590,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           : Promise.resolve([]),
         leadsApi.fetchCompanyPitchAssetsFromDb(false).catch(() => []),
         leadsApi.fetchYearlyIncentiveSlabsFromDb(false).catch(() => []),
-        canFetchPitchCatalog
-          ? leadsApi.fetchLeadProformasFromDb(false).catch(() => [])
-          : Promise.resolve([]),
+        leadsApi.fetchLeadProformasFromDb(false, false, proformaScope).catch(() => []),
         leadsApi.fetchRateApprovalsFromDb(false).catch(() => []),
         leadsApi.fetchBattlecardsFromDb(false).catch(() => []),
         leadsApi.fetchCollateralsFromDb(false).catch(() => []),
@@ -2821,26 +2834,84 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [isDemoMode],
   );
 
+  const recordAcquisitionProformaActivity = useCallback(
+    async (params: {
+      leadId: string;
+      proformaNumber: string;
+      status: ProformaStatus;
+      grandTotal: number;
+      actionLabel: 'proforma_created' | 'quote_sent';
+      notes?: string;
+    }): Promise<void> => {
+      if (!params.leadId) return;
+      const nowIso = new Date().toISOString();
+      const outcome = `${params.proformaNumber} · ${params.status}`;
+      const defaultNotes =
+        params.actionLabel === 'quote_sent'
+          ? `Shared Lead Proforma ${params.proformaNumber} totalling ₹${Math.round(params.grandTotal).toLocaleString('en-IN')}.`
+          : `Saved Lead Proforma ${params.proformaNumber} totalling ₹${Math.round(params.grandTotal).toLocaleString('en-IN')}.`;
+      const activityType =
+        params.actionLabel === 'quote_sent' ? 'Price List Shared' : 'Proforma Generated';
+
+      if (isDemoMode) {
+        const act: LeadActivity = {
+          id: `demo-la-pi-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          leadId: params.leadId,
+          activityType,
+          outcome,
+          notes: params.notes || defaultNotes,
+          performedBy: actorName,
+          isDemo: true,
+          createdAt: nowIso,
+        };
+        setLeadActivities((prev) => [act, ...prev]);
+        return;
+      }
+
+      const act = await leadsApi
+        .logLeadActivityInDb({
+          leadId: params.leadId,
+          activityType,
+          outcome,
+          notes: params.notes || defaultNotes,
+          performedBy: actorName,
+          isDemo: false,
+        })
+        .catch(() => null);
+      if (act) setLeadActivities((prev) => [act, ...prev]);
+    },
+    [isDemoMode, actorName],
+  );
+
   const saveLeadProforma = useCallback(
     async (
       proforma: Omit<LeadProforma, 'id' | 'createdAt' | 'updatedAt' | 'isDemo'> & { id?: string },
     ): Promise<LeadProforma> => {
       const nowIso = new Date().toISOString();
       const isNew = !proforma.id || !leadProformas.some((p) => p.id === proforma.id);
+      const resolvedWorkspace = resolveProformaWorkspace(proforma);
+      const normalizedPayload = {
+        ...proforma,
+        workspace: resolvedWorkspace,
+        leadId: resolvedWorkspace === 'acquisition' ? proforma.leadId || null : null,
+        customerId: resolvedWorkspace === 'partner_crm' ? proforma.customerId || null : null,
+        entityContext: (resolvedWorkspace === 'acquisition' ? 'LEAD' : 'CLIENT') as 'LEAD' | 'CLIENT',
+      };
+
       if (isDemoMode) {
         const saved: LeadProforma = {
-          ...proforma,
-          id: proforma.id || `demo-pi-${Date.now()}`,
+          ...normalizedPayload,
+          id: normalizedPayload.id || `demo-pi-${Date.now()}`,
           isDemo: true,
           createdAt:
-            leadProformas.find((p) => p.id === proforma.id)?.createdAt || nowIso,
+            leadProformas.find((p) => p.id === normalizedPayload.id)?.createdAt || nowIso,
           updatedAt: nowIso,
         };
         setLeadProformas((prev) => {
           const exists = prev.some((p) => p.id === saved.id);
           return exists ? prev.map((p) => (p.id === saved.id ? saved : p)) : [saved, ...prev];
         });
-        if (isNew && saved.leadId) {
+        if (resolvedWorkspace === 'acquisition' && saved.leadId && (isNew || saved.status === 'Sent' || saved.status === 'Accepted')) {
           const act: LeadActivity = {
             id: `demo-la-pi-${Date.now()}`,
             leadId: saved.leadId,
@@ -2856,12 +2927,12 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return saved;
       }
 
-      const saved = await leadsApi.upsertLeadProformaInDb({ ...proforma, isDemo: false });
+      const saved = await leadsApi.upsertLeadProformaInDb({ ...normalizedPayload, isDemo: false });
       setLeadProformas((prev) => {
         const exists = prev.some((p) => p.id === saved.id);
         return exists ? prev.map((p) => (p.id === saved.id ? saved : p)) : [saved, ...prev];
       });
-      if (isNew && saved.leadId) {
+      if (resolvedWorkspace === 'acquisition' && saved.leadId && (isNew || saved.status === 'Sent' || saved.status === 'Accepted')) {
         const act = await leadsApi
           .logLeadActivityInDb({
             leadId: saved.leadId,
@@ -3222,6 +3293,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       reorderYearlySlab,
       deleteYearlySlab,
       saveLeadProforma,
+      recordAcquisitionProformaActivity,
       cancelLeadProforma,
       markLeadProformaConverted,
       updateLeadProformaStatus,
@@ -3302,6 +3374,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       reorderYearlySlab,
       deleteYearlySlab,
       saveLeadProforma,
+      recordAcquisitionProformaActivity,
       cancelLeadProforma,
       markLeadProformaConverted,
       updateLeadProformaStatus,

@@ -41,6 +41,11 @@ import {
 import { inferDosageForm, loadPcdProductOverrides } from '../lib/pcdUnitEconomics';
 import { ensureAuthenticatedSession } from './api';
 import { normalizeGstinCode, normalizeIndianPhone } from '../lib/leadsEngine';
+import {
+  filterProformasByWorkspace,
+  resolveProformaWorkspace,
+  type ProformaWorkspaceMode,
+} from '../lib/partnerProforma';
 
 const ALLOWED_DB_BUSINESS_PROFILES = new Set([
   'Existing Pharma Distributor',
@@ -1792,57 +1797,67 @@ export async function deleteYearlyIncentiveSlabInDb(id: string): Promise<void> {
   if (error) throw error;
 }
 
-const mapProforma = (r: any): LeadProforma => ({
-  id: r.id,
-  proformaNumber: r.proforma_number,
-  leadId: r.lead_id ?? null,
-  customerId: r.customer_id ?? null,
-  entityContext: (r.entity_context || (r.customer_id ? 'CLIENT' : 'LEAD')) as 'LEAD' | 'CLIENT',
-  billToFirm: r.bill_to_firm,
-  billToContact: r.bill_to_contact || '',
-  billToPhone: r.bill_to_phone || '',
-  billToAddress: r.bill_to_address || '',
-  billToDistrict: r.bill_to_district || '',
-  billToState: r.bill_to_state || '',
-  billToGstin: r.bill_to_gstin ?? null,
-  billToDl20b: r.bill_to_dl_20b ?? null,
-  billToDl21b: r.bill_to_dl_21b ?? null,
-  rateBasis: r.rate_basis === 'PTR' ? 'PTR' : 'PTS',
-  items: Array.isArray(r.items_json) ? (r.items_json as ProformaItem[]) : [],
-  subtotalAmount: Number(r.subtotal_amount) || 0,
-  freeGoodsValue: Number(r.free_goods_value) || 0,
-  taxableAmount: Number(r.taxable_amount) || 0,
-  taxType: r.tax_type === 'CGST_SGST' ? 'CGST_SGST' : 'IGST',
-  cgstAmount: Number(r.cgst_amount) || 0,
-  sgstAmount: Number(r.sgst_amount) || 0,
-  igstAmount: Number(r.igst_amount) || 0,
-  roundOff: Number(r.round_off) || 0,
-  grandTotal: Number(r.grand_total) || 0,
-  freightAmount: Number(r.freight_amount) || 0,
-  freightGstPct: Number(r.freight_gst_pct) || 0,
-  freightGstAmount: Number(r.freight_gst_amount) || 0,
-  freightNote: r.freight_note ?? null,
-  validityDays: Number(r.validity_days) || 7,
-  paymentTerms: r.payment_terms || '',
-  notes: r.notes || '',
-  status: (r.status || 'Draft') as ProformaStatus,
-  approvalId: r.approval_id ?? null,
-  createdBy: r.created_by || 'Inside Sales',
-  isDemo: Boolean(r.is_demo),
-  createdAt: r.created_at,
-  updatedAt: r.updated_at,
-  deletedAt: r.deleted_at ?? null,
-  deletedBy: r.deleted_by ?? null,
-  deleteReason: r.delete_reason ?? null,
-  revisionNo: Number(r.revision_no) || 1,
-  lastEditedAt: r.last_edited_at ?? null,
-  lastEditedBy: r.last_edited_by ?? null,
-  cancelReason: r.cancel_reason ?? null,
-  cancelledAt: r.cancelled_at ?? null,
-  cancelledBy: r.cancelled_by ?? null,
-  margBillNo: r.marg_bill_no ?? r.marg_bill_number ?? null,
-  convertedAt: r.converted_at ?? null,
-});
+const mapProforma = (r: any): LeadProforma => {
+  const inferredWorkspace = resolveProformaWorkspace({
+    workspace: r.workspace,
+    entityContext: r.entity_context,
+    customerId: r.customer_id ?? null,
+    leadId: r.lead_id ?? null,
+    proformaNumber: r.proforma_number,
+  });
+  return {
+    id: r.id,
+    proformaNumber: r.proforma_number,
+    workspace: inferredWorkspace,
+    leadId: r.lead_id ?? null,
+    customerId: r.customer_id ?? null,
+    entityContext: (r.entity_context || (inferredWorkspace === 'partner_crm' ? 'CLIENT' : 'LEAD')) as 'LEAD' | 'CLIENT',
+    billToFirm: r.bill_to_firm,
+    billToContact: r.bill_to_contact || '',
+    billToPhone: r.bill_to_phone || '',
+    billToAddress: r.bill_to_address || '',
+    billToDistrict: r.bill_to_district || '',
+    billToState: r.bill_to_state || '',
+    billToGstin: r.bill_to_gstin ?? null,
+    billToDl20b: r.bill_to_dl_20b ?? null,
+    billToDl21b: r.bill_to_dl_21b ?? null,
+    rateBasis: r.rate_basis === 'PTR' ? 'PTR' : 'PTS',
+    items: Array.isArray(r.items_json) ? (r.items_json as ProformaItem[]) : [],
+    subtotalAmount: Number(r.subtotal_amount) || 0,
+    freeGoodsValue: Number(r.free_goods_value) || 0,
+    taxableAmount: Number(r.taxable_amount) || 0,
+    taxType: r.tax_type === 'CGST_SGST' ? 'CGST_SGST' : 'IGST',
+    cgstAmount: Number(r.cgst_amount) || 0,
+    sgstAmount: Number(r.sgst_amount) || 0,
+    igstAmount: Number(r.igst_amount) || 0,
+    roundOff: Number(r.round_off) || 0,
+    grandTotal: Number(r.grand_total) || 0,
+    freightAmount: Number(r.freight_amount) || 0,
+    freightGstPct: Number(r.freight_gst_pct) || 0,
+    freightGstAmount: Number(r.freight_gst_amount) || 0,
+    freightNote: r.freight_note ?? null,
+    validityDays: Number(r.validity_days) || 7,
+    paymentTerms: r.payment_terms || '',
+    notes: r.notes || '',
+    status: (r.status || 'Draft') as ProformaStatus,
+    approvalId: r.approval_id ?? null,
+    createdBy: r.created_by || 'Inside Sales',
+    isDemo: Boolean(r.is_demo),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    deletedAt: r.deleted_at ?? null,
+    deletedBy: r.deleted_by ?? null,
+    deleteReason: r.delete_reason ?? null,
+    revisionNo: Number(r.revision_no) || 1,
+    lastEditedAt: r.last_edited_at ?? null,
+    lastEditedBy: r.last_edited_by ?? null,
+    cancelReason: r.cancel_reason ?? null,
+    cancelledAt: r.cancelled_at ?? null,
+    cancelledBy: r.cancelled_by ?? null,
+    margBillNo: r.marg_bill_no ?? r.marg_bill_number ?? null,
+    convertedAt: r.converted_at ?? null,
+  };
+};
 
 export interface ProformaRegisterQueryResult {
   rows: LeadProforma[];
@@ -1851,11 +1866,14 @@ export interface ProformaRegisterQueryResult {
 }
 
 /**
- * Fetches date-windowed proformas using explicit `.range(from, to)` pagination + `{ count: 'exact', head: true }`
+ * Fetches date-windowed proformas scoped strictly to `workspaceMode` using explicit
+ * `.eq('workspace', workspaceMode)` + `.range(from, to)` pagination + `{ count: 'exact', head: true }`
  * so large datasets never silently stop at PostgREST's 1,000-row cap.
+ * Falls back safely to client-side `resolveProformaWorkspace` filter if Phase 11C migration hasn't run yet.
  */
 export async function fetchProformaRegisterWindowFromDb(params: {
   isDemo: boolean;
+  workspaceMode: ProformaWorkspaceMode;
   fromIso?: string | null;
   toIso?: string | null;
   page?: number;
@@ -1864,11 +1882,14 @@ export async function fetchProformaRegisterWindowFromDb(params: {
 }): Promise<ProformaRegisterQueryResult> {
   await ensureAuthenticatedSession();
 
-  const buildBaseQuery = (headOnly: boolean) => {
+  const buildBaseQuery = (headOnly: boolean, includeWorkspaceFilter: boolean) => {
     let q = headOnly
       ? supabase.from('lead_proformas').select('id', { count: 'exact', head: true })
       : supabase.from('lead_proformas').select('*');
     q = q.eq('is_demo', params.isDemo).is('deleted_at', null);
+    if (includeWorkspaceFilter) {
+      q = q.eq('workspace', params.workspaceMode);
+    }
     if (params.fromIso) q = q.gte('created_at', params.fromIso);
     if (params.toIso) q = q.lte('created_at', params.toIso);
     if (!headOnly) {
@@ -1877,34 +1898,37 @@ export async function fetchProformaRegisterWindowFromDb(params: {
     return q;
   };
 
+  let useWorkspaceColumn = true;
   let totalCount = 0;
-  const countRes = await buildBaseQuery(true);
+  const countRes = await buildBaseQuery(true, true);
   if (!countRes.error && typeof countRes.count === 'number') {
     totalCount = countRes.count;
+  } else if (countRes.error && /workspace|column .* does not exist|schema cache|42703|PGRST204/i.test(countRes.error.message || '')) {
+    useWorkspaceColumn = false;
   } else if (countRes.error && /does not exist|schema cache|42P01|PGRST/i.test(countRes.error.message || '')) {
     return { rows: [], totalCount: 0 };
   }
 
-  if (params.fetchAllInWindow) {
+  if (params.fetchAllInWindow || !useWorkspaceColumn) {
     const chunkSize = 500;
     const maxPages = 10;
     const collected: LeadProforma[] = [];
     for (let pageIdx = 0; pageIdx < maxPages; pageIdx += 1) {
       const from = pageIdx * chunkSize;
       const to = from + chunkSize - 1;
-      const { data, error } = await buildBaseQuery(false).range(from, to);
+      const { data, error } = await buildBaseQuery(false, useWorkspaceColumn).range(from, to);
       if (error) {
         if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) break;
         throw error;
       }
-      const batch = (data || []).map(mapProforma);
+      const batch = filterProformasByWorkspace((data || []).map(mapProforma), params.workspaceMode);
       collected.push(...batch);
-      if (batch.length < chunkSize) break;
+      if ((data || []).length < chunkSize) break;
     }
     return {
       rows: collected,
-      totalCount: Math.max(totalCount, collected.length),
-      truncated: totalCount > collected.length,
+      totalCount: useWorkspaceColumn ? Math.max(totalCount, collected.length) : collected.length,
+      truncated: useWorkspaceColumn ? totalCount > collected.length : false,
     };
   }
 
@@ -1912,14 +1936,14 @@ export async function fetchProformaRegisterWindowFromDb(params: {
   const page = Math.max(0, params.page || 0);
   const from = page * pageSize;
   const to = from + pageSize - 1;
-  const { data, error } = await buildBaseQuery(false).range(from, to);
+  const { data, error } = await buildBaseQuery(false, true).range(from, to);
   if (error) {
     if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) {
       return { rows: [], totalCount: 0 };
     }
     throw error;
   }
-  const rows = (data || []).map(mapProforma);
+  const rows = filterProformasByWorkspace((data || []).map(mapProforma), params.workspaceMode);
   return {
     rows,
     totalCount: Math.max(totalCount, rows.length),
@@ -1929,32 +1953,48 @@ export async function fetchProformaRegisterWindowFromDb(params: {
 export async function fetchLeadProformasFromDb(
   isDemo: boolean,
   includeDeleted = false,
+  workspaceMode?: ProformaWorkspaceMode,
 ): Promise<LeadProforma[]> {
   await ensureAuthenticatedSession();
-  let query = supabase
-    .from('lead_proformas')
-    .select('*')
-    .eq('is_demo', isDemo)
-    .order('created_at', { ascending: false });
-  if (!includeDeleted) {
-    query = query.is('deleted_at', null);
-  }
-  let { data, error } = await query;
-  // Backward-compatible fallback if Phase 7C SQL migration hasn't been applied yet
-  if (error && /deleted_at|column .* does not exist/i.test(error.message || '')) {
-    const retry = await supabase
+
+  const runQuery = async (withDeletedFilter: boolean, withWorkspaceFilter: boolean) => {
+    let q = supabase
       .from('lead_proformas')
       .select('*')
       .eq('is_demo', isDemo)
       .order('created_at', { ascending: false });
+    if (withDeletedFilter) {
+      q = q.is('deleted_at', null);
+    }
+    if (withWorkspaceFilter && workspaceMode) {
+      q = q.eq('workspace', workspaceMode);
+    }
+    return q;
+  };
+
+  let withDeleted = !includeDeleted;
+  let withWorkspace = Boolean(workspaceMode);
+  let { data, error } = await runQuery(withDeleted, withWorkspace);
+
+  if (error && /workspace|column .* does not exist|schema cache|42703|PGRST204/i.test(error.message || '')) {
+    if (/deleted_at/i.test(error.message || '')) withDeleted = false;
+    if (/workspace/i.test(error.message || '')) withWorkspace = false;
+    const retry = await runQuery(withDeleted, withWorkspace);
     data = retry.data;
     error = retry.error;
+    if (retry.error && /deleted_at/i.test(retry.error.message || '')) {
+      withDeleted = false;
+      const retry2 = await runQuery(false, withWorkspace);
+      data = retry2.data;
+      error = retry2.error;
+    }
   }
   if (error) {
     if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
     throw error;
   }
-  return (data || []).map(mapProforma);
+  const mapped = (data || []).map(mapProforma);
+  return workspaceMode ? filterProformasByWorkspace(mapped, workspaceMode) : mapped;
 }
 
 export async function softDeleteLeadProformaInDb(
@@ -2085,7 +2125,7 @@ export async function updateProformaStatusInDb(
   if (error) {
     if (/lead_proformas_status_check|violates check constraint/i.test(error.message || '')) {
       throw new Error(
-        `Status "${status}" requires running supabase/migrations/migration_phase11b_proforma_register_audit.sql in Supabase SQL Editor.`,
+        `Status "${status}" requires running supabase/migrations/migration_phase11c_proforma_workspace_isolation.sql in Supabase SQL Editor.`,
       );
     }
     throw error;
@@ -2093,39 +2133,76 @@ export async function updateProformaStatusInDb(
   return mapProforma(data);
 }
 
-export async function fetchNextAvailableProformaNumberFromDb(isDemo = false): Promise<string> {
+export async function fetchNextAvailableProformaNumberFromDb(
+  isDemo = false,
+  workspaceMode: ProformaWorkspaceMode = 'partner_crm',
+): Promise<string> {
   await ensureAuthenticatedSession();
   const year = new Date().getFullYear();
-  let maxSeq = 100;
+  const prefix = workspaceMode === 'acquisition' ? 'LPI' : 'PI';
+  const strictRe = workspaceMode === 'acquisition' ? /^LPI-\d{4}-(\d+)$/i : /^PI-\d{4}-(\d+)$/i;
+  let maxSeq = workspaceMode === 'acquisition' ? 0 : 100;
   try {
-    const { data } = await supabase
+    let { data, error } = await supabase
       .from('lead_proformas')
-      .select('proforma_number')
-      .eq('is_demo', isDemo);
+      .select('proforma_number, workspace, customer_id, lead_id, entity_context')
+      .eq('is_demo', isDemo)
+      .eq('workspace', workspaceMode);
+    if (error && /workspace|column .* does not exist|schema cache|42703|PGRST204/i.test(error.message || '')) {
+      const retry = await supabase
+        .from('lead_proformas')
+        .select('proforma_number, customer_id, lead_id, entity_context')
+        .eq('is_demo', isDemo);
+      data = retry.data as any;
+    }
     for (const row of data || []) {
-      const m = String((row as any)?.proforma_number || '').match(/(\d+)$/);
-      if (m) {
-        const n = Number(m[1]);
+      const r = row as any;
+      const rowWs = resolveProformaWorkspace({
+        workspace: r.workspace,
+        customerId: r.customer_id ?? null,
+        leadId: r.lead_id ?? null,
+        entityContext: r.entity_context,
+        proformaNumber: r.proforma_number,
+      });
+      if (rowWs !== workspaceMode) continue;
+      const rawNo = String(r.proforma_number || '').trim();
+      const strictMatch = rawNo.match(strictRe);
+      if (strictMatch) {
+        const n = Number(strictMatch[1]);
         if (Number.isFinite(n) && n > maxSeq && n < 999999) {
           maxSeq = n;
+        }
+      } else if (workspaceMode === 'partner_crm' && !/^LPI-/i.test(rawNo)) {
+        const m = rawNo.match(/(\d+)$/);
+        if (m) {
+          const n = Number(m[1]);
+          if (Number.isFinite(n) && n > maxSeq && n < 999999) {
+            maxSeq = n;
+          }
         }
       }
     }
   } catch {
     // Fallback to baseline
   }
-  return `PI-${year}-${String(maxSeq + 1).padStart(4, '0')}`;
+  return `${prefix}-${year}-${String(maxSeq + 1).padStart(4, '0')}`;
 }
 
 export async function upsertLeadProformaInDb(
   proforma: Omit<LeadProforma, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
 ): Promise<LeadProforma> {
   await ensureAuthenticatedSession();
+  const resolvedWorkspace: ProformaWorkspaceMode = resolveProformaWorkspace(proforma);
+  const normalizedLeadId = resolvedWorkspace === 'acquisition' ? proforma.leadId || null : null;
+  const normalizedCustomerId = resolvedWorkspace === 'partner_crm' ? proforma.customerId || null : null;
+  const normalizedEntityContext = resolvedWorkspace === 'acquisition' ? 'LEAD' : 'CLIENT';
+
   const payload: Record<string, any> = {
     proforma_number: proforma.proformaNumber,
-    lead_id: proforma.leadId || null,
-    customer_id: proforma.customerId || null,
-    entity_context: proforma.entityContext || (proforma.customerId ? 'CLIENT' : 'LEAD'),
+    workspace: resolvedWorkspace,
+    lead_id: normalizedLeadId,
+    customer_id: normalizedCustomerId,
+    entity_context: normalizedEntityContext,
     bill_to_firm: proforma.billToFirm,
     bill_to_contact: proforma.billToContact,
     bill_to_phone: proforma.billToPhone,
@@ -2160,6 +2237,11 @@ export async function upsertLeadProformaInDb(
     updated_at: new Date().toISOString(),
   };
 
+  const stripWorkspaceCol = (obj: Record<string, any>) => {
+    const { workspace: _ws, ...rest } = obj;
+    return rest;
+  };
+
   if (proforma.id && !proforma.id.startsWith('demo-')) {
     const { data: userData } = await supabase.auth.getUser();
     const updatePayload: Record<string, any> = {
@@ -2174,10 +2256,13 @@ export async function upsertLeadProformaInDb(
       .eq('id', proforma.id)
       .select()
       .single();
-    if (error && /revision_no|last_edited|column .* does not exist/i.test(error.message || '')) {
+    if (error && /workspace|revision_no|last_edited|column .* does not exist/i.test(error.message || '')) {
+      const legacyUpdate = /workspace/i.test(error.message || '')
+        ? stripWorkspaceCol(payload)
+        : payload;
       const retry = await supabase
         .from('lead_proformas')
-        .update(payload)
+        .update(legacyUpdate)
         .eq('id', proforma.id)
         .select()
         .single();
@@ -2188,11 +2273,22 @@ export async function upsertLeadProformaInDb(
     return mapProforma(data);
   }
 
-  const { data, error } = await supabase
+  let insertPayload = payload;
+  let { data, error } = await supabase
     .from('lead_proformas')
-    .insert([payload])
+    .insert([insertPayload])
     .select()
     .single();
+  if (error && /workspace.*does not exist|schema cache|42703|PGRST204/i.test(error.message || '')) {
+    insertPayload = stripWorkspaceCol(payload);
+    const retry = await supabase
+      .from('lead_proformas')
+      .insert([insertPayload])
+      .select()
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
   if (!error) return mapProforma(data);
 
   const errMsg = `${error.code || ''} ${error.message || ''} ${error.details || ''}`;
@@ -2200,12 +2296,12 @@ export async function upsertLeadProformaInDb(
     error.code === '23505' || /lead_proformas_proforma_number|duplicate key/i.test(errMsg);
   if (!isDuplicateNumber) throw error;
 
-  // Auto-resolve next free Proforma # across all rows (including soft-deleted & LEAD rows)
-  let candidate = await fetchNextAvailableProformaNumberFromDb(Boolean(proforma.isDemo));
+  // Auto-resolve next free Proforma # strictly within that workspace's prefix (PI vs LPI)
+  let candidate = await fetchNextAvailableProformaNumberFromDb(Boolean(proforma.isDemo), resolvedWorkspace);
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const retryRes = await supabase
       .from('lead_proformas')
-      .insert([{ ...payload, proforma_number: candidate }])
+      .insert([{ ...insertPayload, proforma_number: candidate }])
       .select()
       .single();
     if (!retryRes.error) return mapProforma(retryRes.data);

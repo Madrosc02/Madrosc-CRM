@@ -8,14 +8,15 @@
  * - SKU + Party Last 3 historical deals lookup (Alt+L popover)
  */
 
-import type { Customer, Invoice, LeadProforma, ProformaStatus } from '../types';
-import { normProductKey } from './partnerProforma';
+import type { Customer, Invoice, Lead, LeadProforma, ProformaStatus } from '../types';
+import { normProductKey, resolveProformaWorkspace, type ProformaWorkspaceMode } from './partnerProforma';
 
 export type ProformaDatePreset = 'today' | '7d' | 'this_month' | 'all' | 'custom';
 export type ProformaRegisterStatusFilter =
   | 'All'
   | 'Draft'
   | 'Sent'
+  | 'Accepted'
   | 'Converted'
   | 'Expiring'
   | 'Cancelled';
@@ -44,6 +45,8 @@ export interface ProformaRegisterSummary {
   raisedValue: number;
   openCount: number;
   openValue: number;
+  acceptedCount: number;
+  acceptedValue: number;
   convertedCount: number;
   convertedValue: number;
   convertedWithMargBillCount: number;
@@ -225,6 +228,12 @@ export function getCustomerTerritoryFromRecord(
   return formatProformaTerritory(c.district || c.city, c.state, c.city, c.firmName || c.name);
 }
 
+export function getLeadTerritoryFromRecord(
+  l: Pick<Lead, 'district' | 'state' | 'cityTown' | 'firmName'>,
+): string {
+  return formatProformaTerritory(l.district || l.cityTown, l.state, l.cityTown, l.firmName);
+}
+
 function toLocalYmd(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -378,7 +387,10 @@ export function matchesRegisterStatusFilter(
     return p.status === 'Draft' || p.status === 'Pending Approval';
   }
   if (filter === 'Sent') {
-    return p.status === 'Sent' || p.status === 'Shared' || p.status === 'Approved';
+    return p.status === 'Sent' || p.status === 'Shared';
+  }
+  if (filter === 'Accepted') {
+    return p.status === 'Accepted' || p.status === 'Approved';
   }
   if (filter === 'Converted') {
     return p.status === 'Converted';
@@ -414,6 +426,7 @@ export function matchesRegisterSearch(p: LeadProforma, rawQuery: string): boolea
 
 export function filterProformasForRegister(params: {
   proformas: LeadProforma[];
+  workspaceMode?: ProformaWorkspaceMode;
   bounds: RegisterDateBounds;
   statusFilter: ProformaRegisterStatusFilter;
   searchQuery: string;
@@ -422,6 +435,7 @@ export function filterProformasForRegister(params: {
   const ref = params.referenceDate || new Date();
   return params.proformas
     .filter((p) => !p.deletedAt)
+    .filter((p) => !params.workspaceMode || resolveProformaWorkspace(p) === params.workspaceMode)
     .filter((p) => matchesRegisterDateBounds(p, params.bounds))
     .filter((p) => matchesRegisterStatusFilter(p, params.statusFilter, ref))
     .filter((p) => matchesRegisterSearch(p, params.searchQuery))
@@ -436,6 +450,8 @@ export function computeRegisterSummary(
   let raisedValue = 0;
   let openCount = 0;
   let openValue = 0;
+  let acceptedCount = 0;
+  let acceptedValue = 0;
   let convertedCount = 0;
   let convertedValue = 0;
   let convertedWithMargBillCount = 0;
@@ -464,6 +480,11 @@ export function computeRegisterSummary(
       continue;
     }
 
+    if (p.status === 'Accepted' || p.status === 'Approved') {
+      acceptedCount += 1;
+      acceptedValue += gt;
+    }
+
     if (val.isExpired) {
       expiredCount += 1;
       continue;
@@ -473,7 +494,7 @@ export function computeRegisterSummary(
       expiringSoonCount += 1;
     }
 
-    // Open quotes: Draft / Sent / Pending Approval / Approved / Shared (non-expired)
+    // Open quotes: Draft / Sent / Pending Approval / Accepted / Approved / Shared (non-expired)
     openCount += 1;
     openValue += gt;
   }
@@ -487,6 +508,8 @@ export function computeRegisterSummary(
     raisedValue,
     openCount,
     openValue,
+    acceptedCount,
+    acceptedValue,
     convertedCount,
     convertedValue,
     convertedWithMargBillCount,
@@ -540,11 +563,14 @@ export function resolveEffectiveRegisterStatus(
 }
 
 /**
- * Finds up to the last 3 historical rates, quantities, and dates for a given SKU + Party
+ * Finds up to the last 3 historical rates, quantities, and dates for a given SKU + Party/Lead
  * (Alt+L Marg ERP Deal History popover).
+ * Strictly isolated by workspaceMode: 'acquisition' never inspects Partner CRM invoices or partner proformas.
  */
 export function getSkuDealHistoryForClient(params: {
+  workspaceMode?: ProformaWorkspaceMode;
   customerId?: string | null;
+  leadId?: string | null;
   firmName?: string | null;
   productId?: string | null;
   brandName: string;
@@ -553,12 +579,13 @@ export function getSkuDealHistoryForClient(params: {
   excludeProformaId?: string | null;
   limit?: number;
 }): SkuHistoricalDeal[] {
+  const mode: ProformaWorkspaceMode = params.workspaceMode || 'partner_crm';
   const targetBrandKey = normProductKey(params.brandName);
   const targetFirmKey = (params.firmName || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const limit = Math.max(1, params.limit || 3);
   const deals: SkuHistoricalDeal[] = [];
 
-  if (params.customerId) {
+  if (mode === 'partner_crm' && params.customerId) {
     for (const inv of params.invoices || []) {
       if (inv.customerId !== params.customerId) continue;
       if (inv.reconciliationSource === 'SUPERSEDED_BY_MARG') continue;
@@ -603,13 +630,27 @@ export function getSkuDealHistoryForClient(params: {
 
   for (const pf of params.proformas || []) {
     if (pf.deletedAt || pf.status === 'Cancelled') continue;
+    if (resolveProformaWorkspace(pf) !== mode) continue;
     if (params.excludeProformaId && pf.id === params.excludeProformaId) continue;
-    const sameCust = Boolean(params.customerId && pf.customerId === params.customerId);
-    const sameFirm = Boolean(
-      targetFirmKey &&
-        (pf.billToFirm || '').replace(/\s+/g, ' ').trim().toLowerCase() === targetFirmKey,
-    );
-    if (!sameCust && !sameFirm) continue;
+
+    if (mode === 'acquisition') {
+      const sameLead = Boolean(params.leadId && pf.leadId === params.leadId);
+      const sameUnlistedFirm = Boolean(
+        !params.leadId &&
+          !pf.leadId &&
+          targetFirmKey &&
+          (pf.billToFirm || '').replace(/\s+/g, ' ').trim().toLowerCase() === targetFirmKey,
+      );
+      if (!sameLead && !sameUnlistedFirm) continue;
+    } else {
+      const sameCust = Boolean(params.customerId && pf.customerId === params.customerId);
+      const sameFirm = Boolean(
+        !params.customerId &&
+          targetFirmKey &&
+          (pf.billToFirm || '').replace(/\s+/g, ' ').trim().toLowerCase() === targetFirmKey,
+      );
+      if (!sameCust && !sameFirm) continue;
+    }
 
     for (const item of pf.items || []) {
       const matchesId = Boolean(params.productId && item.productId === params.productId);

@@ -1051,10 +1051,13 @@ export interface ProformaItem {
   rateSourceNote?: string;
 }
 
+export type ProformaWorkspace = 'partner_crm' | 'acquisition';
+
 export type ProformaStatus =
   | 'Draft'
   | 'Pending Approval'
   | 'Sent'
+  | 'Accepted'
   | 'Approved'
   | 'Shared'
   | 'Converted'
@@ -1064,6 +1067,7 @@ export type ProformaStatus =
 export interface LeadProforma {
   id: string;
   proformaNumber: string;
+  workspace?: ProformaWorkspace;
   leadId?: string | null;
   customerId?: string | null;
   entityContext?: 'LEAD' | 'CLIENT';

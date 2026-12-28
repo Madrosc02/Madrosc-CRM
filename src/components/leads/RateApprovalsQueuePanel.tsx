@@ -12,6 +12,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useLeads } from '../../contexts/LeadsContext';
 import { useToast } from '../../contexts/ToastContext';
 import { formatINR } from '../../lib/currencyFormat';
+import { filterProformasByWorkspace } from '../../lib/partnerProforma';
 import type { AcquisitionRateApproval, RateApprovalStatus } from '../../types';
 import Spinner from '../ui/Spinner';
 
@@ -45,7 +46,7 @@ export const RateApprovalsQueuePanel: React.FC<RateApprovalsQueuePanelProps> = (
 
   const leadMap = useMemo(() => new Map(leads.map((l) => [l.id, l])), [leads]);
   const proformaMap = useMemo(
-    () => new Map(leadProformas.map((p) => [p.id, p])),
+    () => new Map(filterProformasByWorkspace(leadProformas, 'acquisition').map((p) => [p.id, p])),
     [leadProformas],
   );
 

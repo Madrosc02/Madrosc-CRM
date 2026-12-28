@@ -19,6 +19,8 @@ import {
   Keyboard,
   MapPin,
   MessageCircle,
+  Percent,
+  PhoneCall,
   Plus,
   Printer,
   RefreshCw,
@@ -44,9 +46,14 @@ import { extractPartnerMeta, isValidGstin } from '../lib/partnerMetadata';
 import { openProformaPrintWindow } from '../lib/proformaPrint';
 import { searchProductsSmart } from '../lib/smartProductSearch';
 import { MargProductSelectModal } from '../components/leads/MargProductSelectModal';
+import { RequestRateApprovalModal } from '../components/leads/RequestRateApprovalModal';
 import { ProformaRegisterView } from '../components/proforma/ProformaRegisterView';
 import { PartySelectGateModal } from '../components/proforma/PartySelectGateModal';
-import { ProformaAlterationModal } from '../components/proforma/ProformaAlterationModal';
+import { LeadSelectGateModal } from '../components/proforma/LeadSelectGateModal';
+import {
+  ProformaAlterationModal,
+  type AcquisitionLeadAdvanceStage,
+} from '../components/proforma/ProformaAlterationModal';
 import {
   LastDealHistoryPopover,
   UnsavedChangesDialog,
@@ -67,23 +74,27 @@ import {
 } from '../services/proformaGuardrailApi';
 import {
   buildClientRateMemoryMap,
+  buildLeadRateMemoryMap,
   buildPartnerWhatsAppText,
   computePartnerProformaTotals,
   createPartnerRowFromProduct,
   detectTaxTypeForSupply,
   evaluateRowGuardrail,
   exportPartnerProformaXlsx,
+  filterProformasByWorkspace,
   formatShortDateIN,
   lookupClientPreviousRate,
-  nextPartnerProformaNumber,
+  nextWorkspaceProformaNumber,
   normProductKey,
   recalcPartnerRow,
   type PartnerProformaRow,
   type ProductCostSignal,
+  type ProformaWorkspaceMode,
   type ServerGuardrailResult,
 } from '../lib/partnerProforma';
 import {
   formatProformaTerritory,
+  getLeadTerritoryFromRecord,
   getProformaTerritoryFromRecord,
   getRegisterDateBounds,
   getSkuDealHistoryForClient,
@@ -91,12 +102,13 @@ import {
   type ProformaDatePreset,
   type UnlistedProspectDraft,
 } from '../lib/proformaCommandHub';
-import type { Customer, Invoice, LeadProforma, PitchCatalogProduct, ProformaStatus } from '../types';
+import type { Customer, Invoice, Lead, LeadProforma, PitchCatalogProduct, ProformaStatus } from '../types';
 
 const STATUS_BADGE_MAP: Record<ProformaStatus, string> = {
   Draft: 'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600',
   'Pending Approval': 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-700',
   Sent: 'bg-sky-50 text-sky-700 border-sky-300 dark:bg-sky-950/50 dark:text-sky-200 dark:border-sky-700',
+  Accepted: 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-700',
   Approved: 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-700',
   Shared: 'bg-sky-50 text-sky-700 border-sky-300 dark:bg-sky-950/50 dark:text-sky-200 dark:border-sky-700',
   Converted: 'bg-violet-50 text-violet-700 border-violet-300 dark:bg-violet-950/50 dark:text-violet-200 dark:border-violet-700',
@@ -108,7 +120,8 @@ const DRAFT_STORAGE_PREFIX = 'madrosc_partner_pi_draft_v1';
 
 interface SavedDraftPayload {
   savedAt: string;
-  customerId: string;
+  customerId?: string;
+  leadId?: string;
   proformaNumber: string;
   status: ProformaStatus;
   taxType: 'CGST_SGST' | 'IGST';
@@ -132,7 +145,15 @@ function isDateExpired(dateStr?: string): boolean {
   return ms < new Date().setHours(0, 0, 0, 0);
 }
 
-const PartnerProformaPage: React.FC = () => {
+export interface PartnerProformaPageProps {
+  workspaceMode?: ProformaWorkspaceMode;
+}
+
+const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
+  workspaceMode = 'partner_crm',
+}) => {
+  const isAcquisition = workspaceMode === 'acquisition';
+  const isPartnerCrm = !isAcquisition;
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { customers, invoices, products: appProducts, userSettings, isDemoMode } = useApp();
@@ -140,10 +161,16 @@ const PartnerProformaPage: React.FC = () => {
   const { isSuperAdmin } = useUserPermissions();
   const { addToast } = useToast();
   const {
+    leads,
     leadProformas,
+    proformaCartByLead,
+    clearProformaCart,
+    updateLeadStage,
+    recordAcquisitionProformaActivity,
     saveLeadProforma,
     cancelLeadProforma,
     markLeadProformaConverted,
+    updateLeadProformaStatus,
     purgeLeadProforma,
   } = useLeads();
   const { products: canonicalProducts } = useCanonicalProducts();
@@ -157,11 +184,11 @@ const PartnerProformaPage: React.FC = () => {
   );
   const actorName = userDisplayName || user?.email?.split('@')[0] || 'Executive';
 
-  // Super Admin screen-share-safe toggle — STRICTLY hidden by default on every load
+  // Super Admin screen-share-safe toggle — STRICTLY hidden by default and NEVER active in acquisition
   const [showAdminCostCols, setShowAdminCostCols] = useState(false);
-  const showMargins = shouldShowMarginGuardrails(isSuperAdmin, showAdminCostCols);
+  const showMargins = isPartnerCrm && shouldShowMarginGuardrails(isSuperAdmin, showAdminCostCols);
 
-  // Cost signals strictly from CRM Product Sheet (never from Purchase Orders section)
+  // Cost signals strictly from CRM Product Sheet (never fetched/evaluated in acquisition workspace)
   const [costSignals, setCostSignals] = useState<FetchCostSignalsResult>({
     signals: [],
     byProductId: new Map(),
@@ -178,8 +205,17 @@ const PartnerProformaPage: React.FC = () => {
     return () => window.removeEventListener('pcd-product-overrides-updated', onUpdate);
   }, []);
 
-  // Load Product Sheet cost signals once / when Product Sheet changes
+  // Load Product Sheet cost signals once / when Product Sheet changes (strictly partner_crm only)
   useEffect(() => {
+    if (isAcquisition) {
+      setCostSignals({
+        signals: [],
+        byProductId: new Map(),
+        byBrandKey: new Map(),
+        source: 'unavailable',
+      });
+      return;
+    }
     let active = true;
     void fetchProformaCostSignals({
       isSuperAdmin,
@@ -191,7 +227,7 @@ const PartnerProformaPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [isSuperAdmin, isDemoMode, appProducts, overrideTick]);
+  }, [isAcquisition, isSuperAdmin, isDemoMode, appProducts, overrideTick]);
 
   // Catalog map (Rate List strictly from Product Sheet + /products overrides)
   const appProductRateMap = useMemo(() => {
@@ -335,11 +371,12 @@ const PartnerProformaPage: React.FC = () => {
   }, [canonicalProducts, appProducts, overrideTick]);
 
   // Active URL params & Stage 1-4 Hub state
-  const paramCustomerId = searchParams.get('customerId') || '';
+  const paramCustomerId = isPartnerCrm ? searchParams.get('customerId') || '' : '';
+  const paramLeadId = isAcquisition ? searchParams.get('leadId') || '' : '';
   const paramProformaId = searchParams.get('proformaId') || '';
 
   const [viewMode, setViewMode] = useState<'register' | 'sheet'>(() =>
-    paramCustomerId || paramProformaId ? 'sheet' : 'register',
+    paramCustomerId || paramLeadId || paramProformaId ? 'sheet' : 'register',
   );
   const [datePreset, setDatePreset] = useState<ProformaDatePreset>('this_month');
   const [customFrom, setCustomFrom] = useState('');
@@ -349,58 +386,104 @@ const PartnerProformaPage: React.FC = () => {
   const [registerLoading, setRegisterLoading] = useState(false);
 
   const [partyGateOpen, setPartyGateOpen] = useState(false);
+  const [leadGateOpen, setLeadGateOpen] = useState(false);
+  const [rateApprovalModalOpen, setRateApprovalModalOpen] = useState(false);
   const [partyGateMode, setPartyGateMode] = useState<'new' | 'change_party' | 'clone_new_party'>('new');
   const [pendingCloneProforma, setPendingCloneProforma] = useState<LeadProforma | null>(null);
   const [alterationProforma, setAlterationProforma] = useState<LeadProforma | null>(null);
 
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>(paramCustomerId);
+  const [selectedLeadId, setSelectedLeadId] = useState<string>(paramLeadId);
   const [unlistedProspect, setUnlistedProspect] = useState<UnlistedProspectDraft | null>(null);
   const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
   const [dealHistoryTargetRow, setDealHistoryTargetRow] = useState<PartnerProformaRow | null>(null);
   const [unsavedPromptOpen, setUnsavedPromptOpen] = useState(false);
 
   const selectedCustomer: Customer | null = useMemo(() => {
-    if (!selectedCustomerId) return null;
+    if (!isPartnerCrm || !selectedCustomerId) return null;
     return customers.find((c) => c.id === selectedCustomerId) || null;
-  }, [customers, selectedCustomerId]);
+  }, [isPartnerCrm, customers, selectedCustomerId]);
+
+  const selectedLead: Lead | null = useMemo(() => {
+    if (!isAcquisition || !selectedLeadId) return null;
+    return leads.find((l) => l.id === selectedLeadId) || null;
+  }, [isAcquisition, leads, selectedLeadId]);
 
   const partnerMeta = useMemo(
     () => (selectedCustomer ? extractPartnerMeta(selectedCustomer) : null),
     [selectedCustomer],
   );
 
-  // Saved partner proformas (filtered to non-deleted)
-  const partnerProformas = useMemo(
-    () => leadProformas.filter((p) => !p.deletedAt && (p.entityContext === 'CLIENT' || Boolean(p.customerId))),
-    [leadProformas],
+  // Saved proformas strictly scoped to active workspaceMode (zero cross-workspace mixing)
+  const workspaceProformas = useMemo(
+    () => filterProformasByWorkspace(leadProformas, workspaceMode),
+    [leadProformas, workspaceMode],
   );
 
-  const clientProformas = useMemo(
-    () =>
-      selectedCustomer
-        ? partnerProformas.filter((p) => p.customerId === selectedCustomer.id)
-        : [],
-    [partnerProformas, selectedCustomer],
-  );
+  const activeEntityProformas = useMemo(() => {
+    if (isAcquisition) {
+      return selectedLead
+        ? workspaceProformas.filter((p) => p.leadId === selectedLead.id)
+        : [];
+    }
+    return selectedCustomer
+      ? workspaceProformas.filter((p) => p.customerId === selectedCustomer.id)
+      : [];
+  }, [isAcquisition, workspaceProformas, selectedLead, selectedCustomer]);
 
-  // Smart client previous-rate memory (Invoices beat Proformas)
-  const clientRateMemory = useMemo(
-    () =>
-      selectedCustomer
-        ? buildClientRateMemoryMap(
-            selectedCustomer.id,
-            (invoices || []) as Invoice[],
-            partnerProformas,
-          )
-        : new Map(),
-    [selectedCustomer, invoices, partnerProformas],
-  );
+  // Rate memory:
+  // - partner_crm: Partner Invoices beat Partner Proformas
+  // - acquisition: STRICTLY prior Acquisition LPIs quoted to THAT SAME lead (zero Partner CRM leakage!)
+  const clientRateMemory = useMemo(() => {
+    if (isAcquisition) {
+      return selectedLead ? buildLeadRateMemoryMap(selectedLead.id, workspaceProformas) : new Map();
+    }
+    return selectedCustomer
+      ? buildClientRateMemoryMap(
+          selectedCustomer.id,
+          (invoices || []) as Invoice[],
+          workspaceProformas,
+        )
+      : new Map();
+  }, [isAcquisition, selectedLead, selectedCustomer, invoices, workspaceProformas]);
 
   // Document form state
   const [editingId, setEditingId] = useState('');
   const [editingRevisionNo, setEditingRevisionNo] = useState(1);
-  const [proformaNumber, setProformaNumber] = useState(() => nextPartnerProformaNumber(leadProformas));
+  const [proformaNumber, setProformaNumber] = useState(() =>
+    nextWorkspaceProformaNumber(filterProformasByWorkspace(leadProformas, workspaceMode), workspaceMode),
+  );
   const proformaNoManuallyEditedRef = useRef(false);
+  const prevWorkspaceRef = useRef<ProformaWorkspaceMode>(workspaceMode);
+
+  useEffect(() => {
+    if (prevWorkspaceRef.current === workspaceMode) return;
+    prevWorkspaceRef.current = workspaceMode;
+    setViewMode('register');
+    setDatePreset('this_month');
+    setCustomFrom('');
+    setCustomTo('');
+    setRegisterServerRows(null);
+    setRegisterTotalServerCount(undefined);
+    setPartyGateOpen(false);
+    setLeadGateOpen(false);
+    setRateApprovalModalOpen(false);
+    setPendingCloneProforma(null);
+    setAlterationProforma(null);
+    setSelectedCustomerId('');
+    setSelectedLeadId('');
+    setUnlistedProspect(null);
+    setEditingId('');
+    setEditingRevisionNo(1);
+    proformaNoManuallyEditedRef.current = false;
+    setProformaNumber(nextWorkspaceProformaNumber(filterProformasByWorkspace(leadProformas, workspaceMode), workspaceMode));
+    setItems([]);
+    setLastSavedProforma(null);
+    setSavedDraftBanner(null);
+    setHistoryOpen(false);
+    setShowAdminCostCols(false);
+    setServerGuardrails(new Map());
+  }, [workspaceMode, leadProformas]);
   const [status, setStatus] = useState<ProformaStatus>('Draft');
   const [taxType, setTaxType] = useState<'CGST_SGST' | 'IGST'>('IGST');
   const [validityDays, setValidityDays] = useState(7);
@@ -477,6 +560,7 @@ const PartnerProformaPage: React.FC = () => {
     setRegisterLoading(true);
     void fetchProformaRegisterWindowFromDb({
       isDemo: false,
+      workspaceMode,
       fromIso: registerDateBounds.fromIso,
       toIso: registerDateBounds.toIso,
       fetchAllInWindow: true,
@@ -495,17 +579,19 @@ const PartnerProformaPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [viewMode, isDemoMode, registerDateBounds.fromIso, registerDateBounds.toIso, leadProformas]);
+  }, [viewMode, isDemoMode, workspaceMode, registerDateBounds.fromIso, registerDateBounds.toIso, leadProformas]);
 
   const mergedRegisterProformas = useMemo(() => {
     if (isDemoMode || !registerServerRows) {
-      return leadProformas.filter((p) => !p.deletedAt);
+      return filterProformasByWorkspace(leadProformas, workspaceMode).filter(
+        (p) => !deletedIdsLocal.has(p.id),
+      );
     }
     const byId = new Map<string, LeadProforma>();
-    for (const r of registerServerRows) {
+    for (const r of filterProformasByWorkspace(registerServerRows, workspaceMode)) {
       if (!r.deletedAt) byId.set(r.id, r);
     }
-    for (const p of leadProformas) {
+    for (const p of filterProformasByWorkspace(leadProformas, workspaceMode)) {
       if (p.deletedAt) {
         byId.delete(p.id);
       } else {
@@ -516,7 +602,7 @@ const PartnerProformaPage: React.FC = () => {
       byId.delete(id);
     }
     return Array.from(byId.values());
-  }, [isDemoMode, registerServerRows, leadProformas, deletedIdsLocal]);
+  }, [isDemoMode, registerServerRows, leadProformas, workspaceMode, deletedIdsLocal]);
 
   // Dirty-state signature for Unsaved Changes protection (Back / Esc)
   const [cleanBaselineSig, setCleanBaselineSig] = useState<string>('');
@@ -610,11 +696,11 @@ const PartnerProformaPage: React.FC = () => {
     window.setTimeout(() => setFreightHighlighted(false), 1800);
   }, []);
 
-  // Ensure next PI number checks ALL DB rows (including soft-deleted & LEAD proformas)
+  // Ensure next PI / LPI number checks ALL DB rows strictly scoped by workspaceMode
   useEffect(() => {
     if (editingId || paramProformaId || proformaNoManuallyEditedRef.current) return;
     let active = true;
-    void fetchNextAvailableProformaNumberFromDb(isDemoMode).then((nextNo) => {
+    void fetchNextAvailableProformaNumberFromDb(isDemoMode, workspaceMode).then((nextNo) => {
       if (active && !editingId && !proformaNoManuallyEditedRef.current) {
         setProformaNumber(nextNo);
       }
@@ -622,15 +708,16 @@ const PartnerProformaPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [editingId, paramProformaId, isDemoMode, leadProformas.length]);
+  }, [editingId, paramProformaId, isDemoMode, workspaceMode, workspaceProformas.length]);
 
   const resetForCustomer = useCallback(
     (cust: Customer | null) => {
+      setSelectedLeadId('');
       setEditingId('');
       setEditingRevisionNo(1);
       proformaNoManuallyEditedRef.current = false;
-      setProformaNumber(nextPartnerProformaNumber(leadProformas));
-      void fetchNextAvailableProformaNumberFromDb(isDemoMode).then((nextNo) => {
+      setProformaNumber(nextWorkspaceProformaNumber(workspaceProformas, 'partner_crm'));
+      void fetchNextAvailableProformaNumberFromDb(isDemoMode, 'partner_crm').then((nextNo) => {
         if (!proformaNoManuallyEditedRef.current) setProformaNumber(nextNo);
       });
       setStatus('Draft');
@@ -672,9 +759,9 @@ const PartnerProformaPage: React.FC = () => {
       setBillToDl21b(meta.dl21bExpiry ? `Valid till ${meta.dl21bExpiry}` : '');
       setTaxType(detectTaxTypeForSupply(company, st, gst));
 
-      // Check local draft
+      // Check workspace-isolated local draft
       try {
-        const key = `${DRAFT_STORAGE_PREFIX}:${user?.id || 'anon'}:${cust.id}`;
+        const key = `${DRAFT_STORAGE_PREFIX}:partner_crm:${user?.id || 'anon'}:${cust.id}`;
         const raw = localStorage.getItem(key);
         if (raw) {
           const parsed = JSON.parse(raw) as SavedDraftPayload;
@@ -690,7 +777,106 @@ const PartnerProformaPage: React.FC = () => {
         setSavedDraftBanner(null);
       }
     },
-    [company, leadProformas, user?.id],
+    [company, isDemoMode, workspaceProformas, user?.id],
+  );
+
+  const resetForLead = useCallback(
+    (lead: Lead | null) => {
+      setSelectedCustomerId('');
+      setEditingId('');
+      setEditingRevisionNo(1);
+      proformaNoManuallyEditedRef.current = false;
+      setProformaNumber(nextWorkspaceProformaNumber(workspaceProformas, 'acquisition'));
+      void fetchNextAvailableProformaNumberFromDb(isDemoMode, 'acquisition').then((nextNo) => {
+        if (!proformaNoManuallyEditedRef.current) setProformaNumber(nextNo);
+      });
+      setStatus('Draft');
+      setManualFreeRows(new Set());
+      setFreightAmount(0);
+      setFreightGstPct(0);
+      setFreightNote('');
+      setLastSavedProforma(null);
+      pendingBaselineSyncRef.current = true;
+      setValidityDays(7);
+      setPaymentTerms('100% Advance via RTGS / NEFT prior to dispatch');
+
+      if (!lead) {
+        setItems([]);
+        setSavedDraftBanner(null);
+        setBillToFirm('');
+        setBillToContact('');
+        setBillToPhone('');
+        setBillToAddress('');
+        setBillToDistrict('');
+        setBillToState('');
+        setBillToGstin('');
+        setBillToDl20b('');
+        setBillToDl21b('');
+        setTaxType('IGST');
+        return;
+      }
+
+      const gst = lead.gstin || '';
+      const st = lead.state || '';
+      setBillToFirm(lead.firmName || lead.contactPerson);
+      setBillToContact(lead.contactPerson || 'Proprietor');
+      setBillToPhone(lead.phoneNormalized || lead.phone || '');
+      setBillToAddress([lead.cityTown, lead.district, lead.state].filter(Boolean).join(', '));
+      setBillToDistrict(lead.district || lead.cityTown || '');
+      setBillToState(st);
+      setBillToGstin(gst);
+      setBillToDl20b(
+        lead.licenseReadiness === 'Both Valid'
+          ? 'DL Verified'
+          : lead.licenseReadiness === 'In Process'
+            ? 'DL In Process'
+            : '',
+      );
+      setBillToDl21b('');
+      setTaxType(detectTaxTypeForSupply(company, st, gst));
+
+      // Pre-populate pitched SKUs queued from Acquisition Call Mode (always keep qtyInput: null)
+      const cartProducts = proformaCartByLead[lead.id] || [];
+      if (cartProducts.length > 0) {
+        const leadMem = buildLeadRateMemoryMap(lead.id, workspaceProformas);
+        setItems(
+          cartProducts.map((prod) => {
+            const appRate =
+              appProductRateMap.get(`id:${prod.id}`) ||
+              appProductRateMap.get(`name:${normProductKey(prod.brandName)}`) ||
+              0;
+            const prev = lookupClientPreviousRate(leadMem, prod.id, prod.brandName);
+            return createPartnerRowFromProduct({
+              rowId: makeRowId(),
+              product: prod,
+              appProductRate: appRate,
+              clientMemory: prev,
+            });
+          }),
+        );
+        setSavedDraftBanner(null);
+        return;
+      }
+
+      setItems([]);
+      try {
+        const key = `${DRAFT_STORAGE_PREFIX}:acquisition:${user?.id || 'anon'}:${lead.id}`;
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw) as SavedDraftPayload;
+          if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
+            setSavedDraftBanner(parsed);
+          } else {
+            setSavedDraftBanner(null);
+          }
+        } else {
+          setSavedDraftBanner(null);
+        }
+      } catch {
+        setSavedDraftBanner(null);
+      }
+    },
+    [company, isDemoMode, workspaceProformas, user?.id, proformaCartByLead, appProductRateMap],
   );
 
   const resetForUnlistedProspect = useCallback(
@@ -698,8 +884,8 @@ const PartnerProformaPage: React.FC = () => {
       setEditingId('');
       setEditingRevisionNo(1);
       proformaNoManuallyEditedRef.current = false;
-      setProformaNumber(nextPartnerProformaNumber(leadProformas));
-      void fetchNextAvailableProformaNumberFromDb(isDemoMode).then((nextNo) => {
+      setProformaNumber(nextWorkspaceProformaNumber(workspaceProformas, workspaceMode));
+      void fetchNextAvailableProformaNumberFromDb(isDemoMode, workspaceMode).then((nextNo) => {
         if (!proformaNoManuallyEditedRef.current) setProformaNumber(nextNo);
       });
       setStatus('Draft');
@@ -712,8 +898,13 @@ const PartnerProformaPage: React.FC = () => {
       setSavedDraftBanner(null);
       pendingBaselineSyncRef.current = true;
       setValidityDays(7);
-      setPaymentTerms('As per agreed franchise credit terms (NEFT / RTGS)');
+      setPaymentTerms(
+        isAcquisition
+          ? '100% Advance via RTGS / NEFT prior to dispatch'
+          : 'As per agreed franchise credit terms (NEFT / RTGS)',
+      );
       setSelectedCustomerId('');
+      setSelectedLeadId('');
       setUnlistedProspect(prospect);
       setBillToFirm(prospect.firmName);
       setBillToContact('Proprietor');
@@ -726,31 +917,51 @@ const PartnerProformaPage: React.FC = () => {
       setBillToDl21b('');
       setTaxType(detectTaxTypeForSupply(company, prospect.state || '', prospect.gstin || ''));
     },
-    [company, isDemoMode, leadProformas],
+    [company, isDemoMode, isAcquisition, workspaceMode, workspaceProformas],
   );
 
   const loadExistingProforma = useCallback(
     (p: LeadProforma, duplicate = false) => {
       setViewMode('sheet');
-      if (p.customerId) {
-        setSelectedCustomerId(p.customerId);
-        setUnlistedProspect(null);
-      } else {
+      if (isAcquisition) {
         setSelectedCustomerId('');
-        setUnlistedProspect({
-          firmName: p.billToFirm || 'Prospect',
-          city: p.billToDistrict || '',
-          state: p.billToState || '',
-          phone: p.billToPhone || '',
-          gstin: p.billToGstin || '',
-        });
+        if (p.leadId) {
+          setSelectedLeadId(p.leadId);
+          setUnlistedProspect(null);
+        } else {
+          setSelectedLeadId('');
+          setUnlistedProspect({
+            firmName: p.billToFirm || 'Prospect',
+            city: p.billToDistrict || '',
+            state: p.billToState || '',
+            phone: p.billToPhone || '',
+            gstin: p.billToGstin || '',
+          });
+        }
+      } else {
+        setSelectedLeadId('');
+        if (p.customerId) {
+          setSelectedCustomerId(p.customerId);
+          setUnlistedProspect(null);
+        } else {
+          setSelectedCustomerId('');
+          setUnlistedProspect({
+            firmName: p.billToFirm || 'Prospect',
+            city: p.billToDistrict || '',
+            state: p.billToState || '',
+            phone: p.billToPhone || '',
+            gstin: p.billToGstin || '',
+          });
+        }
       }
       setEditingId(duplicate ? '' : p.id);
       setEditingRevisionNo(duplicate ? 1 : p.revisionNo || 1);
       proformaNoManuallyEditedRef.current = !duplicate;
-      setProformaNumber(duplicate ? nextPartnerProformaNumber(leadProformas) : p.proformaNumber);
+      setProformaNumber(
+        duplicate ? nextWorkspaceProformaNumber(workspaceProformas, workspaceMode) : p.proformaNumber,
+      );
       if (duplicate) {
-        void fetchNextAvailableProformaNumberFromDb(isDemoMode).then((nextNo) => {
+        void fetchNextAvailableProformaNumberFromDb(isDemoMode, workspaceMode).then((nextNo) => {
           if (!proformaNoManuallyEditedRef.current) setProformaNumber(nextNo);
         });
       }
@@ -787,20 +998,20 @@ const PartnerProformaPage: React.FC = () => {
       );
       setHistoryOpen(false);
     },
-    [leadProformas, isDemoMode],
+    [isAcquisition, workspaceProformas, workspaceMode, isDemoMode],
   );
 
-  // Hydrate once on URL change
+  // Hydrate once on URL change (strictly workspace-isolated)
   useEffect(() => {
     if (paramProformaId) {
-      const found = leadProformas.find((p) => p.id === paramProformaId);
+      const found = workspaceProformas.find((p) => p.id === paramProformaId);
       if (found) {
         loadExistingProforma(found, false);
         setViewMode('sheet');
         return;
       }
     }
-    if (paramCustomerId && customers.length > 0) {
+    if (isPartnerCrm && paramCustomerId && customers.length > 0) {
       const cust = customers.find((c) => c.id === paramCustomerId) || null;
       if (cust) {
         setSelectedCustomerId(cust.id);
@@ -808,19 +1019,33 @@ const PartnerProformaPage: React.FC = () => {
         resetForCustomer(cust);
         setViewMode('sheet');
         window.setTimeout(() => addInputRef.current?.focus(), 100);
+        return;
+      }
+    }
+    if (isAcquisition && paramLeadId && leads.length > 0) {
+      const lead = leads.find((l) => l.id === paramLeadId) || null;
+      if (lead) {
+        setSelectedLeadId(lead.id);
+        setUnlistedProspect(null);
+        resetForLead(lead);
+        setViewMode('sheet');
+        window.setTimeout(() => addInputRef.current?.focus(), 100);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paramProformaId, paramCustomerId, customers.length > 0]);
+  }, [paramProformaId, paramCustomerId, paramLeadId, customers.length > 0, leads.length > 0, workspaceMode]);
 
-  // Auto-save working draft to localStorage
+  // Auto-save working draft to workspace-scoped localStorage key
+  const activeEntityId = isAcquisition ? selectedLeadId : selectedCustomerId;
+
   useEffect(() => {
-    if (!selectedCustomerId || items.length === 0 || editingId) return;
+    if (!activeEntityId || items.length === 0 || editingId) return;
     try {
-      const key = `${DRAFT_STORAGE_PREFIX}:${user?.id || 'anon'}:${selectedCustomerId}`;
+      const key = `${DRAFT_STORAGE_PREFIX}:${workspaceMode}:${user?.id || 'anon'}:${activeEntityId}`;
       const payload: SavedDraftPayload = {
         savedAt: new Date().toISOString(),
-        customerId: selectedCustomerId,
+        customerId: isPartnerCrm ? selectedCustomerId : undefined,
+        leadId: isAcquisition ? selectedLeadId : undefined,
         proformaNumber,
         status,
         taxType,
@@ -837,7 +1062,12 @@ const PartnerProformaPage: React.FC = () => {
       // Ignore quota errors
     }
   }, [
+    activeEntityId,
+    workspaceMode,
+    isPartnerCrm,
+    isAcquisition,
     selectedCustomerId,
+    selectedLeadId,
     user?.id,
     editingId,
     proformaNumber,
@@ -852,9 +1082,9 @@ const PartnerProformaPage: React.FC = () => {
     items,
   ]);
 
-  // Server-side guardrail evaluation for non-Super-Admin (or when admin lacks local cost cache)
+  // Server-side guardrail evaluation for partner_crm only (NEVER exposed in acquisition)
   useEffect(() => {
-    if (items.length === 0) {
+    if (isAcquisition || items.length === 0) {
       setServerGuardrails(new Map());
       return;
     }
@@ -876,10 +1106,11 @@ const PartnerProformaPage: React.FC = () => {
       }).then((map) => setServerGuardrails(map));
     }, 220);
     return () => window.clearTimeout(timer);
-  }, [items, isSuperAdmin, isDemoMode, costSignals.signals.length]);
+  }, [isAcquisition, items, isSuperAdmin, isDemoMode, costSignals.signals.length]);
 
   const lookupCostSignal = useCallback(
     (productId: string, brandName: string): ProductCostSignal | null => {
+      if (isAcquisition) return null;
       if (productId && costSignals.byProductId.has(productId)) {
         return costSignals.byProductId.get(productId) || null;
       }
@@ -889,15 +1120,15 @@ const PartnerProformaPage: React.FC = () => {
       }
       return null;
     },
-    [costSignals],
+    [isAcquisition, costSignals],
   );
 
-  // Guardrail evaluation per row
+  // Guardrail evaluation per row (disabled in acquisition for strict trade-secret firewall)
   const rowEvaluations = useMemo(() => {
     const map = new Map<string, ReturnType<typeof evaluateRowGuardrail>>();
     for (const row of items) {
-      const sig = lookupCostSignal(row.productId, row.brandName);
-      const srv = serverGuardrails.get(row.rowId) || null;
+      const sig = isPartnerCrm ? lookupCostSignal(row.productId, row.brandName) : null;
+      const srv = isPartnerCrm ? serverGuardrails.get(row.rowId) || null : null;
       map.set(
         row.rowId,
         evaluateRowGuardrail({
@@ -907,12 +1138,12 @@ const PartnerProformaPage: React.FC = () => {
           freeQty: row.freeQty,
           costSignal: sig,
           serverResult: srv,
-          isSuperAdmin,
+          isSuperAdmin: isPartnerCrm && isSuperAdmin,
         }),
       );
     }
     return map;
-  }, [items, lookupCostSignal, serverGuardrails, isSuperAdmin]);
+  }, [items, isPartnerCrm, lookupCostSignal, serverGuardrails, isSuperAdmin]);
 
   // Totals
   const totals = useMemo(
@@ -976,7 +1207,9 @@ const PartnerProformaPage: React.FC = () => {
   const currentFormSignature = useMemo(
     () =>
       JSON.stringify({
+        workspaceMode,
         selectedCustomerId,
+        selectedLeadId,
         billToFirm,
         billToGstin,
         taxType,
@@ -999,7 +1232,9 @@ const PartnerProformaPage: React.FC = () => {
         })),
       }),
     [
+      workspaceMode,
       selectedCustomerId,
+      selectedLeadId,
       billToFirm,
       billToGstin,
       taxType,
@@ -1107,9 +1342,76 @@ const PartnerProformaPage: React.FC = () => {
     ],
   );
 
+  const applyLeadDetailsOnly = useCallback(
+    (lead: Lead) => {
+      const gst = lead.gstin || '';
+      const st = lead.state || '';
+      setSelectedCustomerId('');
+      setSelectedLeadId(lead.id);
+      setUnlistedProspect(null);
+      setBillToFirm(lead.firmName || lead.contactPerson);
+      setBillToContact(lead.contactPerson || 'Proprietor');
+      setBillToPhone(lead.phoneNormalized || lead.phone || '');
+      setBillToAddress([lead.cityTown, lead.district, lead.state].filter(Boolean).join(', '));
+      setBillToDistrict(lead.district || lead.cityTown || '');
+      setBillToState(st);
+      setBillToGstin(gst);
+      setBillToDl20b(
+        lead.licenseReadiness === 'Both Valid'
+          ? 'DL Verified'
+          : lead.licenseReadiness === 'In Process'
+            ? 'DL In Process'
+            : '',
+      );
+      setBillToDl21b('');
+      setTaxType(detectTaxTypeForSupply(company, st, gst));
+      setSearchParams({ leadId: lead.id }, { replace: true });
+    },
+    [company, setSearchParams],
+  );
+
+  const handleGateSelectLead = useCallback(
+    (lead: Lead) => {
+      setLeadGateOpen(false);
+      if (partyGateMode === 'clone_new_party' && pendingCloneProforma) {
+        const cloneSrc = pendingCloneProforma;
+        setPendingCloneProforma(null);
+        loadExistingProforma(cloneSrc, true);
+        applyLeadDetailsOnly(lead);
+        pendingBaselineSyncRef.current = false;
+        window.setTimeout(() => addInputRef.current?.focus(), 60);
+        return;
+      }
+      if (partyGateMode === 'change_party' && items.length > 0) {
+        applyLeadDetailsOnly(lead);
+        addToast(`Lead changed to ${lead.firmName || lead.contactPerson} · Tax regime updated`, 'info');
+        window.setTimeout(() => addInputRef.current?.focus(), 60);
+        return;
+      }
+      setSelectedLeadId(lead.id);
+      setSelectedCustomerId('');
+      setUnlistedProspect(null);
+      setSearchParams({ leadId: lead.id }, { replace: true });
+      resetForLead(lead);
+      setViewMode('sheet');
+      window.setTimeout(() => addInputRef.current?.focus(), 60);
+    },
+    [
+      partyGateMode,
+      pendingCloneProforma,
+      items.length,
+      loadExistingProforma,
+      applyLeadDetailsOnly,
+      addToast,
+      setSearchParams,
+      resetForLead,
+    ],
+  );
+
   const handleGateSelectUnlistedProspect = useCallback(
     (prospect: UnlistedProspectDraft) => {
       setPartyGateOpen(false);
+      setLeadGateOpen(false);
       if (partyGateMode === 'clone_new_party' && pendingCloneProforma) {
         const cloneSrc = pendingCloneProforma;
         setPendingCloneProforma(null);
@@ -1224,12 +1526,19 @@ const PartnerProformaPage: React.FC = () => {
       const finalStatus = overrideStatus || status;
       return {
         id: editingId || undefined,
-        proformaNumber: proformaNumber.trim() || nextPartnerProformaNumber(leadProformas),
-        leadId: null,
-        customerId: selectedCustomerId || null,
-        entityContext: 'CLIENT' as const,
-        billToFirm: billToFirm.trim() || selectedCustomer?.firmName || 'Unnamed Partner',
-        billToContact: billToContact.trim() || 'Proprietor',
+        proformaNumber: proformaNumber.trim() || nextWorkspaceProformaNumber(workspaceProformas, workspaceMode),
+        workspace: workspaceMode,
+        leadId: isAcquisition ? selectedLeadId || null : null,
+        customerId: isPartnerCrm ? selectedCustomerId || null : null,
+        entityContext: isAcquisition ? ('LEAD' as const) : ('CLIENT' as const),
+        billToFirm:
+          billToFirm.trim() ||
+          (isAcquisition ? selectedLead?.firmName : selectedCustomer?.firmName) ||
+          (isAcquisition ? 'Unnamed Prospect' : 'Unnamed Partner'),
+        billToContact:
+          billToContact.trim() ||
+          (isAcquisition ? selectedLead?.contactPerson : selectedCustomer?.personName) ||
+          'Proprietor',
         billToPhone: billToPhone.trim(),
         billToAddress: billToAddress.trim(),
         billToDistrict: billToDistrict.trim(),
@@ -1237,7 +1546,7 @@ const PartnerProformaPage: React.FC = () => {
         billToGstin: billToGstin.trim() || null,
         billToDl20b: billToDl20b.trim() || null,
         billToDl21b: billToDl21b.trim() || null,
-        rateBasis: 'PTR' as const,
+        rateBasis: isAcquisition ? ('PTS' as const) : ('PTR' as const),
         items: validRows.map(({ rowId: _r, qtyInput: _qi, rateSource: _rs, rateSourceDate: _rd, rateSourceRef: _rr, rateListPrice: _rl, stockQty: _sq, stockStatus: _ss, ...clean }) => clean),
         subtotalAmount: finalTotals.subtotalAmount,
         freeGoodsValue: finalTotals.freeGoodsValue,
@@ -1269,7 +1578,12 @@ const PartnerProformaPage: React.FC = () => {
       status,
       editingId,
       proformaNumber,
-      leadProformas,
+      workspaceProformas,
+      workspaceMode,
+      isAcquisition,
+      isPartnerCrm,
+      selectedLeadId,
+      selectedLead,
       selectedCustomerId,
       selectedCustomer,
       billToFirm,
@@ -1290,9 +1604,18 @@ const PartnerProformaPage: React.FC = () => {
 
   const validateBeforeOutput = (): boolean => {
     if (!billToFirm.trim()) {
-      addToast('Please select a Partner / Client before saving.', 'error');
+      addToast(
+        isAcquisition
+          ? 'Please select a Lead / Prospect before saving.'
+          : 'Please select a Partner / Client before saving.',
+        'error',
+      );
       setPartyGateMode('new');
-      setPartyGateOpen(true);
+      if (isAcquisition) {
+        setLeadGateOpen(true);
+      } else {
+        setPartyGateOpen(true);
+      }
       return false;
     }
     if (items.length === 0) {
@@ -1326,16 +1649,38 @@ const PartnerProformaPage: React.FC = () => {
       setSavedDraftBanner(null);
       pendingBaselineSyncRef.current = true;
 
-      // Clear localStorage draft after successful DB save
-      if (selectedCustomerId) {
+      // Clear workspace-scoped localStorage draft after successful DB save
+      if (activeEntityId) {
         try {
-          localStorage.removeItem(`${DRAFT_STORAGE_PREFIX}:${user?.id || 'anon'}:${selectedCustomerId}`);
+          localStorage.removeItem(
+            `${DRAFT_STORAGE_PREFIX}:${workspaceMode}:${user?.id || 'anon'}:${activeEntityId}`,
+          );
         } catch {
           // ignore
         }
       }
 
-      if (selectedCustomerId && !isDemoMode) {
+      if (isAcquisition && saved.leadId) {
+        clearProformaCart(saved.leadId);
+        if (!isDemoMode) {
+          void logCrmActivity({
+            workspace: 'leads_acquisition',
+            actionType: 'proforma_generated',
+            entityType: 'proforma',
+            entityId: saved.id,
+            entityName: saved.billToFirm,
+            districtState: [saved.billToDistrict, saved.billToState].filter(Boolean).join(', ') || null,
+            outcome: saved.status,
+            summaryText: `${saved.proformaNumber} · ${saved.items.length} SKUs · ${formatINR(saved.grandTotal)}`,
+            metadata: {
+              amount_inr: saved.grandTotal,
+              lead_id: saved.leadId,
+              proforma_number: saved.proformaNumber,
+              event: 'proforma_created',
+            },
+          }).catch(() => {});
+        }
+      } else if (isPartnerCrm && saved.customerId && !isDemoMode) {
         void logCrmActivity({
           workspace: 'partner_crm',
           actionType: 'proforma_generated',
@@ -1403,9 +1748,37 @@ const PartnerProformaPage: React.FC = () => {
 
   const handleCopyWhatsApp = async () => {
     if (!validateBeforeOutput()) return;
-    const text = buildPartnerWhatsAppText(buildPreviewSnapshot(), company);
+    const snap = buildPreviewSnapshot();
+    const text = buildPartnerWhatsAppText(snap, company);
     try {
       await navigator.clipboard.writeText(text);
+      if (isAcquisition && selectedLeadId) {
+        void recordAcquisitionProformaActivity({
+          leadId: selectedLeadId,
+          proformaNumber: snap.proformaNumber,
+          status: snap.status,
+          grandTotal: snap.grandTotal,
+          actionLabel: 'quote_sent',
+        });
+        if (!isDemoMode) {
+          void logCrmActivity({
+            workspace: 'leads_acquisition',
+            actionType: 'whatsapp_sent',
+            entityType: 'proforma',
+            entityId: snap.id,
+            entityName: snap.billToFirm,
+            districtState: [snap.billToDistrict, snap.billToState].filter(Boolean).join(', ') || null,
+            outcome: 'WhatsApp Quote Copied',
+            summaryText: `Copied WhatsApp quote ${snap.proformaNumber} (${formatINR(snap.grandTotal)})`,
+            metadata: {
+              amount_inr: snap.grandTotal,
+              lead_id: selectedLeadId,
+              proforma_number: snap.proformaNumber,
+              event: 'quote_sent',
+            },
+          }).catch(() => {});
+        }
+      }
       addToast('WhatsApp quote copied (Rate & MRP only).', 'success');
     } catch {
       addToast('Clipboard permission denied.', 'error');
@@ -1414,11 +1787,18 @@ const PartnerProformaPage: React.FC = () => {
 
   const handleDeleteHistory = async (id: string) => {
     try {
-      await softDeleteLeadProformaInDb(id, 'Removed from Partner Proforma history');
+      await softDeleteLeadProformaInDb(
+        id,
+        isAcquisition ? 'Removed from Lead Quote history' : 'Removed from Partner Proforma history',
+      );
       setDeletedIdsLocal((prev) => new Set(prev).add(id));
       setConfirmDeleteId(null);
       if (editingId === id) {
-        resetForCustomer(selectedCustomer);
+        if (isAcquisition) {
+          resetForLead(selectedLead);
+        } else {
+          resetForCustomer(selectedCustomer);
+        }
       }
       addToast('Proforma moved to archive.', 'success');
     } catch (err: any) {
@@ -1430,7 +1810,7 @@ const PartnerProformaPage: React.FC = () => {
   useEffect(() => {
     if (viewMode !== 'sheet') return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (partyGateOpen || dealHistoryTargetRow) return;
+      if (partyGateOpen || leadGateOpen || rateApprovalModalOpen || dealHistoryTargetRow) return;
 
       if (unsavedPromptOpen) {
         if (e.key === 'Escape') {
@@ -1572,61 +1952,140 @@ const PartnerProformaPage: React.FC = () => {
   }, [selectedCustomer, partnerMeta, billToGstin]);
 
   const visibleHistoryList = useMemo(() => {
-    const base = historyScope === 'client' && selectedCustomer ? clientProformas : partnerProformas;
+    const hasSelectedEntity = isAcquisition ? Boolean(selectedLead) : Boolean(selectedCustomer);
+    const base = historyScope === 'client' && hasSelectedEntity ? activeEntityProformas : workspaceProformas;
     return base.filter((p) => !deletedIdsLocal.has(p.id));
-  }, [historyScope, selectedCustomer, clientProformas, partnerProformas, deletedIdsLocal]);
+  }, [isAcquisition, historyScope, selectedLead, selectedCustomer, activeEntityProformas, workspaceProformas, deletedIdsLocal]);
 
-  const lockedPartyTerritory = useMemo(
-    () =>
-      formatProformaTerritory(
-        billToDistrict || selectedCustomer?.district,
-        billToState || selectedCustomer?.state,
-        selectedCustomer?.city,
-        billToFirm || selectedCustomer?.firmName || selectedCustomer?.name,
-      ),
-    [billToDistrict, billToState, billToFirm, selectedCustomer],
-  );
+  const lockedPartyTerritory = useMemo(() => {
+    if (isAcquisition) {
+      if (selectedLead) return getLeadTerritoryFromRecord(selectedLead);
+      return formatProformaTerritory(billToDistrict, billToState, unlistedProspect?.city, billToFirm);
+    }
+    return formatProformaTerritory(
+      billToDistrict || selectedCustomer?.district,
+      billToState || selectedCustomer?.state,
+      selectedCustomer?.city,
+      billToFirm || selectedCustomer?.firmName || selectedCustomer?.name,
+    );
+  }, [isAcquisition, selectedLead, unlistedProspect?.city, billToDistrict, billToState, billToFirm, selectedCustomer]);
 
   const selectedRowDeals = useMemo(
     () =>
       dealHistoryTargetRow
         ? getSkuDealHistoryForClient({
-            customerId: selectedCustomerId || null,
+            workspaceMode,
+            customerId: isPartnerCrm ? selectedCustomerId || null : null,
+            leadId: isAcquisition ? selectedLeadId || null : null,
             firmName: billToFirm,
             productId: dealHistoryTargetRow.productId,
             brandName: dealHistoryTargetRow.brandName,
-            invoices: (invoices || []) as Invoice[],
-            proformas: leadProformas,
+            invoices: isAcquisition ? [] : ((invoices || []) as Invoice[]),
+            proformas: workspaceProformas,
             excludeProformaId: editingId || null,
             limit: 3,
           })
         : [],
-    [dealHistoryTargetRow, selectedCustomerId, billToFirm, invoices, leadProformas, editingId],
+    [
+      dealHistoryTargetRow,
+      workspaceMode,
+      isPartnerCrm,
+      isAcquisition,
+      selectedCustomerId,
+      selectedLeadId,
+      billToFirm,
+      invoices,
+      workspaceProformas,
+      editingId,
+    ],
+  );
+
+  const openSelectionGate = useCallback(
+    (mode: 'new' | 'change_party' | 'clone_new_party', cloneSrc: LeadProforma | null = null) => {
+      setPendingCloneProforma(cloneSrc);
+      setPartyGateMode(mode);
+      if (isAcquisition) {
+        setLeadGateOpen(true);
+      } else {
+        setPartyGateOpen(true);
+      }
+    },
+    [isAcquisition],
   );
 
   const sharedModals = (
     <>
-      <PartySelectGateModal
-        isOpen={partyGateOpen}
-        customers={customers}
-        invoices={(invoices || []) as Invoice[]}
-        proformas={mergedRegisterProformas}
-        selectedCustomerId={selectedCustomerId}
-        changeNotice={
-          partyGateMode === 'change_party' && items.length > 0
-            ? 'Changing party will re-evaluate IGST/CGST tax regime and client rate memory.'
-            : null
-        }
-        onSelectCustomer={handleGateSelectCustomer}
-        onSelectUnlistedProspect={handleGateSelectUnlistedProspect}
-        onClose={() => {
-          setPartyGateOpen(false);
-          setPendingCloneProforma(null);
-        }}
-      />
+      {isPartnerCrm && (
+        <PartySelectGateModal
+          isOpen={partyGateOpen}
+          customers={customers}
+          invoices={(invoices || []) as Invoice[]}
+          proformas={mergedRegisterProformas}
+          selectedCustomerId={selectedCustomerId}
+          changeNotice={
+            partyGateMode === 'change_party' && items.length > 0
+              ? 'Changing party will re-evaluate IGST/CGST tax regime and client rate memory.'
+              : null
+          }
+          onSelectCustomer={handleGateSelectCustomer}
+          onSelectUnlistedProspect={handleGateSelectUnlistedProspect}
+          onClose={() => {
+            setPartyGateOpen(false);
+            setPendingCloneProforma(null);
+          }}
+        />
+      )}
+
+      {isAcquisition && (
+        <LeadSelectGateModal
+          isOpen={leadGateOpen}
+          leads={leads}
+          acquisitionProformas={mergedRegisterProformas}
+          selectedLeadId={selectedLeadId}
+          changeNotice={
+            partyGateMode === 'change_party' && items.length > 0
+              ? 'Changing lead will re-evaluate IGST/CGST tax regime and prior lead quotes.'
+              : null
+          }
+          onSelectLead={handleGateSelectLead}
+          onSelectUnlistedProspect={handleGateSelectUnlistedProspect}
+          onClose={() => {
+            setLeadGateOpen(false);
+            setPendingCloneProforma(null);
+          }}
+        />
+      )}
+
+      {isAcquisition && selectedLead && (
+        <RequestRateApprovalModal
+          isOpen={rateApprovalModalOpen}
+          onClose={() => setRateApprovalModalOpen(false)}
+          lead={selectedLead}
+          proformaId={editingId || null}
+          initialProductSummary={items.map((r) => r.brandName).slice(0, 4).join(', ')}
+          initialOrderValue={totals.grandTotal || selectedLead.expectedFirstOrderValue}
+          onSubmitted={async (approval) => {
+            if (editingId) {
+              try {
+                await updateLeadProformaStatus(editingId, 'Pending Approval');
+                setStatus('Pending Approval');
+              } catch {
+                // Keep approval queued even if proforma status sync lags
+              }
+            }
+            addToast(`Approval request queued (${approval.requestType})`, 'success');
+          }}
+        />
+      )}
 
       <ProformaAlterationModal
+        workspaceMode={workspaceMode}
         proforma={alterationProforma}
+        linkedLead={
+          isAcquisition && alterationProforma?.leadId
+            ? leads.find((l) => l.id === alterationProforma.leadId) || null
+            : null
+        }
         company={company}
         isSuperAdmin={isSuperAdmin}
         onClose={() => setAlterationProforma(null)}
@@ -1642,9 +2101,7 @@ const PartnerProformaPage: React.FC = () => {
         }}
         onDuplicateDifferentParty={(pf) => {
           setAlterationProforma(null);
-          setPendingCloneProforma(pf);
-          setPartyGateMode('clone_new_party');
-          setPartyGateOpen(true);
+          openSelectionGate('clone_new_party', pf);
         }}
         onDownloadPdf={(pf) => {
           const opened = openProformaPrintWindow({
@@ -1671,6 +2128,33 @@ const PartnerProformaPage: React.FC = () => {
           const text = buildPartnerWhatsAppText(pf, company);
           try {
             await navigator.clipboard.writeText(text);
+            if (isAcquisition && pf.leadId) {
+              void recordAcquisitionProformaActivity({
+                leadId: pf.leadId,
+                proformaNumber: pf.proformaNumber,
+                status: pf.status,
+                grandTotal: pf.grandTotal,
+                actionLabel: 'quote_sent',
+              });
+              if (!isDemoMode) {
+                void logCrmActivity({
+                  workspace: 'leads_acquisition',
+                  actionType: 'whatsapp_sent',
+                  entityType: 'proforma',
+                  entityId: pf.id,
+                  entityName: pf.billToFirm,
+                  districtState: getProformaTerritoryFromRecord(pf),
+                  outcome: 'WhatsApp Quote Copied',
+                  summaryText: `Shared ${pf.proformaNumber} (${formatINR(pf.grandTotal)}) on WhatsApp`,
+                  metadata: {
+                    amount_inr: pf.grandTotal,
+                    lead_id: pf.leadId,
+                    proforma_number: pf.proformaNumber,
+                    event: 'quote_sent',
+                  },
+                }).catch(() => {});
+              }
+            }
             addToast('WhatsApp quote copied (Rate & MRP only).', 'success');
           } catch {
             addToast('Clipboard permission denied.', 'error');
@@ -1694,6 +2178,54 @@ const PartnerProformaPage: React.FC = () => {
           }
           addToast(`Marked ${updated.proformaNumber} converted (#${billNo})`, 'success');
         }}
+        onMarkSentAccepted={
+          isAcquisition
+            ? async (
+                pf: LeadProforma,
+                nextStatus: 'Sent' | 'Accepted',
+                advanceStage?: AcquisitionLeadAdvanceStage | null,
+              ) => {
+                const updated = await updateLeadProformaStatus(pf.id, nextStatus);
+                setAlterationProforma(updated);
+                if (updated.leadId) {
+                  void recordAcquisitionProformaActivity({
+                    leadId: updated.leadId,
+                    proformaNumber: updated.proformaNumber,
+                    status: updated.status,
+                    grandTotal: updated.grandTotal,
+                    actionLabel: nextStatus === 'Sent' ? 'quote_sent' : 'proforma_created',
+                    notes: `${updated.proformaNumber} marked ${nextStatus} (${formatINR(updated.grandTotal)}).`,
+                  });
+                  if (!isDemoMode) {
+                    void logCrmActivity({
+                      workspace: 'leads_acquisition',
+                      actionType: 'proforma_generated',
+                      entityType: 'proforma',
+                      entityId: updated.id,
+                      entityName: updated.billToFirm,
+                      districtState: getProformaTerritoryFromRecord(updated),
+                      outcome: updated.status,
+                      summaryText: `${updated.proformaNumber} marked ${updated.status}`,
+                      metadata: {
+                        amount_inr: updated.grandTotal,
+                        lead_id: updated.leadId,
+                        proforma_number: updated.proformaNumber,
+                      },
+                    }).catch(() => {});
+                  }
+                  if (advanceStage) {
+                    await updateLeadStage(updated.leadId, advanceStage);
+                  }
+                }
+                addToast(
+                  advanceStage
+                    ? `${updated.proformaNumber} marked ${updated.status} · Lead → ${advanceStage}`
+                    : `${updated.proformaNumber} marked ${updated.status}`,
+                  'success',
+                );
+              }
+            : undefined
+        }
         onCancelProforma={async (pf, reason) => {
           const updated = await cancelLeadProforma(pf.id, reason);
           setAlterationProforma(updated);
@@ -1703,7 +2235,11 @@ const PartnerProformaPage: React.FC = () => {
           await purgeLeadProforma(pf.id);
           setDeletedIdsLocal((prev) => new Set(prev).add(pf.id));
           if (editingId === pf.id) {
-            resetForCustomer(null);
+            if (isAcquisition) {
+              resetForLead(null);
+            } else {
+              resetForCustomer(null);
+            }
           }
           addToast(`Permanently deleted ${pf.proformaNumber}`, 'success');
         }}
@@ -1715,6 +2251,7 @@ const PartnerProformaPage: React.FC = () => {
     return (
       <>
         <ProformaRegisterView
+          workspaceMode={workspaceMode}
           proformas={mergedRegisterProformas}
           totalServerCount={registerTotalServerCount}
           isLoading={registerLoading}
@@ -1727,11 +2264,7 @@ const PartnerProformaPage: React.FC = () => {
             setCustomTo(to);
             setDatePreset('custom');
           }}
-          onOpenNewProformaGate={() => {
-            setPendingCloneProforma(null);
-            setPartyGateMode('new');
-            setPartyGateOpen(true);
-          }}
+          onOpenNewProformaGate={() => openSelectionGate('new')}
           onOpenAlterationHub={(pf) => setAlterationProforma(pf)}
         />
         {sharedModals}
@@ -1741,15 +2274,21 @@ const PartnerProformaPage: React.FC = () => {
 
   return (
     <div className="flex flex-col gap-3 pb-24">
-      {/* Executive Midnight Sapphire Masthead */}
-      <div className="rounded-2xl border border-[#264785] bg-gradient-to-r from-[#0F1E3D] via-[#162C56] to-[#1B3A6B] px-4 py-3.5 text-white shadow-lg">
+      {/* Executive Workspace Masthead (Pine-Emerald for Acquisition vs Midnight Sapphire for Partner CRM) */}
+      <div
+        className={`rounded-2xl border px-4 py-3.5 text-white shadow-lg ${
+          isAcquisition
+            ? 'border-[#1D6B62] bg-gradient-to-r from-[#0A2E2E] via-[#0F3A3C] to-[#134E4A]'
+            : 'border-[#264785] bg-gradient-to-r from-[#0F1E3D] via-[#162C56] to-[#1B3A6B]'
+        }`}
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={handleBackToRegister}
               className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-2.5 text-xs font-bold text-white hover:bg-white/20 transition-colors cursor-pointer"
-              title="Back to Proforma Register (Esc)"
+              title={isAcquisition ? 'Back to Lead Quote Register (Esc)' : 'Back to Proforma Register (Esc)'}
             >
               <ArrowLeft className="size-4" />
               <span className="hidden sm:inline">Register</span>
@@ -1757,10 +2296,16 @@ const PartnerProformaPage: React.FC = () => {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-base sm:text-lg font-extrabold tracking-tight flex items-center gap-2">
-                  <FileSpreadsheet className="size-4 text-sky-300 shrink-0" />
-                  Proforma Invoice Sheet
+                  <FileSpreadsheet
+                    className={`size-4 shrink-0 ${isAcquisition ? 'text-emerald-300' : 'text-sky-300'}`}
+                  />
+                  {isAcquisition ? 'Lead Proforma Sheet' : 'Proforma Invoice Sheet'}
                 </h1>
-                <span className="rounded-md bg-white/15 border border-white/20 px-2 py-0.5 text-[11px] font-mono font-bold tabular-nums text-sky-100">
+                <span
+                  className={`rounded-md bg-white/15 border border-white/20 px-2 py-0.5 text-[11px] font-mono font-bold tabular-nums ${
+                    isAcquisition ? 'text-emerald-100' : 'text-sky-100'
+                  }`}
+                >
                   {proformaNumber}
                 </span>
                 {editingId && (
@@ -1770,7 +2315,9 @@ const PartnerProformaPage: React.FC = () => {
                 )}
               </div>
               <p className="text-[11px] text-slate-300 truncate">
-                Marg-style rapid entry · Client rate memory · Alt+L Deal History (Rate &amp; MRP only)
+                {isAcquisition
+                  ? 'LPI quote builder · Catalog Rate & MRP only · Alt+L Lead Quote History'
+                  : 'Marg-style rapid entry · Client rate memory · Alt+L Deal History (Rate & MRP only)'}
               </p>
             </div>
           </div>
@@ -1785,6 +2332,7 @@ const PartnerProformaPage: React.FC = () => {
               <option value="Draft">Draft</option>
               <option value="Pending Approval">Pending Approval</option>
               <option value="Sent">Sent</option>
+              <option value="Accepted">Accepted</option>
               <option value="Approved">Approved</option>
               <option value="Shared">Shared</option>
               <option value="Converted">Converted</option>
@@ -1792,7 +2340,7 @@ const PartnerProformaPage: React.FC = () => {
               <option value="Cancelled">Cancelled</option>
             </select>
 
-            {isSuperAdmin && (
+            {isPartnerCrm && isSuperAdmin && (
               <button
                 type="button"
                 onClick={() => setShowAdminCostCols((v) => !v)}
@@ -1808,17 +2356,48 @@ const PartnerProformaPage: React.FC = () => {
               </button>
             )}
 
+            {isAcquisition && selectedLead && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => navigate(`/leads/call-mode?leadId=${selectedLead.id}`)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 px-2.5 text-xs font-semibold text-white cursor-pointer"
+                  title="Return to Acquisition Call Mode"
+                >
+                  <PhoneCall className="size-3.5" />
+                  Call Mode
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRateApprovalModalOpen(true)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-amber-300/50 bg-amber-400/20 hover:bg-amber-400/30 px-2.5 text-xs font-semibold text-amber-100 cursor-pointer"
+                  title="Request rate/scheme approval"
+                >
+                  <Percent className="size-3.5" />
+                  Rate Approval
+                </button>
+              </>
+            )}
+
+            {isPartnerCrm && selectedCustomer && (
+              <button
+                type="button"
+                onClick={() => navigate('/call-mode')}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 px-2.5 text-xs font-semibold text-white cursor-pointer"
+                title="Return to Partner Call Mode"
+              >
+                <PhoneCall className="size-3.5" />
+                Call Mode
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={() => {
-                setPendingCloneProforma(null);
-                setPartyGateMode('new');
-                setPartyGateOpen(true);
-              }}
+              onClick={() => openSelectionGate('new')}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 px-2.5 text-xs font-semibold text-white cursor-pointer"
             >
               <Plus className="size-3.5" />
-              New PI
+              {isAcquisition ? 'New LPI' : 'New PI'}
             </button>
 
             <button
@@ -1826,8 +2405,8 @@ const PartnerProformaPage: React.FC = () => {
               onClick={() => setHistoryOpen(true)}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/25 bg-white text-slate-900 hover:bg-slate-100 px-3 text-xs font-bold shadow-xs cursor-pointer"
             >
-              <History className="size-3.5 text-blue-700" />
-              History ({clientProformas.length > 0 ? clientProformas.length : partnerProformas.length})
+              <History className={`size-3.5 ${isAcquisition ? 'text-emerald-700' : 'text-blue-700'}`} />
+              History ({activeEntityProformas.length > 0 ? activeEntityProformas.length : workspaceProformas.length})
             </button>
           </div>
         </div>
@@ -1867,9 +2446,11 @@ const PartnerProformaPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                if (selectedCustomerId) {
+                if (activeEntityId) {
                   try {
-                    localStorage.removeItem(`${DRAFT_STORAGE_PREFIX}:${user?.id || 'anon'}:${selectedCustomerId}`);
+                    localStorage.removeItem(
+                      `${DRAFT_STORAGE_PREFIX}:${workspaceMode}:${user?.id || 'anon'}:${activeEntityId}`,
+                    );
                   } catch {
                     // ignore
                   }
@@ -1884,22 +2465,35 @@ const PartnerProformaPage: React.FC = () => {
         </div>
       )}
 
-      {/* Locked Party Header Banner, Compliance & Tax Strip */}
+      {/* Locked Party / Lead Header Banner, Compliance & Tax Strip */}
       <div className="rounded-2xl border border-border bg-card shadow-sm">
         <div className="grid grid-cols-1 gap-3 p-3.5 lg:grid-cols-12 lg:items-center">
-          {/* Locked Party Strip */}
+          {/* Locked Party / Lead Strip */}
           <div className="lg:col-span-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/60 px-3.5 py-2.5">
             <div className="min-w-0 flex-1 space-y-0.5">
               <div className="flex items-center gap-2">
-                <Building2 className="size-4 text-blue-600 shrink-0" />
+                <Building2
+                  className={`size-4 shrink-0 ${isAcquisition ? 'text-emerald-600' : 'text-blue-600'}`}
+                />
                 <span className="truncate text-sm font-extrabold text-foreground">
                   {billToFirm
-                    ? formatPartnerDisplayName(billToFirm)
-                    : selectedCustomer
-                      ? formatPartnerDisplayName(selectedCustomer.firmName || selectedCustomer.name)
-                      : 'No Party Selected'}
+                    ? isAcquisition
+                      ? billToFirm
+                      : formatPartnerDisplayName(billToFirm)
+                    : isAcquisition
+                      ? selectedLead
+                        ? selectedLead.firmName || selectedLead.contactPerson
+                        : 'No Lead Selected'
+                      : selectedCustomer
+                        ? formatPartnerDisplayName(selectedCustomer.firmName || selectedCustomer.name)
+                        : 'No Party Selected'}
                 </span>
-                {unlistedProspect && !selectedCustomer && (
+                {isAcquisition && selectedLead?.leadCode && (
+                  <span className="rounded bg-emerald-100 dark:bg-emerald-950/60 px-1.5 py-0 font-mono text-[9.5px] font-bold text-emerald-800 dark:text-emerald-200">
+                    {selectedLead.leadCode}
+                  </span>
+                )}
+                {unlistedProspect && (isAcquisition ? !selectedLead : !selectedCustomer) && (
                   <span className="rounded bg-amber-100 dark:bg-amber-950/60 px-1.5 py-0 text-[9.5px] font-bold text-amber-800 dark:text-amber-200">
                     Prospect
                   </span>
@@ -1911,9 +2505,25 @@ const PartnerProformaPage: React.FC = () => {
                   <MapPin className="size-3 text-slate-400 shrink-0" />
                   {lockedPartyTerritory}
                 </span>
+                {isAcquisition && selectedLead && (
+                  <span className="rounded bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 px-1.5 py-0 text-[10px] font-semibold text-teal-800 dark:text-teal-200">
+                    {selectedLead.stage}
+                  </span>
+                )}
+                {isAcquisition && selectedLead && (
+                  <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0 text-[10px] font-semibold text-slate-700 dark:text-slate-300">
+                    DL: {selectedLead.licenseReadiness}
+                  </span>
+                )}
                 {clientRateMemory.size > 0 && (
-                  <span className="rounded bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 px-1.5 py-0 text-[10px] font-semibold text-blue-700 dark:text-blue-300">
-                    Rate memory active
+                  <span
+                    className={`rounded border px-1.5 py-0 text-[10px] font-semibold ${
+                      isAcquisition
+                        ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300'
+                    }`}
+                  >
+                    {isAcquisition ? 'Prior LPI rate loaded' : 'Rate memory active'}
                   </span>
                 )}
                 {!billToGstin && (
@@ -1926,14 +2536,15 @@ const PartnerProformaPage: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => {
-                setPartyGateMode('change_party');
-                setPartyGateOpen(true);
-              }}
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/40 px-2.5 text-[11px] font-bold text-blue-700 dark:text-blue-300 cursor-pointer"
+              onClick={() => openSelectionGate('change_party')}
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border bg-white dark:bg-slate-800 px-2.5 text-[11px] font-bold cursor-pointer ${
+                isAcquisition
+                  ? 'border-emerald-200 dark:border-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                  : 'border-blue-200 dark:border-blue-800 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-blue-700 dark:text-blue-300'
+              }`}
             >
               <RefreshCw className="size-3" />
-              Change Party
+              {isAcquisition ? 'Change Lead' : 'Change Party'}
             </button>
           </div>
 
@@ -2441,8 +3052,8 @@ const PartnerProformaPage: React.FC = () => {
                       {row.qtyInput ? formatINR(row.lineTotal) : '—'}
                     </td>
 
-                    {/* Super Admin Only Cost & Margin Column (strictly hidden by default) */}
-                    {isSuperAdmin && showAdminCostCols && (
+                    {/* Super Admin Only Cost & Margin Column (strictly hidden by default and NEVER shown in acquisition) */}
+                    {showMargins && (
                       <td className="px-2 py-2 align-top text-right font-mono text-[10.5px] tabular-nums bg-amber-50/50 dark:bg-amber-950/20">
                         {ev?.hasCostData && ev.currentCost != null ? (
                           <div>
@@ -2486,7 +3097,7 @@ const PartnerProformaPage: React.FC = () => {
                 <td className="px-2 py-2.5 text-center text-muted-foreground">
                   <Plus className="size-3.5 mx-auto" />
                 </td>
-                <td colSpan={isSuperAdmin && showAdminCostCols ? 12 : 11} className="px-2.5 py-2">
+                <td colSpan={showMargins ? 12 : 11} className="px-2.5 py-2">
                   <div ref={addContainerRef} className="relative flex flex-wrap items-center gap-2">
                     <div className="relative flex-1 min-w-[260px] max-w-xl">
                       <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-blue-600" />
@@ -2879,8 +3490,16 @@ const PartnerProformaPage: React.FC = () => {
                 </span>
               </div>
 
-              <div className="mt-2 flex items-center justify-between rounded-xl bg-[#0F1E3D] px-4 py-3 text-white shadow-sm">
-                <span className="text-xs font-extrabold uppercase tracking-wider text-sky-200">
+              <div
+                className={`mt-2 flex items-center justify-between rounded-xl px-4 py-3 text-white shadow-sm ${
+                  isAcquisition ? 'bg-[#0A2E2E]' : 'bg-[#0F1E3D]'
+                }`}
+              >
+                <span
+                  className={`text-xs font-extrabold uppercase tracking-wider ${
+                    isAcquisition ? 'text-emerald-200' : 'text-sky-200'
+                  }`}
+                >
                   Grand Total
                 </span>
                 <span className="font-mono text-2xl font-black tabular-nums">
@@ -2992,10 +3611,14 @@ const PartnerProformaPage: React.FC = () => {
               type="button"
               disabled={isSaving}
               onClick={() => void handleSave()}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#0F1E3D] hover:bg-[#1B3A6B] disabled:opacity-60 px-4 text-xs font-bold text-white shadow-sm cursor-pointer"
+              className={`inline-flex h-9 items-center gap-1.5 rounded-xl disabled:opacity-60 px-4 text-xs font-bold text-white shadow-sm cursor-pointer ${
+                isAcquisition
+                  ? 'bg-[#0A2E2E] hover:bg-[#134E4A]'
+                  : 'bg-[#0F1E3D] hover:bg-[#1B3A6B]'
+              }`}
             >
               <Save className="size-3.5" />
-              {isSaving ? 'Saving...' : editingId ? 'Update & Save' : 'Save Proforma'}
+              {isSaving ? 'Saving...' : editingId ? 'Update & Save' : isAcquisition ? 'Save Lead Quote' : 'Save Proforma'}
             </button>
           </div>
         </div>
@@ -3005,9 +3628,15 @@ const PartnerProformaPage: React.FC = () => {
       {historyOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-[1px]">
           <div className="flex h-full w-full max-w-md flex-col bg-card text-foreground shadow-2xl border-l border-border">
-            <div className="flex items-center justify-between border-b border-border bg-[#0F1E3D] px-4 py-3 text-white">
+            <div
+              className={`flex items-center justify-between border-b border-border px-4 py-3 text-white ${
+                isAcquisition ? 'bg-[#0A2E2E]' : 'bg-[#0F1E3D]'
+              }`}
+            >
               <div>
-                <h2 className="text-sm font-extrabold">Saved Proforma History</h2>
+                <h2 className="text-sm font-extrabold">
+                  {isAcquisition ? 'Saved Lead Quote History' : 'Saved Proforma History'}
+                </h2>
                 <p className="text-[11px] text-slate-300">Load, duplicate, download PDF, or archive</p>
               </div>
               <button
@@ -3024,28 +3653,34 @@ const PartnerProformaPage: React.FC = () => {
                 onClick={() => setHistoryScope('client')}
                 className={`flex-1 rounded-lg py-1.5 text-xs font-bold cursor-pointer ${
                   historyScope === 'client'
-                    ? 'bg-blue-600 text-white'
+                    ? isAcquisition
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-blue-600 text-white'
                     : 'bg-muted text-muted-foreground hover:text-foreground'
                 }`}
               >
-                This Client ({clientProformas.length})
+                {isAcquisition ? `This Lead (${activeEntityProformas.length})` : `This Client (${activeEntityProformas.length})`}
               </button>
               <button
                 type="button"
                 onClick={() => setHistoryScope('all')}
                 className={`flex-1 rounded-lg py-1.5 text-xs font-bold cursor-pointer ${
                   historyScope === 'all'
-                    ? 'bg-blue-600 text-white'
+                    ? isAcquisition
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-blue-600 text-white'
                     : 'bg-muted text-muted-foreground hover:text-foreground'
                 }`}
               >
-                All Partners ({partnerProformas.length})
+                {isAcquisition ? `All Leads (${workspaceProformas.length})` : `All Partners (${workspaceProformas.length})`}
               </button>
             </div>
             <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
               {visibleHistoryList.length === 0 ? (
                 <div className="py-12 text-center text-xs text-muted-foreground">
-                  No saved partner proformas found yet.
+                  {isAcquisition
+                    ? 'No saved lead quotes found yet.'
+                    : 'No saved partner proformas found yet.'}
                 </div>
               ) : (
                 visibleHistoryList.map((pf) => (
@@ -3151,6 +3786,7 @@ const PartnerProformaPage: React.FC = () => {
       {dealHistoryTargetRow && (
         <LastDealHistoryPopover
           brandName={dealHistoryTargetRow.brandName}
+          entityLabel={isAcquisition ? 'Lead' : 'Party'}
           deals={selectedRowDeals}
           onApplyRate={(rate, source) => {
             const targetId = dealHistoryTargetRow.rowId;

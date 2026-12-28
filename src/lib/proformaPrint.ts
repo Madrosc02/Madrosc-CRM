@@ -4,6 +4,7 @@ import { formatINR } from './currencyFormat';
 import { numberToIndianWords } from './leadsEngine';
 import { sanitizePharmaText } from './textSanitizer';
 import { logExportAudit } from './exportAudit';
+import { resolveProformaWorkspace } from './partnerProforma';
 
 function esc(val: unknown): string {
   return String(val ?? '')
@@ -57,13 +58,17 @@ function buildPdfTaxSlabs(proforma: LeadProforma): PdfTaxSlab[] {
 function getStatusPillStyle(status: LeadProforma['status']): { bg: string; color: string; border: string } {
   switch (status) {
     case 'Approved':
+    case 'Accepted':
       return { bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' };
     case 'Pending Approval':
       return { bg: '#fffbeb', color: '#b45309', border: '#fde68a' };
     case 'Shared':
+    case 'Sent':
       return { bg: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe' };
     case 'Converted':
       return { bg: '#f5f3ff', color: '#6d28d9', border: '#ddd6fe' };
+    case 'Cancelled':
+      return { bg: '#fff1f2', color: '#be123c', border: '#fecdd3' };
     default:
       return { bg: '#f1f5f9', color: '#334155', border: '#cbd5e1' };
   }
@@ -222,6 +227,8 @@ export function openProformaPrintWindow(params: {
         <tr><td>SGST Output Tax</td><td class="num">${formatINR(proforma.sgstAmount)}</td></tr>
       `
       : `<tr><td>IGST Output Tax</td><td class="num">${formatINR(proforma.igstAmount)}</td></tr>`;
+
+  const isAcquisition = resolveProformaWorkspace(proforma) === 'acquisition';
 
   const html = `<!doctype html>
 <html lang="en">
@@ -639,7 +646,7 @@ export function openProformaPrintWindow(params: {
     <div class="body-pad">
       <div class="info-grid">
         <div class="info-card">
-          <h4>Bill To · Franchise Partner</h4>
+          <h4>Bill To · ${isAcquisition ? 'Prospective Partner' : 'Franchise Partner'}</h4>
           <div class="firm-title">${esc(proforma.billToFirm)}</div>
           <div>Attn: <strong>${esc(proforma.billToContact || 'Proprietor')}</strong>${proforma.billToPhone ? ` · <span class="mono">${esc(proforma.billToPhone)}</span>` : ''}</div>
           <div>${esc(proforma.billToAddress || [proforma.billToDistrict, proforma.billToState].filter(Boolean).join(', '))}</div>

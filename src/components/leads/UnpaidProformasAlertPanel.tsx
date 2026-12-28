@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Clock, FileSpreadsheet, PhoneCall } from 'lucide-react';
 import { formatINR } from '../../lib/currencyFormat';
+import { resolveProformaWorkspace } from '../../lib/partnerProforma';
 import type { LeadProforma } from '../../types';
 
 interface UnpaidProformasAlertPanelProps {
@@ -20,6 +21,7 @@ export const UnpaidProformasAlertPanel: React.FC<UnpaidProformasAlertPanelProps>
     const cutoffMs = Date.now() - 48 * 3_600_000;
     return proformas
       .filter((p) => {
+        if (p.deletedAt || resolveProformaWorkspace(p) !== 'acquisition') return false;
         const status = (p as any).fulfillmentStatus || p.status;
         if (status !== 'Sent to Party' && status !== 'Payment Awaited' && status !== 'Sent') {
           return false;
@@ -88,8 +90,8 @@ export const UnpaidProformasAlertPanel: React.FC<UnpaidProformasAlertPanelProps>
                 type="button"
                 onClick={() =>
                   navigate(
-                    proforma.customerId
-                      ? `/leads/proforma?customerId=${proforma.customerId}&proformaId=${proforma.id}`
+                    resolveProformaWorkspace(proforma) === 'partner_crm' && proforma.customerId
+                      ? `/proforma?customerId=${proforma.customerId}&proformaId=${proforma.id}`
                       : `/leads/proforma?leadId=${proforma.leadId || ''}&proformaId=${proforma.id}`,
                   )
                 }

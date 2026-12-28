@@ -432,9 +432,10 @@ export async function fetchDashboardOpsPulse(
       .limit(12),
     supabase
       .from('lead_proformas')
-      .select('status, grand_total')
+      .select('status, grand_total, customer_id, lead_id, entity_context, proforma_number')
       .eq('is_demo', false)
-      .in('status', ['Draft', 'Pending Approval', 'Approved', 'Shared']),
+      .is('deleted_at', null)
+      .in('status', ['Draft', 'Pending Approval', 'Approved', 'Shared', 'Sent', 'Accepted']),
     supabase
       .from('leads')
       .select('stage, state, district, expected_first_order_value, converted_at')
@@ -505,13 +506,20 @@ export async function fetchDashboardOpsPulse(
       sharedCount: 0,
       openValue: 0,
     }
-    for (const row of proformaRes.value.data as Array<{ status: string; grand_total: number }>) {
+    for (const row of proformaRes.value.data as Array<{
+      status: string
+      grand_total: number
+      customer_id?: string | null
+      lead_id?: string | null
+      entity_context?: string | null
+      proforma_number?: string | null
+    }>) {
       summary.totalOpen += 1
       summary.openValue += Number(row.grand_total) || 0
       if (row.status === 'Draft') summary.draftCount += 1
       else if (row.status === 'Pending Approval') summary.pendingApprovalCount += 1
-      else if (row.status === 'Approved') summary.approvedCount += 1
-      else if (row.status === 'Shared') summary.sharedCount += 1
+      else if (row.status === 'Approved' || row.status === 'Accepted') summary.approvedCount += 1
+      else if (row.status === 'Shared' || row.status === 'Sent') summary.sharedCount += 1
     }
     proformaPipeline = summary
   }

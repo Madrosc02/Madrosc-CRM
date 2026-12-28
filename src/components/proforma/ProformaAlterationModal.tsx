@@ -16,14 +16,14 @@ import {
 } from 'lucide-react';
 import { formatINR } from '../../lib/currencyFormat';
 import { formatPartnerDisplayName } from '../../lib/partnerDisplay';
-import { formatShortDateIN } from '../../lib/partnerProforma';
+import { formatShortDateIN, type ProformaWorkspaceMode } from '../../lib/partnerProforma';
 import {
   canDeleteProformaPerm,
   getProformaTerritoryFromRecord,
   validateCancellationReason,
 } from '../../lib/proformaCommandHub';
 import type { EnterpriseSettings } from '../../lib/workspace';
-import type { LeadProforma, ProformaStatus } from '../../types';
+import type { Lead, LeadProforma, ProformaStatus } from '../../types';
 
 const STATUS_BADGE_MAP: Record<ProformaStatus, string> = {
   Draft:
@@ -32,6 +32,8 @@ const STATUS_BADGE_MAP: Record<ProformaStatus, string> = {
     'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-700',
   Sent:
     'bg-sky-50 text-sky-700 border-sky-300 dark:bg-sky-950/50 dark:text-sky-200 dark:border-sky-700',
+  Accepted:
+    'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-700',
   Approved:
     'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-700',
   Shared:
@@ -44,8 +46,12 @@ const STATUS_BADGE_MAP: Record<ProformaStatus, string> = {
     'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950/50 dark:text-rose-200 dark:border-rose-700',
 };
 
+export type AcquisitionLeadAdvanceStage = 'Price List / Sample Kit Sent' | 'Pitching & Negotiation';
+
 interface ProformaAlterationModalProps {
+  workspaceMode: ProformaWorkspaceMode;
   proforma: LeadProforma | null;
+  linkedLead?: Lead | null;
   company: EnterpriseSettings['company'];
   isSuperAdmin: boolean;
   onClose: () => void;
@@ -56,14 +62,21 @@ interface ProformaAlterationModalProps {
   onExportExcel: (proforma: LeadProforma) => Promise<void> | void;
   onShareWhatsApp: (proforma: LeadProforma) => Promise<void> | void;
   onMarkConverted: (proforma: LeadProforma, margBillNo: string) => Promise<void>;
+  onMarkSentAccepted?: (
+    proforma: LeadProforma,
+    nextStatus: 'Sent' | 'Accepted',
+    advanceLeadStage?: AcquisitionLeadAdvanceStage | null,
+  ) => Promise<void>;
   onCancelProforma: (proforma: LeadProforma, reason: string) => Promise<void>;
   onDeletePermanent: (proforma: LeadProforma) => Promise<void>;
 }
 
-type ActiveSubPane = 'hub' | 'preview' | 'duplicate' | 'convert' | 'cancel' | 'delete';
+type ActiveSubPane = 'hub' | 'preview' | 'duplicate' | 'convert' | 'sent_accepted' | 'cancel' | 'delete';
 
 export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = ({
+  workspaceMode,
   proforma,
+  linkedLead,
   company,
   isSuperAdmin,
   onClose,
@@ -74,11 +87,14 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
   onExportExcel,
   onShareWhatsApp,
   onMarkConverted,
+  onMarkSentAccepted,
   onCancelProforma,
   onDeletePermanent,
 }) => {
+  const isAcquisition = workspaceMode === 'acquisition';
   const [subPane, setSubPane] = useState<ActiveSubPane>('hub');
   const [margBillNo, setMargBillNo] = useState('');
+  const [advanceStage, setAdvanceStage] = useState<AcquisitionLeadAdvanceStage | ''>('');
   const [cancelReason, setCancelReason] = useState('');
   const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -87,6 +103,7 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
     if (!proforma) return;
     setSubPane('hub');
     setMargBillNo(proforma.margBillNo || '');
+    setAdvanceStage('');
     setCancelReason('');
     setActionError('');
     setBusy(false);
@@ -176,6 +193,20 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
     }
   };
 
+  const handleConfirmSentAccepted = async (nextStatus: 'Sent' | 'Accepted') => {
+    if (!onMarkSentAccepted) return;
+    setBusy(true);
+    setActionError('');
+    try {
+      await onMarkSentAccepted(proforma, nextStatus, advanceStage || null);
+      setSubPane('hub');
+    } catch (err: any) {
+      setActionError(err?.message || `Failed to mark quote as ${nextStatus}.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-[85] flex justify-end bg-slate-950/55 backdrop-blur-[2px]"
@@ -185,7 +216,13 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
     >
       <div className="flex h-full w-full max-w-2xl flex-col bg-white dark:bg-[#0F172A] text-slate-900 dark:text-slate-100 shadow-2xl border-l border-slate-200 dark:border-slate-800">
         {/* Crisp Summary Header */}
-        <div className="border-b border-slate-200 dark:border-slate-800 bg-gradient-to-r from-[#0F1E3D] via-[#162C56] to-[#1B3A6B] px-5 py-4 text-white">
+        <div
+          className={`border-b border-slate-200 dark:border-slate-800 px-5 py-4 text-white ${
+            isAcquisition
+              ? 'bg-gradient-to-r from-[#0B2829] via-[#0F3A3C] to-[#134B4E]'
+              : 'bg-gradient-to-r from-[#0F1E3D] via-[#162C56] to-[#1B3A6B]'
+          }`}
+        >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -319,7 +356,7 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
                     <div>
                       <div className="text-xs font-extrabold">Duplicate / Re-Quote</div>
                       <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                        Same or different party
+                        {isAcquisition ? 'Same or different lead' : 'Same or different party'}
                       </div>
                     </div>
                   </div>
@@ -328,24 +365,45 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
                   </kbd>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => setSubPane('convert')}
-                  disabled={proforma.status === 'Cancelled'}
-                  className="flex items-center justify-between rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-950/50 disabled:opacity-45 p-3.5 text-left transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center gap-3">
-                    <Receipt className="size-4 text-emerald-700 dark:text-emerald-300" />
-                    <div>
-                      <div className="text-xs font-extrabold text-emerald-900 dark:text-emerald-100">
-                        Mark Converted / Link Marg Bill
-                      </div>
-                      <div className="text-[10.5px] text-emerald-700/80 dark:text-emerald-300">
-                        Record final Marg ERP GST Invoice No.
+                {isAcquisition ? (
+                  <button
+                    type="button"
+                    onClick={() => setSubPane('sent_accepted')}
+                    disabled={proforma.status === 'Cancelled'}
+                    className="flex items-center justify-between rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-950/50 disabled:opacity-45 p-3.5 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3">
+                      <CheckCircle2 className="size-4 text-emerald-700 dark:text-emerald-300" />
+                      <div>
+                        <div className="text-xs font-extrabold text-emerald-900 dark:text-emerald-100">
+                          Mark Sent / Accepted
+                        </div>
+                        <div className="text-[10.5px] text-emerald-700/80 dark:text-emerald-300">
+                          Update quote status &amp; advance lead stage
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </button>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setSubPane('convert')}
+                    disabled={proforma.status === 'Cancelled'}
+                    className="flex items-center justify-between rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-950/50 disabled:opacity-45 p-3.5 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Receipt className="size-4 text-emerald-700 dark:text-emerald-300" />
+                      <div>
+                        <div className="text-xs font-extrabold text-emerald-900 dark:text-emerald-100">
+                          Mark Converted / Link Marg Bill
+                        </div>
+                        <div className="text-[10.5px] text-emerald-700/80 dark:text-emerald-300">
+                          Record final Marg ERP GST Invoice No.
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+                )}
               </div>
 
               {/* Direct 1-Click Output Actions */}
@@ -390,7 +448,7 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
                   </button>
                 ) : (
                   <span className="text-xs font-semibold text-rose-600 dark:text-rose-400">
-                    Cancelled · PI No. preserved in Register
+                    Cancelled · {isAcquisition ? 'LPI No.' : 'PI No.'} preserved in Register
                   </span>
                 )}
 
@@ -447,7 +505,7 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
                   </div>
                   <div className="text-right tabular-nums">
                     <div>
-                      <span className="text-slate-500">PI No.: </span>
+                      <span className="text-slate-500">{isAcquisition ? 'LPI No.: ' : 'PI No.: '}</span>
                       <strong className="font-mono">{proforma.proformaNumber}</strong>
                     </div>
                     <div>
@@ -539,15 +597,19 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
                 </button>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Clones all {(proforma.items || []).length} product lines, quantities, free goods, and discounts into a brand-new Draft PI number.
+                Clones all {(proforma.items || []).length} product lines, quantities, free goods, and discounts into a brand-new Draft {isAcquisition ? 'LPI' : 'PI'} number.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
                 <button
                   type="button"
                   onClick={() => onDuplicateSameParty(proforma)}
-                  className="rounded-xl bg-[#0F1E3D] hover:bg-[#1B3A6B] p-3 text-left text-white cursor-pointer"
+                  className={`rounded-xl p-3 text-left text-white cursor-pointer ${
+                    isAcquisition ? 'bg-[#0F3A3C] hover:bg-[#134B4E]' : 'bg-[#0F1E3D] hover:bg-[#1B3A6B]'
+                  }`}
                 >
-                  <div className="text-xs font-extrabold">Same Party</div>
+                  <div className="text-xs font-extrabold">
+                    {isAcquisition ? 'Same Lead / Prospect' : 'Same Party'}
+                  </div>
                   <div className="mt-0.5 text-[10.5px] text-slate-300 truncate">
                     {formatPartnerDisplayName(proforma.billToFirm)}
                   </div>
@@ -557,10 +619,72 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
                   onClick={() => onDuplicateDifferentParty(proforma)}
                   className="rounded-xl border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 p-3 text-left text-blue-900 dark:text-blue-100 cursor-pointer"
                 >
-                  <div className="text-xs font-extrabold">Pick Different Party</div>
-                  <div className="mt-0.5 text-[10.5px] text-blue-700 dark:text-blue-300">
-                    Opens Ledgers Party Gate &amp; keeps items
+                  <div className="text-xs font-extrabold">
+                    {isAcquisition ? 'Pick Different Lead' : 'Pick Different Party'}
                   </div>
+                  <div className="mt-0.5 text-[10.5px] text-blue-700 dark:text-blue-300">
+                    {isAcquisition
+                      ? 'Opens Acquisition Lead Gate & keeps items'
+                      : 'Opens Ledgers Party Gate & keeps items'}
+                  </div>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Acquisition Mark Sent / Accepted */}
+          {subPane === 'sent_accepted' && isAcquisition && (
+            <div className="space-y-3 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/20 p-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-extrabold text-emerald-900 dark:text-emerald-200">
+                  Mark Lead Quote Sent or Accepted
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setSubPane('hub')}
+                  className="text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                >
+                  Back
+                </button>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                Update <strong>{proforma.proformaNumber}</strong> status and optionally advance{' '}
+                <strong>{proforma.billToFirm}</strong> in the Acquisition Pipeline.
+              </p>
+
+              {proforma.leadId && linkedLead && linkedLead.stage !== 'Converted' && linkedLead.stage !== 'Lost' && (
+                <div>
+                  <label className="mb-1 block text-[10.5px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    Optional: Advance Lead Stage (Currently: {linkedLead.stage})
+                  </label>
+                  <select
+                    value={advanceStage}
+                    onChange={(e) => setAdvanceStage(e.target.value as AcquisitionLeadAdvanceStage | '')}
+                    className="h-9 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold focus:border-emerald-500 focus:outline-none"
+                  >
+                    <option value="">Keep current stage ({linkedLead.stage})</option>
+                    <option value="Price List / Sample Kit Sent">Advance → Quote / Price List Sent</option>
+                    <option value="Pitching & Negotiation">Advance → Pitching &amp; Negotiation</option>
+                  </select>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleConfirmSentAccepted('Sent')}
+                  className="h-10 rounded-xl border border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 px-4 text-xs font-extrabold text-sky-800 dark:text-sky-200 cursor-pointer disabled:opacity-50"
+                >
+                  {busy ? 'Updating...' : 'Mark as Sent'}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleConfirmSentAccepted('Accepted')}
+                  className="h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 text-xs font-extrabold text-white cursor-pointer disabled:opacity-50"
+                >
+                  {busy ? 'Updating...' : 'Mark as Accepted'}
                 </button>
               </div>
             </div>
@@ -609,7 +733,7 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
                 Cancel {proforma.proformaNumber} (Audit-Safe)
               </h3>
               <p className="text-xs text-slate-600 dark:text-slate-300">
-                The sequential PI number stays permanently in the Register for audit traceability. Please record why this quote is cancelled (minimum 5 characters).
+                The sequential {isAcquisition ? 'LPI' : 'PI'} number stays permanently in the Register for audit traceability. Please record why this quote is cancelled (minimum 5 characters).
               </p>
               <textarea
                 autoFocus

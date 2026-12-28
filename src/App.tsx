@@ -32,7 +32,6 @@ const ActivityCommandCenterPage = React.lazy(() => import('./pages/ActivityComma
 // Lazy load Growth & Acquisition (Phase 2) pages
 const AcquisitionDashboardPage = React.lazy(() => import('./pages/leads/AcquisitionDashboardPage'));
 const AcquisitionCallModePage = React.lazy(() => import('./pages/leads/AcquisitionCallModePage'));
-const ProformaGeneratorPage = React.lazy(() => import('./pages/leads/ProformaGeneratorPage'));
 const PartnerProformaPage = React.lazy(() => import('./pages/PartnerProformaPage'));
 const LeadsHubPage = React.lazy(() => import('./pages/leads/LeadsHubPage'));
 const SmartSequencesPage = React.lazy(() => import('./pages/leads/SmartSequencesPage'));
@@ -194,7 +193,7 @@ const PartnerWorkspaceShell: React.FC = () => {
                     <Route path="/call-mode" element={<CallMode />} />
                     <Route path="/tasks" element={<TasksCommandCenterPage />} />
                     <Route path="/activity" element={<ActivityMonitorRoute><ActivityCommandCenterPage /></ActivityMonitorRoute>} />
-                    <Route path="/proforma" element={<PartnerProformaPage />} />
+                    <Route path="/proforma" element={<PartnerProformaPage key="proforma-partner_crm" workspaceMode="partner_crm" />} />
                     <Route path="/clients" element={<ClientsPage />} />
                     <Route path="/ledger" element={<PartyLedgerPage />} />
                     <Route path="/ledger/:clientId" element={<PartyLedgerPage />} />
@@ -241,7 +240,7 @@ const AcquisitionWorkspaceShell: React.FC = () => {
                     <Route path="/call-mode" element={<AcquisitionCallModePage />} />
                     <Route path="/tasks" element={<TasksCommandCenterPage />} />
                     <Route path="/activity" element={<ActivityMonitorRoute><ActivityCommandCenterPage /></ActivityMonitorRoute>} />
-                    <Route path="/proforma" element={<PartnerProformaPage />} />
+                    <Route path="/proforma" element={<PartnerProformaPage key="proforma-acquisition" workspaceMode="acquisition" />} />
                     <Route path="/pipeline" element={<LeadsHubPage />} />
                     <Route path="/sequences" element={<SmartSequencesPage />} />
                     <Route path="/analytics" element={<AcquisitionAnalyticsPage />} />
