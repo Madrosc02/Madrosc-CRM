@@ -43,7 +43,10 @@ import { loadPcdProductOverrides } from '../lib/pcdUnitEconomics';
 import { sanitizePharmaText } from '../lib/textSanitizer';
 import { getEnterpriseSettings } from '../lib/workspace';
 import { logCrmActivity } from '../services/activityLogger';
-import { softDeleteLeadProformaInDb } from '../services/leadsApi';
+import {
+  fetchNextAvailableProformaNumberFromDb,
+  softDeleteLeadProformaInDb,
+} from '../services/leadsApi';
 import {
   evaluateProformaGuardrailsOnServer,
   fetchProformaCostSignals,
@@ -348,6 +351,7 @@ const PartnerProformaPage: React.FC = () => {
   const [editingId, setEditingId] = useState('');
   const [editingRevisionNo, setEditingRevisionNo] = useState(1);
   const [proformaNumber, setProformaNumber] = useState(() => nextPartnerProformaNumber(leadProformas));
+  const proformaNoManuallyEditedRef = useRef(false);
   const [status, setStatus] = useState<ProformaStatus>('Draft');
   const [taxType, setTaxType] = useState<'CGST_SGST' | 'IGST'>('IGST');
   const [validityDays, setValidityDays] = useState(7);
@@ -486,11 +490,29 @@ const PartnerProformaPage: React.FC = () => {
     window.setTimeout(() => setFreightHighlighted(false), 1800);
   }, []);
 
+  // Ensure next PI number checks ALL DB rows (including soft-deleted & LEAD proformas)
+  useEffect(() => {
+    if (editingId || paramProformaId || proformaNoManuallyEditedRef.current) return;
+    let active = true;
+    void fetchNextAvailableProformaNumberFromDb(isDemoMode).then((nextNo) => {
+      if (active && !editingId && !proformaNoManuallyEditedRef.current) {
+        setProformaNumber(nextNo);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [editingId, paramProformaId, isDemoMode, leadProformas.length]);
+
   const resetForCustomer = useCallback(
     (cust: Customer | null) => {
       setEditingId('');
       setEditingRevisionNo(1);
+      proformaNoManuallyEditedRef.current = false;
       setProformaNumber(nextPartnerProformaNumber(leadProformas));
+      void fetchNextAvailableProformaNumberFromDb(isDemoMode).then((nextNo) => {
+        if (!proformaNoManuallyEditedRef.current) setProformaNumber(nextNo);
+      });
       setStatus('Draft');
       setItems([]);
       setManualFreeRows(new Set());
@@ -1134,12 +1156,20 @@ const PartnerProformaPage: React.FC = () => {
       } else if ((e.ctrlKey && e.key === 'Enter') || (e.altKey && e.key.toLowerCase() === 'f')) {
         e.preventDefault();
         jumpToFreight();
-      } else if (e.key === 'End' && !margModalOpen && !(e.target instanceof HTMLTextAreaElement)) {
-        const tag = (e.target as HTMLElement)?.tagName;
-        if (tag !== 'INPUT' || (e.target as HTMLInputElement).value === '') {
+      } else if (e.key === 'End' && !margModalOpen && !margSavePromptOpen && !(e.target instanceof HTMLTextAreaElement)) {
+        const active = document.activeElement as HTMLElement | null;
+        const isFreightInput =
+          active === freightInputRef.current ||
+          active === freightGstRef.current ||
+          active === freightNoteRef.current;
+        if (isFreightInput) {
           e.preventDefault();
-          jumpToFreight();
+          void handleSave();
+          return;
         }
+        e.preventDefault();
+        setAddMenuOpen(false);
+        jumpToFreight();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1396,7 +1426,10 @@ const PartnerProformaPage: React.FC = () => {
             <input
               type="text"
               value={proformaNumber}
-              onChange={(e) => setProformaNumber(e.target.value)}
+              onChange={(e) => {
+                proformaNoManuallyEditedRef.current = true;
+                setProformaNumber(e.target.value);
+              }}
               className="h-10 w-full rounded-xl border border-border bg-background px-3 font-mono text-xs font-bold text-foreground focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             />
           </div>
@@ -1564,9 +1597,6 @@ const PartnerProformaPage: React.FC = () => {
           <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
             <span className="inline-block size-2.5 rounded-sm bg-amber-400" /> Low Margin (&lt;25%)
           </span>
-          <span className="inline-flex items-center gap-1 text-orange-700 dark:text-orange-300">
-            <span className="inline-block size-2.5 rounded-sm bg-orange-500" /> Cost Revised ↑
-          </span>
         </div>
       </div>
 
@@ -1623,7 +1653,7 @@ const PartnerProformaPage: React.FC = () => {
                     <td className="px-2.5 py-2 align-top">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-bold text-foreground">{row.brandName}</span>
-                        {row.schemeLabel && row.schemeLabel !== 'Net' && (
+                        {row.schemeLabel && row.schemeLabel !== 'Net' && row.schemeLabel !== 'Net Rate' && row.schemeLabel !== '0' && (
                           <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0 text-[9.5px] font-semibold text-slate-600 dark:text-slate-300">
                             {row.schemeLabel}
                           </span>
@@ -1901,7 +1931,7 @@ const PartnerProformaPage: React.FC = () => {
                             </div>
                           </div>
                         ) : (
-                          <span className="text-muted-foreground">No PO cost</span>
+                          <span className="text-muted-foreground">No cost set</span>
                         )}
                       </td>
                     )}
@@ -1933,10 +1963,10 @@ const PartnerProformaPage: React.FC = () => {
                         ref={addInputRef}
                         type="text"
                         value={addSearch}
-                        onFocus={() => setAddMenuOpen(true)}
                         onChange={(e) => {
-                          setAddSearch(e.target.value);
-                          setAddMenuOpen(true);
+                          const val = e.target.value;
+                          setAddSearch(val);
+                          setAddMenuOpen(val.trim().length > 0);
                         }}
                         onKeyDown={(e) => {
                           if (e.key === 'ArrowDown') {
@@ -1949,17 +1979,18 @@ const PartnerProformaPage: React.FC = () => {
                             e.preventDefault();
                             setHighlightedIdx((prev) => Math.max(0, prev - 1));
                           } else if (e.key === 'Escape') {
-                            setAddMenuOpen(false);
+                            if (addMenuOpen) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setAddMenuOpen(false);
+                            }
                           } else if (e.key === 'Enter') {
                             e.preventDefault();
                             if (!addSearch.trim()) {
-                              if (items.length === 0) {
-                                setAddMenuOpen(false);
-                                setMargInitialQuery('');
-                                setMargModalOpen(true);
-                              } else {
-                                jumpToFreight();
-                              }
+                              // Blank row Enter -> open Marg Product Master to pick next product
+                              setAddMenuOpen(false);
+                              setMargInitialQuery('');
+                              setMargModalOpen(true);
                               return;
                             }
                             const pick = filteredProducts[highlightedIdx];
@@ -1972,8 +2003,8 @@ const PartnerProformaPage: React.FC = () => {
                             }
                           }
                         }}
-                        placeholder="Type brand initials or salt... (Enter adds match · F2 opens Product Master)"
-                        className="h-9 w-full rounded-xl border border-blue-300 dark:border-blue-800 bg-background pl-9 pr-3 text-xs font-medium text-foreground shadow-xs placeholder:text-muted-foreground focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
+                        placeholder="Blank row · Press Enter for Product Master · Type initials to search · End for Freight"
+                        className="h-9 w-full rounded-xl border border-blue-300 dark:border-blue-800 bg-background pl-9 pr-3 text-xs font-medium text-foreground shadow-xs placeholder:text-muted-foreground focus:border-blue-600 focus:bg-blue-50/40 dark:focus:bg-blue-950/25 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                       />
 
                       {addMenuOpen &&
@@ -2126,7 +2157,7 @@ const PartnerProformaPage: React.FC = () => {
                 Freight &amp; Forwarding Charges
               </h3>
               <span className="text-[10.5px] font-medium text-muted-foreground">
-                Enter freight to include in Grand Total
+                Press Enter to Save Proforma · Tab for GST % / Transporter
               </span>
             </div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
@@ -2145,7 +2176,7 @@ const PartnerProformaPage: React.FC = () => {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      freightGstRef.current?.focus();
+                      void handleSave();
                     }
                   }}
                   className="h-9 w-full rounded-lg border border-border bg-background px-3 text-right font-mono text-sm font-bold tabular-nums focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
@@ -2162,7 +2193,7 @@ const PartnerProformaPage: React.FC = () => {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      freightNoteRef.current?.focus();
+                      void handleSave();
                     }
                   }}
                   className="h-9 w-full rounded-lg border border-border bg-background px-2 font-mono text-xs font-semibold focus:border-blue-500 focus:outline-none cursor-pointer"
@@ -2185,7 +2216,7 @@ const PartnerProformaPage: React.FC = () => {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      saveBtnRef.current?.focus();
+                      void handleSave();
                     }
                   }}
                   placeholder="e.g., VRL / TCI Cargo Door Delivery"
@@ -2576,6 +2607,7 @@ const PartnerProformaPage: React.FC = () => {
         onSelect={addProductRow}
         onClose={() => {
           setMargModalOpen(false);
+          setAddMenuOpen(false);
           window.setTimeout(() => addInputRef.current?.focus(), 20);
         }}
       />

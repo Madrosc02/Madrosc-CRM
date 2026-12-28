@@ -1909,6 +1909,30 @@ export async function purgeLeadProformaForeverInDb(proformaId: string): Promise<
   if (error) throw error;
 }
 
+export async function fetchNextAvailableProformaNumberFromDb(isDemo = false): Promise<string> {
+  await ensureAuthenticatedSession();
+  const year = new Date().getFullYear();
+  let maxSeq = 100;
+  try {
+    const { data } = await supabase
+      .from('lead_proformas')
+      .select('proforma_number')
+      .eq('is_demo', isDemo);
+    for (const row of data || []) {
+      const m = String((row as any)?.proforma_number || '').match(/(\d+)$/);
+      if (m) {
+        const n = Number(m[1]);
+        if (Number.isFinite(n) && n > maxSeq && n < 999999) {
+          maxSeq = n;
+        }
+      }
+    }
+  } catch {
+    // Fallback to baseline
+  }
+  return `PI-${year}-${String(maxSeq + 1).padStart(4, '0')}`;
+}
+
 export async function upsertLeadProformaInDb(
   proforma: Omit<LeadProforma, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
 ): Promise<LeadProforma> {
@@ -1985,8 +2009,34 @@ export async function upsertLeadProformaInDb(
     .insert([payload])
     .select()
     .single();
-  if (error) throw error;
-  return mapProforma(data);
+  if (!error) return mapProforma(data);
+
+  const errMsg = `${error.code || ''} ${error.message || ''} ${error.details || ''}`;
+  const isDuplicateNumber =
+    error.code === '23505' || /lead_proformas_proforma_number|duplicate key/i.test(errMsg);
+  if (!isDuplicateNumber) throw error;
+
+  // Auto-resolve next free Proforma # across all rows (including soft-deleted & LEAD rows)
+  let candidate = await fetchNextAvailableProformaNumberFromDb(Boolean(proforma.isDemo));
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const retryRes = await supabase
+      .from('lead_proformas')
+      .insert([{ ...payload, proforma_number: candidate }])
+      .select()
+      .single();
+    if (!retryRes.error) return mapProforma(retryRes.data);
+    const retryErr = `${retryRes.error.code || ''} ${retryRes.error.message || ''}`;
+    if (retryRes.error.code !== '23505' && !/duplicate key/i.test(retryErr)) {
+      throw retryRes.error;
+    }
+    const m = candidate.match(/^(.*?)(\d+)$/);
+    if (m) {
+      candidate = `${m[1]}${String(Number(m[2]) + 1).padStart(m[2].length, '0')}`;
+    } else {
+      candidate = `${candidate}-${attempt + 2}`;
+    }
+  }
+  throw error;
 }
 
 const mapRateApproval = (r: any): AcquisitionRateApproval => ({

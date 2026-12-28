@@ -272,7 +272,7 @@ export const MargProductSelectModal: React.FC<MargProductSelectModalProps> = ({
                       </td>
                       <td className="px-4 py-2.5 whitespace-nowrap">
                         <span className="rounded border border-emerald-500/35 bg-emerald-50/80 dark:bg-emerald-950/35 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                          {product.schemeLabel || 'Net'}
+                          {product.schemeLabel && product.schemeLabel !== '0' ? product.schemeLabel : 'Net Rate'}
                         </span>
                       </td>
                     </tr>
