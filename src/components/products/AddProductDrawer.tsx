@@ -216,6 +216,10 @@ const AddProductDrawer: React.FC = () => {
         lifecycleTag,
         peakSeasonMonths,
         purchaseRate: netPcdRate,
+        sellingRate: netPcdRate,
+        purchaseCost: isSuperAdmin ? Math.max(0, Number(landingCost) || 0) : undefined,
+        schemeText: schemeLabel.trim() || 'Net Rate',
+        stockQty: Math.max(0, Math.round(stockBoxes)),
       };
       const saved = editingProduct
         ? await updateProduct(editingProduct.id, payload)

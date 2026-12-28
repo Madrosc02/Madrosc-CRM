@@ -70,7 +70,14 @@ export interface Product {
   brandName: string;
   composition: string;
   mrp: number;
+  /** Legacy Franchise Selling Rate column (kept synced with sellingRate) */
   purchaseRate: number;
+  /** Explicit Franchise Selling Rate from Product Sheet */
+  sellingRate?: number;
+  /** Internal Purchase Cost entered in Product Sheet (strictly Super Admin only) */
+  purchaseCost?: number;
+  schemeText?: string;
+  stockQty?: number;
   packing: string;
   segment?: string;
   hsnCode?: string;
@@ -97,6 +104,10 @@ export interface ProductFormData {
   composition: string;
   mrp: number;
   purchaseRate: number;
+  sellingRate?: number;
+  purchaseCost?: number;
+  schemeText?: string;
+  stockQty?: number;
   packing: string;
   segment?: string;
   hsnCode?: string;

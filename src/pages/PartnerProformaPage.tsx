@@ -40,7 +40,6 @@ import { openProformaPrintWindow } from '../lib/proformaPrint';
 import { searchProductsSmart } from '../lib/smartProductSearch';
 import { MargProductSelectModal } from '../components/leads/MargProductSelectModal';
 import { loadPcdProductOverrides } from '../lib/pcdUnitEconomics';
-import { supabase } from '../lib/supabase';
 import { sanitizePharmaText } from '../lib/textSanitizer';
 import { getEnterpriseSettings } from '../lib/workspace';
 import { logCrmActivity } from '../services/activityLogger';
@@ -110,7 +109,7 @@ const PartnerProformaPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const { customers, invoices, products: appProducts, userSettings, isDemoMode } = useApp();
   const { user, userDisplayName, userRole } = useAuth();
-  const { isSuperAdmin, hasPurchaseAccess } = useUserPermissions();
+  const { isSuperAdmin } = useUserPermissions();
   const { addToast } = useToast();
   const { leadProformas, saveLeadProforma } = useLeads();
   const { products: canonicalProducts } = useCanonicalProducts();
@@ -127,7 +126,7 @@ const PartnerProformaPage: React.FC = () => {
   // Super Admin screen-share-safe toggle — STRICTLY hidden by default on every load
   const [showAdminCostCols, setShowAdminCostCols] = useState(false);
 
-  // Cost signals (numeric ₹ strictly null for non-Super-Admin from PostgreSQL RPC)
+  // Cost signals strictly from CRM Product Sheet (never from Purchase Orders section)
   const [costSignals, setCostSignals] = useState<FetchCostSignalsResult>({
     signals: [],
     byProductId: new Map(),
@@ -136,22 +135,7 @@ const PartnerProformaPage: React.FC = () => {
   });
   const [serverGuardrails, setServerGuardrails] = useState<Map<string, ServerGuardrailResult>>(new Map());
 
-  // Load cost signals once
-  useEffect(() => {
-    let active = true;
-    void fetchProformaCostSignals({
-      isSuperAdmin,
-      hasPurchaseAccess,
-      isDemoMode,
-    }).then((res) => {
-      if (active) setCostSignals(res);
-    });
-    return () => {
-      active = false;
-    };
-  }, [isSuperAdmin, hasPurchaseAccess, isDemoMode]);
-
-  // Live override tick (refreshes when user edits product rates/MRP on /products)
+  // Live override tick (refreshes when user edits product rates/MRP/cost on /products)
   const [overrideTick, setOverrideTick] = useState(0);
   useEffect(() => {
     const onUpdate = () => setOverrideTick((t) => t + 1);
@@ -159,66 +143,41 @@ const PartnerProformaPage: React.FC = () => {
     return () => window.removeEventListener('pcd-product-overrides-updated', onUpdate);
   }, []);
 
-  // Latest non-cost batch MRP/PTS/PTR from Marg Daily Sync (product_batches)
-  const [batchPricingMap, setBatchPricingMap] = useState<
-    Map<string, { mrp: number; ptr: number; pts: number }>
-  >(new Map());
+  // Load Product Sheet cost signals once / when Product Sheet changes
   useEffect(() => {
-    if (isDemoMode) {
-      setBatchPricingMap(new Map());
-      return;
-    }
     let active = true;
-    void supabase
-      .from('product_batches')
-      .select('product_id, mrp, ptr, pts, last_synced_at')
-      .order('last_synced_at', { ascending: false })
-      .limit(2000)
-      .then(
-        ({ data, error }) => {
-          if (!active || error || !Array.isArray(data)) return;
-          const next = new Map<string, { mrp: number; ptr: number; pts: number }>();
-          for (const row of data) {
-            const pid = row.product_id as string;
-            if (!pid) continue;
-            const prev = next.get(pid) || { mrp: 0, ptr: 0, pts: 0 };
-            const bMrp = Number(row.mrp) || 0;
-            const bPtr = Number(row.ptr) || 0;
-            const bPts = Number(row.pts) || 0;
-            if (prev.mrp <= 0 && bMrp > 0) prev.mrp = bMrp;
-            if (prev.ptr <= 0 && bPtr > 0) prev.ptr = bPtr;
-            if (prev.pts <= 0 && bPts > 0) prev.pts = bPts;
-            next.set(pid, prev);
-          }
-          setBatchPricingMap(next);
-        },
-        () => {
-          // Ignore if product_batches table is unavailable
-        },
-      );
+    void fetchProformaCostSignals({
+      isSuperAdmin,
+      isDemoMode,
+      products: appProducts,
+    }).then((res) => {
+      if (active) setCostSignals(res);
+    });
     return () => {
       active = false;
     };
-  }, [isDemoMode]);
+  }, [isSuperAdmin, isDemoMode, appProducts, overrideTick]);
 
-  // Catalog map (Rate List fallback using appProducts.purchaseRate = legacy Franchise Selling Rate + /products overrides)
+  // Catalog map (Rate List strictly from Product Sheet + /products overrides)
   const appProductRateMap = useMemo(() => {
     const m = new Map<string, number>();
     const overrides = loadPcdProductOverrides();
     for (const p of appProducts || []) {
       const ov = overrides[p.id] || {};
-      const rate =
+      const selling =
         Number(ov.netPcdRate) > 0
           ? Number(ov.netPcdRate)
-          : Number(ov.pts) > 0
-            ? Number(ov.pts)
-            : Number(ov.ptr) > 0
-              ? Number(ov.ptr)
-              : Number(p.purchaseRate) || 0;
-      if (rate > 0) {
-        m.set(`id:${p.id}`, rate);
+          : Number(p.sellingRate) > 0
+            ? Number(p.sellingRate)
+            : Number(ov.pts) > 0
+              ? Number(ov.pts)
+              : Number(ov.ptr) > 0
+                ? Number(ov.ptr)
+                : Number(p.purchaseRate) || 0;
+      if (selling > 0) {
+        m.set(`id:${p.id}`, selling);
         const bk = normProductKey(p.brandName);
-        if (bk) m.set(`name:${bk}`, rate);
+        if (bk) m.set(`name:${bk}`, selling);
       }
     }
     return m;
@@ -250,10 +209,10 @@ const PartnerProformaPage: React.FC = () => {
               hsnCode: p.hsnCode || '30049099',
               gstPercentage: Number(p.gstPercentage) || 5,
               mrp: Number(p.mrp) || 0,
-              ptr: Number(p.purchaseRate) || 0,
-              pts: Number(p.purchaseRate) || 0,
-              schemeLabel: 'Net',
-              stockQty: null,
+              ptr: Number(p.sellingRate || p.purchaseRate) || 0,
+              pts: Number(p.sellingRate || p.purchaseRate) || 0,
+              schemeLabel: p.schemeText || 'Net',
+              stockQty: p.stockQty ?? null,
               stockStatus: 'In Stock' as const,
               clinicalUses: p.clinicalUses || [],
               lifecycleTag: p.lifecycleTag || 'Standard',
@@ -263,25 +222,23 @@ const PartnerProformaPage: React.FC = () => {
               status: p.status,
             }));
 
-    // Strictly drop blank/ghost product rows and enrich missing MRP / Rate from products, product_batches, & /products overrides
-    // (NEVER reads landingCost or vendorName from overrides.)
+    // Strictly source Rate & MRP from Product Sheet (public.products + /products overrides).
+    // ZERO data pulled from Purchase Orders / Purchase section.
     return baseList
       .filter((p) => String(p.brandName || '').trim().length > 0 && p.status !== 'Inactive')
       .map((p) => {
         const cleanBrand = String(p.brandName || '').trim();
         const ap = appById.get(p.id) || appByName.get(normProductKey(cleanBrand));
-        const batch = batchPricingMap.get(p.id) || (ap ? batchPricingMap.get(ap.id) : undefined);
         const ov = overrides[p.id] || (ap ? overrides[ap.id] : undefined) || {};
 
         const mrp =
-          Number(p.mrp) > 0
-            ? Number(p.mrp)
-            : Number(batch?.mrp) > 0
-              ? Number(batch!.mrp)
-              : Number(ap?.mrp) > 0
-                ? Number(ap!.mrp)
-                : 0;
+          Number(ap?.mrp) > 0
+            ? Number(ap!.mrp)
+            : Number(p.mrp) > 0
+              ? Number(p.mrp)
+              : 0;
 
+        const explicitSelling = Number(ap?.sellingRate) > 0 ? Number(ap!.sellingRate) : 0;
         const rawAppRate = Number(ap?.purchaseRate) || 0;
         const appRateIsSelling = rawAppRate > 0 && (mrp <= 0 || rawAppRate >= mrp * 0.35);
 
@@ -290,52 +247,48 @@ const PartnerProformaPage: React.FC = () => {
         const ovPtr = Number(ov.ptr) > 0 ? Number(ov.ptr) : 0;
 
         const pts =
-          Number(p.pts) > 0
-            ? Number(p.pts)
-            : ovNetRate > 0
-              ? ovNetRate
-              : ovPts > 0
-                ? ovPts
-                : Number(batch?.pts) > 0
-                  ? Number(batch!.pts)
+          ovNetRate > 0
+            ? ovNetRate
+            : explicitSelling > 0
+              ? explicitSelling
+              : Number(p.pts) > 0
+                ? Number(p.pts)
+                : ovPts > 0
+                  ? ovPts
                   : Number(p.ptr) > 0
                     ? Number(p.ptr)
-                    : Number(batch?.ptr) > 0
-                      ? Number(batch!.ptr)
-                      : ovPtr > 0
-                        ? ovPtr
-                        : appRateIsSelling
-                          ? rawAppRate
-                          : 0;
+                    : ovPtr > 0
+                      ? ovPtr
+                      : appRateIsSelling
+                        ? rawAppRate
+                        : 0;
 
         const ptr =
           Number(p.ptr) > 0
             ? Number(p.ptr)
             : ovPtr > 0
               ? ovPtr
-              : Number(batch?.ptr) > 0
-                ? Number(batch!.ptr)
-                : pts;
+              : pts;
 
         const schemeLabel =
-          p.schemeLabel && p.schemeLabel !== 'Net'
-            ? p.schemeLabel
-            : ov.schemeLabel
-              ? String(ov.schemeLabel).trim()
+          ov.schemeLabel
+            ? String(ov.schemeLabel).trim()
+            : ap?.schemeText?.trim()
+              ? ap.schemeText.trim()
               : p.schemeLabel || 'Net';
 
         return {
           ...p,
           brandName: cleanBrand,
-          composition: p.composition || ap?.composition || '',
-          packing: p.packing || ap?.packing || '',
-          hsnCode: p.hsnCode || ap?.hsnCode || '30049099',
+          composition: ap?.composition || p.composition || '',
+          packing: ap?.packing || p.packing || '',
+          hsnCode: ap?.hsnCode || p.hsnCode || '30049099',
           gstPercentage:
-            Number(p.gstPercentage) > 0
-              ? Number(p.gstPercentage)
-              : Number(ov.gstPercentage) > 0
-                ? Number(ov.gstPercentage)
-                : Number(ap?.gstPercentage) || 5,
+            Number(ov.gstPercentage) > 0
+              ? Number(ov.gstPercentage)
+              : Number(ap?.gstPercentage) > 0
+                ? Number(ap!.gstPercentage)
+                : Number(p.gstPercentage) || 5,
           mrp,
           pts,
           ptr,
@@ -344,7 +297,7 @@ const PartnerProformaPage: React.FC = () => {
       })
       .sort((a, b) => a.brandName.localeCompare(b.brandName, undefined, { sensitivity: 'base' }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canonicalProducts, appProducts, batchPricingMap, overrideTick]);
+  }, [canonicalProducts, appProducts, overrideTick]);
 
   // Active URL params & selected client
   const paramCustomerId = searchParams.get('customerId') || '';

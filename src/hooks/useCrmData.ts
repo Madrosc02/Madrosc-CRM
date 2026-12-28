@@ -767,6 +767,77 @@ export const useCrmData = () => {
     }
   }, [isDemoMode]);
 
+  const bulkUpsertProductSheet = useCallback(async (
+    rows: api.ProductSheetImportRow[],
+    options?: { mode?: 'upsert' | 'insert_only'; includeCost?: boolean },
+  ) => {
+    if (isDemoMode) {
+      const norm = (s: string) => String(s || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+      const updatedList: Product[] = [];
+      const insertedList: Product[] = [];
+      setProducts((prev) => {
+        const next = [...prev];
+        for (const r of rows) {
+          const idx = options?.mode !== 'insert_only'
+            ? next.findIndex((p) => norm(p.brandName) === norm(r.brandName))
+            : -1;
+          if (idx >= 0) {
+            const cur = next[idx];
+            const upd: Product = {
+              ...cur,
+              mrp: r.mrp && r.mrp > 0 ? r.mrp : cur.mrp,
+              sellingRate: r.sellingRate && r.sellingRate > 0 ? r.sellingRate : cur.sellingRate,
+              purchaseRate: r.sellingRate && r.sellingRate > 0 ? r.sellingRate : cur.purchaseRate,
+              purchaseCost:
+                options?.includeCost && r.purchaseCost && r.purchaseCost > 0
+                  ? r.purchaseCost
+                  : cur.purchaseCost,
+              composition: r.composition?.trim() || cur.composition,
+              packing: r.packing?.trim() || cur.packing,
+              schemeText: r.schemeText?.trim() || cur.schemeText,
+              hsnCode: r.hsnCode?.trim() || cur.hsnCode,
+              gstPercentage: r.gstPercentage ?? cur.gstPercentage,
+              updatedAt: new Date().toISOString(),
+            };
+            next[idx] = upd;
+            updatedList.push(upd);
+          } else {
+            const np: Product = {
+              id: `demo-sheet-${Date.now()}-${insertedList.length}`,
+              brandName: r.brandName,
+              composition: r.composition?.trim() || r.brandName,
+              mrp: r.mrp || 0,
+              purchaseRate: r.sellingRate || 0,
+              sellingRate: r.sellingRate || 0,
+              purchaseCost: options?.includeCost ? r.purchaseCost : undefined,
+              schemeText: r.schemeText,
+              stockQty: r.stockQty,
+              packing: r.packing?.trim() || '10x10',
+              segment: r.segment?.trim() || 'General',
+              hsnCode: r.hsnCode?.trim() || '30049099',
+              gstPercentage: r.gstPercentage ?? 5,
+              status: 'Active',
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            };
+            next.unshift(np);
+            insertedList.push(np);
+          }
+        }
+        return next;
+      });
+      return { updated: updatedList, inserted: insertedList };
+    }
+
+    const res = await api.bulkUpsertProductSheet(rows, products, options);
+    const updatedMap = new Map(res.updated.map((u) => [u.id, u]));
+    setProducts((prev) => [
+      ...res.inserted,
+      ...prev.map((p) => updatedMap.get(p.id) || p),
+    ]);
+    return res;
+  }, [isDemoMode, products]);
+
   const addSale = useCallback(async (customerId: string, amount: number, date: string): Promise<Sale> => {
     if (isDemoMode) {
       const newSale: Sale = { id: `demo-s-${Date.now()}`, customerId, amount, date };
@@ -1963,6 +2034,7 @@ export const useCrmData = () => {
     updateProduct,
     deleteProduct,
     bulkAddProducts,
+    bulkUpsertProductSheet,
     addCustomer,
     updateCustomer,
     assignTerritoryToCustomer,
@@ -2012,7 +2084,7 @@ export const useCrmData = () => {
     invoices, allPayments, healthSummaries, messageTemplates, quotes, paymentCommitments, specialDemands, margReconciliations,
     userSettings, historicalSnapshots, filteredCustomers, searchTerm,
     filters, setFilter, retryLoadData, addProduct, updateProduct, deleteProduct,
-    bulkAddProducts, addCustomer, updateCustomer, assignTerritoryToCustomer, deleteCustomer, deleteAllCustomers,
+    bulkAddProducts, bulkUpsertProductSheet, addCustomer, updateCustomer, assignTerritoryToCustomer, deleteCustomer, deleteAllCustomers,
     bulkAddCustomers, addSale, addRemark, addPayment, addBill, addTask, addInvoice,
     toggleTaskComplete, updateSettings, saveMessageTemplates, createSnapshot, updateCustomerTags,
     addPaymentRecord, addFinancialInvoice, addFinancialPayment, attachBiltyToInvoice, commitMargReconciliation, sendTemplateMessage, saveQuote, updateQuoteStatus, parseRemarkAndExtract,

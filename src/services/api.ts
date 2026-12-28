@@ -1524,32 +1524,65 @@ export const fetchAllPayments = async (): Promise<Payment[]> => {
 };
 
 // --- PRODUCTS API ---
-const mapProduct = (data: any): Product => ({
-    id: data.id,
-    brandName: data.brand_name,
-    composition: data.composition,
-    mrp: Number(data.mrp) || 0,
-    purchaseRate: data.purchase_rate !== null && data.purchase_rate !== undefined ? Number(data.purchase_rate) : 0,
-    packing: data.packing,
-    segment: data.segment,
-    hsnCode: data.hsn_code,
-    gstPercentage: data.gst_percentage !== null && data.gst_percentage !== undefined ? Number(data.gst_percentage) : undefined,
-    manufacturer: data.manufacturer || data.manufacturer_name,
-    manufacturerName: data.manufacturer_name || data.manufacturer || undefined,
-    indicationSummary: data.indication_summary ?? undefined,
-    searchKeywords: Array.isArray(data.search_keywords) ? data.search_keywords : undefined,
-    vendorName: data.vendor_name ?? undefined,
-    batchMoq: data.batch_moq !== null && data.batch_moq !== undefined ? Number(data.batch_moq) : undefined,
-    leadTimeDays: data.lead_time_days !== null && data.lead_time_days !== undefined ? Number(data.lead_time_days) : undefined,
-    safetyStockDays: data.safety_stock_days !== null && data.safety_stock_days !== undefined ? Number(data.safety_stock_days) : undefined,
-    artworkStatus: data.artwork_status ?? undefined,
-    clinicalUses: Array.isArray(data.clinical_uses) ? data.clinical_uses : undefined,
-    lifecycleTag: data.lifecycle_tag ?? undefined,
-    peakSeasonMonths: Array.isArray(data.peak_season_months) ? data.peak_season_months : undefined,
-    status: data.status,
-    createdAt: data.created_at,
-    updatedAt: data.updated_at
-});
+const mapProduct = (data: any): Product => {
+    const sellingRate =
+        data.selling_rate !== null && data.selling_rate !== undefined && Number(data.selling_rate) > 0
+            ? Number(data.selling_rate)
+            : data.ptr !== null && data.ptr !== undefined && Number(data.ptr) > 0
+              ? Number(data.ptr)
+              : data.pts !== null && data.pts !== undefined && Number(data.pts) > 0
+                ? Number(data.pts)
+                : data.purchase_rate !== null && data.purchase_rate !== undefined
+                  ? Number(data.purchase_rate)
+                  : 0;
+    const purchaseCost =
+        data.purchase_cost !== null && data.purchase_cost !== undefined && Number(data.purchase_cost) > 0
+            ? Number(data.purchase_cost)
+            : undefined;
+    return {
+        id: data.id,
+        brandName: data.brand_name,
+        composition: data.composition,
+        mrp: Number(data.mrp) || 0,
+        purchaseRate: sellingRate,
+        sellingRate,
+        purchaseCost,
+        schemeText: data.scheme_text ?? undefined,
+        stockQty:
+            data.stock_qty !== null && data.stock_qty !== undefined
+                ? Number(data.stock_qty)
+                : undefined,
+        packing: data.packing,
+        segment: data.segment,
+        hsnCode: data.hsn_code,
+        gstPercentage:
+            data.gst_percentage !== null && data.gst_percentage !== undefined
+                ? Number(data.gst_percentage)
+                : undefined,
+        manufacturer: data.manufacturer || data.manufacturer_name,
+        manufacturerName: data.manufacturer_name || data.manufacturer || undefined,
+        indicationSummary: data.indication_summary ?? undefined,
+        searchKeywords: Array.isArray(data.search_keywords) ? data.search_keywords : undefined,
+        vendorName: data.vendor_name ?? undefined,
+        batchMoq:
+            data.batch_moq !== null && data.batch_moq !== undefined ? Number(data.batch_moq) : undefined,
+        leadTimeDays:
+            data.lead_time_days !== null && data.lead_time_days !== undefined
+                ? Number(data.lead_time_days)
+                : undefined,
+        safetyStockDays:
+            data.safety_stock_days !== null && data.safety_stock_days !== undefined
+                ? Number(data.safety_stock_days)
+                : undefined,
+        artworkStatus: data.artwork_status ?? undefined,
+        clinicalUses: Array.isArray(data.clinical_uses) ? data.clinical_uses : undefined,
+        lifecycleTag: data.lifecycle_tag ?? undefined,
+        peakSeasonMonths: Array.isArray(data.peak_season_months) ? data.peak_season_months : undefined,
+        status: data.status,
+        createdAt: data.created_at,
+        updatedAt: data.updated_at,
+    };
+};
 
 const PRIMARY_OWNER_EMAIL = 'mirmehrajahmad31@gmail.com';
 const SAFE_PRODUCT_COLUMNS =
@@ -1567,7 +1600,42 @@ export const fetchProducts = async (): Promise<Product[]> => {
         return rows.map(mapProduct);
     }
 
-    // Non-owner users: strictly route through server-side trade-secret firewall RPC (paginated)
+    // Non-owner users: strictly route through server-side trade-secret firewall RPCs (paginated)
+    // and overlay non-secret selling Rate / MRP / Scheme from fetch_pitch_catalog_products()
+    const mergePitchSellingFields = async (mapped: Product[]): Promise<Product[]> => {
+        try {
+            const { data: pitchData } = await supabase.rpc('fetch_pitch_catalog_products');
+            if (!Array.isArray(pitchData) || pitchData.length === 0) return mapped;
+            const byId = new Map<string, any>();
+            for (const row of pitchData) {
+                if (row?.id) byId.set(String(row.id), row);
+            }
+            return mapped.map((p) => {
+                const pitch = byId.get(p.id);
+                if (!pitch) return p;
+                const rate =
+                    Number(pitch.pts) > 0
+                        ? Number(pitch.pts)
+                        : Number(pitch.ptr) > 0
+                          ? Number(pitch.ptr)
+                          : p.purchaseRate;
+                return {
+                    ...p,
+                    mrp: Number(pitch.mrp) > 0 ? Number(pitch.mrp) : p.mrp,
+                    purchaseRate: rate,
+                    sellingRate: rate,
+                    schemeText: pitch.scheme_text || p.schemeText,
+                    stockQty:
+                        pitch.stock_qty !== null && pitch.stock_qty !== undefined
+                            ? Number(pitch.stock_qty)
+                            : p.stockQty,
+                };
+            });
+        } catch {
+            return mapped;
+        }
+    };
+
     try {
         const all: any[] = [];
         const chunkSize = 1000;
@@ -1582,7 +1650,7 @@ export const fetchProducts = async (): Promise<Product[]> => {
             all.push(...batch);
             if (batch.length < chunkSize) break;
         }
-        return all.map(mapProduct);
+        return await mergePitchSellingFields(all.map(mapProduct));
     } catch (rpcErr: any) {
         const msg = String(rpcErr?.message || '');
         const isMissingRpc =
@@ -1591,16 +1659,18 @@ export const fetchProducts = async (): Promise<Product[]> => {
 
         // Pre-migration safe fallback: explicit non-sensitive column projection only (NEVER SELECT *)
         const rows = await fetchAllPaginated('products', SAFE_PRODUCT_COLUMNS, 'brand_name', true);
-        return rows.map(mapProduct);
+        return await mergePitchSellingFields(rows.map(mapProduct));
     }
 };
 
 export const addProduct = async (formData: ProductFormData): Promise<Product> => {
+    const rateVal =
+        formData.sellingRate !== undefined ? Number(formData.sellingRate) || 0 : Number(formData.purchaseRate) || 0;
     const basePayload: Record<string, any> = {
         brand_name: formData.brandName,
         composition: formData.composition,
         mrp: formData.mrp,
-        purchase_rate: formData.purchaseRate,
+        purchase_rate: rateVal,
         packing: formData.packing,
         segment: formData.segment,
         hsn_code: formData.hsnCode,
@@ -1608,7 +1678,16 @@ export const addProduct = async (formData: ProductFormData): Promise<Product> =>
         manufacturer: formData.manufacturer,
         status: formData.status
     };
-    const extendedPayload: Record<string, any> = { ...basePayload };
+    const extendedPayload: Record<string, any> = {
+        ...basePayload,
+        selling_rate: rateVal,
+    };
+    if (formData.purchaseCost !== undefined) {
+        extendedPayload.purchase_cost = formData.purchaseCost;
+        extendedPayload.cost_updated_at = new Date().toISOString();
+    }
+    if (formData.schemeText !== undefined) extendedPayload.scheme_text = formData.schemeText;
+    if (formData.stockQty !== undefined) extendedPayload.stock_qty = formData.stockQty;
     if (formData.clinicalUses !== undefined) extendedPayload.clinical_uses = formData.clinicalUses;
     if (formData.lifecycleTag !== undefined) extendedPayload.lifecycle_tag = formData.lifecycleTag;
     if (formData.peakSeasonMonths !== undefined) extendedPayload.peak_season_months = formData.peakSeasonMonths;
@@ -1634,23 +1713,49 @@ export const addProduct = async (formData: ProductFormData): Promise<Product> =>
 };
 
 export const bulkAddProducts = async (productsData: ProductFormData[]): Promise<Product[]> => {
-    const dbData = productsData.map(formData => ({
-        brand_name: formData.brandName,
-        composition: formData.composition,
-        mrp: formData.mrp,
-        purchase_rate: formData.purchaseRate,
-        packing: formData.packing,
-        segment: formData.segment,
-        hsn_code: formData.hsnCode,
-        gst_percentage: formData.gstPercentage,
-        manufacturer: formData.manufacturer,
-        status: formData.status
-    }));
+    const baseRows = productsData.map(formData => {
+        const rateVal =
+            formData.sellingRate !== undefined ? Number(formData.sellingRate) || 0 : Number(formData.purchaseRate) || 0;
+        return {
+            brand_name: formData.brandName,
+            composition: formData.composition,
+            mrp: formData.mrp,
+            purchase_rate: rateVal,
+            packing: formData.packing,
+            segment: formData.segment,
+            hsn_code: formData.hsnCode,
+            gst_percentage: formData.gstPercentage,
+            manufacturer: formData.manufacturer,
+            status: formData.status
+        };
+    });
+    const extendedRows = productsData.map((formData, idx) => {
+        const r: Record<string, any> = {
+            ...baseRows[idx],
+            selling_rate: baseRows[idx].purchase_rate,
+        };
+        if (formData.purchaseCost !== undefined) {
+            r.purchase_cost = formData.purchaseCost;
+            r.cost_updated_at = new Date().toISOString();
+        }
+        if (formData.schemeText !== undefined) r.scheme_text = formData.schemeText;
+        if (formData.stockQty !== undefined) r.stock_qty = formData.stockQty;
+        return r;
+    });
 
-    const { data, error } = await supabase
+    let { data, error } = await supabase
         .from('products')
-        .insert(dbData)
+        .insert(extendedRows)
         .select();
+
+    if (error && /column .* does not exist/i.test(error.message || '')) {
+        const retry = await supabase
+            .from('products')
+            .insert(baseRows)
+            .select();
+        data = retry.data;
+        error = retry.error;
+    }
 
     if (error) throw error;
     return (data || []).map(mapProduct);
@@ -1661,7 +1766,9 @@ export const updateProduct = async (id: string, updates: Partial<ProductFormData
     if (updates.brandName !== undefined) baseUpdates.brand_name = updates.brandName;
     if (updates.composition !== undefined) baseUpdates.composition = updates.composition;
     if (updates.mrp !== undefined) baseUpdates.mrp = updates.mrp;
-    if (updates.purchaseRate !== undefined) baseUpdates.purchase_rate = updates.purchaseRate;
+    const effectiveRate =
+        updates.sellingRate !== undefined ? updates.sellingRate : updates.purchaseRate;
+    if (effectiveRate !== undefined) baseUpdates.purchase_rate = effectiveRate;
     if (updates.packing !== undefined) baseUpdates.packing = updates.packing;
     if (updates.segment !== undefined) baseUpdates.segment = updates.segment;
     if (updates.hsnCode !== undefined) baseUpdates.hsn_code = updates.hsnCode;
@@ -1670,6 +1777,13 @@ export const updateProduct = async (id: string, updates: Partial<ProductFormData
     if (updates.status !== undefined) baseUpdates.status = updates.status;
 
     const extendedUpdates: any = { ...baseUpdates };
+    if (effectiveRate !== undefined) extendedUpdates.selling_rate = effectiveRate;
+    if (updates.purchaseCost !== undefined) {
+        extendedUpdates.purchase_cost = updates.purchaseCost;
+        extendedUpdates.cost_updated_at = new Date().toISOString();
+    }
+    if (updates.schemeText !== undefined) extendedUpdates.scheme_text = updates.schemeText;
+    if (updates.stockQty !== undefined) extendedUpdates.stock_qty = updates.stockQty;
     if (updates.clinicalUses !== undefined) extendedUpdates.clinical_uses = updates.clinicalUses;
     if (updates.lifecycleTag !== undefined) extendedUpdates.lifecycle_tag = updates.lifecycleTag;
     if (updates.peakSeasonMonths !== undefined) extendedUpdates.peak_season_months = updates.peakSeasonMonths;
@@ -1704,6 +1818,103 @@ export const deleteProduct = async (id: string): Promise<boolean> => {
 
     if (error) throw error;
     return true;
+};
+
+export interface ProductSheetImportRow {
+    brandName: string;
+    composition?: string;
+    packing?: string;
+    mrp?: number;
+    sellingRate?: number;
+    purchaseCost?: number;
+    schemeText?: string;
+    hsnCode?: string;
+    gstPercentage?: number;
+    segment?: string;
+    stockQty?: number;
+}
+
+export const bulkUpsertProductSheet = async (
+    rows: ProductSheetImportRow[],
+    existingProducts: Product[],
+    options?: { mode?: 'upsert' | 'insert_only'; includeCost?: boolean },
+): Promise<{ updated: Product[]; inserted: Product[] }> => {
+    const mode = options?.mode || 'upsert';
+    const includeCost = Boolean(options?.includeCost);
+    const normBrand = (s: string) =>
+        String(s || '')
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, '');
+
+    const existingMap = new Map<string, Product>();
+    for (const p of existingProducts) {
+        const k = normBrand(p.brandName);
+        if (k && !existingMap.has(k)) existingMap.set(k, p);
+    }
+
+    const updated: Product[] = [];
+    const toInsert: ProductFormData[] = [];
+
+    for (const row of rows) {
+        const cleanBrand = String(row.brandName || '').trim();
+        if (!cleanBrand) continue;
+        const key = normBrand(cleanBrand);
+        const match = mode === 'upsert' ? existingMap.get(key) : undefined;
+
+        if (match) {
+            const patch: Partial<ProductFormData> = {};
+            if (row.composition !== undefined && row.composition.trim()) patch.composition = row.composition.trim();
+            if (row.packing !== undefined && row.packing.trim()) patch.packing = row.packing.trim();
+            if (row.mrp !== undefined && Number.isFinite(row.mrp) && row.mrp > 0) patch.mrp = row.mrp;
+            if (row.sellingRate !== undefined && Number.isFinite(row.sellingRate) && row.sellingRate > 0) {
+                patch.sellingRate = row.sellingRate;
+                patch.purchaseRate = row.sellingRate;
+            }
+            if (includeCost && row.purchaseCost !== undefined && Number.isFinite(row.purchaseCost) && row.purchaseCost > 0) {
+                patch.purchaseCost = row.purchaseCost;
+            }
+            if (row.schemeText !== undefined && row.schemeText.trim()) patch.schemeText = row.schemeText.trim();
+            if (row.hsnCode !== undefined && row.hsnCode.trim()) patch.hsnCode = row.hsnCode.trim();
+            if (row.gstPercentage !== undefined && Number.isFinite(row.gstPercentage)) {
+                patch.gstPercentage = row.gstPercentage;
+            }
+            if (row.segment !== undefined && row.segment.trim()) patch.segment = row.segment.trim();
+            if (row.stockQty !== undefined && Number.isFinite(row.stockQty) && row.stockQty >= 0) {
+                patch.stockQty = row.stockQty;
+            }
+
+            if (Object.keys(patch).length > 0) {
+                const upd = await updateProduct(match.id, patch);
+                updated.push(upd);
+            }
+        } else {
+            const rate = row.sellingRate && row.sellingRate > 0 ? row.sellingRate : 0;
+            toInsert.push({
+                brandName: cleanBrand,
+                composition: row.composition?.trim() || cleanBrand,
+                mrp: row.mrp && row.mrp > 0 ? row.mrp : 0,
+                purchaseRate: rate,
+                sellingRate: rate,
+                purchaseCost:
+                    includeCost && row.purchaseCost && row.purchaseCost > 0 ? row.purchaseCost : undefined,
+                schemeText: row.schemeText?.trim() || undefined,
+                stockQty: row.stockQty !== undefined && row.stockQty >= 0 ? row.stockQty : undefined,
+                packing: row.packing?.trim() || '10x10',
+                segment: row.segment?.trim() || 'General',
+                hsnCode: row.hsnCode?.trim() || '30049099',
+                gstPercentage:
+                    row.gstPercentage !== undefined && Number.isFinite(row.gstPercentage)
+                        ? row.gstPercentage
+                        : 5,
+                manufacturer: '',
+                status: 'Active',
+            });
+        }
+    }
+
+    const inserted = toInsert.length > 0 ? await bulkAddProducts(toInsert) : [];
+    return { updated, inserted };
 };
 
 

@@ -408,19 +408,23 @@ export function getPcdUnitEconomics(
   const gstPercentage =
     ov.gstPercentage !== undefined ? ov.gstPercentage : resolvePcdGstPercentage(product);
 
-  // Determine PTR, PTS, Net PCD Rate, and Landing Cost (COGS) without fabricating fake ₹120 MRP / ₹68 rates
-  const rawRate = Math.max(0, Number(product.purchaseRate) || 0);
-  const rateLooksLikeCogs = mrp > 0 && rawRate > 0 && rawRate < mrp * 0.35;
+  // Determine Rate (Selling Rate) & Purchase Cost strictly from Product Sheet (never fabricated!)
+  const explicitSelling = Math.max(0, Number(product.sellingRate) || 0);
+  const legacyRate = Math.max(0, Number(product.purchaseRate) || 0);
+  const rawRate = explicitSelling > 0 ? explicitSelling : legacyRate;
+
+  // If explicit sellingRate is absent and legacy purchaseRate is very low vs MRP (<35%), treat legacy value as COGS only if no explicit cost exists
+  const legacyLooksLikeCogs = explicitSelling <= 0 && mrp > 0 && legacyRate > 0 && legacyRate < mrp * 0.35;
 
   const defaultPtr =
-    !rateLooksLikeCogs && rawRate > 0
+    !legacyLooksLikeCogs && rawRate > 0
       ? Math.round(rawRate * 1.14 * 100) / 100
       : mrp > 0
         ? Math.round((mrp / (1 + gstPercentage / 100)) * 0.72 * 100) / 100
         : 0;
   const defaultPts = defaultPtr > 0 ? Math.round(defaultPtr * 0.9 * 100) / 100 : 0;
   const defaultNetPcd =
-    !rateLooksLikeCogs && rawRate > 0
+    !legacyLooksLikeCogs && rawRate > 0
       ? rawRate
       : defaultPts > 0
         ? Math.round(defaultPts * 0.92 * 100) / 100
@@ -431,23 +435,26 @@ export function getPcdUnitEconomics(
   const netPcdRate = ov.netPcdRate !== undefined && ov.netPcdRate > 0 ? ov.netPcdRate : defaultNetPcd;
 
   const defaultScheme =
-    dosageForm === 'Nutraceuticals'
-      ? '10+2'
-      : dosageForm === 'Ointments'
-        ? '5+1'
-        : DEFAULT_SCHEMES[seed % DEFAULT_SCHEMES.length];
+    product.schemeText?.trim()
+      ? product.schemeText.trim()
+      : dosageForm === 'Nutraceuticals'
+        ? '10+2'
+        : dosageForm === 'Ointments'
+          ? '5+1'
+          : DEFAULT_SCHEMES[seed % DEFAULT_SCHEMES.length];
   const schemeLabel = ov.schemeLabel || defaultScheme;
-  const dilution = parseSchemeDilutionPct(schemeLabel);
-  const estNetRealization = netPcdRate * (1 - dilution / 100);
 
-  const cogsRatio = 0.5 + (seed % 18) * 0.01;
-  const defaultLandingCost = rateLooksLikeCogs
-    ? rawRate
-    : estNetRealization > 0
-      ? Math.round(estNetRealization * cogsRatio * 100) / 100
-      : 0;
+  // Purchase Cost strictly from Product Sheet (DB purchase_cost or local override) — zero fake cogsRatio!
+  const explicitCost = Math.max(0, Number(product.purchaseCost) || 0);
+  const ovCost = ov.landingCost !== undefined && ov.landingCost > 0 ? ov.landingCost : 0;
   const landingCost =
-    ov.landingCost !== undefined && ov.landingCost > 0 ? ov.landingCost : defaultLandingCost;
+    ovCost > 0
+      ? ovCost
+      : explicitCost > 0
+        ? explicitCost
+        : legacyLooksLikeCogs
+          ? legacyRate
+          : 0;
 
   const pricing = computePcdPricingBreakdown({
     mrp,
