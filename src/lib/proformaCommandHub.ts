@@ -136,35 +136,58 @@ const SPELLING_FIXES: Record<string, string> = {
   pondicherry: 'Puducherry',
 };
 
+const INDIAN_STATE_ABBRS = new Set([
+  'UP', 'MP', 'HP', 'UK', 'AP', 'TN', 'WB', 'JK', 'J&K',
+  'HR', 'PB', 'RJ', 'GJ', 'MH', 'KA', 'KL', 'GA', 'BR',
+  'JH', 'OD', 'OR', 'CG', 'TS', 'AS', 'DL', 'CH', 'PY',
+  'LD', 'AN', 'SK', 'MN', 'ML', 'MZ', 'NL', 'TR', 'AR', 'DD',
+]);
+
 function toTitleCaseLocation(raw: string): string {
   const clean = raw.replace(/[.,;:\s]+$/g, '').replace(/\s+/g, ' ').trim();
   if (!clean || /^unknown$/i.test(clean) || /^location unset$/i.test(clean)) return '';
+  const upperWhole = clean.toUpperCase();
+  if (INDIAN_STATE_ABBRS.has(upperWhole)) return upperWhole;
   const fixed = SPELLING_FIXES[clean.toLowerCase()];
   if (fixed) return fixed;
   return clean
     .split(/\s+/)
     .map((w) => {
       if (w === '&') return '&';
+      if (INDIAN_STATE_ABBRS.has(w.toUpperCase()) && w.length >= 2 && w === w.toUpperCase()) {
+        return w.toUpperCase();
+      }
       return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
     })
     .join(' ');
 }
 
 function splitEmbeddedStateSuffix(token: string): [string, string] {
-  const lower = token.toLowerCase().trim();
+  const trimmed = token.replace(/[.,;:\s]+$/g, '').replace(/\s+/g, ' ').trim();
+  const lower = trimmed.toLowerCase();
   for (const state of INDIAN_STATES_CANONICAL) {
     const sLow = state.toLowerCase();
     if (lower === sLow) {
       return ['', state];
     }
     if (lower.endsWith(` ${sLow}`)) {
-      const prefix = token.slice(0, token.length - state.length).trim();
+      const prefix = trimmed.slice(0, trimmed.length - state.length).trim();
       if (prefix) {
         return [toTitleCaseLocation(prefix), state];
       }
     }
   }
-  return [toTitleCaseLocation(token), ''];
+  const tokens = trimmed.split(/\s+/);
+  if (tokens.length >= 2) {
+    const lastUpper = tokens[tokens.length - 1].toUpperCase();
+    if (INDIAN_STATE_ABBRS.has(lastUpper)) {
+      const prefix = tokens.slice(0, -1).join(' ').trim();
+      if (prefix) {
+        return [toTitleCaseLocation(prefix), lastUpper];
+      }
+    }
+  }
+  return [toTitleCaseLocation(trimmed), ''];
 }
 
 /**

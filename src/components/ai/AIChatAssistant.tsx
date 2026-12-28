@@ -277,7 +277,7 @@ const AIChatAssistant: React.FC = () => {
           aria-label="Toggle AI Assistant"
           title="Open Madrosc CRM AI Assistant"
           className={`fixed right-5 w-12 h-12 bg-gradient-to-br from-blue-600 to-indigo-700 hover:from-blue-700 hover:to-indigo-800 text-white rounded-full shadow-lg hover:shadow-xl transition-all flex items-center justify-center z-50 cursor-pointer ${
-            showProformaLift ? 'bottom-20 sm:bottom-24' : 'bottom-5'
+            showProformaLift ? 'bottom-24 sm:bottom-24' : 'bottom-5'
           }`}
         >
           {isOpen ? <X className="w-5 h-5" /> : <Bot className="w-5 h-5" />}

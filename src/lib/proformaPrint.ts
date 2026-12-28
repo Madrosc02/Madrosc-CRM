@@ -30,11 +30,22 @@ interface PdfTaxSlab {
 
 function buildPdfTaxSlabs(proforma: LeadProforma): PdfTaxSlab[] {
   const map = new Map<number, number>();
+  let itemsTaxableSum = 0;
   for (const it of proforma.items || []) {
     const pct = Math.max(0, Number(it.gstPct) || 0);
     const taxable = Math.max(0, Number(it.taxableAmount) || 0);
     if (taxable > 0) {
+      itemsTaxableSum = round2(itemsTaxableSum + taxable);
       map.set(pct, round2((map.get(pct) || 0) + taxable));
+    }
+  }
+  const billDiscRatio =
+    itemsTaxableSum > 0 && Number(proforma.taxableAmount) >= 0 && proforma.taxableAmount < itemsTaxableSum
+      ? proforma.taxableAmount / itemsTaxableSum
+      : 1;
+  if (billDiscRatio !== 1) {
+    for (const [pct, val] of Array.from(map.entries())) {
+      map.set(pct, round2(val * billDiscRatio));
     }
   }
   const freight = Number(proforma.freightAmount) || 0;
@@ -144,6 +155,9 @@ export function openProformaPrintWindow(params: {
     year: 'numeric',
   });
 
+  const cleanNotesForDisplay = String(proforma.notes || '')
+    .replace(/\s*\[BillCashDisc:(pct|flat):[0-9]+(?:\.[0-9]+)?\]\s*$/i, '')
+    .trim();
   const statusStyle = getStatusPillStyle(proforma.status);
   const taxSlabs = buildPdfTaxSlabs(proforma);
   const totalQty = proforma.items.reduce((s, it) => s + (Number(it.qty) || 0), 0);
@@ -736,7 +750,7 @@ export function openProformaPrintWindow(params: {
 
           <div class="terms-box">
             <h4>Dispatch Notes &amp; Franchise Terms</h4>
-            <div>${esc(proforma.notes || '1. Goods are dispatched from Chandigarh Hub upon payment realization. 2. Rates are valid for the stated validity window. 3. Subject to valid Drug License & GST verification.')}</div>
+            <div>${esc(cleanNotesForDisplay || '1. Goods are dispatched from Chandigarh Hub upon payment realization. 2. Rates are valid for the stated validity window. 3. Subject to valid Drug License & GST verification.')}</div>
           </div>
         </div>
 

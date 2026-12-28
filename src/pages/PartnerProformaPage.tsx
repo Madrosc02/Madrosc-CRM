@@ -15,6 +15,7 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  HelpCircle,
   History,
   Keyboard,
   MapPin,
@@ -39,7 +40,16 @@ import { useLeads } from '../contexts/LeadsContext';
 import { useToast } from '../contexts/ToastContext';
 import { useUserPermissions } from '../hooks/useUserPermissions';
 import { useCanonicalProducts } from '../hooks/useCanonicalProducts';
+import { useMargProformaKeyboard } from '../hooks/useMargProformaKeyboard';
 import { formatINR } from '../lib/currencyFormat';
+import {
+  computeBillDiscountAmount,
+  parseBillDiscountFromNotes,
+  pushRemovedRowUndo,
+  serializeBillDiscountIntoNotes,
+  type BillDiscountSpec,
+  type RemovedRowUndoEntry,
+} from '../lib/margProformaEngine';
 import { computeDefaultFreeQty, numberToIndianWords } from '../lib/leadsEngine';
 import { formatPartnerDisplayName } from '../lib/partnerDisplay';
 import { extractPartnerMeta, isValidGstin } from '../lib/partnerMetadata';
@@ -58,6 +68,15 @@ import {
   LastDealHistoryPopover,
   UnsavedChangesDialog,
 } from '../components/proforma/LastDealHistoryPopover';
+import {
+  BillDiscountModal,
+  CopyPreviousProformaModal,
+  GstSlabSummaryModal,
+  KeyboardCheatSheetModal,
+  PharmaSchemePickerModal,
+  ReverseNetRateModal,
+  ShareExportHubModal,
+} from '../components/proforma/MargShortcutModals';
 import { loadPcdProductOverrides } from '../lib/pcdUnitEconomics';
 import { sanitizePharmaText } from '../lib/textSanitizer';
 import { getEnterpriseSettings } from '../lib/workspace';
@@ -87,6 +106,7 @@ import {
   nextWorkspaceProformaNumber,
   normProductKey,
   recalcPartnerRow,
+  resolveProformaWorkspace,
   type PartnerProformaRow,
   type ProductCostSignal,
   type ProformaWorkspaceMode,
@@ -131,6 +151,7 @@ interface SavedDraftPayload {
   freightAmount: number;
   freightGstPct: number;
   freightNote: string;
+  billDiscount?: BillDiscountSpec;
   items: PartnerProformaRow[];
 }
 
@@ -483,6 +504,18 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
     setHistoryOpen(false);
     setShowAdminCostCols(false);
     setServerGuardrails(new Map());
+    setHighlightedRowIndex(null);
+    setEditingTargetRowId(null);
+    setBillDiscount({ mode: 'pct', value: 0 });
+    setRemovedUndoStack([]);
+    setUndoBannerEntry(null);
+    setReverseRateRowId(null);
+    setSchemePickerRowId(null);
+    setBillDiscountOpen(false);
+    setCopyProformaOpen(false);
+    setGstSummaryOpen(false);
+    setShareHubOpen(false);
+    setCheatSheetOpen(false);
   }, [workspaceMode, leadProformas]);
   const [status, setStatus] = useState<ProformaStatus>('Draft');
   const [taxType, setTaxType] = useState<'CGST_SGST' | 'IGST'>('IGST');
@@ -529,6 +562,20 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
   const [margInitialQuery, setMargInitialQuery] = useState('');
   const [autoOpenNextItem, setAutoOpenNextItem] = useState(true);
   const [margSavePromptOpen, setMargSavePromptOpen] = useState(false);
+
+  // Marg 4-mode keyboard engine & power shortcut state
+  const [highlightedRowIndex, setHighlightedRowIndex] = useState<number | null>(null);
+  const [editingTargetRowId, setEditingTargetRowId] = useState<string | null>(null);
+  const [removedUndoStack, setRemovedUndoStack] = useState<RemovedRowUndoEntry[]>([]);
+  const [undoBannerEntry, setUndoBannerEntry] = useState<RemovedRowUndoEntry | null>(null);
+  const [billDiscount, setBillDiscount] = useState<BillDiscountSpec>({ mode: 'pct', value: 0 });
+  const [reverseRateRowId, setReverseRateRowId] = useState<string | null>(null);
+  const [schemePickerRowId, setSchemePickerRowId] = useState<string | null>(null);
+  const [billDiscountOpen, setBillDiscountOpen] = useState(false);
+  const [copyProformaOpen, setCopyProformaOpen] = useState(false);
+  const [gstSummaryOpen, setGstSummaryOpen] = useState(false);
+  const [shareHubOpen, setShareHubOpen] = useState(false);
+  const [cheatSheetOpen, setCheatSheetOpen] = useState(false);
 
   // Broadcast active Billing Sheet sticky bottom bar state to Floating AI Assistant
   useEffect(() => {
@@ -616,6 +663,8 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
   const freeRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const rateRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const discRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const gstRefs = useRef<Record<string, HTMLSelectElement | null>>({});
+  const rowRefs = useRef<Record<string, HTMLTableRowElement | null>>({});
   const freightSectionRef = useRef<HTMLDivElement | null>(null);
   const freightInputRef = useRef<HTMLInputElement | null>(null);
   const freightGstRef = useRef<HTMLSelectElement | null>(null);
@@ -723,6 +772,9 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
       setStatus('Draft');
       setItems([]);
       setManualFreeRows(new Set());
+      setHighlightedRowIndex(null);
+      setEditingTargetRowId(null);
+      setBillDiscount({ mode: 'pct', value: 0 });
       setFreightAmount(0);
       setFreightGstPct(0);
       setFreightNote('');
@@ -792,6 +844,9 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
       });
       setStatus('Draft');
       setManualFreeRows(new Set());
+      setHighlightedRowIndex(null);
+      setEditingTargetRowId(null);
+      setBillDiscount({ mode: 'pct', value: 0 });
       setFreightAmount(0);
       setFreightGstPct(0);
       setFreightNote('');
@@ -891,6 +946,9 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
       setStatus('Draft');
       setItems([]);
       setManualFreeRows(new Set());
+      setHighlightedRowIndex(null);
+      setEditingTargetRowId(null);
+      setBillDiscount({ mode: 'pct', value: 0 });
       setFreightAmount(0);
       setFreightGstPct(0);
       setFreightNote('');
@@ -965,11 +1023,15 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
           if (!proformaNoManuallyEditedRef.current) setProformaNumber(nextNo);
         });
       }
+      const parsedNotes = parseBillDiscountFromNotes(p.notes);
       setStatus(duplicate ? 'Draft' : p.status);
       setTaxType(p.taxType || 'IGST');
       setValidityDays(p.validityDays || 7);
       setPaymentTerms(p.paymentTerms || '');
-      setNotes(p.notes || '');
+      setNotes(parsedNotes.cleanNotes);
+      setBillDiscount(parsedNotes.spec);
+      setHighlightedRowIndex(null);
+      setEditingTargetRowId(null);
       setBillToFirm(p.billToFirm || '');
       setBillToContact(p.billToContact || '');
       setBillToPhone(p.billToPhone || '');
@@ -1055,6 +1117,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
         freightAmount,
         freightGstPct,
         freightNote,
+        billDiscount,
         items,
       };
       localStorage.setItem(key, JSON.stringify(payload));
@@ -1079,6 +1142,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
     freightAmount,
     freightGstPct,
     freightNote,
+    billDiscount,
     items,
   ]);
 
@@ -1145,7 +1209,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
     return map;
   }, [items, isPartnerCrm, lookupCostSignal, serverGuardrails, isSuperAdmin]);
 
-  // Totals
+  // Totals (includes optional F4 bill-level cash discount)
   const totals = useMemo(
     () =>
       computePartnerProformaTotals({
@@ -1153,9 +1217,25 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
         taxType,
         freightAmount,
         freightGstPct,
+        billDiscount,
       }),
-    [items, taxType, freightAmount, freightGstPct],
+    [items, taxType, freightAmount, freightGstPct, billDiscount],
   );
+
+  // Auto-scroll highlighted Mode 3 row into view & auto-clear 5s undo banner
+  useEffect(() => {
+    if (highlightedRowIndex === null) return;
+    const row = items[highlightedRowIndex];
+    if (row && rowRefs.current[row.rowId]) {
+      rowRefs.current[row.rowId]?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [highlightedRowIndex, items]);
+
+  useEffect(() => {
+    if (!undoBannerEntry) return;
+    const timer = window.setTimeout(() => setUndoBannerEntry(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [undoBannerEntry]);
 
   // Duplicate SKUs & summary risk counts
   const riskCounts = useMemo(() => {
@@ -1219,6 +1299,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
         freightAmount,
         freightGstPct,
         freightNote,
+        billDiscount,
         status,
         items: items.map((r) => ({
           productId: r.productId,
@@ -1244,6 +1325,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
       freightAmount,
       freightGstPct,
       freightNote,
+      billDiscount,
       status,
       items,
     ],
@@ -1462,28 +1544,88 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
     returnToRegisterNow();
   }, [hasUnsavedChanges, returnToRegisterNow]);
 
+  const createSheetRowFromProduct = useCallback(
+    (product: PitchCatalogProduct): PartnerProformaRow => {
+      const rowId = makeRowId();
+      const appRate =
+        appProductRateMap.get(`id:${product.id}`) ||
+        appProductRateMap.get(`name:${normProductKey(product.brandName)}`) ||
+        0;
+      const prev = lookupClientPreviousRate(clientRateMemory, product.id, product.brandName);
+      return createPartnerRowFromProduct({
+        rowId,
+        product,
+        appProductRate: appRate,
+        clientMemory: prev,
+      });
+    },
+    [appProductRateMap, clientRateMemory],
+  );
+
   const addProductRow = (product: PitchCatalogProduct) => {
-    const rowId = makeRowId();
-    const appRate =
-      appProductRateMap.get(`id:${product.id}`) ||
-      appProductRateMap.get(`name:${normProductKey(product.brandName)}`) ||
-      0;
-    const prev = lookupClientPreviousRate(clientRateMemory, product.id, product.brandName);
-    const newRow = createPartnerRowFromProduct({
-      rowId,
-      product,
-      appProductRate: appRate,
-      clientMemory: prev,
-    });
+    const newRow = createSheetRowFromProduct(product);
     setItems((prevItems) => [...prevItems, newRow]);
     setAddSearch('');
     setAddMenuOpen(false);
     setMargModalOpen(false);
     setMargInitialQuery('');
+    setHighlightedRowIndex(null);
+    setEditingTargetRowId(null);
     // Focus blank Qty immediately — NEVER invent a default quantity
     window.setTimeout(() => {
-      qtyRefs.current[rowId]?.focus();
+      qtyRefs.current[newRow.rowId]?.focus();
+      qtyRefs.current[newRow.rowId]?.select();
     }, 30);
+  };
+
+  const handleMargModalSelectProduct = (product: PitchCatalogProduct) => {
+    if (editingTargetRowId) {
+      const targetRow = items.find((r) => r.rowId === editingTargetRowId);
+      setMargModalOpen(false);
+      setAddMenuOpen(false);
+      setMargInitialQuery('');
+      setEditingTargetRowId(null);
+      setHighlightedRowIndex(null);
+
+      if (targetRow && targetRow.productId === product.id) {
+        window.setTimeout(() => {
+          qtyRefs.current[targetRow.rowId]?.focus();
+          qtyRefs.current[targetRow.rowId]?.select();
+        }, 30);
+        return;
+      }
+
+      const replacement = createSheetRowFromProduct(product);
+      setItems((prev) =>
+        prev.map((row) => (row.rowId === editingTargetRowId ? replacement : row)),
+      );
+      window.setTimeout(() => {
+        qtyRefs.current[replacement.rowId]?.focus();
+        qtyRefs.current[replacement.rowId]?.select();
+      }, 30);
+      return;
+    }
+    addProductRow(product);
+  };
+
+  const handleMargModalSelectMultiple = (chosenProducts: PitchCatalogProduct[]) => {
+    if (chosenProducts.length === 0) return;
+    const newRows = chosenProducts.map((p) => createSheetRowFromProduct(p));
+    setItems((prev) => [...prev, ...newRows]);
+    setAddSearch('');
+    setAddMenuOpen(false);
+    setMargModalOpen(false);
+    setMargInitialQuery('');
+    setHighlightedRowIndex(null);
+    setEditingTargetRowId(null);
+    addToast(`Added ${newRows.length} SKUs to sheet`, 'success');
+    const firstId = newRows[0]?.rowId;
+    if (firstId) {
+      window.setTimeout(() => {
+        qtyRefs.current[firstId]?.focus();
+        qtyRefs.current[firstId]?.select();
+      }, 30);
+    }
   };
 
   const updateRow = (rowId: string, patch: Partial<PartnerProformaRow>) => {
@@ -1492,14 +1634,79 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
     );
   };
 
-  const removeRow = (rowId: string) => {
-    setItems((prev) => prev.filter((r) => r.rowId !== rowId));
-    setManualFreeRows((prev) => {
-      const next = new Set(prev);
-      next.delete(rowId);
-      return next;
+  const removeRowWithUndo = useCallback(
+    (targetRow: PartnerProformaRow, index: number) => {
+      const entry: RemovedRowUndoEntry = {
+        row: targetRow,
+        index,
+        removedAt: Date.now(),
+      };
+      setItems((prev) => prev.filter((r) => r.rowId !== targetRow.rowId));
+      setManualFreeRows((prev) => {
+        const next = new Set(prev);
+        next.delete(targetRow.rowId);
+        return next;
+      });
+      setRemovedUndoStack((prev) => pushRemovedRowUndo(prev, entry));
+      setUndoBannerEntry(entry);
+      addToast(`Removed ${targetRow.brandName} · Press Ctrl+Z to Undo`, 'info');
+    },
+    [addToast],
+  );
+
+  const undoLastRemovedRow = useCallback(() => {
+    setRemovedUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setItems((curr) => {
+        if (curr.some((r) => r.rowId === last.row.rowId)) return curr;
+        const copy = curr.slice();
+        const insertAt = Math.min(Math.max(0, last.index), copy.length);
+        copy.splice(insertAt, 0, last.row);
+        return copy;
+      });
+      setUndoBannerEntry(null);
+      addToast(`Restored ${last.row.brandName}`, 'success');
+      window.setTimeout(() => {
+        qtyRefs.current[last.row.rowId]?.focus();
+        qtyRefs.current[last.row.rowId]?.select();
+      }, 30);
+      return prev.slice(0, -1);
     });
-  };
+  }, [addToast]);
+
+  const handleCopyPreviousItems = useCallback(
+    (source: LeadProforma) => {
+      if (resolveProformaWorkspace(source) !== workspaceMode) {
+        addToast('Cross-workspace copy blocked by firewall.', 'error');
+        return;
+      }
+      const clonedRows: PartnerProformaRow[] = (source.items || []).map((it) => {
+        const prev = lookupClientPreviousRate(clientRateMemory, it.productId, it.brandName);
+        return recalcPartnerRow({
+          ...it,
+          rowId: makeRowId(),
+          qtyInput: it.qty > 0 ? it.qty : null,
+          rateSource: prev ? (prev.source === 'invoice' ? 'last_invoice' : 'last_proforma') : 'rate_list',
+          rateSourceDate: prev?.date,
+          rateSourceRef: prev?.refNo,
+          rateListPrice: Number(it.standardRate) || Number(it.appliedRate) || 0,
+        });
+      });
+      setItems((prev) => [...prev, ...clonedRows]);
+      setCopyProformaOpen(false);
+      setHighlightedRowIndex(null);
+      addToast(`Cloned ${clonedRows.length} SKU(s) from ${source.proformaNumber}`, 'success');
+      const firstId = clonedRows[0]?.rowId;
+      if (firstId) {
+        window.setTimeout(() => {
+          qtyRefs.current[firstId]?.focus();
+          qtyRefs.current[firstId]?.select();
+        }, 30);
+      }
+    },
+    [workspaceMode, clientRateMemory, addToast],
+  );
 
   const applyQtySchemeFree = (row: PartnerProformaRow) => {
     if (manualFreeRows.has(row.rowId)) return;
@@ -1521,6 +1728,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
         taxType,
         freightAmount,
         freightGstPct,
+        billDiscount,
       });
 
       const finalStatus = overrideStatus || status;
@@ -1563,7 +1771,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
         freightNote: freightNote.trim() || null,
         validityDays: Math.max(1, Number(validityDays) || 7),
         paymentTerms: paymentTerms.trim(),
-        notes: notes.trim(),
+        notes: serializeBillDiscountIntoNotes(notes, billDiscount),
         status: finalStatus,
         approvalId: null,
         createdBy: actorName,
@@ -1575,6 +1783,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
       freightAmount,
       freightGstPct,
       freightNote,
+      billDiscount,
       status,
       editingId,
       proformaNumber,
@@ -1806,139 +2015,117 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
     }
   };
 
-  // Global keyboard shortcuts (Billing Sheet mode: Esc finish/back flow, Alt+L deal history, F2 Product Master, Ctrl+S, Ctrl+P, End, Alt+F)
-  useEffect(() => {
-    if (viewMode !== 'sheet') return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (partyGateOpen || leadGateOpen || rateApprovalModalOpen || dealHistoryTargetRow) return;
+  const hasBlockingKeyboardOverlay =
+    partyGateOpen ||
+    leadGateOpen ||
+    rateApprovalModalOpen ||
+    Boolean(dealHistoryTargetRow) ||
+    margModalOpen ||
+    historyOpen ||
+    unsavedPromptOpen ||
+    margSavePromptOpen ||
+    Boolean(reverseRateRowId) ||
+    Boolean(schemePickerRowId) ||
+    billDiscountOpen ||
+    copyProformaOpen ||
+    gstSummaryOpen ||
+    shareHubOpen ||
+    cheatSheetOpen;
 
-      if (unsavedPromptOpen) {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          setUnsavedPromptOpen(false);
-        }
-        return;
-      }
-
-      if (margSavePromptOpen) {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          setMargSavePromptOpen(false);
-          window.setTimeout(() => addInputRef.current?.focus(), 20);
-        } else if (e.key === 'Enter' || e.key.toLowerCase() === 's') {
-          e.preventDefault();
-          setMargSavePromptOpen(false);
-          void handleSave();
-        } else if (e.key.toLowerCase() === 'p') {
-          e.preventDefault();
-          setMargSavePromptOpen(false);
-          handleDownloadPdf();
-        } else if (e.key.toLowerCase() === 'f') {
-          e.preventDefault();
-          setMargSavePromptOpen(false);
-          jumpToFreight();
-        }
-        return;
-      }
-
-      // Alt+L -> Last 3 Deal History Popover for currently focused row
-      if (e.altKey && e.key.toLowerCase() === 'l') {
-        const targetRow =
-          (focusedRowId ? items.find((r) => r.rowId === focusedRowId) : null) ||
-          items[items.length - 1] ||
-          null;
-        if (targetRow) {
-          e.preventDefault();
-          setDealHistoryTargetRow(targetRow);
-        }
-        return;
-      }
-
-      if (e.key === 'Escape') {
-        if (margModalOpen) return;
+  const {
+    focusCell,
+    focusBlankRow,
+    handleRowCellKeyDown,
+    handleBlankRowKeyDown,
+    handleFreightKeyDown,
+  } = useMargProformaKeyboard({
+    enabled: viewMode === 'sheet',
+    items,
+    highlightedRowIndex,
+    setHighlightedRowIndex,
+    focusedRowId,
+    autoOpenNextItem,
+    addSearch,
+    addMenuOpen,
+    highlightedAddIdx: highlightedIdx,
+    filteredQuickAddLength: filteredProducts.length,
+    hasBlockingOverlay: hasBlockingKeyboardOverlay,
+    hasUndoHistory: removedUndoStack.length > 0,
+    refs: {
+      addInputRef,
+      qtyRefs,
+      freeRefs,
+      rateRefs,
+      discRefs,
+      gstRefs,
+      freightInputRef,
+      freightGstRef,
+      freightNoteRef,
+    },
+    actions: {
+      openItemMasterNew: (q = '') => {
+        setEditingTargetRowId(null);
+        setMargInitialQuery(q);
+        setMargModalOpen(true);
+      },
+      openItemMasterForRow: (row) => {
+        setEditingTargetRowId(row.rowId);
+        setMargInitialQuery('');
+        setMargModalOpen(true);
+      },
+      stepQuickAdd: (delta) => {
+        setHighlightedIdx((prev) =>
+          Math.max(0, Math.min(Math.max(0, filteredProducts.length - 1), prev + delta)),
+        );
+      },
+      pickQuickAddAt: (idx) => {
+        const pick = filteredProducts[idx];
+        if (pick) addProductRow(pick);
+      },
+      closeAddMenu: () => setAddMenuOpen(false),
+      clearAddSearch: () => setAddSearch(''),
+      removeRowWithUndo,
+      undoLastRemovedRow,
+      applyQtySchemeFree,
+      jumpToFreight,
+      openSavePrompt: () => setMargSavePromptOpen(true),
+      openDealHistory: (row) => setDealHistoryTargetRow(row),
+      openSchemePicker: (row) => setSchemePickerRowId(row.rowId),
+      openReverseNetRate: (row) => setReverseRateRowId(row.rowId),
+      openBillDiscount: () => setBillDiscountOpen(true),
+      openCopyProforma: () => setCopyProformaOpen(true),
+      openGstSummary: () => setGstSummaryOpen(true),
+      openShareHub: () => setShareHubOpen(true),
+      openHelpCheatSheet: () => setCheatSheetOpen(true),
+      triggerPdfDownload: handleDownloadPdf,
+      onSheetTopLevelEscape: () => {
         if (historyOpen) {
-          e.preventDefault();
           setHistoryOpen(false);
           return;
         }
         if (addMenuOpen) {
-          e.preventDefault();
           setAddMenuOpen(false);
           return;
         }
-        // Step back from row cell to blank product bar (Marg ERP step-back)
-        const active = document.activeElement as HTMLElement | null;
-        if (active && active !== addInputRef.current && active.tagName === 'INPUT') {
-          const isFreightInput =
-            active === freightInputRef.current || active === freightNoteRef.current;
-          if (!isFreightInput) {
-            e.preventDefault();
-            addInputRef.current?.focus();
-            return;
-          }
-        }
-        // Clear typed search query first
-        if (active === addInputRef.current && addSearch.trim()) {
-          e.preventDefault();
-          setAddSearch('');
-          return;
-        }
-        // Unsaved changes protection on Esc at top level
         if (hasUnsavedChanges) {
-          e.preventDefault();
           setUnsavedPromptOpen(true);
           return;
         }
         if (items.length > 0) {
-          e.preventDefault();
           setMargSavePromptOpen(true);
         }
-        return;
-      }
-
-      if (e.key === 'F2') {
-        e.preventDefault();
-        setAddMenuOpen(false);
-        setMargInitialQuery(addSearch.trim());
-        setMargModalOpen(true);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        void handleSave();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
-        e.preventDefault();
-        handleDownloadPdf();
-      } else if ((e.ctrlKey && e.key === 'Enter') || (e.altKey && e.key.toLowerCase() === 'f')) {
-        e.preventDefault();
-        jumpToFreight();
-      } else if (e.key === 'End' && !margModalOpen && !margSavePromptOpen && !(e.target instanceof HTMLTextAreaElement)) {
-        const active = document.activeElement as HTMLElement | null;
-        const isFreightInput =
-          active === freightInputRef.current ||
-          active === freightGstRef.current ||
-          active === freightNoteRef.current;
-        if (isFreightInput) {
-          e.preventDefault();
-          void handleSave();
-          return;
-        }
-        e.preventDefault();
-        setAddMenuOpen(false);
-        jumpToFreight();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+      },
+    },
   });
 
-  // Compliance check for selected partner
+  // Compliance check for selected partner (GSTIN missing is shown ONCE inside Locked Party card)
   const compliance = useMemo(() => {
     if (!selectedCustomer || !partnerMeta) return null;
     const gstOk = isValidGstin(billToGstin);
     const dl20Ok = Boolean(partnerMeta.dl20bExpiry) && !isDateExpired(partnerMeta.dl20bExpiry);
     const dl21Ok = Boolean(partnerMeta.dl21bExpiry) && !isDateExpired(partnerMeta.dl21bExpiry);
     const issues: string[] = [];
-    if (!billToGstin) issues.push('GSTIN missing');
-    else if (!gstOk) issues.push('Invalid GSTIN');
+    if (billToGstin && !gstOk) issues.push('Invalid GSTIN');
     if (!partnerMeta.dl20bExpiry) issues.push('DL 20B missing');
     else if (!dl20Ok) issues.push('DL 20B expired');
     if (!partnerMeta.dl21bExpiry) issues.push('DL 21B missing');
@@ -2273,7 +2460,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
   }
 
   return (
-    <div className="flex flex-col gap-3 pb-24">
+    <div className="flex flex-col gap-3 pb-28">
       {/* Executive Workspace Masthead (Pine-Emerald for Acquisition vs Midnight Sapphire for Partner CRM) */}
       <div
         className={`rounded-2xl border px-4 py-3.5 text-white shadow-lg ${
@@ -2408,6 +2595,15 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
               <History className={`size-3.5 ${isAcquisition ? 'text-emerald-700' : 'text-blue-700'}`} />
               History ({activeEntityProformas.length > 0 ? activeEntityProformas.length : workspaceProformas.length})
             </button>
+
+            <button
+              type="button"
+              onClick={() => setCheatSheetOpen(true)}
+              title="All Keyboard Shortcuts (F1 / ?)"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+            >
+              <HelpCircle className="size-4" />
+            </button>
           </div>
         </div>
       </div>
@@ -2435,6 +2631,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
                 setFreightAmount(savedDraftBanner.freightAmount);
                 setFreightGstPct(savedDraftBanner.freightGstPct);
                 setFreightNote(savedDraftBanner.freightNote);
+                setBillDiscount(savedDraftBanner.billDiscount || { mode: 'pct', value: 0 });
                 setItems(savedDraftBanner.items.map(recalcPartnerRow));
                 setSavedDraftBanner(null);
                 addToast('Draft restored.', 'success');
@@ -2598,7 +2795,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 lg:col-span-2 lg:justify-end">
             {compliance && (
               <div
-                title={compliance.ok ? 'GSTIN, DL 20B & DL 21B verified' : compliance.issues.join(' · ')}
+                title={compliance.ok ? 'DL 20B & DL 21B verified' : compliance.issues.join(' · ')}
                 className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] font-semibold ${
                   compliance.ok
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
@@ -2607,7 +2804,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
               >
                 {compliance.ok ? <CheckCircle2 className="size-3.5 shrink-0" /> : <AlertTriangle className="size-3.5 shrink-0" />}
                 <span className="truncate max-w-[110px]">
-                  {compliance.ok ? 'DL & GST OK' : compliance.issues[0]}
+                  {compliance.ok ? 'DL Verified' : compliance.issues[0]}
                 </span>
               </div>
             )}
@@ -2690,34 +2887,53 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
         )}
       </div>
 
-      {/* Keyboard Shortcut + Color Guardrail Legend */}
+      {/* Clean Single-Row Marg Keyboard Ribbon + Optional Super-Admin Legend */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-muted-foreground">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 font-medium text-foreground">
-            <Keyboard className="size-3 text-blue-600" />
-            <kbd className="font-mono font-bold">Enter</kbd> Next cell
-          </span>
-          <span className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 font-medium text-foreground">
-            <kbd className="font-mono font-bold">F2</kbd> Product Master (Marg)
-          </span>
-          <span className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 font-medium text-foreground">
-            <kbd className="font-mono font-bold">Esc</kbd> Back / Finish &amp; Save
-          </span>
-          <span className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 font-medium text-foreground">
-            <kbd className="font-mono font-bold">End</kbd> / <kbd className="font-mono font-bold">Alt+F</kbd> → Freight
-          </span>
-          <label className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-0.5 font-medium text-foreground cursor-pointer select-none">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <div className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border border-border bg-card px-2.5 py-1 font-medium text-foreground shadow-2xs">
+            <span className="inline-flex items-center gap-1">
+              <Keyboard className="size-3 text-blue-600 shrink-0" />
+              <kbd className="font-mono font-bold">Enter</kbd> Next
+            </span>
+            <span className="text-muted-foreground/50">·</span>
+            <span><kbd className="font-mono font-bold">F2</kbd> / Type Item List</span>
+            <span className="text-muted-foreground/50">·</span>
+            <span><kbd className="font-mono font-bold">End</kbd> Blank / Freight</span>
+            <span className="text-muted-foreground/50">·</span>
+            <span><kbd className="font-mono font-bold">↑↓+Enter</kbd> Edit Row</span>
+            <span className="text-muted-foreground/50">·</span>
+            <span><kbd className="font-mono font-bold">Esc</kbd> Remove</span>
+            <span className="text-muted-foreground/50 hidden md:inline">·</span>
+            <span className="hidden md:inline"><kbd className="font-mono font-bold">F3</kbd> Scheme</span>
+            <span className="text-muted-foreground/50 hidden md:inline">·</span>
+            <span className="hidden md:inline"><kbd className="font-mono font-bold">F5</kbd> Net Rate</span>
+            <span className="text-muted-foreground/50 hidden lg:inline">·</span>
+            <span className="hidden lg:inline"><kbd className="font-mono font-bold">F4</kbd> Cash Disc</span>
+            <span className="text-muted-foreground/50 hidden xl:inline">·</span>
+            <span className="hidden xl:inline"><kbd className="font-mono font-bold">Alt+L</kbd> History</span>
+            <span className="text-muted-foreground/50 hidden xl:inline">·</span>
+            <span className="hidden xl:inline"><kbd className="font-mono font-bold">Alt+C</kbd> Copy {isAcquisition ? 'LPI' : 'PI'}</span>
+            <span className="text-muted-foreground/50">·</span>
+            <span><kbd className="font-mono font-bold">Ctrl+S</kbd> Save</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setCheatSheetOpen(true)}
+            className="inline-flex items-center gap-1 rounded-lg border border-border bg-card hover:bg-muted px-2 py-1 text-[10.5px] font-bold text-foreground cursor-pointer"
+          >
+            <kbd className="font-mono">F1</kbd> All Keys
+          </button>
+
+          <label className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2 py-1 text-[10.5px] font-medium text-foreground cursor-pointer select-none">
             <input
               type="checkbox"
               checked={autoOpenNextItem}
               onChange={(e) => setAutoOpenNextItem(e.target.checked)}
               className="size-3 accent-blue-600"
             />
-            Auto-open Product Master after Disc%
+            Auto-open Item Master
           </label>
-          <span className="hidden sm:inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 font-medium text-foreground">
-            <kbd className="font-mono font-bold">Alt+L</kbd> Deal History · <kbd className="font-mono font-bold">Ctrl+S</kbd> Save · <kbd className="font-mono font-bold">Ctrl+P</kbd> PDF
-          </span>
         </div>
 
         {showMargins && (
@@ -2770,14 +2986,25 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
                 const rateDiffersFromList =
                   row.rateListPrice > 0 && Math.abs(row.appliedRate - row.rateListPrice) > 0.01;
 
-                const rowBg = isLoss
-                  ? 'bg-rose-50/95 hover:bg-rose-100/75 dark:bg-rose-950/40 dark:hover:bg-rose-950/55 border-l-4 border-l-rose-600'
-                  : isLowMargin
-                    ? 'bg-amber-50/95 hover:bg-amber-100/70 dark:bg-amber-950/35 dark:hover:bg-amber-950/50 border-l-4 border-l-amber-500'
-                    : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40 border-l-4 border-l-transparent';
+                const isRowCursorHighlighted = highlightedRowIndex === idx;
+                const rowBg = isRowCursorHighlighted
+                  ? isAcquisition
+                    ? 'bg-emerald-50/95 dark:bg-emerald-950/45 border-l-4 border-l-[#0A2E2E] dark:border-l-emerald-400 ring-1 ring-inset ring-emerald-400/50'
+                    : 'bg-blue-50/95 dark:bg-blue-950/45 border-l-4 border-l-[#0F1E3D] dark:border-l-sky-400 ring-1 ring-inset ring-blue-400/50'
+                  : isLoss
+                    ? 'bg-rose-50/95 hover:bg-rose-100/75 dark:bg-rose-950/40 dark:hover:bg-rose-950/55 border-l-4 border-l-rose-600'
+                    : isLowMargin
+                      ? 'bg-amber-50/95 hover:bg-amber-100/70 dark:bg-amber-950/35 dark:hover:bg-amber-950/50 border-l-4 border-l-amber-500'
+                      : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40 border-l-4 border-l-transparent';
 
                 return (
-                  <tr key={row.rowId} className={`transition-colors ${rowBg}`}>
+                  <tr
+                    key={row.rowId}
+                    ref={(el) => {
+                      rowRefs.current[row.rowId] = el;
+                    }}
+                    className={`transition-colors ${rowBg}`}
+                  >
                     <td className="px-2 py-2 text-center font-mono text-[11px] font-semibold text-muted-foreground tabular-nums">
                       {idx + 1}
                     </td>
@@ -2876,7 +3103,10 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
                         step={1}
                         placeholder="Qty"
                         value={row.qtyInput === null ? '' : String(row.qtyInput)}
-                        onFocus={() => setFocusedRowId(row.rowId)}
+                        onFocus={() => {
+                          setFocusedRowId(row.rowId);
+                          setHighlightedRowIndex(null);
+                        }}
                         onChange={(e) => {
                           const raw = e.target.value;
                           if (raw === '') {
@@ -2887,14 +3117,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
                           }
                         }}
                         onBlur={() => applyQtySchemeFree(row)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            applyQtySchemeFree(row);
-                            freeRefs.current[row.rowId]?.focus();
-                            freeRefs.current[row.rowId]?.select();
-                          }
-                        }}
+                        onKeyDown={(e) => handleRowCellKeyDown(row, idx, 'qty', e)}
                         className={`h-8 w-full rounded-lg border px-2 text-right font-mono text-xs font-bold tabular-nums focus:outline-none focus:ring-2 ${
                           row.qtyInput === null
                             ? 'border-blue-300 bg-blue-50/50 placeholder:text-blue-400 dark:bg-blue-950/20 focus:ring-blue-500/30'
@@ -2914,18 +3137,16 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
                         step={1}
                         value={row.freeQty === 0 ? '' : String(row.freeQty)}
                         placeholder="0"
+                        onFocus={() => {
+                          setFocusedRowId(row.rowId);
+                          setHighlightedRowIndex(null);
+                        }}
                         onChange={(e) => {
                           setManualFreeRows((prev) => new Set(prev).add(row.rowId));
                           const n = Math.max(0, Math.round(Number(e.target.value) || 0));
                           updateRow(row.rowId, { freeQty: n });
                         }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            rateRefs.current[row.rowId]?.focus();
-                            rateRefs.current[row.rowId]?.select();
-                          }
-                        }}
+                        onKeyDown={(e) => handleRowCellKeyDown(row, idx, 'free', e)}
                         className="h-8 w-full rounded-lg border border-border bg-background px-1.5 text-right font-mono text-xs tabular-nums focus:border-blue-500 focus:outline-none"
                       />
                     </td>
@@ -2960,18 +3181,15 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
                           step="0.01"
                           value={row.appliedRate === 0 ? '' : String(row.appliedRate)}
                           placeholder="0.00"
-                          onFocus={() => setFocusedRowId(row.rowId)}
+                          onFocus={() => {
+                            setFocusedRowId(row.rowId);
+                            setHighlightedRowIndex(null);
+                          }}
                           onChange={(e) => {
                             const v = Math.max(0, Number(e.target.value) || 0);
                             updateRow(row.rowId, { appliedRate: v });
                           }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              discRefs.current[row.rowId]?.focus();
-                              discRefs.current[row.rowId]?.select();
-                            }
-                          }}
+                          onKeyDown={(e) => handleRowCellKeyDown(row, idx, 'rate', e)}
                           className={`h-8 w-full rounded-lg border px-2 text-right font-mono text-xs font-bold tabular-nums focus:outline-none focus:ring-2 ${
                             isLoss
                               ? 'border-rose-500 bg-white text-rose-700 focus:ring-rose-500/30 dark:bg-slate-900 dark:text-rose-300'
@@ -3004,27 +3222,15 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
                         step="0.5"
                         value={row.discountPct === 0 ? '' : String(row.discountPct)}
                         placeholder="0"
-                        onFocus={() => setFocusedRowId(row.rowId)}
+                        onFocus={() => {
+                          setFocusedRowId(row.rowId);
+                          setHighlightedRowIndex(null);
+                        }}
                         onChange={(e) => {
                           const v = Math.max(0, Math.min(99, Number(e.target.value) || 0));
                           updateRow(row.rowId, { discountPct: v });
                         }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            const nextRow = items[idx + 1];
-                            if (nextRow) {
-                              qtyRefs.current[nextRow.rowId]?.focus();
-                              qtyRefs.current[nextRow.rowId]?.select();
-                            } else if (autoOpenNextItem) {
-                              setAddMenuOpen(false);
-                              setMargInitialQuery('');
-                              setMargModalOpen(true);
-                            } else {
-                              addInputRef.current?.focus();
-                            }
-                          }
-                        }}
+                        onKeyDown={(e) => handleRowCellKeyDown(row, idx, 'disc', e)}
                         className="h-8 w-full rounded-lg border border-border bg-background px-1.5 text-right font-mono text-xs tabular-nums focus:border-blue-500 focus:outline-none"
                       />
                     </td>
@@ -3032,8 +3238,16 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
                     {/* GST % */}
                     <td className="px-1.5 py-2 align-top">
                       <select
+                        ref={(el) => {
+                          gstRefs.current[row.rowId] = el;
+                        }}
                         value={row.gstPct}
+                        onFocus={() => {
+                          setFocusedRowId(row.rowId);
+                          setHighlightedRowIndex(null);
+                        }}
                         onChange={(e) => updateRow(row.rowId, { gstPct: Number(e.target.value) || 0 })}
+                        onKeyDown={(e) => handleRowCellKeyDown(row, idx, 'gst', e)}
                         className="h-8 w-full rounded-lg border border-border bg-background px-1 text-right font-mono text-[11px] tabular-nums focus:border-blue-500 focus:outline-none cursor-pointer"
                       >
                         <option value={0}>0%</option>
@@ -3081,8 +3295,8 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
                     <td className="px-1.5 py-2 align-top text-center">
                       <button
                         type="button"
-                        onClick={() => removeRow(row.rowId)}
-                        title="Remove line"
+                        onClick={() => removeRowWithUndo(row, idx)}
+                        title="Remove line (Esc on Qty / Delete)"
                         className="inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-rose-100 hover:text-rose-600 dark:hover:bg-rose-950/60 cursor-pointer"
                       >
                         <Trash2 className="size-3.5" />
@@ -3093,7 +3307,13 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
               })}
 
               {/* Always-present Marg-style Add Product Row */}
-              <tr className="bg-slate-50/60 dark:bg-slate-900/30">
+              <tr
+                className={
+                  highlightedRowIndex === null
+                    ? 'bg-blue-50/40 dark:bg-slate-900/50'
+                    : 'bg-slate-50/60 dark:bg-slate-900/30'
+                }
+              >
                 <td className="px-2 py-2.5 text-center text-muted-foreground">
                   <Plus className="size-3.5 mx-auto" />
                 </td>
@@ -3105,47 +3325,15 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
                         ref={addInputRef}
                         type="text"
                         value={addSearch}
+                        onMouseDown={() => setHighlightedRowIndex(null)}
                         onChange={(e) => {
                           const val = e.target.value;
+                          setHighlightedRowIndex(null);
                           setAddSearch(val);
                           setAddMenuOpen(val.trim().length > 0);
                         }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'ArrowDown') {
-                            e.preventDefault();
-                            setAddMenuOpen(true);
-                            setHighlightedIdx((prev) =>
-                              Math.min(prev + 1, Math.max(0, filteredProducts.length - 1)),
-                            );
-                          } else if (e.key === 'ArrowUp') {
-                            e.preventDefault();
-                            setHighlightedIdx((prev) => Math.max(0, prev - 1));
-                          } else if (e.key === 'Escape') {
-                            if (addMenuOpen) {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setAddMenuOpen(false);
-                            }
-                          } else if (e.key === 'Enter') {
-                            e.preventDefault();
-                            if (!addSearch.trim()) {
-                              // Blank row Enter -> open Marg Product Master to pick next product
-                              setAddMenuOpen(false);
-                              setMargInitialQuery('');
-                              setMargModalOpen(true);
-                              return;
-                            }
-                            const pick = filteredProducts[highlightedIdx];
-                            if (pick) {
-                              addProductRow(pick);
-                            } else {
-                              setAddMenuOpen(false);
-                              setMargInitialQuery(addSearch.trim());
-                              setMargModalOpen(true);
-                            }
-                          }
-                        }}
-                        placeholder="Blank row · Press Enter for Product Master · Type initials to search · End for Freight"
+                        onKeyDown={handleBlankRowKeyDown}
+                        placeholder="Blank row · Type letters or Enter for Item Master · ↑↓ Inspect/Edit rows · End / Tab → Freight"
                         className="h-9 w-full rounded-xl border border-blue-300 dark:border-blue-800 bg-background pl-9 pr-3 text-xs font-medium text-foreground shadow-xs placeholder:text-muted-foreground focus:border-blue-600 focus:bg-blue-50/40 dark:focus:bg-blue-950/25 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                       />
 
@@ -3315,12 +3503,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
                   value={freightAmount === 0 ? '' : String(freightAmount)}
                   placeholder="0.00"
                   onChange={(e) => setFreightAmount(Math.max(0, Number(e.target.value) || 0))}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void handleSave();
-                    }
-                  }}
+                  onKeyDown={(e) => handleFreightKeyDown('amount', e)}
                   className="h-9 w-full rounded-lg border border-border bg-background px-3 text-right font-mono text-sm font-bold tabular-nums focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
                 />
               </div>
@@ -3332,12 +3515,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
                   ref={freightGstRef}
                   value={freightGstPct}
                   onChange={(e) => setFreightGstPct(Number(e.target.value) || 0)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void handleSave();
-                    }
-                  }}
+                  onKeyDown={(e) => handleFreightKeyDown('gst', e)}
                   className="h-9 w-full rounded-lg border border-border bg-background px-2 font-mono text-xs font-semibold focus:border-blue-500 focus:outline-none cursor-pointer"
                 >
                   <option value={0}>0% (Exempt / To-Pay)</option>
@@ -3355,12 +3533,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
                   type="text"
                   value={freightNote}
                   onChange={(e) => setFreightNote(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void handleSave();
-                    }
-                  }}
+                  onKeyDown={(e) => handleFreightKeyDown('note', e)}
                   placeholder="e.g., VRL / TCI Cargo Door Delivery"
                   className="h-9 w-full rounded-lg border border-border bg-background px-3 text-xs focus:border-blue-500 focus:outline-none"
                 />
@@ -3443,8 +3616,25 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
               </div>
               {totals.discountTotal > 0 && (
                 <div className="flex justify-between text-amber-700 dark:text-amber-300">
-                  <span>Trade Discount</span>
+                  <span>
+                    Trade Discount
+                    {totals.cashDiscountAmount > 0 ? ' + Cash Disc' : ''}
+                  </span>
                   <span className="font-mono font-semibold tabular-nums">− {formatINR(totals.discountTotal)}</span>
+                </div>
+              )}
+              {totals.cashDiscountAmount > 0 && (
+                <div className="flex justify-between items-center text-[11px] text-amber-700 dark:text-amber-300 pl-2">
+                  <span>
+                    ↳ Cash Discount ({billDiscount.mode === 'pct' ? `${billDiscount.value}%` : formatINR(billDiscount.value)})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setBillDiscountOpen(true)}
+                    className="font-mono font-semibold hover:underline cursor-pointer"
+                  >
+                    − {formatINR(totals.cashDiscountAmount)} (F4)
+                  </button>
                 </div>
               )}
               <div className="flex justify-between">
@@ -3763,25 +3953,179 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
           </div>
         </div>
       )}
-      {/* Marg ERP-style Full Product Master Selection Overlay (Rate & MRP only) */}
-      <MargProductSelectModal
-        isOpen={margModalOpen}
-        initialQuery={margInitialQuery}
-        products={effectiveCatalog}
-        rateResolver={resolveCatalogListRate}
-        prevRateLookup={(p) => lookupClientPreviousRate(clientRateMemory, p.id, p.brandName)?.rate ?? null}
-        costIncreasedLookup={(p) =>
-          showMargins && Boolean(lookupCostSignal(p.id, p.brandName)?.costIncreased)
-        }
-        onSelect={addProductRow}
-        onClose={() => {
-          setMargModalOpen(false);
-          setAddMenuOpen(false);
-          window.setTimeout(() => addInputRef.current?.focus(), 20);
-        }}
-      />
+      {/* Floating 5-Second Row Delete Undo Pill (Ctrl+Z) */}
+      {undoBannerEntry && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-xl border border-slate-700 bg-slate-900/95 px-4 py-2 text-xs font-semibold text-white shadow-2xl">
+          <span>
+            Removed <strong>{undoBannerEntry.row.brandName}</strong>
+          </span>
+          <button
+            type="button"
+            onClick={undoLastRemovedRow}
+            className="rounded-lg bg-sky-500 hover:bg-sky-400 px-2.5 py-1 text-[11px] font-extrabold text-slate-950 cursor-pointer"
+          >
+            Undo (Ctrl+Z)
+          </button>
+          <button
+            type="button"
+            onClick={() => setUndoBannerEntry(null)}
+            className="text-slate-300 hover:text-white cursor-pointer"
+            aria-label="Dismiss undo"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Clean High-Density Marg ERP Item Master Modal (Rate & MRP only, strict workspace wall) */}
+      {(() => {
+        const editingTargetIdx = editingTargetRowId
+          ? items.findIndex((r) => r.rowId === editingTargetRowId)
+          : -1;
+        const editingTargetRow = editingTargetIdx >= 0 ? items[editingTargetIdx] : null;
+        return (
+          <MargProductSelectModal
+            isOpen={margModalOpen}
+            workspaceMode={workspaceMode}
+            initialQuery={margInitialQuery}
+            initialSelectedProductId={editingTargetRow?.productId || null}
+            replaceRowLabel={
+              editingTargetRow ? `Row ${editingTargetIdx + 1}: ${editingTargetRow.brandName}` : null
+            }
+            products={effectiveCatalog}
+            rateResolver={resolveCatalogListRate}
+            prevRateLookup={(p) => lookupClientPreviousRate(clientRateMemory, p.id, p.brandName)?.rate ?? null}
+            prevDealLookup={(p) => lookupClientPreviousRate(clientRateMemory, p.id, p.brandName)}
+            costIncreasedLookup={(p) =>
+              showMargins && Boolean(lookupCostSignal(p.id, p.brandName)?.costIncreased)
+            }
+            costSignalLookup={(p) => (showMargins ? lookupCostSignal(p.id, p.brandName) : null)}
+            isSuperAdmin={isPartnerCrm && isSuperAdmin}
+            showAdminCost={showMargins}
+            onSelect={handleMargModalSelectProduct}
+            onSelectMultiple={handleMargModalSelectMultiple}
+            onClose={() => {
+              setMargModalOpen(false);
+              setAddMenuOpen(false);
+              setEditingTargetRowId(null);
+              window.setTimeout(() => addInputRef.current?.focus(), 20);
+            }}
+          />
+        );
+      })()}
 
       {sharedModals}
+
+      {/* Power Shortcut Modals (F5/*, F3/F6, F4, Alt+C, F10, F11, F1/?) */}
+      {(() => {
+        const revRow = reverseRateRowId ? items.find((r) => r.rowId === reverseRateRowId) : null;
+        const schemeRow = schemePickerRowId ? items.find((r) => r.rowId === schemePickerRowId) : null;
+        const taxableBeforeBillDisc = items.reduce(
+          (sum, r) => (r.qtyInput && r.qtyInput > 0 ? sum + r.taxableAmount : sum),
+          0,
+        );
+        return (
+          <>
+            <ReverseNetRateModal
+              isOpen={Boolean(revRow)}
+              brandName={revRow?.brandName || ''}
+              currentRate={revRow?.appliedRate || 0}
+              gstPct={revRow?.gstPct || 5}
+              onApply={(baseRate) => {
+                if (revRow) {
+                  updateRow(revRow.rowId, { appliedRate: baseRate });
+                  const targetId = revRow.rowId;
+                  setReverseRateRowId(null);
+                  window.setTimeout(() => focusCell(targetId, 'disc'), 20);
+                }
+              }}
+              onClose={() => {
+                const targetId = revRow?.rowId;
+                setReverseRateRowId(null);
+                if (targetId) window.setTimeout(() => focusCell(targetId, 'rate'), 20);
+              }}
+            />
+
+            <PharmaSchemePickerModal
+              isOpen={Boolean(schemeRow)}
+              brandName={schemeRow?.brandName || ''}
+              currentQty={schemeRow?.qtyInput || 0}
+              currentScheme={schemeRow?.schemeLabel || '10+1'}
+              onApply={(schemeLabel, freeQty) => {
+                if (schemeRow) {
+                  setManualFreeRows((prev) => {
+                    const next = new Set(prev);
+                    next.delete(schemeRow.rowId);
+                    return next;
+                  });
+                  updateRow(schemeRow.rowId, { schemeLabel, freeQty });
+                  const targetId = schemeRow.rowId;
+                  setSchemePickerRowId(null);
+                  window.setTimeout(() => focusCell(targetId, 'rate'), 20);
+                }
+              }}
+              onClose={() => {
+                const targetId = schemeRow?.rowId;
+                setSchemePickerRowId(null);
+                if (targetId) window.setTimeout(() => focusCell(targetId, 'qty'), 20);
+              }}
+            />
+
+            <BillDiscountModal
+              isOpen={billDiscountOpen}
+              spec={billDiscount}
+              taxableBeforeBillDisc={taxableBeforeBillDisc}
+              onApply={(next) => {
+                setBillDiscount(next);
+                setBillDiscountOpen(false);
+                const amt = computeBillDiscountAmount(taxableBeforeBillDisc, next);
+                addToast(
+                  amt > 0
+                    ? `Bill Cash Discount applied (− ${formatINR(amt)})`
+                    : 'Bill Cash Discount cleared',
+                  'info',
+                );
+                window.setTimeout(() => focusBlankRow(), 20);
+              }}
+              onClose={() => {
+                setBillDiscountOpen(false);
+                window.setTimeout(() => focusBlankRow(), 20);
+              }}
+            />
+
+            <CopyPreviousProformaModal
+              isOpen={copyProformaOpen}
+              workspaceMode={workspaceMode}
+              proformas={workspaceProformas}
+              onCloneItems={handleCopyPreviousItems}
+              onClose={() => {
+                setCopyProformaOpen(false);
+                window.setTimeout(() => focusBlankRow(), 20);
+              }}
+            />
+
+            <GstSlabSummaryModal
+              isOpen={gstSummaryOpen}
+              totals={totals}
+              taxType={taxType}
+              onClose={() => setGstSummaryOpen(false)}
+            />
+
+            <ShareExportHubModal
+              isOpen={shareHubOpen}
+              onDownloadPdf={handleDownloadPdf}
+              onExportExcel={() => void handleExportExcel()}
+              onCopyWhatsApp={() => void handleCopyWhatsApp()}
+              onClose={() => setShareHubOpen(false)}
+            />
+
+            <KeyboardCheatSheetModal
+              isOpen={cheatSheetOpen}
+              onClose={() => setCheatSheetOpen(false)}
+            />
+          </>
+        );
+      })()}
 
       {dealHistoryTargetRow && (
         <LastDealHistoryPopover
@@ -3815,17 +4159,42 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
         }}
       />
 
-      {/* Marg ERP-style Esc Finish / Save Prompt */}
+      {/* Marg ERP-style Save Proforma Confirmation Prompt */}
       {margSavePromptOpen && (
         <div
           className="fixed inset-0 z-[95] flex items-center justify-center bg-black/50 backdrop-blur-[1px] p-4"
           role="dialog"
           aria-modal="true"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' || e.key.toLowerCase() === 'n') {
+              e.preventDefault();
+              e.stopPropagation();
+              setMargSavePromptOpen(false);
+              window.setTimeout(() => addInputRef.current?.focus(), 20);
+            } else if (e.key === 'Enter' || e.key.toLowerCase() === 'y' || e.key.toLowerCase() === 's') {
+              e.preventDefault();
+              e.stopPropagation();
+              setMargSavePromptOpen(false);
+              void handleSave();
+            } else if (e.key.toLowerCase() === 'p') {
+              e.preventDefault();
+              e.stopPropagation();
+              setMargSavePromptOpen(false);
+              handleDownloadPdf();
+            } else if (e.key.toLowerCase() === 'f') {
+              e.preventDefault();
+              e.stopPropagation();
+              setMargSavePromptOpen(false);
+              jumpToFreight();
+            }
+          }}
         >
           <div className="w-full max-w-sm rounded-2xl border border-border bg-card shadow-2xl overflow-hidden">
             <div className="border-b border-border bg-muted/50 px-5 py-3.5 flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-extrabold text-foreground">Finish Proforma Bill?</h3>
+                <h3 className="text-sm font-extrabold text-foreground">
+                  {isAcquisition ? 'Save Lead Proforma?' : 'Save Proforma?'}
+                </h3>
                 <p className="text-[11px] text-muted-foreground">
                   {totals.billedLineCount}/{totals.lineCount} billed · Grand Total{' '}
                   <strong className="font-mono text-foreground">{formatINR(totals.grandTotal)}</strong>
@@ -3842,16 +4211,21 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
             <div className="p-4 grid grid-cols-1 gap-2">
               <button
                 type="button"
+                autoFocus
                 onClick={() => {
                   setMargSavePromptOpen(false);
                   void handleSave();
                 }}
-                className="inline-flex h-10 items-center justify-between rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-700 px-4 text-xs font-bold text-white cursor-pointer"
+                className={`inline-flex h-10 items-center justify-between rounded-xl px-4 text-xs font-bold text-white cursor-pointer ${
+                  isAcquisition
+                    ? 'bg-[#0A2E2E] hover:bg-[#134E4A]'
+                    : 'bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-700'
+                }`}
               >
                 <span className="inline-flex items-center gap-2">
-                  <Save className="size-3.5" /> Save Proforma
+                  <Save className="size-3.5" /> Yes, Save Proforma
                 </span>
-                <kbd className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-[10px]">Enter / S</kbd>
+                <kbd className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-[10px]">Enter / Y</kbd>
               </button>
               <button
                 type="button"
@@ -3887,8 +4261,8 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
                 }}
                 className="inline-flex h-9 items-center justify-between rounded-xl px-4 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
               >
-                <span>Keep Editing Sheet</span>
-                <kbd className="rounded border border-border px-1.5 py-0.5 font-mono text-[10px]">Esc</kbd>
+                <span>No, Keep Editing</span>
+                <kbd className="rounded border border-border px-1.5 py-0.5 font-mono text-[10px]">Esc / N</kbd>
               </button>
             </div>
           </div>

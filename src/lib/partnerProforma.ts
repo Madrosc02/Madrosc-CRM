@@ -102,6 +102,7 @@ export interface PartnerProformaTotals {
   totalFreeQty: number;
   subtotalAmount: number;
   discountTotal: number;
+  cashDiscountAmount: number;
   freeGoodsValue: number;
   taxableAmount: number;
   freightAmount: number;
@@ -606,21 +607,21 @@ export function computePartnerProformaTotals(params: {
   taxType: 'CGST_SGST' | 'IGST';
   freightAmount: number;
   freightGstPct: number;
+  billDiscount?: { mode: 'pct' | 'flat'; value: number } | null;
 }): PartnerProformaTotals {
-  const { items, taxType } = params;
+  const { items, taxType, billDiscount } = params;
   const freightAmount = Math.max(0, round2(Number(params.freightAmount) || 0));
   const freightGstPct = Math.max(0, Math.min(28, Number(params.freightGstPct) || 0));
   const freightGstAmount = freightAmount > 0 ? round2((freightAmount * freightGstPct) / 100) : 0;
 
   let subtotalAmount = 0;
-  let taxableItemsTotal = 0;
+  let taxableItemsBeforeBillDisc = 0;
   let freeGoodsValue = 0;
-  let itemsGstTotal = 0;
   let totalQty = 0;
   let totalFreeQty = 0;
   let billedLineCount = 0;
 
-  const slabMap = new Map<number, number>();
+  const itemSlabMap = new Map<number, number>();
 
   for (const raw of items) {
     const row = recalcPartnerRow(raw);
@@ -629,12 +630,33 @@ export function computePartnerProformaTotals(params: {
       totalQty += row.qtyInput;
       totalFreeQty += row.freeQty;
       subtotalAmount += round2(row.qtyInput * row.appliedRate);
-      taxableItemsTotal += row.taxableAmount;
+      taxableItemsBeforeBillDisc += row.taxableAmount;
       freeGoodsValue += round2(row.freeQty * row.appliedRate);
-      itemsGstTotal += row.gstAmount;
-      slabMap.set(row.gstPct, round2((slabMap.get(row.gstPct) || 0) + row.taxableAmount));
+      itemSlabMap.set(row.gstPct, round2((itemSlabMap.get(row.gstPct) || 0) + row.taxableAmount));
     }
   }
+
+  taxableItemsBeforeBillDisc = round2(taxableItemsBeforeBillDisc);
+  let cashDiscountAmount = 0;
+  if (billDiscount && (Number(billDiscount.value) || 0) > 0 && taxableItemsBeforeBillDisc > 0) {
+    const rawVal = Math.max(0, Number(billDiscount.value) || 0);
+    cashDiscountAmount =
+      billDiscount.mode === 'pct'
+        ? round2(Math.min(taxableItemsBeforeBillDisc, (taxableItemsBeforeBillDisc * Math.min(99, rawVal)) / 100))
+        : round2(Math.min(taxableItemsBeforeBillDisc, rawVal));
+  }
+
+  const taxableItemsAfterBillDisc = round2(Math.max(0, taxableItemsBeforeBillDisc - cashDiscountAmount));
+  const slabRatio =
+    taxableItemsBeforeBillDisc > 0 && cashDiscountAmount > 0
+      ? taxableItemsAfterBillDisc / taxableItemsBeforeBillDisc
+      : 1;
+
+  const slabMap = new Map<number, number>();
+  for (const [pct, slabVal] of itemSlabMap.entries()) {
+    slabMap.set(pct, round2(slabVal * slabRatio));
+  }
+  const taxableItemsTotal = taxableItemsAfterBillDisc;
 
   if (freightAmount > 0 && freightGstPct > 0) {
     slabMap.set(freightGstPct, round2((slabMap.get(freightGstPct) || 0) + freightAmount));
@@ -642,7 +664,6 @@ export function computePartnerProformaTotals(params: {
 
   const discountTotal = round2(Math.max(0, subtotalAmount - taxableItemsTotal));
   const combinedTaxable = round2(taxableItemsTotal + freightAmount);
-  const totalTaxAmount = round2(itemsGstTotal + freightGstAmount);
 
   const gstSlabs: GstSlabSummary[] = Array.from(slabMap.entries())
     .sort((a, b) => a[0] - b[0])
@@ -675,6 +696,7 @@ export function computePartnerProformaTotals(params: {
     taxType === 'CGST_SGST' ? round2(gstSlabs.reduce((s, x) => s + x.sgstAmount, 0)) : 0;
   const igstAmount =
     taxType === 'IGST' ? round2(gstSlabs.reduce((s, x) => s + x.igstAmount, 0)) : 0;
+  const totalTaxAmount = round2(cgstAmount + sgstAmount + igstAmount);
 
   const rawTotal = round2(combinedTaxable + totalTaxAmount);
   const grandTotal = Math.round(rawTotal);
@@ -687,6 +709,7 @@ export function computePartnerProformaTotals(params: {
     totalFreeQty,
     subtotalAmount: round2(subtotalAmount),
     discountTotal,
+    cashDiscountAmount,
     freeGoodsValue: round2(freeGoodsValue),
     taxableAmount: round2(taxableItemsTotal),
     freightAmount,
@@ -828,6 +851,9 @@ export async function exportPartnerProformaXlsx(
     ]),
     [],
     ['', '', '', '', '', '', '', '', '', '', '', 'Subtotal (₹)', proforma.subtotalAmount],
+    ...(round2(Math.max(0, (proforma.subtotalAmount || 0) - (proforma.taxableAmount || 0))) > 0
+      ? [['', '', '', '', '', '', '', '', '', '', '', 'Discount (₹)', -round2(Math.max(0, (proforma.subtotalAmount || 0) - (proforma.taxableAmount || 0)))]]
+      : []),
     ['', '', '', '', '', '', '', '', '', '', '', 'Taxable (₹)', proforma.taxableAmount],
     ['', '', '', '', '', '', '', '', '', '', '', 'Freight (₹)', proforma.freightAmount || 0],
     ...(proforma.taxType === 'CGST_SGST'
