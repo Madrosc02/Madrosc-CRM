@@ -131,11 +131,14 @@ export const LEAD_SEGMENTS = [
 ] as const;
 
 export const LEAD_LOST_REASONS = [
+  'Wrong Number / Invalid Lead',
+  'Not Interested / Refused',
   'District Locked',
   'Price / Margin Mismatch',
   'No Drug License',
+  'Already Existing Partner',
   'Competitor Chosen',
-  'Unresponsive',
+  'Unresponsive (3+ Attempts)',
   'Other',
 ] as const;
 
@@ -678,20 +681,50 @@ export const DIALER_DISPOSITIONS = [
 ] as const;
 
 export function isConnectedDisposition(disposition: string): boolean {
-  return disposition.startsWith('Connected');
+  const matched = UNIFIED_CALL_OUTCOMES.find(
+    (o) => o.outcome.toLowerCase() === String(disposition || '').trim().toLowerCase(),
+  );
+  if (matched) return matched.isConnected;
+  return /^(connected|interested|price\s*list|sample|dl\s)/i.test(disposition || '');
 }
 
 export function computeNextReadinessScore(lead: Lead, disposition: string): number {
   let score = Number.isFinite(lead.readinessScore) ? lead.readinessScore : 50;
-  if (disposition === 'Connected — High Interest') score = Math.max(score + 12, 82);
-  else if (disposition === 'Connected — Price List Sent') score = Math.max(score + 6, 70);
-  else if (disposition === 'Connected — Sample Requested') score = Math.max(score + 10, 78);
-  else if (disposition === 'Connected — DL Under Process') score = Math.max(score + 5, 72);
-  else if (disposition === 'Callback Requested') score = Math.min(95, score + 2);
-  else if (disposition.startsWith('Busy')) score = Math.max(25, score - 3);
-  else if (disposition === 'Not Qualified / Lost') score = 15;
+  const d = String(disposition || '').trim();
 
-  if (lead.licenseReadiness === 'Verified 20B/21B + GST') score = Math.min(100, Math.max(score, 75));
+  if (d === 'Interested — Pitching' || d === 'Connected — High Interest') {
+    score = Math.max(score + 12, 82);
+  } else if (d === 'DL Verified / Ready to Close') {
+    score = Math.max(score + 16, 88);
+  } else if (
+    d === 'Price List / Proforma Requested' ||
+    d === 'Connected — Price List / Proforma' ||
+    d === 'Connected — Price List Sent'
+  ) {
+    score = Math.max(score + 8, 74);
+  } else if (d === 'Sample Kit Requested' || d === 'Connected — Sample Requested') {
+    score = Math.max(score + 10, 78);
+  } else if (d === 'Connected — DL Under Process') {
+    score = Math.max(score + 5, 72);
+  } else if (d === 'Connected — Callback Requested' || d === 'Callback Requested') {
+    score = Math.min(95, Math.max(score + 3, 62));
+  } else if (
+    d === 'No Answer / Ringing / Switched Off' ||
+    d === 'Callback / Busy / No Answer' ||
+    d.startsWith('Busy')
+  ) {
+    score = Math.max(20, score - 5);
+  } else if (d === 'Wrong Number / Not Interested / Lost' || d === 'Not Qualified / Lost') {
+    score = 10;
+  }
+
+  if (
+    lead.licenseReadiness === 'Verified 20B/21B + GST' &&
+    d !== 'Wrong Number / Not Interested / Lost' &&
+    d !== 'Not Qualified / Lost'
+  ) {
+    score = Math.min(100, Math.max(score, 75));
+  }
   return Math.max(0, Math.min(100, Math.round(score)));
 }
 
@@ -971,56 +1004,284 @@ export const RATE_APPROVAL_REQUEST_TYPES = [
   'Bonus Promo Kit',
 ] as const;
 
-export const UNIFIED_CALL_OUTCOMES: {
+export interface UnifiedCallOutcomeSpec {
   outcome: string;
+  shortLabel: string;
   targetStage: LeadStage | null;
   stageHint: string;
   isConnected: boolean;
+  isTerminal: boolean;
+  group: 'connected' | 'retry_or_exit';
+  shortcutKey: string;
   defaultFollowupHours: number | null;
-}[] = [
+  actionSuggestion?: 'proforma' | 'sample' | 'onboard' | null;
+}
+
+export const UNIFIED_CALL_OUTCOMES: UnifiedCallOutcomeSpec[] = [
   {
-    outcome: 'Connected — High Interest',
+    outcome: 'Interested — Pitching',
+    shortLabel: 'Interested — Pitching',
     targetStage: 'Pitching & Negotiation',
     stageHint: 'Moves to Pitching & Negotiation',
     isConnected: true,
+    isTerminal: false,
+    group: 'connected',
+    shortcutKey: '1',
     defaultFollowupHours: 24,
+    actionSuggestion: null,
   },
   {
-    outcome: 'Connected — Price List / Proforma',
+    outcome: 'Price List / Proforma Requested',
+    shortLabel: 'Price List / Proforma',
     targetStage: 'Price List / Sample Kit Sent',
-    stageHint: 'Moves to Price List / Sample Kit Sent',
+    stageHint: 'Moves to Price List / Sample Sent',
     isConnected: true,
+    isTerminal: false,
+    group: 'connected',
+    shortcutKey: '2',
     defaultFollowupHours: 48,
+    actionSuggestion: 'proforma',
   },
   {
-    outcome: 'Connected — Sample Requested',
+    outcome: 'Sample Kit Requested',
+    shortLabel: 'Sample Kit Requested',
     targetStage: 'Price List / Sample Kit Sent',
-    stageHint: 'Moves to Price List / Sample Kit Sent',
+    stageHint: 'Moves to Price List / Sample Sent',
     isConnected: true,
+    isTerminal: false,
+    group: 'connected',
+    shortcutKey: '3',
     defaultFollowupHours: 72,
+    actionSuggestion: 'sample',
   },
   {
-    outcome: 'Connected — DL Under Process',
-    targetStage: 'Qualified',
-    stageHint: 'Moves to Qualified',
+    outcome: 'DL Verified / Ready to Close',
+    shortLabel: 'DL Verified / Ready to Close',
+    targetStage: 'Monopoly Reserved',
+    stageHint: 'Moves to Closing / Docs Pending',
     isConnected: true,
-    defaultFollowupHours: 48,
+    isTerminal: false,
+    group: 'connected',
+    shortcutKey: '4',
+    defaultFollowupHours: 24,
+    actionSuggestion: 'onboard',
   },
   {
-    outcome: 'Callback / Busy / No Answer',
+    outcome: 'Connected — Callback Requested',
+    shortLabel: 'Callback Requested (Spoken)',
+    targetStage: 'Qualified',
+    stageHint: 'Holds stage (moves New → Qualified)',
+    isConnected: true,
+    isTerminal: false,
+    group: 'connected',
+    shortcutKey: '5',
+    defaultFollowupHours: 24,
+    actionSuggestion: null,
+  },
+  {
+    outcome: 'No Answer / Ringing / Switched Off',
+    shortLabel: 'No Answer / Busy / Switched Off',
     targetStage: null,
-    stageHint: 'No Stage Change · Retry +2h',
+    stageHint: 'No Stage Change · Retry Business Hrs',
     isConnected: false,
+    isTerminal: false,
+    group: 'retry_or_exit',
+    shortcutKey: '6',
     defaultFollowupHours: 2,
+    actionSuggestion: null,
   },
   {
-    outcome: 'Not Qualified / Lost',
+    outcome: 'Wrong Number / Not Interested / Lost',
+    shortLabel: 'Wrong Number / Not Interested / Lost',
     targetStage: 'Lost',
-    stageHint: 'Marks Lead as Lost',
+    stageHint: 'Locks Lead as Lost',
     isConnected: false,
+    isTerminal: true,
+    group: 'retry_or_exit',
+    shortcutKey: '7',
     defaultFollowupHours: null,
+    actionSuggestion: null,
   },
 ];
+
+const STAGE_PROGRESS_RANK: Record<LeadStage, number> = {
+  New: 0,
+  Qualified: 1,
+  'Price List / Sample Kit Sent': 2,
+  'Pitching & Negotiation': 3,
+  'Monopoly Reserved': 4,
+  Converted: 5,
+  Lost: -1,
+};
+
+/**
+ * Resolves the authoritative pipeline stage from selected Call Outcome & optional manual adjustment:
+ * - Terminal outcomes (Wrong Number / Lost) ALWAYS lock stage to 'Lost' (prevents Lost + Qualified contradiction).
+ * - Unconnected outcomes (No Answer) NEVER auto-advance or allow jumping forward into Pitching/Closing stages.
+ * - Callback Requested preserves higher stages (e.g. won't downgrade Pitching back to Qualified).
+ */
+export function resolveSmartPipelineStage(params: {
+  currentStage: LeadStage;
+  selectedOutcomeIdx: number | null;
+  manualStage: LeadStage | '';
+}): {
+  effectiveStage: LeadStage | undefined;
+  isLockedTerminal: boolean;
+  blockedInvalidAdvance: boolean;
+  source: 'auto' | 'manual' | 'none';
+} {
+  const { currentStage, selectedOutcomeIdx, manualStage } = params;
+  if (selectedOutcomeIdx === null || !UNIFIED_CALL_OUTCOMES[selectedOutcomeIdx]) {
+    return {
+      effectiveStage: undefined,
+      isLockedTerminal: false,
+      blockedInvalidAdvance: false,
+      source: 'none',
+    };
+  }
+
+  const opt = UNIFIED_CALL_OUTCOMES[selectedOutcomeIdx];
+  if (opt.isTerminal || opt.targetStage === 'Lost') {
+    return {
+      effectiveStage: 'Lost',
+      isLockedTerminal: true,
+      blockedInvalidAdvance: false,
+      source: 'auto',
+    };
+  }
+
+  if (manualStage) {
+    if (!opt.isConnected && STAGE_PROGRESS_RANK[manualStage] > STAGE_PROGRESS_RANK[currentStage] && manualStage !== 'Lost') {
+      return {
+        effectiveStage: currentStage,
+        isLockedTerminal: false,
+        blockedInvalidAdvance: true,
+        source: 'auto',
+      };
+    }
+    return {
+      effectiveStage: manualStage,
+      isLockedTerminal: false,
+      blockedInvalidAdvance: false,
+      source: 'manual',
+    };
+  }
+
+  if (!opt.targetStage) {
+    return {
+      effectiveStage: currentStage,
+      isLockedTerminal: false,
+      blockedInvalidAdvance: false,
+      source: 'auto',
+    };
+  }
+
+  // Prevent 'Connected — Callback Requested' or earlier-tier outcomes from regressing a hot closing lead backward
+  const nextRank = STAGE_PROGRESS_RANK[opt.targetStage] ?? 0;
+  const curRank = STAGE_PROGRESS_RANK[currentStage] ?? 0;
+  if (curRank > nextRank && opt.targetStage === 'Qualified') {
+    return {
+      effectiveStage: currentStage,
+      isLockedTerminal: false,
+      blockedInvalidAdvance: false,
+      source: 'auto',
+    };
+  }
+
+  return {
+    effectiveStage: opt.targetStage,
+    isLockedTerminal: false,
+    blockedInvalidAdvance: false,
+    source: 'auto',
+  };
+}
+
+export interface OutcomeNoteContradiction {
+  kind: 'wrong_number' | 'no_answer';
+  suggestedOutcomeIdx: number;
+  message: string;
+  buttonLabel: string;
+}
+
+/**
+ * Prevents logging "not answering" or "wrong number" notes under a Connected outcome.
+ */
+export function detectOutcomeNoteContradiction(
+  selectedOutcome: UnifiedCallOutcomeSpec | null,
+  notes: string,
+): OutcomeNoteContradiction | null {
+  if (!selectedOutcome || !selectedOutcome.isConnected) return null;
+  const text = String(notes || '').trim();
+  if (!text) return null;
+
+  if (/\b(wrong\s*no|wrog\s*no|wrog\s*number|wrong\s*number|invalid\s*number|not\s*in\s*pharma|galat\s*number)\b/i.test(text)) {
+    const idx = UNIFIED_CALL_OUTCOMES.findIndex((o) => o.isTerminal);
+    return {
+      kind: 'wrong_number',
+      suggestedOutcomeIdx: idx >= 0 ? idx : 6,
+      message: 'Notes indicate a wrong/invalid number while a Connected outcome is selected.',
+      buttonLabel: 'Switch to Wrong Number / Lost [7]',
+    };
+  }
+
+  if (
+    /\b(not\s*answ(?:er(?:ing)?|r(?:ing)?)?|no\s*answer|unanswered|did\s*not\s*(?:pick|answer)|call\s*(?:nahi|nhi)\s*uthaya|switch(?:ed)?\s*off|not\s*reachable|ringing\s*only)\b/i.test(
+      text,
+    )
+  ) {
+    const idx = UNIFIED_CALL_OUTCOMES.findIndex((o) => o.group === 'retry_or_exit' && !o.isTerminal);
+    return {
+      kind: 'no_answer',
+      suggestedOutcomeIdx: idx >= 0 ? idx : 5,
+      message: 'Notes suggest the prospect did not pick up — avoid inflating Connect & Readiness KPIs.',
+      buttonLabel: 'Switch to No Answer / Busy [6]',
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Clamps any scheduled follow-up within prime Pharma PCD calling hours (09:30 AM – 07:30 PM local/IST).
+ * Never schedules a middle-of-the-night callback like 12:04 AM.
+ */
+export function clampToBusinessHours(date: Date): Date {
+  const d = new Date(date.getTime());
+  d.setSeconds(0, 0);
+  const mins = d.getHours() * 60 + d.getMinutes();
+  const OPEN_MINS = 9 * 60 + 30;
+  const CLOSE_MINS = 19 * 60 + 30;
+  if (mins < OPEN_MINS) {
+    d.setHours(10, 30, 0, 0);
+  } else if (mins > CLOSE_MINS) {
+    d.setDate(d.getDate() + 1);
+    d.setHours(10, 30, 0, 0);
+  }
+  return d;
+}
+
+/**
+ * Computes a business-hours-safe follow-up Date given hours from now.
+ */
+export function computeBusinessHoursFollowupDate(
+  hoursFromNow: number,
+  now: Date = new Date(),
+): Date {
+  if (hoursFromNow >= 24) {
+    const days = Math.max(1, Math.round(hoursFromNow / 24));
+    const target = new Date(now.getTime());
+    target.setDate(target.getDate() + days);
+    const curMins = now.getHours() * 60 + now.getMinutes();
+    if (curMins < 9 * 60 + 30 || curMins > 19 * 60 + 30) {
+      target.setHours(11, 0, 0, 0);
+    } else {
+      target.setSeconds(0, 0);
+    }
+    return target;
+  }
+  const raw = new Date(now.getTime() + hoursFromNow * 3_600_000);
+  return clampToBusinessHours(raw);
+}
 
 export function parseSchemeRatio(schemeLabel: string): { paid: number; free: number } {
   const m = String(schemeLabel || '').match(/(\d+)\s*\+\s*(\d+)/);

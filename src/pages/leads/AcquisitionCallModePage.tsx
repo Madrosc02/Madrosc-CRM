@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity,
+  AlertTriangle,
+  ArrowRight,
   Award,
   BadgePercent,
   Calculator,
@@ -23,6 +25,7 @@ import {
   Gift,
   Info,
   Layers,
+  Lock,
   Mic,
   MicOff,
   Newspaper,
@@ -53,6 +56,7 @@ import { useLeads } from '../../contexts/LeadsContext';
 import { useToast } from '../../contexts/ToastContext';
 import { useNotifications } from '../../components/notifications/GlobalNotificationCenter';
 import {
+  detectOutcomeNoteContradiction,
   formatBusinessProfileLabel,
   formatDurationMmSs,
   formatLeadStageLabel,
@@ -62,6 +66,7 @@ import {
   LEAD_LOST_REASONS,
   LEAD_STAGES,
   matchProductsToProspectDemand,
+  resolveSmartPipelineStage,
   UNIFIED_CALL_OUTCOMES,
 } from '../../lib/leadsEngine';
 import { formatINR, formatLakhs } from '../../lib/currencyFormat';
@@ -102,6 +107,7 @@ import {
   useAIRemarkPolish,
 } from '../../components/common/AIRemarkPolisher';
 import {
+  computeBusinessHoursFollowupDate,
   emitScheduleUpdated,
   FollowUpDateTimePicker,
   formatCallbackIst,
@@ -298,7 +304,7 @@ export const AcquisitionCallModePage: React.FC = () => {
 
   // Tab 2 (Activity & Call Log) State
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilterId>('all');
-  const [selectedOutcomeIdx, setSelectedOutcomeIdx] = useState(0);
+  const [selectedOutcomeIdx, setSelectedOutcomeIdx] = useState<number | null>(null);
   const [overrideStageOpen, setOverrideStageOpen] = useState(false);
   const [manualStage, setManualStage] = useState<LeadStage | ''>('');
   const [lostReason, setLostReason] = useState<string>(LEAD_LOST_REASONS[0]);
@@ -335,17 +341,17 @@ export const AcquisitionCallModePage: React.FC = () => {
     const idxMap: Record<string, number> = {
       'High Interest': 0,
       'Quote Sent': 1,
-      'Order Taken': 1,
+      'Order Taken': 3,
       'Payment Promised': 1,
       'Sample Requested': 2,
-      'DL Under Process': 3,
-      'No Answer': 4,
+      'DL Under Process': 4,
+      'No Answer': 5,
     };
     const nextIdx = idxMap[hint];
     if (nextIdx !== undefined && UNIFIED_CALL_OUTCOMES[nextIdx]) {
-      setSelectedOutcomeIdx(nextIdx);
+      handleSelectOutcome(nextIdx);
       const outcome = UNIFIED_CALL_OUTCOMES[nextIdx];
-      addToast(`Outcome selected: ${outcome.outcome}`, 'info');
+      addToast(`Outcome selected: ${outcome.shortLabel}`, 'info');
     }
   };
 
@@ -536,22 +542,22 @@ export const AcquisitionCallModePage: React.FC = () => {
 
   const currentLead = activeQueue[safeIndex] || null;
 
-  // Reset per-lead drafts when lead changes
+  // Reset per-lead drafts when lead changes (deliberately start with NO outcome pre-selected!)
   useEffect(() => {
     if (!currentLead) return;
     setDemandNotesDraft(currentLead.demandNotes || '');
     setEditingDemandNotes(false);
-    setSelectedOutcomeIdx(0);
+    setSelectedOutcomeIdx(null);
     setOverrideStageOpen(false);
     setManualStage('');
+    setLostReason(LEAD_LOST_REASONS[0]);
     setCallNotes('');
     setNotesQualityError(null);
     cardOpenedAtRef.current = Date.now();
     usedAiPolishRef.current = false;
     setIsTimerRunning(false);
     setCallDurationSecs(0);
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
+    const tomorrow = computeBusinessHoursFollowupDate(24);
     tomorrow.setHours(11, 0, 0, 0);
     setNextFollowup(toLocalDatetimeInputValue(tomorrow));
   }, [currentLead?.id]);
@@ -619,10 +625,28 @@ export const AcquisitionCallModePage: React.FC = () => {
 
   const sla = currentLead ? getSlaStatus(currentLead) : null;
   const ageInfo = currentLead ? getLeadAgeInfo(currentLead.createdAt) : null;
-  const selectedOutcome = UNIFIED_CALL_OUTCOMES[selectedOutcomeIdx] || UNIFIED_CALL_OUTCOMES[0];
-  const effectiveNextStage: LeadStage | undefined = overrideStageOpen && manualStage
-    ? manualStage
-    : selectedOutcome.targetStage ?? undefined;
+  const selectedOutcome =
+    selectedOutcomeIdx !== null ? UNIFIED_CALL_OUTCOMES[selectedOutcomeIdx] || null : null;
+  const stageResolution = useMemo(() => {
+    if (!currentLead) {
+      return {
+        effectiveStage: undefined as LeadStage | undefined,
+        isLockedTerminal: false,
+        blockedInvalidAdvance: false,
+        source: 'none' as const,
+      };
+    }
+    return resolveSmartPipelineStage({
+      currentStage: currentLead.stage,
+      selectedOutcomeIdx,
+      manualStage: overrideStageOpen ? manualStage : '',
+    });
+  }, [currentLead, selectedOutcomeIdx, overrideStageOpen, manualStage]);
+  const effectiveNextStage = stageResolution.effectiveStage;
+  const noteContradiction = useMemo(
+    () => detectOutcomeNoteContradiction(selectedOutcome, callNotes),
+    [selectedOutcome, callNotes],
+  );
 
   const leadInteractionStats = useMemo(() => {
     if (!currentLead) {
@@ -895,20 +919,93 @@ export const AcquisitionCallModePage: React.FC = () => {
   };
 
   const applyFollowupPresetHours = (hoursFromNow: number | null, tomorrowElevenAm = false) => {
-    const dt = new Date();
     if (tomorrowElevenAm) {
+      const dt = new Date();
       dt.setDate(dt.getDate() + 1);
       dt.setHours(11, 0, 0, 0);
-    } else if (hoursFromNow !== null) {
-      dt.setHours(dt.getHours() + hoursFromNow);
+      setNextFollowup(toLocalDatetimeInputValue(dt));
+      return;
     }
-    setNextFollowup(toLocalDatetimeInputValue(dt));
+    if (hoursFromNow !== null) {
+      const safeDt = computeBusinessHoursFollowupDate(hoursFromNow);
+      setNextFollowup(toLocalDatetimeInputValue(safeDt));
+    }
   };
 
-  const handleLogCall = async (advanceAfterSave: boolean) => {
-    if (!currentLead || isLoggingCall) return;
+  const handleSelectOutcome = (idx: number) => {
+    const opt = UNIFIED_CALL_OUTCOMES[idx];
+    if (!opt) return;
+    setSelectedOutcomeIdx(idx);
+    if (opt.isTerminal) {
+      setOverrideStageOpen(false);
+      setManualStage('');
+      if (/\b(wrong|wrog|invalid|galat)\b/i.test(callNotes)) {
+        setLostReason('Wrong Number / Invalid Lead');
+      }
+    } else if (!opt.isConnected && overrideStageOpen && manualStage) {
+      // Clear forward stages automatically when picking an unconnected disposition
+      if (
+        manualStage === 'Price List / Sample Kit Sent' ||
+        manualStage === 'Pitching & Negotiation' ||
+        manualStage === 'Monopoly Reserved'
+      ) {
+        setManualStage('');
+      }
+    }
+    if (opt.defaultFollowupHours !== null) {
+      applyFollowupPresetHours(opt.defaultFollowupHours);
+    }
+    setNotesQualityError(null);
+  };
 
-    // Phase 10: Smart Remark Quality Guard (Connected outcomes only; No Answer/Busy stay 1-click fast!)
+  // Keyboard shortcuts [1]-[7] on Activity tab to pick call outcomes in <1s
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (activeTab !== 'activity') return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (
+        editLeadOpen ||
+        onboardState ||
+        sampleModalOpen ||
+        marginModalOpen ||
+        collateralDrawerOpen ||
+        battlecardsDrawerOpen ||
+        approvalModalOpen ||
+        dossierLeadId
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const num = Number(e.key);
+      if (Number.isInteger(num) && num >= 1 && num <= UNIFIED_CALL_OUTCOMES.length) {
+        e.preventDefault();
+        handleSelectOutcome(num - 1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  const handleLogCall = async (
+    advanceAfterSave: boolean,
+    postAction: 'proforma' | 'onboard' | null = null,
+  ) => {
+    if (!currentLead || isLoggingCall) return;
+    if (!selectedOutcome) {
+      addToast('Select a Call Outcome (1–7) before saving this call.', 'error');
+      return;
+    }
+
+    // Phase 10: Smart Remark Quality Guard (Connected outcomes only; No Answer/Busy/Wrong Number stay 1-click fast!)
     const quality = checkRemarkQuality(selectedOutcome.outcome, callNotes);
     if (!quality.ok) {
       setNotesQualityError(quality.reason || 'Please enter a short meaningful note.');
@@ -916,12 +1013,13 @@ export const AcquisitionCallModePage: React.FC = () => {
     }
     setNotesQualityError(null);
     setIsLoggingCall(true);
+    const savedLead = currentLead;
     const prevStage = currentLead.stage;
     const dwellSecs = Math.max(0, Math.round((Date.now() - cardOpenedAtRef.current) / 1000));
     try {
       const lostSuffix =
         effectiveNextStage === 'Lost' && lostReason ? ` [Reason: ${lostReason}]` : '';
-      const composedSummary = `${callNotes.trim() || selectedOutcome.outcome}${lostSuffix}`;
+      const composedSummary = `${callNotes.trim() || (effectiveNextStage === 'Lost' ? lostReason : selectedOutcome.outcome)}${lostSuffix}`;
       const followIso =
         effectiveNextStage === 'Lost'
           ? undefined
@@ -1006,11 +1104,17 @@ export const AcquisitionCallModePage: React.FC = () => {
       });
       addToast(
         followIso
-          ? `Logged "${selectedOutcome.outcome}" · Alarm set for ${formatCallbackIst(followIso)}`
-          : `Logged "${selectedOutcome.outcome}" for ${currentLead.firmName}`,
+          ? `Logged "${selectedOutcome.shortLabel}" · Alarm set for ${formatCallbackIst(followIso)}`
+          : `Logged "${selectedOutcome.shortLabel}" for ${savedLead.firmName}`,
         'success',
       );
-      if (queueFilter === 'new_uncalled') {
+      if (postAction === 'proforma') {
+        navigate(`/leads/proforma?leadId=${savedLead.id}`);
+      } else if (postAction === 'onboard') {
+        const newestConvertible =
+          leadSavedProformas.find((pf) => canConvertProformaRecord(pf)) || null;
+        setOnboardState({ lead: savedLead, initialProforma: newestConvertible });
+      } else if (queueFilter === 'new_uncalled') {
         // Lead immediately graduates out of New Uncalled — land cleanly on the next untouched lead
         setPinnedLeadId(null);
         setCursor(Math.min(safeIndex, Math.max(0, activeQueue.length - 2)));
@@ -2202,41 +2306,69 @@ export const AcquisitionCallModePage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Call Outcome & Auto-Stage 2x3 Tile Grid */}
-                <div className="space-y-1.5">
-                  <label className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Call outcome &amp; auto-stage
-                  </label>
+                {/* Smart Call Outcome & Funnel Stage Engine */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Call outcome (Keys 1–7)
+                    </label>
+                    <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500">
+                      {selectedOutcome ? (selectedOutcome.isConnected ? 'Connected' : 'Unconnected / Exit') : 'Required'}
+                    </span>
+                  </div>
+
+                  {/* Group 1: Connected Outcomes (1–5) */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                     {UNIFIED_CALL_OUTCOMES.map((opt, idx) => {
                       const active = selectedOutcomeIdx === idx;
+                      const isLostCard = opt.isTerminal;
+                      const isRetryCard = opt.group === 'retry_or_exit' && !opt.isTerminal;
+                      const activeClasses = isLostCard
+                        ? 'border-rose-500 bg-rose-50/75 dark:bg-rose-950/35 text-slate-900 dark:text-white ring-1 ring-rose-500/25'
+                        : isRetryCard
+                          ? 'border-amber-500 bg-amber-50/75 dark:bg-amber-950/35 text-slate-900 dark:text-white ring-1 ring-amber-500/25'
+                          : 'border-[#0F6B54] bg-emerald-50/65 dark:bg-emerald-950/35 text-slate-900 dark:text-white ring-1 ring-emerald-500/25';
+                      const hintColor = isLostCard
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : isRetryCard
+                          ? 'text-amber-700 dark:text-amber-300'
+                          : 'text-[#0F6B54] dark:text-emerald-400';
+
                       return (
                         <button
                           key={opt.outcome}
                           type="button"
-                          onClick={() => {
-                            setSelectedOutcomeIdx(idx);
-                            if (opt.defaultFollowupHours !== null) {
-                              applyFollowupPresetHours(opt.defaultFollowupHours);
-                            }
-                          }}
+                          onClick={() => handleSelectOutcome(idx)}
                           className={`relative rounded-lg border p-2 text-left transition-colors cursor-pointer ${
+                            isLostCard || isRetryCard ? '' : ''
+                          } ${
                             active
-                              ? 'border-[#0F6B54] bg-emerald-50/60 dark:bg-emerald-950/35 text-slate-900 dark:text-white'
+                              ? activeClasses
                               : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/70'
                           }`}
                         >
                           <div className="flex items-start justify-between gap-1.5">
-                            <p className="text-[11.5px] font-semibold text-slate-900 dark:text-slate-100 leading-tight">
-                              {opt.outcome}
+                            <p className="text-[11px] font-semibold text-slate-900 dark:text-slate-100 leading-tight flex items-center gap-1.5">
+                              <kbd className="inline-flex size-4 shrink-0 items-center justify-center rounded border border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 font-mono text-[9.5px] font-bold text-slate-600 dark:text-slate-300">
+                                {opt.shortcutKey}
+                              </kbd>
+                              <span>{opt.shortLabel}</span>
                             </p>
                             {active && (
-                              <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-[#0F6B54] text-white">
+                              <span
+                                className={`inline-flex size-4 shrink-0 items-center justify-center rounded-full text-white ${
+                                  isLostCard
+                                    ? 'bg-rose-600'
+                                    : isRetryCard
+                                      ? 'bg-amber-600'
+                                      : 'bg-[#0F6B54]'
+                                }`}
+                              >
                                 <Check className="size-2.5" />
                               </span>
                             )}
                           </div>
-                          <p className="text-[10px] font-medium text-[#0F6B54] dark:text-emerald-400 mt-0.5">
+                          <p className={`text-[10px] font-medium mt-0.5 pl-5 ${hintColor}`}>
                             {opt.stageHint}
                           </p>
                         </button>
@@ -2244,54 +2376,166 @@ export const AcquisitionCallModePage: React.FC = () => {
                     })}
                   </div>
 
-                  {/* Manual Stage Override Toggle */}
-                  <div className="pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setOverrideStageOpen((v) => !v)}
-                      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[10.5px] font-semibold transition-colors cursor-pointer ${
-                        overrideStageOpen
-                          ? 'border-[#0E1715] bg-[#0E1715] text-white dark:border-emerald-500 dark:bg-emerald-700'
-                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
-                      }`}
-                    >
-                      <SlidersHorizontal className="size-3" />
-                      <span>Override stage manually</span>
-                      <ChevronDown className={`size-3 transition-transform ${overrideStageOpen ? 'rotate-180' : ''}`} />
-                    </button>
-                    {overrideStageOpen && (
+                  {/* Repeat Unanswered Escalation Prompt */}
+                  {selectedOutcome?.group === 'retry_or_exit' &&
+                    !selectedOutcome.isTerminal &&
+                    (currentLead.callAttempts || 0) >= 2 && (
+                      <div className="rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50/75 dark:bg-amber-950/35 px-2.5 py-1.5 text-[10.5px] font-medium text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
+                        <span>
+                          Attempt #{(currentLead.callAttempts || 0) + 1} without answer — consider marking Unresponsive.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const lostIdx = UNIFIED_CALL_OUTCOMES.findIndex((o) => o.isTerminal);
+                            if (lostIdx >= 0) {
+                              handleSelectOutcome(lostIdx);
+                              setLostReason('Unresponsive (3+ Attempts)');
+                            }
+                          }}
+                          className="shrink-0 rounded border border-amber-400 bg-white dark:bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200 cursor-pointer"
+                        >
+                          Mark Lost
+                        </button>
+                      </div>
+                    )}
+
+                  {/* Smart Pipeline Stage Transition Indicator */}
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/60 px-2.5 py-2 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="font-mono text-[9.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Stage
+                        </span>
+                        <span className="font-semibold text-slate-700 dark:text-slate-200">
+                          {formatLeadStageLabel(currentLead.stage)}
+                        </span>
+                        {effectiveNextStage && (
+                          <>
+                            <ArrowRight className="size-3 text-slate-400" />
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                effectiveNextStage === 'Lost'
+                                  ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-200'
+                                  : effectiveNextStage === 'Monopoly Reserved'
+                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200'
+                                    : 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-200'
+                              }`}
+                            >
+                              {formatLeadStageLabel(effectiveNextStage)}
+                            </span>
+                            <span className="text-[9.5px] font-semibold uppercase text-slate-400">
+                              {stageResolution.isLockedTerminal
+                                ? 'Locked'
+                                : stageResolution.source === 'manual'
+                                  ? 'Manual'
+                                  : 'Auto'}
+                            </span>
+                          </>
+                        )}
+                      </div>
+
+                      {stageResolution.isLockedTerminal ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-600 dark:text-rose-400">
+                          <Lock className="size-2.5" /> Locked Lost
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!selectedOutcome}
+                          onClick={() => setOverrideStageOpen((v) => !v)}
+                          className="inline-flex items-center gap-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 disabled:opacity-45 cursor-pointer"
+                        >
+                          <SlidersHorizontal className="size-2.5" />
+                          <span>{overrideStageOpen ? 'Close' : 'Change'}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {overrideStageOpen && !stageResolution.isLockedTerminal && selectedOutcome && (
                       <select
                         value={manualStage}
                         onChange={(e) => setManualStage((e.target.value as LeadStage) || '')}
-                        className="mt-1.5 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-foreground"
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-foreground"
                       >
                         <option value="">Use Outcome Auto-Stage ({selectedOutcome.stageHint})</option>
-                        {LEAD_STAGES.filter((s) => s !== 'Converted').map((st) => (
-                          <option key={st} value={st}>
-                            {formatLeadStageLabel(st)}
-                          </option>
-                        ))}
+                        {LEAD_STAGES.filter((s) => s !== 'Converted').map((st) => {
+                          const disableForward =
+                            !selectedOutcome.isConnected &&
+                            (st === 'Price List / Sample Kit Sent' ||
+                              st === 'Pitching & Negotiation' ||
+                              st === 'Monopoly Reserved');
+                          return (
+                            <option key={st} value={st} disabled={disableForward}>
+                              {formatLeadStageLabel(st)}
+                              {disableForward ? ' (requires Connected call)' : ''}
+                            </option>
+                          );
+                        })}
                       </select>
                     )}
                   </div>
 
+                  {/* Fast 1-Click Lost Reason Chips */}
                   {effectiveNextStage === 'Lost' && (
-                    <div className="pt-1">
-                      <label className="text-[10px] font-bold uppercase text-rose-600">
-                        Lost reason
+                    <div className="rounded-lg border border-rose-200 dark:border-rose-800/70 bg-rose-50/50 dark:bg-rose-950/25 p-2.5 space-y-1.5">
+                      <label className="text-[10px] font-bold uppercase text-rose-700 dark:text-rose-300 block">
+                        Lost / Disqualification Reason *
                       </label>
-                      <select
-                        value={lostReason}
-                        onChange={(e) => setLostReason(e.target.value)}
-                        className="mt-0.5 w-full rounded-lg border border-rose-500/40 bg-background px-2.5 py-1.5 text-xs"
-                      >
-                        {LEAD_LOST_REASONS.map((r) => (
-                          <option key={r} value={r}>
-                            {r}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="flex flex-wrap gap-1">
+                        {LEAD_LOST_REASONS.map((r) => {
+                          const selected = lostReason === r;
+                          return (
+                            <button
+                              key={r}
+                              type="button"
+                              onClick={() => setLostReason(r)}
+                              className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+                                selected
+                                  ? 'border-rose-600 bg-rose-600 text-white'
+                                  : 'border-rose-200 dark:border-rose-800 bg-white dark:bg-slate-900 text-rose-800 dark:text-rose-200 hover:bg-rose-100/60'
+                              }`}
+                            >
+                              {r}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
+                  )}
+
+                  {/* Contextual Quick Workflow Strip */}
+                  {selectedOutcome?.actionSuggestion === 'proforma' && (
+                    <button
+                      type="button"
+                      disabled={isLoggingCall}
+                      onClick={() => void handleLogCall(false, 'proforma')}
+                      className="w-full flex items-center justify-between rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50/75 dark:bg-emerald-950/35 hover:bg-emerald-100 px-3 py-1.5 text-[11px] font-bold text-emerald-900 dark:text-emerald-100 cursor-pointer"
+                    >
+                      <span>Save Call &amp; Open Proforma Quote Builder</span>
+                      <ArrowRight className="size-3.5" />
+                    </button>
+                  )}
+                  {selectedOutcome?.actionSuggestion === 'sample' && (
+                    <button
+                      type="button"
+                      onClick={() => setSampleModalOpen(true)}
+                      className="w-full flex items-center justify-between rounded-lg border border-sky-300 dark:border-sky-700 bg-sky-50/75 dark:bg-sky-950/35 hover:bg-sky-100 px-3 py-1.5 text-[11px] font-bold text-sky-900 dark:text-sky-100 cursor-pointer"
+                    >
+                      <span>Dispatch Sample Kit Right Now</span>
+                      <ArrowRight className="size-3.5" />
+                    </button>
+                  )}
+                  {selectedOutcome?.actionSuggestion === 'onboard' && currentLead.stage !== 'Converted' && (
+                    <button
+                      type="button"
+                      disabled={isLoggingCall}
+                      onClick={() => void handleLogCall(false, 'onboard')}
+                      className="w-full flex items-center justify-between rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50/75 dark:bg-emerald-950/35 hover:bg-emerald-100 px-3 py-1.5 text-[11px] font-bold text-emerald-900 dark:text-emerald-100 cursor-pointer"
+                    >
+                      <span>Save Call &amp; Onboard Partner to CRM</span>
+                      <ArrowRight className="size-3.5" />
+                    </button>
                   )}
                 </div>
 
@@ -2357,6 +2601,21 @@ export const AcquisitionCallModePage: React.FC = () => {
                       {notesQualityError}
                     </p>
                   )}
+                  {noteContradiction && (
+                    <div className="rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 p-2 text-[10.5px] text-amber-900 dark:text-amber-200 space-y-1.5">
+                      <div className="flex items-start gap-1.5 font-medium">
+                        <AlertTriangle className="size-3.5 shrink-0 text-amber-600 mt-0.5" />
+                        <span>{noteContradiction.message}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectOutcome(noteContradiction.suggestedOutcomeIdx)}
+                        className="rounded border border-amber-400 bg-white dark:bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-amber-900 dark:text-amber-100 hover:bg-amber-100/70 cursor-pointer"
+                      >
+                        {noteContradiction.buttonLabel}
+                      </button>
+                    </div>
+                  )}
                   <AIRemarkSuggestionCard
                     isLoading={notesPolish.isLoading}
                     suggestion={notesPolish.suggestion}
@@ -2366,7 +2625,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                     onDismiss={notesPolish.dismissSuggestion}
                     undoAvailable={notesPolish.undoText !== null}
                     onUndo={notesPolish.undoApply}
-                    currentOutcomeLabel={UNIFIED_CALL_OUTCOMES[selectedOutcomeIdx]?.outcome || ''}
+                    currentOutcomeLabel={selectedOutcome?.outcome || ''}
                     onApplyFollowUpDate={(isoDate) => {
                       const smartTime = smartDefaultTimeForDate(isoDate);
                       setNextFollowup(`${isoDate}T${smartTime}`);
@@ -2391,15 +2650,19 @@ export const AcquisitionCallModePage: React.FC = () => {
                 <div className="flex flex-col gap-1.5">
                   <button
                     type="button"
-                    disabled={isLoggingCall}
+                    disabled={isLoggingCall || !selectedOutcome}
                     onClick={() => void handleLogCall(true)}
                     className="w-full rounded-lg bg-[#0F6B54] hover:bg-[#0D5B47] py-2.5 text-xs font-semibold text-white shadow-xs transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    {isLoggingCall ? 'Saving...' : 'Save & next lead →'}
+                    {isLoggingCall
+                      ? 'Saving...'
+                      : !selectedOutcome
+                        ? 'Select Call Outcome (1–7) to Save'
+                        : 'Save & next lead →'}
                   </button>
                   <button
                     type="button"
-                    disabled={isLoggingCall}
+                    disabled={isLoggingCall || !selectedOutcome}
                     onClick={() => void handleLogCall(false)}
                     className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 py-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
                   >

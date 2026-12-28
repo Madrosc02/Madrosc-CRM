@@ -1,5 +1,11 @@
 import React, { useMemo } from 'react';
 import { AlertTriangle, Bell, Calendar, Clock } from 'lucide-react';
+import {
+  clampToBusinessHours,
+  computeBusinessHoursFollowupDate,
+} from '../../lib/leadsEngine';
+
+export { clampToBusinessHours, computeBusinessHoursFollowupDate };
 
 export const SCHEDULE_UPDATED_EVENT = 'madrosc:schedule-updated';
 
@@ -44,14 +50,21 @@ export function roundUpToNext15Min(date: Date): Date {
 
 /**
  * Smart default time for a chosen date:
- * - Today -> current time + 1 hour rounded to next 15-minute mark
+ * - Today -> current time + 1 hour rounded to next 15-minute mark (clamped cleanly if evening)
  * - Future date -> 11:00 AM (prime Indian pharma business calling hour)
  */
 export function smartDefaultTimeForDate(dateStr: string): string {
   const todayStr = toLocalDateStr(new Date());
   if (dateStr === todayStr) {
     const d = new Date(Date.now() + 60 * 60_000);
-    return toLocalTimeStr(roundUpToNext15Min(d));
+    const rounded = roundUpToNext15Min(d);
+    if (rounded.getHours() * 60 + rounded.getMinutes() > 19 * 60 + 30) {
+      return '19:30';
+    }
+    if (rounded.getHours() * 60 + rounded.getMinutes() < 9 * 60 + 30) {
+      return '10:30';
+    }
+    return toLocalTimeStr(rounded);
   }
   return '11:00';
 }
@@ -77,11 +90,13 @@ export function buildFutureLocalDateTime(options: {
   daysFromToday?: number;
   hour?: number;
   minute?: number;
+  respectBusinessHours?: boolean;
 }): string {
   if (options.addMinutes !== undefined) {
-    const d = new Date(Date.now() + options.addMinutes * 60_000);
-    d.setSeconds(0, 0);
-    return toLocalDateTimeStr(d);
+    const raw = new Date(Date.now() + options.addMinutes * 60_000);
+    raw.setSeconds(0, 0);
+    const finalDt = options.respectBusinessHours ? clampToBusinessHours(raw) : raw;
+    return toLocalDateTimeStr(finalDt);
   }
   const d = new Date();
   d.setDate(d.getDate() + (options.daysFromToday ?? 1));
@@ -149,9 +164,9 @@ type PresetId = '15m' | '30m' | '1h' | '2h' | 'today5' | 'tmrw11';
 
 const PRESETS: { id: PresetId; label: string; compute: () => string }[] = [
   { id: '15m', label: '+15m', compute: () => buildFutureLocalDateTime({ addMinutes: 15 }) },
-  { id: '30m', label: '+30m', compute: () => buildFutureLocalDateTime({ addMinutes: 30 }) },
-  { id: '1h', label: '+1h', compute: () => buildFutureLocalDateTime({ addMinutes: 60 }) },
-  { id: '2h', label: '+2h', compute: () => buildFutureLocalDateTime({ addMinutes: 120 }) },
+  { id: '30m', label: '+30m', compute: () => buildFutureLocalDateTime({ addMinutes: 30, respectBusinessHours: true }) },
+  { id: '1h', label: '+1h', compute: () => buildFutureLocalDateTime({ addMinutes: 60, respectBusinessHours: true }) },
+  { id: '2h', label: '+2h', compute: () => buildFutureLocalDateTime({ addMinutes: 120, respectBusinessHours: true }) },
   {
     id: 'today5',
     label: 'Today 5 PM',
@@ -159,8 +174,7 @@ const PRESETS: { id: PresetId; label: string; compute: () => string }[] = [
       const target = new Date();
       target.setHours(17, 0, 0, 0);
       if (target.getTime() <= Date.now()) {
-        // If 5 PM already passed today, offer next 15m mark + 1h safely
-        return toLocalDateTimeStr(roundUpToNext15Min(new Date(Date.now() + 60 * 60_000)));
+        return toLocalDateTimeStr(clampToBusinessHours(roundUpToNext15Min(new Date(Date.now() + 60 * 60_000))));
       }
       return toLocalDateTimeStr(target);
     },

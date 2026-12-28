@@ -1582,11 +1582,23 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       let resolvedStage = params.nextStage;
       if (!resolvedStage) {
-        if (params.outcome === 'Not Qualified / Lost') resolvedStage = 'Lost';
-        else if (params.outcome === 'Connected — Price List Sent' && target.stage === 'New')
+        if (
+          params.outcome === 'Wrong Number / Not Interested / Lost' ||
+          params.outcome === 'Not Qualified / Lost'
+        ) {
+          resolvedStage = 'Lost';
+        } else if (
+          (params.outcome === 'Price List / Proforma Requested' ||
+            params.outcome === 'Connected — Price List / Proforma' ||
+            params.outcome === 'Connected — Price List Sent') &&
+          target.stage === 'New'
+        ) {
           resolvedStage = 'Price List / Sample Kit Sent';
-        else if (target.stage === 'New' && connected) resolvedStage = 'Qualified';
-        else resolvedStage = target.stage;
+        } else if (target.stage === 'New' && connected) {
+          resolvedStage = 'Qualified';
+        } else {
+          resolvedStage = target.stage;
+        }
       }
 
       const resolvedFollowup =

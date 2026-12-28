@@ -306,7 +306,7 @@ const JUNK_REMARKS = new Set([
 ]);
 
 const FAST_SKIP_OUTCOME_REGEX =
-  /(no\s*answer|busy|switched\s*off|not\s*reachable|ringing|unanswered|callback\s*\/\s*busy)/i;
+  /(no\s*answer|busy|switched\s*off|not\s*reachable|ringing|unanswered|callback\s*\/\s*busy|wrong\s*number|not\s*qualified|not\s*interested|lost)/i;
 
 /**
  * Smart Remark Quality Guard (Connected Calls Only).
