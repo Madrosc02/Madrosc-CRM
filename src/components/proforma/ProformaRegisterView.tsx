@@ -612,11 +612,29 @@ export const ProformaRegisterView: React.FC<ProformaRegisterViewProps> = ({
 
                       <td className="px-3 py-2.5">
                         <div className="flex flex-wrap items-center gap-1">
-                          <span
-                            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGE_MAP[effectiveStatus]}`}
-                          >
-                            {effectiveStatus}
-                          </span>
+                          {p.status === 'Converted' ? (
+                            p.finalizedByMarg || Boolean(p.margBillNo) ? (
+                              <span
+                                title="Superseded / finalized by authoritative Marg ERP upload"
+                                className="inline-flex items-center rounded-full border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:text-emerald-200"
+                              >
+                                Finalized in Marg ✓
+                              </span>
+                            ) : (
+                              <span
+                                title="Provisional CRM booking — will automatically finalize when Marg ERP data covering this date is uploaded"
+                                className="inline-flex items-center rounded-full border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200"
+                              >
+                                Converted · Temporary
+                              </span>
+                            )
+                          ) : (
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGE_MAP[effectiveStatus]}`}
+                            >
+                              {effectiveStatus}
+                            </span>
+                          )}
                           {p.status === 'Converted' && p.margBillNo && (
                             <span className="rounded bg-emerald-100 dark:bg-emerald-950/70 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-800 dark:text-emerald-300">
                               #{p.margBillNo}

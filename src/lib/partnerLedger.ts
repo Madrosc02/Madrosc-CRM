@@ -95,17 +95,29 @@ export function computePartnerLedger(params: {
   const trajectory = computePartnerTrajectory(customer, sales, now)
 
   const sortedInvoicesDesc = [...invoices]
-    .filter((i) => Number(i.totalAmount) > 0 && !Number.isNaN(parseDateMs(i.date)))
+    .filter(
+      (i) =>
+        !i.isSuperseded &&
+        i.reconciliationSource !== 'SUPERSEDED_BY_MARG' &&
+        Number(i.totalAmount) > 0 &&
+        !Number.isNaN(parseDateMs(i.date)),
+    )
     .sort((a, b) => parseDateMs(b.date) - parseDateMs(a.date))
 
   const sortedInvoicesAsc = [...sortedInvoicesDesc].reverse()
 
   const sortedSalesDesc = [...sales]
-    .filter((s) => Number(s.amount) > 0 && !Number.isNaN(parseDateMs(s.date)))
+    .filter((s) => !s.isSuperseded && Number(s.amount) > 0 && !Number.isNaN(parseDateMs(s.date)))
     .sort((a, b) => parseDateMs(b.date) - parseDateMs(a.date))
 
   const sortedPaymentsAsc = [...payments]
-    .filter((p) => Number(p.amount) > 0 && !Number.isNaN(parseDateMs(p.date)))
+    .filter(
+      (p) =>
+        !p.isSuperseded &&
+        p.reconciliationSource !== 'SUPERSEDED_BY_MARG' &&
+        Number(p.amount) > 0 &&
+        !Number.isNaN(parseDateMs(p.date)),
+    )
     .sort((a, b) => parseDateMs(a.date) - parseDateMs(b.date))
 
   // 1. Last Order Date & Amount (authoritative match with Interaction History's latest Invoice)

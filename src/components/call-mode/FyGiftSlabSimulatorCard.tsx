@@ -47,10 +47,11 @@ export const FyGiftSlabSimulatorCard: React.FC<FyGiftSlabSimulatorCardProps> = (
 
   const metrics = useMemo(() => {
     const activeInvoices = customerInvoices.filter(
-      (i) => i.reconciliationSource !== 'SUPERSEDED_BY_MARG',
+      (i) => !i.isSuperseded && i.reconciliationSource !== 'SUPERSEDED_BY_MARG',
     );
     const salesYtd = customerSales
       .filter((s) => {
+        if (s.isSuperseded) return false;
         const d = new Date(s.date);
         return !Number.isNaN(d.getTime()) && d >= fy.start && d <= fy.end;
       })

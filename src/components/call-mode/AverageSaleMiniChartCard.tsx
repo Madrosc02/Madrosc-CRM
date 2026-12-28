@@ -61,15 +61,16 @@ export const AverageSaleMiniChartCard: React.FC<AverageSaleMiniChartCardProps> =
 
     // Use invoices (excluding superseded) + sales fallback without double-counting
     const activeInvoices = customerInvoices.filter(
-      (i) => i.reconciliationSource !== 'SUPERSEDED_BY_MARG',
+      (i) => !i.isSuperseded && i.reconciliationSource !== 'SUPERSEDED_BY_MARG',
     );
-    const hasSalesInWindow = customerSales.some((s) => {
+    const activeSales = customerSales.filter((s) => !s.isSuperseded);
+    const hasSalesInWindow = activeSales.some((s) => {
       const ms = new Date(s.date).getTime();
       return !Number.isNaN(ms) && ms >= start.getTime() && ms <= end.getTime();
     });
 
     if (hasSalesInWindow) {
-      customerSales.forEach((s) => {
+      activeSales.forEach((s) => {
         const d = new Date(s.date);
         if (Number.isNaN(d.getTime()) || d < start || d > end) return;
         const k = monthKeyFromDate(d);

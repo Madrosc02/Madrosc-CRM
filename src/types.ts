@@ -147,11 +147,42 @@ export interface SpecialMoleculeDemand {
   createdAt: string;
 }
 
+export type DataAuthoritySource = 'marg_erp' | 'proforma_conversion' | 'manual_crm';
+
+export type MargBatchSyncType = 'sales' | 'payments' | 'item_sales' | 'combined';
+export type MargBatchReplaceScope = 'date_window' | 'all_history';
+
+export interface MargSyncBatch {
+  id: string;
+  uploadedBy?: string | null;
+  uploadedByName?: string | null;
+  fileName?: string | null;
+  syncType: MargBatchSyncType;
+  replaceScope: MargBatchReplaceScope;
+  dateFrom?: string | null;
+  dateTo?: string | null;
+  insertedCount: number;
+  supersededSalesCount: number;
+  supersededPaymentsCount: number;
+  supersededProvisionalCount: number;
+  status: 'completed' | 'rolled_back';
+  createdAt: string;
+  rolledBackAt?: string | null;
+}
+
 export interface Sale {
   id: string;
   customerId: string;
   amount: number;
   date: string; // ISO string
+  sourceProformaId?: string | null;
+  isProvisionalCrmSale?: boolean;
+  dataSource?: DataAuthoritySource;
+  isProvisional?: boolean;
+  isSuperseded?: boolean;
+  syncBatchId?: string | null;
+  supersededByBatchId?: string | null;
+  supersededAt?: string | null;
 }
 
 export interface Remark {
@@ -293,6 +324,13 @@ export interface InvoiceLineItem {
   gstPct: number;
   lineTotal: number;
   unitLandingCostSnapshot?: number | null;
+  dataSource?: DataAuthoritySource;
+  isProvisional?: boolean;
+  isSuperseded?: boolean;
+  skuSource?: 'marg_erp' | 'proforma_reference';
+  syncBatchId?: string | null;
+  supersededByBatchId?: string | null;
+  supersededAt?: string | null;
   isDemo?: boolean;
   createdAt?: string;
 }
@@ -321,6 +359,12 @@ export interface Invoice {
   margVoucherRef?: string;
   sourceProformaId?: string | null;
   isProvisionalCrmSale?: boolean;
+  dataSource?: DataAuthoritySource;
+  isProvisional?: boolean;
+  isSuperseded?: boolean;
+  syncBatchId?: string | null;
+  supersededByBatchId?: string | null;
+  supersededAt?: string | null;
   isDemo?: boolean;
   items: InvoiceItem[];
   lineItems?: InvoiceLineItem[];
@@ -342,6 +386,12 @@ export interface Payment {
   margVoucherRef?: string;
   sourceProformaId?: string | null;
   isProvisionalCrmSale?: boolean;
+  dataSource?: DataAuthoritySource;
+  isProvisional?: boolean;
+  isSuperseded?: boolean;
+  syncBatchId?: string | null;
+  supersededByBatchId?: string | null;
+  supersededAt?: string | null;
   isDemo?: boolean;
   createdAt?: string;
 }
@@ -1124,6 +1174,9 @@ export interface LeadProforma {
   convertedInvoiceId?: string | null;
   convertedCustomerId?: string | null;
   conversionMode?: 'partner_sale' | 'lead_onboarding' | null;
+  finalizedByMarg?: boolean;
+  finalizedMargBatchId?: string | null;
+  finalizedMargAt?: string | null;
 }
 
 export interface ConvertPartnerPiResult {

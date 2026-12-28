@@ -111,9 +111,10 @@ export function buildReconciledOrders(
   allowedCustomerIds?: Set<string>,
 ): ReconciledOrderRecord[] {
   const records: ReconciledOrderRecord[] = [];
-  const scopedSales = allowedCustomerIds
+  const scopedSales = (allowedCustomerIds
     ? sales.filter((s) => allowedCustomerIds.has(s.customerId))
-    : sales;
+    : sales
+  ).filter((s) => !s.isSuperseded);
 
   for (const s of scopedSales) {
     const d = parseLocalDate(s.date);
@@ -129,9 +130,10 @@ export function buildReconciledOrders(
     });
   }
 
-  const scopedInvoices = allowedCustomerIds
+  const scopedInvoices = (allowedCustomerIds
     ? invoices.filter((inv) => allowedCustomerIds.has(inv.customerId))
-    : invoices;
+    : invoices
+  ).filter((inv) => !inv.isSuperseded && inv.reconciliationSource !== 'SUPERSEDED_BY_MARG');
 
   for (const inv of scopedInvoices) {
     const d = parseLocalDate(inv.date);
@@ -449,6 +451,7 @@ export function analyzeUnifiedClientRisks(params: {
 
   const invByCustomer = new Map<string, Invoice[]>();
   for (const inv of invoices) {
+    if (inv.isSuperseded || inv.reconciliationSource === 'SUPERSEDED_BY_MARG') continue;
     const arr = invByCustomer.get(inv.customerId) || [];
     arr.push(inv);
     invByCustomer.set(inv.customerId, arr);
@@ -456,6 +459,7 @@ export function analyzeUnifiedClientRisks(params: {
 
   const payByCustomer = new Map<string, Payment[]>();
   for (const pay of payments) {
+    if (pay.isSuperseded || pay.reconciliationSource === 'SUPERSEDED_BY_MARG') continue;
     const arr = payByCustomer.get(pay.customerId) || [];
     arr.push(pay);
     payByCustomer.set(pay.customerId, arr);
@@ -1681,6 +1685,7 @@ export function computeGranularPartnerAging(params: {
 
   const invByCustomer = new Map<string, Invoice[]>();
   for (const inv of invoices) {
+    if (inv.isSuperseded || inv.reconciliationSource === 'SUPERSEDED_BY_MARG') continue;
     const arr = invByCustomer.get(inv.customerId) || [];
     arr.push(inv);
     invByCustomer.set(inv.customerId, arr);
@@ -1688,6 +1693,7 @@ export function computeGranularPartnerAging(params: {
 
   const payByCustomer = new Map<string, Payment[]>();
   for (const pay of payments) {
+    if (pay.isSuperseded || pay.reconciliationSource === 'SUPERSEDED_BY_MARG') continue;
     const arr = payByCustomer.get(pay.customerId) || [];
     arr.push(pay);
     payByCustomer.set(pay.customerId, arr);
@@ -1855,6 +1861,7 @@ export function computeDecliningAndPushSkus(params: {
   }
 
   for (const inv of invoices) {
+    if (inv.isSuperseded || inv.reconciliationSource === 'SUPERSEDED_BY_MARG') continue;
     const invDate = parseLocalDate(inv.date);
     const ms = invDate.getTime();
     if (Number.isNaN(ms)) continue;
@@ -2221,6 +2228,7 @@ export function computePortfolioAndExpiryPulse(params: {
   }
 
   for (const inv of invoices) {
+    if (inv.isSuperseded || inv.reconciliationSource === 'SUPERSEDED_BY_MARG') continue;
     const invDate = parseLocalDate(inv.date);
     const ms = invDate.getTime();
     if (Number.isNaN(ms)) continue;

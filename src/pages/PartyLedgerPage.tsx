@@ -164,7 +164,7 @@ const PartyLedgerPage: React.FC = () => {
     const map = new Map<string, number>();
     const invKeys = new Set<string>();
     for (const inv of invoices) {
-      if (inv.reconciliationSource === 'SUPERSEDED_BY_MARG') continue;
+      if (inv.isSuperseded || inv.reconciliationSource === 'SUPERSEDED_BY_MARG') continue;
       const d = (inv.date || '').slice(0, 10);
       if (d < fyBounds.from || d > fyBounds.to) continue;
       const amt = Number(inv.totalAmount) || 0;
@@ -173,6 +173,7 @@ const PartyLedgerPage: React.FC = () => {
       invKeys.add(`${inv.customerId}|${d.slice(0, 7)}|${Math.round(amt)}`);
     }
     for (const s of sales) {
+      if (s.isSuperseded) continue;
       const d = (s.date || '').slice(0, 10);
       if (d < fyBounds.from || d > fyBounds.to) continue;
       const amt = Number(s.amount) || 0;
@@ -330,7 +331,7 @@ const PartyLedgerPage: React.FC = () => {
     const activeInvoiceMatchers: Array<{ date: string; month: string; amount: number }> = [];
 
     customerInvoices.forEach((inv) => {
-      const isSup = inv.reconciliationSource === 'SUPERSEDED_BY_MARG';
+      const isSup = Boolean(inv.isSuperseded) || inv.reconciliationSource === 'SUPERSEDED_BY_MARG';
       const dateIso = (inv.date || '').slice(0, 10);
       const amt = Number(inv.totalAmount) || 0;
       if (!isSup && amt > 0 && dateIso) {
@@ -352,7 +353,11 @@ const PartyLedgerPage: React.FC = () => {
         source: inv.reconciliationSource || 'CRM',
         originKind: 'invoice',
         isSuperseded: isSup,
-        isProvisional: Boolean(inv.isProvisionalCrmSale),
+        isProvisional: Boolean(
+          inv.isProvisional ||
+            inv.isProvisionalCrmSale ||
+            inv.dataSource === 'proforma_conversion',
+        ),
         sourceProformaId: inv.sourceProformaId || null,
         gstDocUrl: inv.gstInvoiceFileUrl || inv.pdfUrl || undefined,
         biltyUrl: inv.biltyFileUrl || undefined,
@@ -362,6 +367,7 @@ const PartyLedgerPage: React.FC = () => {
 
     // Include sales rows NOT already represented by an active uploaded invoice (zero double-counting!)
     customerSales.forEach((s) => {
+      if (s.isSuperseded) return;
       const dateIso = (s.date || '').slice(0, 10);
       const amt = Number(s.amount) || 0;
       if (!dateIso || amt <= 0) return;
@@ -381,11 +387,13 @@ const PartyLedgerPage: React.FC = () => {
         source: 'SALES_SYNC',
         originKind: 'sale-sync',
         isSuperseded: false,
+        isProvisional: Boolean(s.isProvisional || s.isProvisionalCrmSale || s.dataSource === 'proforma_conversion'),
+        sourceProformaId: s.sourceProformaId || null,
       });
     });
 
     customerPayments.forEach((pay) => {
-      const isSup = pay.reconciliationSource === 'SUPERSEDED_BY_MARG';
+      const isSup = Boolean(pay.isSuperseded) || pay.reconciliationSource === 'SUPERSEDED_BY_MARG';
       const isCn = /credit\s*note/i.test(pay.paymentMode || '');
       combined.push({
         id: `pay-${pay.id}`,
@@ -1499,21 +1507,21 @@ const PartyLedgerPage: React.FC = () => {
                     <td className="px-3.5 py-2 whitespace-nowrap">
                       {r.isProvisional ? (
                         <span
-                          title="Booked from CRM Proforma — will auto-upgrade when Marg GST Bill syncs"
+                          title="Provisional CRM booking — will be automatically replaced when Marg ERP data covering this date is uploaded"
                           className="inline-flex rounded border border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/40 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300"
                         >
-                          CRM Provisional
+                          Temporary · {r.voucherNo}
                         </span>
                       ) : r.source === 'MARG_RECONCILED' || r.source === 'MARG_IMPORTED' ? (
                         <span
                           title={
                             r.sourceProformaId
-                              ? 'Converted CRM Proforma Sale auto-reconciled with official Marg GST Bill'
-                              : 'Official Marg ERP Sale'
+                              ? 'Converted CRM Proforma Sale finalized by authoritative Marg ERP bill'
+                              : 'Final authoritative Marg ERP entry'
                           }
                           className="inline-flex rounded border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50 dark:bg-indigo-950/50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300"
                         >
-                          {r.sourceProformaId ? 'Marg Final · CRM' : 'Marg Final'}
+                          Marg Final
                         </span>
                       ) : r.source === 'SALES_SYNC' ? (
                         <span className="inline-flex rounded border border-sky-200 dark:border-sky-800/60 bg-sky-50 dark:bg-sky-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">

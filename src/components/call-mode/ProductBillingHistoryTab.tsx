@@ -62,7 +62,7 @@ function buildLocalSummary(
   const map = new Map<string, Acc>();
 
   customerInvoices
-    .filter((i) => i.reconciliationSource !== 'SUPERSEDED_BY_MARG')
+    .filter((i) => !i.isSuperseded && i.reconciliationSource !== 'SUPERSEDED_BY_MARG')
     .forEach((inv) => {
       const invDate = new Date(inv.date);
       const invIso = inv.date.slice(0, 10);
@@ -153,7 +153,7 @@ function buildLocalBillHistory(
   const normBrand = target.brandName.trim().toLowerCase();
 
   customerInvoices
-    .filter((i) => i.reconciliationSource !== 'SUPERSEDED_BY_MARG')
+    .filter((i) => !i.isSuperseded && i.reconciliationSource !== 'SUPERSEDED_BY_MARG')
     .forEach((inv) => {
       const lines = inv.lineItems?.length
         ? inv.lineItems

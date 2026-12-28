@@ -402,12 +402,16 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
                           <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                           <div>
                             <div className="text-xs font-extrabold text-emerald-900 dark:text-emerald-100">
-                              Converted · Onboarded → {linkedLead?.firmName || proforma.billToFirm} ✓
+                              {proforma.finalizedByMarg || Boolean(proforma.margBillNo)
+                                ? `Finalized in Marg ✓ (${linkedLead?.firmName || proforma.billToFirm})`
+                                : `Converted · Temporary → ${linkedLead?.firmName || proforma.billToFirm}`}
                             </div>
                             <div className="text-[10.5px] text-emerald-700 dark:text-emerald-300">
                               {proforma.margBillNo
-                                ? `Marg Bill #${proforma.margBillNo} · Booked to Party Ledger & SKU Velocity`
-                                : 'Booked as Provisional CRM Sale into Partner Ledger & SKU Velocity'}
+                                ? `Marg Bill #${proforma.margBillNo} · Authoritative Marg ERP Ledger`
+                                : proforma.finalizedByMarg
+                                  ? 'Authoritative Marg ERP upload finalized this temporary booking'
+                                  : 'Temporary CRM Sale · Will auto-finalize on next Marg ERP upload covering this date'}
                             </div>
                           </div>
                         </div>
@@ -457,12 +461,16 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
                       <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                       <div className="min-w-0">
                         <div className="text-xs font-extrabold text-emerald-950 dark:text-emerald-100">
-                          Converted to Sale ✓
+                          {proforma.finalizedByMarg || Boolean(proforma.margBillNo)
+                            ? 'Finalized in Marg ✓'
+                            : 'Converted · Temporary'}
                         </div>
                         <div className="text-[10.5px] text-emerald-700 dark:text-emerald-300 truncate">
                           {proforma.margBillNo
                             ? `Marg Bill #${proforma.margBillNo}`
-                            : 'Provisional CRM Sale · Ledger & Velocity active'}
+                            : proforma.finalizedByMarg
+                              ? 'Replaced by authoritative Marg ERP upload'
+                              : 'Provisional CRM Sale · Awaits Marg upload'}
                         </div>
                       </div>
                     </div>

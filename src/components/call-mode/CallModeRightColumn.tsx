@@ -506,9 +506,16 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
             });
         });
 
-        customerInvoices.forEach((inv) => {
+        customerInvoices
+            .filter((inv) => !inv.isSuperseded && inv.reconciliationSource !== 'SUPERSEDED_BY_MARG')
+            .forEach((inv) => {
             const t = new Date(inv.date).getTime();
             const lrText = inv.biltyLrNumber || inv.transportLr;
+            const isProv = Boolean(
+                inv.isProvisional ||
+                inv.isProvisionalCrmSale ||
+                inv.dataSource === 'proforma_conversion',
+            );
             items.push({
                 id: `inv-${inv.id}`,
                 timestampMs: Number.isNaN(t) ? 0 : t,
@@ -523,7 +530,7 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                 ]
                     .filter(Boolean)
                     .join(' · '),
-                badge: inv.reconciliationSource === 'SUPERSEDED_BY_MARG' ? 'Superseded' : 'Sale',
+                badge: isProv ? 'Temporary PI' : 'Marg Final',
                 docUrl: inv.gstInvoiceFileUrl || inv.pdfUrl || undefined,
                 docLabel: 'View GST Bill',
                 biltyUrl: inv.biltyFileUrl || undefined,
@@ -531,7 +538,9 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
             });
         });
 
-        customerPayments.forEach((pay) => {
+        customerPayments
+            .filter((pay) => !pay.isSuperseded && pay.reconciliationSource !== 'SUPERSEDED_BY_MARG')
+            .forEach((pay) => {
             const t = new Date(pay.date).getTime();
             const ref = pay.utrReference || pay.referenceNo;
             items.push({
@@ -541,7 +550,7 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                 kind: 'Payment',
                 title: `Payment received · ${formatINR(pay.amount)}`,
                 subtitle: `${pay.paymentMode}${ref ? ` · UTR ${ref}` : ''}`,
-                badge: pay.reconciliationSource === 'SUPERSEDED_BY_MARG' ? 'Superseded' : 'Payment',
+                badge: pay.reconciliationSource?.startsWith('MARG') ? 'Marg Final' : 'Payment',
                 docUrl: pay.proofFileUrl || undefined,
                 docLabel: 'View Proof',
             });

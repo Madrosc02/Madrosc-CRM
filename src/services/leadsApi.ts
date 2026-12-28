@@ -1963,6 +1963,9 @@ const mapProforma = (r: any): LeadProforma => {
     convertedInvoiceId: r.converted_invoice_id ?? null,
     convertedCustomerId: r.converted_customer_id ?? null,
     conversionMode: r.conversion_mode === 'partner_sale' || r.conversion_mode === 'lead_onboarding' ? r.conversion_mode : null,
+    finalizedByMarg: Boolean(r.finalized_by_marg),
+    finalizedMargBatchId: r.finalized_marg_batch_id ?? null,
+    finalizedMargAt: r.finalized_marg_at ?? null,
   };
 };
 

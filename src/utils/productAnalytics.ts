@@ -81,13 +81,17 @@ export function calculateProductMetrics(
   const parsedEnd = dateRange?.end ? parseLocalDate(dateRange.end) : null;
   const parsedStart = dateRange?.start ? parseLocalDate(dateRange.start) : null;
 
+  const activeInvoices = invoices.filter(
+    (inv) => !inv.isSuperseded && inv.reconciliationSource !== 'SUPERSEDED_BY_MARG',
+  );
+
   const filteredInvoices =
     dateRange &&
     parsedStart &&
     parsedEnd &&
     !Number.isNaN(parsedStart.getTime()) &&
     !Number.isNaN(parsedEnd.getTime())
-      ? invoices.filter(inv => {
+      ? activeInvoices.filter(inv => {
           const d = parseLocalDate(inv.date);
           if (Number.isNaN(d.getTime())) return false;
           const start = new Date(parsedStart);
@@ -96,7 +100,7 @@ export function calculateProductMetrics(
           end.setHours(23, 59, 59, 999);
           return d >= start && d <= end;
         })
-      : invoices;
+      : activeInvoices;
 
   const anchorDate =
     parsedEnd && !Number.isNaN(parsedEnd.getTime())

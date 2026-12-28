@@ -5,7 +5,8 @@ import {
     UserSettings, HistoricalSnapshot, Invoice, InvoiceItem, InvoiceLineItem, Payment, Product, ProductFormData,
     CustomerHealthSummary, MessageTemplate, Quote, QuoteItem, QuoteStatus, PaymentCommitment,
     ClientProductIntelligenceRow, CompanyTopSkuRow, SalesTimeseriesPoint,
-    SpecialMoleculeDemand, SpecialMoleculeLaunchStatus, MargLedgerReconciliation, ReconciliationSource
+    SpecialMoleculeDemand, SpecialMoleculeLaunchStatus, MargLedgerReconciliation, ReconciliationSource,
+    DataAuthoritySource,
 } from '../types';
 import {
     getDemoSpecialDemands,
@@ -108,6 +109,14 @@ const mapSale = (data: any): Sale => ({
     customerId: data.customer_id,
     amount: Number(data.amount),
     date: data.date,
+    sourceProformaId: data.source_proforma_id ?? null,
+    isProvisionalCrmSale: Boolean(data.is_provisional_crm_sale),
+    dataSource: (data.data_source as DataAuthoritySource) || undefined,
+    isProvisional: Boolean(data.is_provisional ?? data.is_provisional_crm_sale),
+    isSuperseded: Boolean(data.is_superseded),
+    syncBatchId: data.sync_batch_id ?? null,
+    supersededByBatchId: data.superseded_by_batch_id ?? null,
+    supersededAt: data.superseded_at ?? null,
 });
 
 const mapRemark = (data: any): Remark => ({
@@ -200,30 +209,51 @@ export const ensureAuthenticatedSession = async (): Promise<void> => {
 
 // --- CUSTOMER API ---
 
+const isMissingSupersededColumnError = (err: any): boolean => {
+    const msg = `${err?.code || ''} ${err?.message || ''}`;
+    return /is_superseded|schema cache|42703|PGRST204/i.test(msg);
+};
+
 // Reusable paginated fetcher to bypass PostgREST's 1,000-row response cap
 const fetchAllPaginated = async (
     table: string,
     selectClause: string,
     orderCol: string,
     ascending: boolean,
+    options?: { excludeSuperseded?: boolean },
 ): Promise<any[]> => {
-    const all: any[] = [];
-    const chunkSize = 1000;
-    for (let i = 0; i < 50; i += 1) {
-        const from = i * chunkSize;
-        const to = from + chunkSize - 1;
-        const { data, error } = await supabase
-            .from(table)
-            .select(selectClause)
-            .order(orderCol, { ascending })
-            .order('id', { ascending: true })
-            .range(from, to);
-        if (error) throw error;
-        const batch = data || [];
-        all.push(...batch);
-        if (batch.length < chunkSize) break;
+    const runPass = async (applySupersededFilter: boolean): Promise<any[]> => {
+        const all: any[] = [];
+        const chunkSize = 1000;
+        for (let i = 0; i < 50; i += 1) {
+            const from = i * chunkSize;
+            const to = from + chunkSize - 1;
+            let q = supabase
+                .from(table)
+                .select(selectClause)
+                .order(orderCol, { ascending })
+                .order('id', { ascending: true })
+                .range(from, to);
+            if (applySupersededFilter) {
+                q = q.eq('is_superseded', false);
+            }
+            const { data, error } = await q;
+            if (error) throw error;
+            const batch = data || [];
+            all.push(...batch);
+            if (batch.length < chunkSize) break;
+        }
+        return all;
+    };
+
+    try {
+        return await runPass(Boolean(options?.excludeSuperseded));
+    } catch (err) {
+        if (options?.excludeSuperseded && isMissingSupersededColumnError(err)) {
+            return await runPass(false);
+        }
+        throw err;
     }
-    return all;
 };
 
 export const fetchCustomers = async (): Promise<Customer[]> => {
@@ -461,11 +491,22 @@ export const bulkInsertHistoricalSales = async (
 // --- TRANSACTIONAL API ---
 
 export const fetchSalesForCustomer = async (customerId: string): Promise<Sale[]> => {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
         .from('sales')
         .select('*')
         .eq('customer_id', customerId)
+        .eq('is_superseded', false)
         .order('date', { ascending: false });
+
+    if (error && isMissingSupersededColumnError(error)) {
+        const fallback = await supabase
+            .from('sales')
+            .select('*')
+            .eq('customer_id', customerId)
+            .order('date', { ascending: false });
+        data = fallback.data;
+        error = fallback.error;
+    }
 
     if (error) throw error;
     return (data || []).map(mapSale);
@@ -473,7 +514,7 @@ export const fetchSalesForCustomer = async (customerId: string): Promise<Sale[]>
 
 export const fetchAllSales = async (): Promise<Sale[]> => {
     await ensureAuthenticatedSession();
-    const data = await fetchAllPaginated('sales', '*', 'date', false);
+    const data = await fetchAllPaginated('sales', '*', 'date', false, { excludeSuperseded: true });
     return data.map(mapSale);
 };
 
@@ -1101,6 +1142,13 @@ const mapInvoiceLineItem = (dbData: any): InvoiceLineItem => ({
     unitLandingCostSnapshot: dbData.unit_landing_cost_snapshot !== null && dbData.unit_landing_cost_snapshot !== undefined
         ? Number(dbData.unit_landing_cost_snapshot)
         : null,
+    dataSource: (dbData.data_source as DataAuthoritySource) || undefined,
+    isProvisional: Boolean(dbData.is_provisional),
+    isSuperseded: Boolean(dbData.is_superseded),
+    skuSource: dbData.sku_source === 'proforma_reference' ? 'proforma_reference' : 'marg_erp',
+    syncBatchId: dbData.sync_batch_id ?? null,
+    supersededByBatchId: dbData.superseded_by_batch_id ?? null,
+    supersededAt: dbData.superseded_at ?? null,
     isDemo: Boolean(dbData.is_demo),
     createdAt: dbData.created_at,
 });
@@ -1129,6 +1177,12 @@ const mapInvoice = (dbData: any): Invoice => ({
     margVoucherRef: dbData.marg_voucher_ref || undefined,
     sourceProformaId: dbData.source_proforma_id ?? null,
     isProvisionalCrmSale: Boolean(dbData.is_provisional_crm_sale),
+    dataSource: (dbData.data_source as DataAuthoritySource) || undefined,
+    isProvisional: Boolean(dbData.is_provisional ?? dbData.is_provisional_crm_sale),
+    isSuperseded: Boolean(dbData.is_superseded),
+    syncBatchId: dbData.sync_batch_id ?? null,
+    supersededByBatchId: dbData.superseded_by_batch_id ?? null,
+    supersededAt: dbData.superseded_at ?? null,
     isDemo: Boolean(dbData.is_demo),
     items: [],
     lineItems: [],
@@ -1212,20 +1266,40 @@ export const addInvoiceRecord = async (invoice: Omit<Invoice, 'id' | 'createdAt'
 };
 
 export const fetchInvoices = async (customerId: string): Promise<Invoice[]> => {
-    const { data: invoicesData, error: invError } = await supabase
+    let { data: invoicesData, error: invError } = await supabase
         .from('invoices')
         .select('*, invoice_items(*)')
         .eq('customer_id', customerId)
+        .eq('is_superseded', false)
         .order('date', { ascending: false });
+
+    if (invError && isMissingSupersededColumnError(invError)) {
+        const fb = await supabase
+            .from('invoices')
+            .select('*, invoice_items(*)')
+            .eq('customer_id', customerId)
+            .order('date', { ascending: false });
+        invoicesData = fb.data;
+        invError = fb.error;
+    }
 
     if (invError) throw invError;
 
     const lineItemsByInvoice = new Map<string, InvoiceLineItem[]>();
     try {
-        const { data: liData, error: liErr } = await supabase
+        let { data: liData, error: liErr } = await supabase
             .from('invoice_line_items')
             .select('*')
-            .eq('customer_id', customerId);
+            .eq('customer_id', customerId)
+            .eq('is_superseded', false);
+        if (liErr && isMissingSupersededColumnError(liErr)) {
+            const fbLi = await supabase
+                .from('invoice_line_items')
+                .select('*')
+                .eq('customer_id', customerId);
+            liData = fbLi.data;
+            liErr = fbLi.error;
+        }
         if (!liErr && Array.isArray(liData)) {
             liData.forEach((row) => {
                 const mappedLi = mapInvoiceLineItem(row);
@@ -1262,6 +1336,12 @@ const mapPaymentRecord = (dbData: any): Payment => ({
     margVoucherRef: dbData.marg_voucher_ref || undefined,
     sourceProformaId: dbData.source_proforma_id ?? null,
     isProvisionalCrmSale: Boolean(dbData.is_provisional_crm_sale),
+    dataSource: (dbData.data_source as DataAuthoritySource) || undefined,
+    isProvisional: Boolean(dbData.is_provisional ?? dbData.is_provisional_crm_sale),
+    isSuperseded: Boolean(dbData.is_superseded),
+    syncBatchId: dbData.sync_batch_id ?? null,
+    supersededByBatchId: dbData.superseded_by_batch_id ?? null,
+    supersededAt: dbData.superseded_at ?? null,
     isDemo: Boolean(dbData.is_demo),
     createdAt: dbData.created_at
 });
@@ -1292,11 +1372,22 @@ export const addPaymentRecord = async (payment: Omit<Payment, 'id' | 'createdAt'
 };
 
 export const fetchPayments = async (customerId: string): Promise<Payment[]> => {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
         .from('payments')
         .select('*')
         .eq('customer_id', customerId)
+        .eq('is_superseded', false)
         .order('date', { ascending: false });
+
+    if (error && isMissingSupersededColumnError(error)) {
+        const fb = await supabase
+            .from('payments')
+            .select('*')
+            .eq('customer_id', customerId)
+            .order('date', { ascending: false });
+        data = fb.data;
+        error = fb.error;
+    }
 
     if (error) throw error;
     return (data || []).map(mapPaymentRecord);
@@ -1502,12 +1593,16 @@ export const updateCustomerOutstandingBalance = async (
 
 export const fetchAllInvoices = async (): Promise<Invoice[]> => {
     await ensureAuthenticatedSession();
-    const invoicesData = await fetchAllPaginated('invoices', '*, invoice_items(*)', 'date', false);
+    const invoicesData = await fetchAllPaginated('invoices', '*, invoice_items(*)', 'date', false, {
+        excludeSuperseded: true,
+    });
 
     // Gracefully hydrate Phase 3A batch-wise invoice_line_items when migration is applied
     const lineItemsByInvoice = new Map<string, InvoiceLineItem[]>();
     try {
-        const liData = await fetchAllPaginated('invoice_line_items', '*', 'id', true);
+        const liData = await fetchAllPaginated('invoice_line_items', '*', 'id', true, {
+            excludeSuperseded: true,
+        });
         liData.forEach((row) => {
             const mappedLi = mapInvoiceLineItem(row);
             if (!mappedLi.invoiceId) return;
@@ -1529,7 +1624,9 @@ export const fetchAllInvoices = async (): Promise<Invoice[]> => {
 
 export const fetchAllPayments = async (): Promise<Payment[]> => {
     await ensureAuthenticatedSession();
-    const data = await fetchAllPaginated('payments', '*', 'date', false);
+    const data = await fetchAllPaginated('payments', '*', 'date', false, {
+        excludeSuperseded: true,
+    });
     return data.map(mapPaymentRecord);
 };
 
