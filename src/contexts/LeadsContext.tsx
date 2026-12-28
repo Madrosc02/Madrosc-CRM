@@ -64,6 +64,7 @@ import {
   LeadStage,
   PitchAssetType,
   PitchCatalogProduct,
+  ProformaStatus,
   RateApprovalRequestType,
   RateApprovalStatus,
   TerritoryWhitespaceInfo,
@@ -283,6 +284,10 @@ interface LeadsContextType {
   saveLeadProforma: (
     proforma: Omit<LeadProforma, 'id' | 'createdAt' | 'updatedAt' | 'isDemo'> & { id?: string },
   ) => Promise<LeadProforma>;
+  cancelLeadProforma: (proformaId: string, reason: string) => Promise<LeadProforma>;
+  markLeadProformaConverted: (proformaId: string, margBillNo: string) => Promise<LeadProforma>;
+  updateLeadProformaStatus: (proformaId: string, status: ProformaStatus) => Promise<LeadProforma>;
+  purgeLeadProforma: (proformaId: string) => Promise<void>;
   submitRateApproval: (input: {
     leadId: string;
     proformaId?: string | null;
@@ -2874,6 +2879,95 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [isDemoMode, leadProformas, actorName],
   );
 
+  const cancelLeadProforma = useCallback(
+    async (proformaId: string, reason: string): Promise<LeadProforma> => {
+      const nowIso = new Date().toISOString();
+      if (isDemoMode) {
+        let updated: LeadProforma | null = null;
+        setLeadProformas((prev) =>
+          prev.map((p) => {
+            if (p.id !== proformaId) return p;
+            updated = {
+              ...p,
+              status: 'Cancelled',
+              cancelReason: reason.trim(),
+              cancelledAt: nowIso,
+              cancelledBy: user?.id || null,
+              updatedAt: nowIso,
+            };
+            return updated;
+          }),
+        );
+        if (!updated) throw new Error('Proforma not found.');
+        return updated;
+      }
+      const saved = await leadsApi.cancelProformaInDb(proformaId, reason);
+      setLeadProformas((prev) => prev.map((p) => (p.id === saved.id ? saved : p)));
+      return saved;
+    },
+    [isDemoMode, user?.id],
+  );
+
+  const markLeadProformaConverted = useCallback(
+    async (proformaId: string, margBillNo: string): Promise<LeadProforma> => {
+      const nowIso = new Date().toISOString();
+      if (isDemoMode) {
+        let updated: LeadProforma | null = null;
+        setLeadProformas((prev) =>
+          prev.map((p) => {
+            if (p.id !== proformaId) return p;
+            updated = {
+              ...p,
+              status: 'Converted',
+              margBillNo: margBillNo.trim(),
+              convertedAt: nowIso,
+              updatedAt: nowIso,
+            };
+            return updated;
+          }),
+        );
+        if (!updated) throw new Error('Proforma not found.');
+        return updated;
+      }
+      const saved = await leadsApi.markProformaConvertedInDb(proformaId, margBillNo);
+      setLeadProformas((prev) => prev.map((p) => (p.id === saved.id ? saved : p)));
+      return saved;
+    },
+    [isDemoMode],
+  );
+
+  const updateLeadProformaStatus = useCallback(
+    async (proformaId: string, nextStatus: ProformaStatus): Promise<LeadProforma> => {
+      const nowIso = new Date().toISOString();
+      if (isDemoMode) {
+        let updated: LeadProforma | null = null;
+        setLeadProformas((prev) =>
+          prev.map((p) => {
+            if (p.id !== proformaId) return p;
+            updated = { ...p, status: nextStatus, updatedAt: nowIso };
+            return updated;
+          }),
+        );
+        if (!updated) throw new Error('Proforma not found.');
+        return updated;
+      }
+      const saved = await leadsApi.updateProformaStatusInDb(proformaId, nextStatus);
+      setLeadProformas((prev) => prev.map((p) => (p.id === saved.id ? saved : p)));
+      return saved;
+    },
+    [isDemoMode],
+  );
+
+  const purgeLeadProforma = useCallback(
+    async (proformaId: string): Promise<void> => {
+      if (!isDemoMode) {
+        await leadsApi.purgeLeadProformaForeverInDb(proformaId);
+      }
+      setLeadProformas((prev) => prev.filter((p) => p.id !== proformaId));
+    },
+    [isDemoMode],
+  );
+
   const submitRateApproval = useCallback(
     async (input: {
       leadId: string;
@@ -3128,6 +3222,10 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       reorderYearlySlab,
       deleteYearlySlab,
       saveLeadProforma,
+      cancelLeadProforma,
+      markLeadProformaConverted,
+      updateLeadProformaStatus,
+      purgeLeadProforma,
       submitRateApproval,
       decideRateApproval,
       logLeadWhatsApp,
@@ -3204,6 +3302,10 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       reorderYearlySlab,
       deleteYearlySlab,
       saveLeadProforma,
+      cancelLeadProforma,
+      markLeadProformaConverted,
+      updateLeadProformaStatus,
+      purgeLeadProforma,
       submitRateApproval,
       decideRateApproval,
       logLeadWhatsApp,

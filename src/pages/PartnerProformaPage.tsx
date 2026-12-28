@@ -5,9 +5,11 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowUpRight,
+  Building2,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Copy,
   Download,
   Eye,
@@ -15,9 +17,11 @@ import {
   FileSpreadsheet,
   History,
   Keyboard,
+  MapPin,
   MessageCircle,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   Save,
   Search,
@@ -35,16 +39,25 @@ import { useUserPermissions } from '../hooks/useUserPermissions';
 import { useCanonicalProducts } from '../hooks/useCanonicalProducts';
 import { formatINR } from '../lib/currencyFormat';
 import { computeDefaultFreeQty, numberToIndianWords } from '../lib/leadsEngine';
+import { formatPartnerDisplayName } from '../lib/partnerDisplay';
 import { extractPartnerMeta, isValidGstin } from '../lib/partnerMetadata';
 import { openProformaPrintWindow } from '../lib/proformaPrint';
 import { searchProductsSmart } from '../lib/smartProductSearch';
 import { MargProductSelectModal } from '../components/leads/MargProductSelectModal';
+import { ProformaRegisterView } from '../components/proforma/ProformaRegisterView';
+import { PartySelectGateModal } from '../components/proforma/PartySelectGateModal';
+import { ProformaAlterationModal } from '../components/proforma/ProformaAlterationModal';
+import {
+  LastDealHistoryPopover,
+  UnsavedChangesDialog,
+} from '../components/proforma/LastDealHistoryPopover';
 import { loadPcdProductOverrides } from '../lib/pcdUnitEconomics';
 import { sanitizePharmaText } from '../lib/textSanitizer';
 import { getEnterpriseSettings } from '../lib/workspace';
 import { logCrmActivity } from '../services/activityLogger';
 import {
   fetchNextAvailableProformaNumberFromDb,
+  fetchProformaRegisterWindowFromDb,
   softDeleteLeadProformaInDb,
 } from '../services/leadsApi';
 import {
@@ -69,14 +82,26 @@ import {
   type ProductCostSignal,
   type ServerGuardrailResult,
 } from '../lib/partnerProforma';
+import {
+  formatProformaTerritory,
+  getProformaTerritoryFromRecord,
+  getRegisterDateBounds,
+  getSkuDealHistoryForClient,
+  shouldShowMarginGuardrails,
+  type ProformaDatePreset,
+  type UnlistedProspectDraft,
+} from '../lib/proformaCommandHub';
 import type { Customer, Invoice, LeadProforma, PitchCatalogProduct, ProformaStatus } from '../types';
 
 const STATUS_BADGE_MAP: Record<ProformaStatus, string> = {
   Draft: 'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600',
   'Pending Approval': 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-700',
+  Sent: 'bg-sky-50 text-sky-700 border-sky-300 dark:bg-sky-950/50 dark:text-sky-200 dark:border-sky-700',
   Approved: 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-700',
   Shared: 'bg-sky-50 text-sky-700 border-sky-300 dark:bg-sky-950/50 dark:text-sky-200 dark:border-sky-700',
   Converted: 'bg-violet-50 text-violet-700 border-violet-300 dark:bg-violet-950/50 dark:text-violet-200 dark:border-violet-700',
+  Expired: 'bg-orange-50 text-orange-800 border-orange-300 dark:bg-orange-950/50 dark:text-orange-200 dark:border-orange-700',
+  Cancelled: 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950/50 dark:text-rose-200 dark:border-rose-700',
 };
 
 const DRAFT_STORAGE_PREFIX = 'madrosc_partner_pi_draft_v1';
@@ -114,7 +139,13 @@ const PartnerProformaPage: React.FC = () => {
   const { user, userDisplayName, userRole } = useAuth();
   const { isSuperAdmin } = useUserPermissions();
   const { addToast } = useToast();
-  const { leadProformas, saveLeadProforma } = useLeads();
+  const {
+    leadProformas,
+    saveLeadProforma,
+    cancelLeadProforma,
+    markLeadProformaConverted,
+    purgeLeadProforma,
+  } = useLeads();
   const { products: canonicalProducts } = useCanonicalProducts();
 
   const company = useMemo(
@@ -128,6 +159,7 @@ const PartnerProformaPage: React.FC = () => {
 
   // Super Admin screen-share-safe toggle — STRICTLY hidden by default on every load
   const [showAdminCostCols, setShowAdminCostCols] = useState(false);
+  const showMargins = shouldShowMarginGuardrails(isSuperAdmin, showAdminCostCols);
 
   // Cost signals strictly from CRM Product Sheet (never from Purchase Orders section)
   const [costSignals, setCostSignals] = useState<FetchCostSignalsResult>({
@@ -302,13 +334,30 @@ const PartnerProformaPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canonicalProducts, appProducts, overrideTick]);
 
-  // Active URL params & selected client
+  // Active URL params & Stage 1-4 Hub state
   const paramCustomerId = searchParams.get('customerId') || '';
   const paramProformaId = searchParams.get('proformaId') || '';
 
+  const [viewMode, setViewMode] = useState<'register' | 'sheet'>(() =>
+    paramCustomerId || paramProformaId ? 'sheet' : 'register',
+  );
+  const [datePreset, setDatePreset] = useState<ProformaDatePreset>('this_month');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
+  const [registerServerRows, setRegisterServerRows] = useState<LeadProforma[] | null>(null);
+  const [registerTotalServerCount, setRegisterTotalServerCount] = useState<number | undefined>(undefined);
+  const [registerLoading, setRegisterLoading] = useState(false);
+
+  const [partyGateOpen, setPartyGateOpen] = useState(false);
+  const [partyGateMode, setPartyGateMode] = useState<'new' | 'change_party' | 'clone_new_party'>('new');
+  const [pendingCloneProforma, setPendingCloneProforma] = useState<LeadProforma | null>(null);
+  const [alterationProforma, setAlterationProforma] = useState<LeadProforma | null>(null);
+
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>(paramCustomerId);
-  const [customerSearch, setCustomerSearch] = useState('');
-  const [customerMenuOpen, setCustomerMenuOpen] = useState(false);
+  const [unlistedProspect, setUnlistedProspect] = useState<UnlistedProspectDraft | null>(null);
+  const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
+  const [dealHistoryTargetRow, setDealHistoryTargetRow] = useState<PartnerProformaRow | null>(null);
+  const [unsavedPromptOpen, setUnsavedPromptOpen] = useState(false);
 
   const selectedCustomer: Customer | null = useMemo(() => {
     if (!selectedCustomerId) return null;
@@ -398,8 +447,82 @@ const PartnerProformaPage: React.FC = () => {
   const [autoOpenNextItem, setAutoOpenNextItem] = useState(true);
   const [margSavePromptOpen, setMargSavePromptOpen] = useState(false);
 
+  // Broadcast active Billing Sheet sticky bottom bar state to Floating AI Assistant
+  useEffect(() => {
+    const active = viewMode === 'sheet';
+    if (typeof document !== 'undefined') {
+      document.body.dataset.proformaSheetActive = active ? 'true' : 'false';
+      window.dispatchEvent(new CustomEvent('madrosc:proforma-sheet-bar', { detail: { active } }));
+    }
+    return () => {
+      if (typeof document !== 'undefined') {
+        document.body.dataset.proformaSheetActive = 'false';
+        window.dispatchEvent(new CustomEvent('madrosc:proforma-sheet-bar', { detail: { active: false } }));
+      }
+    };
+  }, [viewMode]);
+
+  // Paginated Supabase Register Loader (avoids PostgREST 1,000-row cap via date bounds + .range)
+  const registerDateBounds = useMemo(
+    () => getRegisterDateBounds(datePreset, customFrom, customTo),
+    [datePreset, customFrom, customTo],
+  );
+
+  useEffect(() => {
+    if (viewMode !== 'register' || isDemoMode) {
+      setRegisterServerRows(null);
+      return;
+    }
+    let active = true;
+    setRegisterLoading(true);
+    void fetchProformaRegisterWindowFromDb({
+      isDemo: false,
+      fromIso: registerDateBounds.fromIso,
+      toIso: registerDateBounds.toIso,
+      fetchAllInWindow: true,
+    })
+      .then((res) => {
+        if (!active) return;
+        setRegisterServerRows(res.rows);
+        setRegisterTotalServerCount(res.totalCount);
+      })
+      .catch(() => {
+        if (active) setRegisterServerRows(null);
+      })
+      .finally(() => {
+        if (active) setRegisterLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [viewMode, isDemoMode, registerDateBounds.fromIso, registerDateBounds.toIso, leadProformas]);
+
+  const mergedRegisterProformas = useMemo(() => {
+    if (isDemoMode || !registerServerRows) {
+      return leadProformas.filter((p) => !p.deletedAt);
+    }
+    const byId = new Map<string, LeadProforma>();
+    for (const r of registerServerRows) {
+      if (!r.deletedAt) byId.set(r.id, r);
+    }
+    for (const p of leadProformas) {
+      if (p.deletedAt) {
+        byId.delete(p.id);
+      } else {
+        byId.set(p.id, p);
+      }
+    }
+    for (const id of Array.from(deletedIdsLocal)) {
+      byId.delete(id);
+    }
+    return Array.from(byId.values());
+  }, [isDemoMode, registerServerRows, leadProformas, deletedIdsLocal]);
+
+  // Dirty-state signature for Unsaved Changes protection (Back / Esc)
+  const [cleanBaselineSig, setCleanBaselineSig] = useState<string>('');
+  const pendingBaselineSyncRef = useRef(true);
+
   // Refs for Marg-style keyboard navigation
-  const customerBoxRef = useRef<HTMLDivElement | null>(null);
   const addInputRef = useRef<HTMLInputElement | null>(null);
   const addContainerRef = useRef<HTMLDivElement | null>(null);
   const addDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -413,13 +536,10 @@ const PartnerProformaPage: React.FC = () => {
   const freightNoteRef = useRef<HTMLInputElement | null>(null);
   const saveBtnRef = useRef<HTMLButtonElement | null>(null);
 
-  // Click-outside close for dropdowns
+  // Click-outside close for inline product dropdown
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (customerBoxRef.current && !customerBoxRef.current.contains(target)) {
-        setCustomerMenuOpen(false);
-      }
       if (
         addContainerRef.current &&
         !addContainerRef.current.contains(target) &&
@@ -520,6 +640,7 @@ const PartnerProformaPage: React.FC = () => {
       setFreightGstPct(0);
       setFreightNote('');
       setLastSavedProforma(null);
+      pendingBaselineSyncRef.current = true;
       setValidityDays(7);
       setPaymentTerms('As per agreed franchise credit terms (NEFT / RTGS)');
 
@@ -572,14 +693,67 @@ const PartnerProformaPage: React.FC = () => {
     [company, leadProformas, user?.id],
   );
 
+  const resetForUnlistedProspect = useCallback(
+    (prospect: UnlistedProspectDraft) => {
+      setEditingId('');
+      setEditingRevisionNo(1);
+      proformaNoManuallyEditedRef.current = false;
+      setProformaNumber(nextPartnerProformaNumber(leadProformas));
+      void fetchNextAvailableProformaNumberFromDb(isDemoMode).then((nextNo) => {
+        if (!proformaNoManuallyEditedRef.current) setProformaNumber(nextNo);
+      });
+      setStatus('Draft');
+      setItems([]);
+      setManualFreeRows(new Set());
+      setFreightAmount(0);
+      setFreightGstPct(0);
+      setFreightNote('');
+      setLastSavedProforma(null);
+      setSavedDraftBanner(null);
+      pendingBaselineSyncRef.current = true;
+      setValidityDays(7);
+      setPaymentTerms('As per agreed franchise credit terms (NEFT / RTGS)');
+      setSelectedCustomerId('');
+      setUnlistedProspect(prospect);
+      setBillToFirm(prospect.firmName);
+      setBillToContact('Proprietor');
+      setBillToPhone(prospect.phone || '');
+      setBillToAddress([prospect.city, prospect.state].filter(Boolean).join(', '));
+      setBillToDistrict(prospect.city || '');
+      setBillToState(prospect.state || '');
+      setBillToGstin(prospect.gstin || '');
+      setBillToDl20b('');
+      setBillToDl21b('');
+      setTaxType(detectTaxTypeForSupply(company, prospect.state || '', prospect.gstin || ''));
+    },
+    [company, isDemoMode, leadProformas],
+  );
+
   const loadExistingProforma = useCallback(
     (p: LeadProforma, duplicate = false) => {
+      setViewMode('sheet');
       if (p.customerId) {
         setSelectedCustomerId(p.customerId);
+        setUnlistedProspect(null);
+      } else {
+        setSelectedCustomerId('');
+        setUnlistedProspect({
+          firmName: p.billToFirm || 'Prospect',
+          city: p.billToDistrict || '',
+          state: p.billToState || '',
+          phone: p.billToPhone || '',
+          gstin: p.billToGstin || '',
+        });
       }
       setEditingId(duplicate ? '' : p.id);
       setEditingRevisionNo(duplicate ? 1 : p.revisionNo || 1);
+      proformaNoManuallyEditedRef.current = !duplicate;
       setProformaNumber(duplicate ? nextPartnerProformaNumber(leadProformas) : p.proformaNumber);
+      if (duplicate) {
+        void fetchNextAvailableProformaNumberFromDb(isDemoMode).then((nextNo) => {
+          if (!proformaNoManuallyEditedRef.current) setProformaNumber(nextNo);
+        });
+      }
       setStatus(duplicate ? 'Draft' : p.status);
       setTaxType(p.taxType || 'IGST');
       setValidityDays(p.validityDays || 7);
@@ -599,6 +773,7 @@ const PartnerProformaPage: React.FC = () => {
       setFreightNote(p.freightNote || '');
       setSavedDraftBanner(null);
       setLastSavedProforma(duplicate ? null : p);
+      pendingBaselineSyncRef.current = true;
       setItems(
         (p.items || []).map((it) =>
           recalcPartnerRow({
@@ -612,7 +787,7 @@ const PartnerProformaPage: React.FC = () => {
       );
       setHistoryOpen(false);
     },
-    [leadProformas],
+    [leadProformas, isDemoMode],
   );
 
   // Hydrate once on URL change
@@ -621,6 +796,7 @@ const PartnerProformaPage: React.FC = () => {
       const found = leadProformas.find((p) => p.id === paramProformaId);
       if (found) {
         loadExistingProforma(found, false);
+        setViewMode('sheet');
         return;
       }
     }
@@ -628,7 +804,9 @@ const PartnerProformaPage: React.FC = () => {
       const cust = customers.find((c) => c.id === paramCustomerId) || null;
       if (cust) {
         setSelectedCustomerId(cust.id);
+        setUnlistedProspect(null);
         resetForCustomer(cust);
+        setViewMode('sheet');
         window.setTimeout(() => addInputRef.current?.focus(), 100);
       }
     }
@@ -771,19 +949,6 @@ const PartnerProformaPage: React.FC = () => {
     return { lossCount, lowMarginCount, costIncreasedCount, missingQtyCount, aboveMrpCount, duplicateKeys };
   }, [items, rowEvaluations]);
 
-  // Client autocomplete
-  const filteredCustomers = useMemo(() => {
-    const q = customerSearch.trim().toLowerCase();
-    const list = q
-      ? customers.filter((c) =>
-          [c.firmName, c.name, c.personName, c.district, c.state, c.contact, c.phone]
-            .filter(Boolean)
-            .some((f) => String(f).toLowerCase().includes(q)),
-        )
-      : customers;
-    return list.slice(0, 30);
-  }, [customers, customerSearch]);
-
   // Smart product autocomplete
   const filteredProducts = useMemo(() => {
     const q = addSearch.trim();
@@ -807,14 +972,193 @@ const PartnerProformaPage: React.FC = () => {
     [appProductRateMap],
   );
 
-  const selectCustomer = (cust: Customer) => {
-    setSelectedCustomerId(cust.id);
-    setCustomerSearch('');
-    setCustomerMenuOpen(false);
-    setSearchParams({ customerId: cust.id }, { replace: true });
-    resetForCustomer(cust);
-    window.setTimeout(() => addInputRef.current?.focus(), 80);
-  };
+  // Dirty-state signature for Unsaved Changes protection
+  const currentFormSignature = useMemo(
+    () =>
+      JSON.stringify({
+        selectedCustomerId,
+        billToFirm,
+        billToGstin,
+        taxType,
+        validityDays,
+        paymentTerms,
+        notes,
+        freightAmount,
+        freightGstPct,
+        freightNote,
+        status,
+        items: items.map((r) => ({
+          productId: r.productId,
+          brandName: r.brandName,
+          qtyInput: r.qtyInput,
+          freeQty: r.freeQty,
+          mrp: r.mrp,
+          appliedRate: r.appliedRate,
+          discountPct: r.discountPct,
+          gstPct: r.gstPct,
+        })),
+      }),
+    [
+      selectedCustomerId,
+      billToFirm,
+      billToGstin,
+      taxType,
+      validityDays,
+      paymentTerms,
+      notes,
+      freightAmount,
+      freightGstPct,
+      freightNote,
+      status,
+      items,
+    ],
+  );
+
+  useEffect(() => {
+    if (pendingBaselineSyncRef.current) {
+      pendingBaselineSyncRef.current = false;
+      setCleanBaselineSig(currentFormSignature);
+    }
+  }, [currentFormSignature]);
+
+  const hasUnsavedChanges = useMemo(
+    () =>
+      viewMode === 'sheet' &&
+      Boolean(cleanBaselineSig) &&
+      currentFormSignature !== cleanBaselineSig,
+    [viewMode, cleanBaselineSig, currentFormSignature],
+  );
+
+  const applyPartyDetailsOnly = useCallback(
+    (cust: Customer) => {
+      const meta = extractPartnerMeta(cust);
+      const gst = meta.gstin || cust.gstin || '';
+      const st = cust.state || '';
+      setSelectedCustomerId(cust.id);
+      setUnlistedProspect(null);
+      setBillToFirm(cust.firmName || cust.name);
+      setBillToContact(cust.personName || 'Proprietor');
+      setBillToPhone(cust.contact || cust.phone || '');
+      setBillToAddress([meta.city, cust.district, cust.state, meta.pincode].filter(Boolean).join(', '));
+      setBillToDistrict(cust.district || '');
+      setBillToState(st);
+      setBillToGstin(gst);
+      setBillToDl20b(meta.dl20bExpiry ? `Valid till ${meta.dl20bExpiry}` : '');
+      setBillToDl21b(meta.dl21bExpiry ? `Valid till ${meta.dl21bExpiry}` : '');
+      setTaxType(detectTaxTypeForSupply(company, st, gst));
+      setSearchParams({ customerId: cust.id }, { replace: true });
+    },
+    [company, setSearchParams],
+  );
+
+  const applyProspectDetailsOnly = useCallback(
+    (prospect: UnlistedProspectDraft) => {
+      setSelectedCustomerId('');
+      setUnlistedProspect(prospect);
+      setBillToFirm(prospect.firmName);
+      setBillToContact('Proprietor');
+      setBillToPhone(prospect.phone || '');
+      setBillToAddress([prospect.city, prospect.state].filter(Boolean).join(', '));
+      setBillToDistrict(prospect.city || '');
+      setBillToState(prospect.state || '');
+      setBillToGstin(prospect.gstin || '');
+      setBillToDl20b('');
+      setBillToDl21b('');
+      setTaxType(detectTaxTypeForSupply(company, prospect.state || '', prospect.gstin || ''));
+      setSearchParams({}, { replace: true });
+    },
+    [company, setSearchParams],
+  );
+
+  const handleGateSelectCustomer = useCallback(
+    (cust: Customer) => {
+      setPartyGateOpen(false);
+      if (partyGateMode === 'clone_new_party' && pendingCloneProforma) {
+        const cloneSrc = pendingCloneProforma;
+        setPendingCloneProforma(null);
+        loadExistingProforma(cloneSrc, true);
+        applyPartyDetailsOnly(cust);
+        pendingBaselineSyncRef.current = false;
+        window.setTimeout(() => addInputRef.current?.focus(), 60);
+        return;
+      }
+      if (partyGateMode === 'change_party' && items.length > 0) {
+        applyPartyDetailsOnly(cust);
+        addToast(`Party changed to ${formatPartnerDisplayName(cust.firmName || cust.name)} · Tax regime updated`, 'info');
+        window.setTimeout(() => addInputRef.current?.focus(), 60);
+        return;
+      }
+      setSelectedCustomerId(cust.id);
+      setUnlistedProspect(null);
+      setSearchParams({ customerId: cust.id }, { replace: true });
+      resetForCustomer(cust);
+      setViewMode('sheet');
+      window.setTimeout(() => addInputRef.current?.focus(), 60);
+    },
+    [
+      partyGateMode,
+      pendingCloneProforma,
+      items.length,
+      loadExistingProforma,
+      applyPartyDetailsOnly,
+      addToast,
+      setSearchParams,
+      resetForCustomer,
+    ],
+  );
+
+  const handleGateSelectUnlistedProspect = useCallback(
+    (prospect: UnlistedProspectDraft) => {
+      setPartyGateOpen(false);
+      if (partyGateMode === 'clone_new_party' && pendingCloneProforma) {
+        const cloneSrc = pendingCloneProforma;
+        setPendingCloneProforma(null);
+        loadExistingProforma(cloneSrc, true);
+        applyProspectDetailsOnly(prospect);
+        pendingBaselineSyncRef.current = false;
+        window.setTimeout(() => addInputRef.current?.focus(), 60);
+        return;
+      }
+      if (partyGateMode === 'change_party' && items.length > 0) {
+        applyProspectDetailsOnly(prospect);
+        addToast(`Party changed to ${prospect.firmName} · Tax regime updated`, 'info');
+        window.setTimeout(() => addInputRef.current?.focus(), 60);
+        return;
+      }
+      setSearchParams({}, { replace: true });
+      resetForUnlistedProspect(prospect);
+      setViewMode('sheet');
+      window.setTimeout(() => addInputRef.current?.focus(), 60);
+    },
+    [
+      partyGateMode,
+      pendingCloneProforma,
+      items.length,
+      loadExistingProforma,
+      applyProspectDetailsOnly,
+      addToast,
+      setSearchParams,
+      resetForUnlistedProspect,
+    ],
+  );
+
+  const returnToRegisterNow = useCallback(() => {
+    setUnsavedPromptOpen(false);
+    setMargSavePromptOpen(false);
+    setDealHistoryTargetRow(null);
+    setAddMenuOpen(false);
+    setMargModalOpen(false);
+    setViewMode('register');
+    setSearchParams({}, { replace: true });
+  }, [setSearchParams]);
+
+  const handleBackToRegister = useCallback(() => {
+    if (hasUnsavedChanges) {
+      setUnsavedPromptOpen(true);
+      return;
+    }
+    returnToRegisterNow();
+  }, [hasUnsavedChanges, returnToRegisterNow]);
 
   const addProductRow = (product: PitchCatalogProduct) => {
     const rowId = makeRowId();
@@ -947,7 +1291,8 @@ const PartnerProformaPage: React.FC = () => {
   const validateBeforeOutput = (): boolean => {
     if (!billToFirm.trim()) {
       addToast('Please select a Partner / Client before saving.', 'error');
-      customerBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setPartyGateMode('new');
+      setPartyGateOpen(true);
       return false;
     }
     if (items.length === 0) {
@@ -967,8 +1312,8 @@ const PartnerProformaPage: React.FC = () => {
     return true;
   };
 
-  const handleSave = async (overrideStatus?: ProformaStatus) => {
-    if (!validateBeforeOutput()) return;
+  const handleSave = async (overrideStatus?: ProformaStatus, returnAfterSave = false): Promise<boolean> => {
+    if (!validateBeforeOutput()) return false;
     setIsSaving(true);
     try {
       const payload = buildProformaPayload(overrideStatus);
@@ -979,6 +1324,7 @@ const PartnerProformaPage: React.FC = () => {
       setStatus(saved.status);
       setLastSavedProforma(saved);
       setSavedDraftBanner(null);
+      pendingBaselineSyncRef.current = true;
 
       // Clear localStorage draft after successful DB save
       if (selectedCustomerId) {
@@ -1004,8 +1350,13 @@ const PartnerProformaPage: React.FC = () => {
       }
 
       addToast(`Saved ${saved.proformaNumber} (${formatINR(saved.grandTotal)})`, 'success');
+      if (returnAfterSave) {
+        returnToRegisterNow();
+      }
+      return true;
     } catch (err: any) {
       addToast(err?.message || 'Failed to save proforma invoice.', 'error');
+      return false;
     } finally {
       setIsSaving(false);
     }
@@ -1030,7 +1381,7 @@ const PartnerProformaPage: React.FC = () => {
     const opened = openProformaPrintWindow({
       proforma: snap,
       company,
-      isPendingApprovalWatermark: snap.status === 'Pending Approval' || riskCounts.lossCount > 0,
+      isPendingApprovalWatermark: snap.status === 'Pending Approval' || (showMargins && riskCounts.lossCount > 0),
       generatedBy: actorName,
       generatedByEmail: user?.email || '',
       generatedByRole: userRole || 'executive',
@@ -1075,9 +1426,20 @@ const PartnerProformaPage: React.FC = () => {
     }
   };
 
-  // Global keyboard shortcuts (Marg ERP Esc finish/back flow, F2 Product Master, Ctrl+S, Ctrl+P, End, Alt+F)
+  // Global keyboard shortcuts (Billing Sheet mode: Esc finish/back flow, Alt+L deal history, F2 Product Master, Ctrl+S, Ctrl+P, End, Alt+F)
   useEffect(() => {
+    if (viewMode !== 'sheet') return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (partyGateOpen || dealHistoryTargetRow) return;
+
+      if (unsavedPromptOpen) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setUnsavedPromptOpen(false);
+        }
+        return;
+      }
+
       if (margSavePromptOpen) {
         if (e.key === 'Escape') {
           e.preventDefault();
@@ -1099,17 +1461,24 @@ const PartnerProformaPage: React.FC = () => {
         return;
       }
 
+      // Alt+L -> Last 3 Deal History Popover for currently focused row
+      if (e.altKey && e.key.toLowerCase() === 'l') {
+        const targetRow =
+          (focusedRowId ? items.find((r) => r.rowId === focusedRowId) : null) ||
+          items[items.length - 1] ||
+          null;
+        if (targetRow) {
+          e.preventDefault();
+          setDealHistoryTargetRow(targetRow);
+        }
+        return;
+      }
+
       if (e.key === 'Escape') {
-        // 1. Close open overlays/dropdowns first (handled inside MargProductSelectModal when open)
         if (margModalOpen) return;
         if (historyOpen) {
           e.preventDefault();
           setHistoryOpen(false);
-          return;
-        }
-        if (customerMenuOpen) {
-          e.preventDefault();
-          setCustomerMenuOpen(false);
           return;
         }
         if (addMenuOpen) {
@@ -1117,7 +1486,7 @@ const PartnerProformaPage: React.FC = () => {
           setAddMenuOpen(false);
           return;
         }
-        // 2. From any row cell -> back out to product entry bar (Marg ERP step-back)
+        // Step back from row cell to blank product bar (Marg ERP step-back)
         const active = document.activeElement as HTMLElement | null;
         if (active && active !== addInputRef.current && active.tagName === 'INPUT') {
           const isFreightInput =
@@ -1128,13 +1497,18 @@ const PartnerProformaPage: React.FC = () => {
             return;
           }
         }
-        // 3. From search bar with typed text -> clear query first
+        // Clear typed search query first
         if (active === addInputRef.current && addSearch.trim()) {
           e.preventDefault();
           setAddSearch('');
           return;
         }
-        // 4. Marg ERP classic Esc-to-Finish: prompt Save / Print PDF / Freight
+        // Unsaved changes protection on Esc at top level
+        if (hasUnsavedChanges) {
+          e.preventDefault();
+          setUnsavedPromptOpen(true);
+          return;
+        }
         if (items.length > 0) {
           e.preventDefault();
           setMargSavePromptOpen(true);
@@ -1202,6 +1576,169 @@ const PartnerProformaPage: React.FC = () => {
     return base.filter((p) => !deletedIdsLocal.has(p.id));
   }, [historyScope, selectedCustomer, clientProformas, partnerProformas, deletedIdsLocal]);
 
+  const lockedPartyTerritory = useMemo(
+    () =>
+      formatProformaTerritory(
+        billToDistrict || selectedCustomer?.district,
+        billToState || selectedCustomer?.state,
+        selectedCustomer?.city,
+        billToFirm || selectedCustomer?.firmName || selectedCustomer?.name,
+      ),
+    [billToDistrict, billToState, billToFirm, selectedCustomer],
+  );
+
+  const selectedRowDeals = useMemo(
+    () =>
+      dealHistoryTargetRow
+        ? getSkuDealHistoryForClient({
+            customerId: selectedCustomerId || null,
+            firmName: billToFirm,
+            productId: dealHistoryTargetRow.productId,
+            brandName: dealHistoryTargetRow.brandName,
+            invoices: (invoices || []) as Invoice[],
+            proformas: leadProformas,
+            excludeProformaId: editingId || null,
+            limit: 3,
+          })
+        : [],
+    [dealHistoryTargetRow, selectedCustomerId, billToFirm, invoices, leadProformas, editingId],
+  );
+
+  const sharedModals = (
+    <>
+      <PartySelectGateModal
+        isOpen={partyGateOpen}
+        customers={customers}
+        invoices={(invoices || []) as Invoice[]}
+        proformas={mergedRegisterProformas}
+        selectedCustomerId={selectedCustomerId}
+        changeNotice={
+          partyGateMode === 'change_party' && items.length > 0
+            ? 'Changing party will re-evaluate IGST/CGST tax regime and client rate memory.'
+            : null
+        }
+        onSelectCustomer={handleGateSelectCustomer}
+        onSelectUnlistedProspect={handleGateSelectUnlistedProspect}
+        onClose={() => {
+          setPartyGateOpen(false);
+          setPendingCloneProforma(null);
+        }}
+      />
+
+      <ProformaAlterationModal
+        proforma={alterationProforma}
+        company={company}
+        isSuperAdmin={isSuperAdmin}
+        onClose={() => setAlterationProforma(null)}
+        onModify={(pf) => {
+          setAlterationProforma(null);
+          loadExistingProforma(pf, false);
+          window.setTimeout(() => addInputRef.current?.focus(), 60);
+        }}
+        onDuplicateSameParty={(pf) => {
+          setAlterationProforma(null);
+          loadExistingProforma(pf, true);
+          window.setTimeout(() => addInputRef.current?.focus(), 60);
+        }}
+        onDuplicateDifferentParty={(pf) => {
+          setAlterationProforma(null);
+          setPendingCloneProforma(pf);
+          setPartyGateMode('clone_new_party');
+          setPartyGateOpen(true);
+        }}
+        onDownloadPdf={(pf) => {
+          const opened = openProformaPrintWindow({
+            proforma: pf,
+            company,
+            isPendingApprovalWatermark: pf.status === 'Pending Approval',
+            generatedBy: actorName,
+            generatedByEmail: user?.email || '',
+            generatedByRole: userRole || 'executive',
+          });
+          if (!opened) {
+            addToast('Popup blocked — allow popups for this site to download PDF.', 'error');
+          }
+        }}
+        onExportExcel={async (pf) => {
+          try {
+            await exportPartnerProformaXlsx(pf, company);
+            addToast('Excel proforma downloaded.', 'success');
+          } catch {
+            addToast('Could not generate Excel file.', 'error');
+          }
+        }}
+        onShareWhatsApp={async (pf) => {
+          const text = buildPartnerWhatsAppText(pf, company);
+          try {
+            await navigator.clipboard.writeText(text);
+            addToast('WhatsApp quote copied (Rate & MRP only).', 'success');
+          } catch {
+            addToast('Clipboard permission denied.', 'error');
+          }
+        }}
+        onMarkConverted={async (pf, billNo) => {
+          const updated = await markLeadProformaConverted(pf.id, billNo);
+          setAlterationProforma(updated);
+          if (updated.customerId && !isDemoMode) {
+            void logCrmActivity({
+              workspace: 'partner_crm',
+              actionType: 'proforma_generated',
+              entityType: 'proforma',
+              entityId: updated.id,
+              entityName: updated.billToFirm,
+              districtState: getProformaTerritoryFromRecord(updated),
+              outcome: `Converted (${billNo})`,
+              summaryText: `${updated.proformaNumber} converted to Marg Bill ${billNo}`,
+              metadata: { amount_inr: updated.grandTotal, marg_bill_no: billNo },
+            }).catch(() => {});
+          }
+          addToast(`Marked ${updated.proformaNumber} converted (#${billNo})`, 'success');
+        }}
+        onCancelProforma={async (pf, reason) => {
+          const updated = await cancelLeadProforma(pf.id, reason);
+          setAlterationProforma(updated);
+          addToast(`Cancelled ${updated.proformaNumber} (number preserved in Register)`, 'info');
+        }}
+        onDeletePermanent={async (pf) => {
+          await purgeLeadProforma(pf.id);
+          setDeletedIdsLocal((prev) => new Set(prev).add(pf.id));
+          if (editingId === pf.id) {
+            resetForCustomer(null);
+          }
+          addToast(`Permanently deleted ${pf.proformaNumber}`, 'success');
+        }}
+      />
+    </>
+  );
+
+  if (viewMode === 'register') {
+    return (
+      <>
+        <ProformaRegisterView
+          proformas={mergedRegisterProformas}
+          totalServerCount={registerTotalServerCount}
+          isLoading={registerLoading}
+          datePreset={datePreset}
+          customFrom={customFrom}
+          customTo={customTo}
+          onDatePresetChange={(preset) => setDatePreset(preset)}
+          onCustomDatesChange={(from, to) => {
+            setCustomFrom(from);
+            setCustomTo(to);
+            setDatePreset('custom');
+          }}
+          onOpenNewProformaGate={() => {
+            setPendingCloneProforma(null);
+            setPartyGateMode('new');
+            setPartyGateOpen(true);
+          }}
+          onOpenAlterationHub={(pf) => setAlterationProforma(pf)}
+        />
+        {sharedModals}
+      </>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-3 pb-24">
       {/* Executive Midnight Sapphire Masthead */}
@@ -1210,11 +1747,12 @@ const PartnerProformaPage: React.FC = () => {
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => navigate(selectedCustomer ? '/call-mode' : '/clients')}
-              className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
-              title="Back"
+              onClick={handleBackToRegister}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-2.5 text-xs font-bold text-white hover:bg-white/20 transition-colors cursor-pointer"
+              title="Back to Proforma Register (Esc)"
             >
               <ArrowLeft className="size-4" />
+              <span className="hidden sm:inline">Register</span>
             </button>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
@@ -1232,7 +1770,7 @@ const PartnerProformaPage: React.FC = () => {
                 )}
               </div>
               <p className="text-[11px] text-slate-300 truncate">
-                Marg-style rapid entry · Client rate memory · Live margin guardrails (Rate &amp; MRP only)
+                Marg-style rapid entry · Client rate memory · Alt+L Deal History (Rate &amp; MRP only)
               </p>
             </div>
           </div>
@@ -1246,9 +1784,12 @@ const PartnerProformaPage: React.FC = () => {
             >
               <option value="Draft">Draft</option>
               <option value="Pending Approval">Pending Approval</option>
+              <option value="Sent">Sent</option>
               <option value="Approved">Approved</option>
               <option value="Shared">Shared</option>
               <option value="Converted">Converted</option>
+              <option value="Expired">Expired</option>
+              <option value="Cancelled">Cancelled</option>
             </select>
 
             {isSuperAdmin && (
@@ -1270,8 +1811,9 @@ const PartnerProformaPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                resetForCustomer(selectedCustomer);
-                window.setTimeout(() => addInputRef.current?.focus(), 60);
+                setPendingCloneProforma(null);
+                setPartyGateMode('new');
+                setPartyGateOpen(true);
               }}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 px-2.5 text-xs font-semibold text-white cursor-pointer"
             >
@@ -1342,80 +1884,57 @@ const PartnerProformaPage: React.FC = () => {
         </div>
       )}
 
-      {/* Partner Selector, Compliance & Tax Strip */}
+      {/* Locked Party Header Banner, Compliance & Tax Strip */}
       <div className="rounded-2xl border border-border bg-card shadow-sm">
-        <div className="grid grid-cols-1 gap-3 p-3.5 lg:grid-cols-12 lg:items-end">
-          {/* Partner Picker */}
-          <div ref={customerBoxRef} className="relative lg:col-span-4">
-            <label className="mb-1 block text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">
-              Franchise Partner / Client
-            </label>
-            <button
-              type="button"
-              onClick={() => setCustomerMenuOpen((v) => !v)}
-              className="flex h-10 w-full items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 text-left text-sm hover:border-blue-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 cursor-pointer"
-            >
-              <span className="truncate font-semibold text-foreground">
-                {selectedCustomer ? selectedCustomer.firmName || selectedCustomer.name : 'Select a Franchise Partner...'}
-              </span>
-              <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
-            </button>
-            {selectedCustomer && (
-              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
-                <span>{selectedCustomer.personName || 'Proprietor'}</span>
-                <span>·</span>
-                <span>{[selectedCustomer.district, selectedCustomer.state].filter(Boolean).join(', ') || 'Location unset'}</span>
+        <div className="grid grid-cols-1 gap-3 p-3.5 lg:grid-cols-12 lg:items-center">
+          {/* Locked Party Strip */}
+          <div className="lg:col-span-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/60 px-3.5 py-2.5">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="flex items-center gap-2">
+                <Building2 className="size-4 text-blue-600 shrink-0" />
+                <span className="truncate text-sm font-extrabold text-foreground">
+                  {billToFirm
+                    ? formatPartnerDisplayName(billToFirm)
+                    : selectedCustomer
+                      ? formatPartnerDisplayName(selectedCustomer.firmName || selectedCustomer.name)
+                      : 'No Party Selected'}
+                </span>
+                {unlistedProspect && !selectedCustomer && (
+                  <span className="rounded bg-amber-100 dark:bg-amber-950/60 px-1.5 py-0 text-[9.5px] font-bold text-amber-800 dark:text-amber-200">
+                    Prospect
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1 font-medium text-foreground/80">
+                  <MapPin className="size-3 text-slate-400 shrink-0" />
+                  {lockedPartyTerritory}
+                </span>
                 {clientRateMemory.size > 0 && (
                   <span className="rounded bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 px-1.5 py-0 text-[10px] font-semibold text-blue-700 dark:text-blue-300">
                     Rate memory active
                   </span>
                 )}
+                {!billToGstin && (
+                  <span className="rounded bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700 px-1.5 py-0 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
+                    GSTIN missing
+                  </span>
+                )}
               </div>
-            )}
+            </div>
 
-            {customerMenuOpen && (
-              <div className="absolute left-0 right-0 top-[66px] z-40 rounded-xl border border-border bg-popover shadow-2xl overflow-hidden">
-                <div className="border-b border-border p-2">
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                    <input
-                      autoFocus
-                      type="text"
-                      value={customerSearch}
-                      onChange={(e) => setCustomerSearch(e.target.value)}
-                      placeholder="Search firm, contact, district, phone..."
-                      className="h-8 w-full rounded-lg border border-border bg-background pl-8 pr-3 text-xs focus:border-blue-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-                <div className="max-h-64 overflow-y-auto py-1">
-                  {filteredCustomers.length === 0 ? (
-                    <div className="px-3 py-4 text-center text-xs text-muted-foreground">No matching clients</div>
-                  ) : (
-                    filteredCustomers.map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => selectCustomer(c)}
-                        className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-blue-50 dark:hover:bg-blue-950/40 cursor-pointer ${
-                          c.id === selectedCustomerId ? 'bg-blue-50/70 dark:bg-blue-950/30 font-semibold' : ''
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate font-semibold text-foreground">{c.firmName || c.name}</div>
-                          <div className="truncate text-[10.5px] text-muted-foreground">
-                            {c.personName || 'Proprietor'} · {[c.district, c.state].filter(Boolean).join(', ')}
-                          </div>
-                        </div>
-                        <span className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
-                          {c.tier}
-                        </span>
-                      </button>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                setPartyGateMode('change_party');
+                setPartyGateOpen(true);
+              }}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/40 px-2.5 text-[11px] font-bold text-blue-700 dark:text-blue-300 cursor-pointer"
+            >
+              <RefreshCw className="size-3" />
+              Change Party
+            </button>
           </div>
 
           {/* PI Number */}
@@ -1465,19 +1984,19 @@ const PartnerProformaPage: React.FC = () => {
           </div>
 
           {/* Compliance + Billing Toggle */}
-          <div className="flex flex-wrap items-center justify-between gap-2 lg:col-span-3 lg:justify-end">
+          <div className="flex flex-wrap items-center justify-between gap-2 lg:col-span-2 lg:justify-end">
             {compliance && (
               <div
                 title={compliance.ok ? 'GSTIN, DL 20B & DL 21B verified' : compliance.issues.join(' · ')}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold ${
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] font-semibold ${
                   compliance.ok
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
                     : 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200'
                 }`}
               >
                 {compliance.ok ? <CheckCircle2 className="size-3.5 shrink-0" /> : <AlertTriangle className="size-3.5 shrink-0" />}
-                <span className="truncate max-w-[160px]">
-                  {compliance.ok ? 'DL & GST Verified' : compliance.issues[0]}
+                <span className="truncate max-w-[110px]">
+                  {compliance.ok ? 'DL & GST OK' : compliance.issues[0]}
                 </span>
               </div>
             )}
@@ -1586,18 +2105,20 @@ const PartnerProformaPage: React.FC = () => {
             Auto-open Product Master after Disc%
           </label>
           <span className="hidden sm:inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-0.5 font-medium text-foreground">
-            <kbd className="font-mono font-bold">Ctrl+S</kbd> Save · <kbd className="font-mono font-bold">Ctrl+P</kbd> PDF
+            <kbd className="font-mono font-bold">Alt+L</kbd> Deal History · <kbd className="font-mono font-bold">Ctrl+S</kbd> Save · <kbd className="font-mono font-bold">Ctrl+P</kbd> PDF
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-[10.5px] font-semibold">
-          <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-300">
-            <span className="inline-block size-2.5 rounded-sm bg-rose-500" /> Loss (&lt; Cost)
-          </span>
-          <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
-            <span className="inline-block size-2.5 rounded-sm bg-amber-400" /> Low Margin (&lt;25%)
-          </span>
-        </div>
+        {showMargins && (
+          <div className="flex flex-wrap items-center gap-2 text-[10.5px] font-semibold">
+            <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-300">
+              <span className="inline-block size-2.5 rounded-sm bg-rose-500" /> Loss (&lt; Cost)
+            </span>
+            <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
+              <span className="inline-block size-2.5 rounded-sm bg-amber-400" /> Low Margin (&lt;25%)
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Marg-Style Smart Product Entry Spreadsheet */}
@@ -1612,12 +2133,12 @@ const PartnerProformaPage: React.FC = () => {
                 <th className="w-20 px-2 py-2.5 text-right">Qty *</th>
                 <th className="w-16 px-2 py-2.5 text-right">Free</th>
                 <th className="w-20 px-2 py-2.5 text-right">MRP (₹)</th>
-                <th className="w-28 px-2 py-2.5 text-right">Rate (₹)</th>
+                <th className="w-32 px-2 py-2.5 text-right">Rate (₹)</th>
                 <th className="w-16 px-2 py-2.5 text-right">Disc %</th>
                 <th className="w-16 px-2 py-2.5 text-right">GST %</th>
                 <th className="w-24 px-2 py-2.5 text-right">Taxable</th>
                 <th className="w-24 px-2 py-2.5 text-right">Total</th>
-                {isSuperAdmin && showAdminCostCols && (
+                {showMargins && (
                   <th className="w-28 px-2 py-2.5 text-right bg-amber-100/80 text-amber-950 dark:bg-amber-950/60 dark:text-amber-200">
                     Cost / Margin
                   </th>
@@ -1629,8 +2150,8 @@ const PartnerProformaPage: React.FC = () => {
             <tbody className="divide-y divide-border">
               {items.map((row, idx) => {
                 const ev = rowEvaluations.get(row.rowId);
-                const isLoss = ev?.status === 'loss';
-                const isLowMargin = ev?.status === 'low_margin';
+                const isLoss = showMargins && ev?.status === 'loss';
+                const isLowMargin = showMargins && ev?.status === 'low_margin';
                 const isDuplicate = riskCounts.duplicateKeys.has(
                   row.productId || normProductKey(row.brandName),
                 );
@@ -1678,7 +2199,7 @@ const PartnerProformaPage: React.FC = () => {
                         {row.composition}
                       </div>
 
-                      {/* Smart Guardrail & Rate Memory Badges (100% Trade-Secret Masked for non-Super-Admin) */}
+                      {/* Smart Guardrail & Rate Memory Badges (100% Trade-Secret Masked unless showMargins === true) */}
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
                         {row.rateSource === 'last_invoice' && (
                           <span className="inline-flex items-center gap-1 rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 px-1.5 py-0 text-[9.5px] font-semibold text-blue-700 dark:text-blue-300">
@@ -1690,10 +2211,10 @@ const PartnerProformaPage: React.FC = () => {
                             Last PI rate{row.rateSourceDate ? ` · ${formatShortDateIN(row.rateSourceDate)}` : ''}
                           </span>
                         )}
-                        {ev?.costIncreased && (
+                        {showMargins && ev?.costIncreased && (
                           <span className="inline-flex items-center gap-1 rounded border border-orange-300 dark:border-orange-700 bg-orange-100 dark:bg-orange-950/60 px-1.5 py-0 text-[9.5px] font-bold text-orange-800 dark:text-orange-200">
                             <TrendingUp className="size-2.5" />
-                            {isSuperAdmin && showAdminCostCols && ev.previousCost != null && ev.currentCost != null
+                            {ev.previousCost != null && ev.currentCost != null
                               ? `Cost ↑ ${formatINR(ev.previousCost)} → ${formatINR(ev.currentCost)}${ev.costChangePct != null ? ` (+${ev.costChangePct.toFixed(1)}%)` : ''}`
                               : 'Cost Revised — Verify Rate'}
                           </span>
@@ -1701,17 +2222,13 @@ const PartnerProformaPage: React.FC = () => {
                         {isLoss && (
                           <span className="inline-flex items-center gap-1 rounded border border-rose-300 bg-rose-600 px-1.5 py-0 text-[9.5px] font-bold text-white">
                             <ShieldAlert className="size-2.5" />
-                            {isSuperAdmin && showAdminCostCols && ev?.marginPct != null
-                              ? `Loss (${ev.marginPct.toFixed(1)}%)`
-                              : 'Loss Risk — Below Floor'}
+                            {ev?.marginPct != null ? `Loss (${ev.marginPct.toFixed(1)}%)` : 'Loss Risk — Below Floor'}
                           </span>
                         )}
                         {!isLoss && isLowMargin && (
                           <span className="inline-flex items-center gap-1 rounded border border-amber-400 bg-amber-400/90 px-1.5 py-0 text-[9.5px] font-bold text-amber-950">
                             <AlertTriangle className="size-2.5" />
-                            {isSuperAdmin && showAdminCostCols && ev?.marginPct != null
-                              ? `Low Margin (${ev.marginPct.toFixed(1)}%)`
-                              : 'Low Margin (<25%)'}
+                            {ev?.marginPct != null ? `Low Margin (${ev.marginPct.toFixed(1)}%)` : 'Low Margin (<25%)'}
                           </span>
                         )}
                         {isAboveMrp && (
@@ -1748,6 +2265,7 @@ const PartnerProformaPage: React.FC = () => {
                         step={1}
                         placeholder="Qty"
                         value={row.qtyInput === null ? '' : String(row.qtyInput)}
+                        onFocus={() => setFocusedRowId(row.rowId)}
                         onChange={(e) => {
                           const raw = e.target.value;
                           if (raw === '') {
@@ -1819,36 +2337,48 @@ const PartnerProformaPage: React.FC = () => {
                       />
                     </td>
 
-                    {/* Editable Rate (₹) */}
+                    {/* Editable Rate (₹) + Alt+L Last Deal History button */}
                     <td className="px-1.5 py-2 align-top">
-                      <input
-                        ref={(el) => {
-                          rateRefs.current[row.rowId] = el;
-                        }}
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        value={row.appliedRate === 0 ? '' : String(row.appliedRate)}
-                        placeholder="0.00"
-                        onChange={(e) => {
-                          const v = Math.max(0, Number(e.target.value) || 0);
-                          updateRow(row.rowId, { appliedRate: v });
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            discRefs.current[row.rowId]?.focus();
-                            discRefs.current[row.rowId]?.select();
-                          }
-                        }}
-                        className={`h-8 w-full rounded-lg border px-2 text-right font-mono text-xs font-bold tabular-nums focus:outline-none focus:ring-2 ${
-                          isLoss
-                            ? 'border-rose-500 bg-white text-rose-700 focus:ring-rose-500/30 dark:bg-slate-900 dark:text-rose-300'
-                            : isLowMargin
-                              ? 'border-amber-500 bg-white text-amber-900 focus:ring-amber-500/30 dark:bg-slate-900 dark:text-amber-200'
-                              : 'border-border bg-background focus:border-blue-500 focus:ring-blue-500/20'
-                        }`}
-                      />
+                      <div className="flex items-center gap-1">
+                        <input
+                          ref={(el) => {
+                            rateRefs.current[row.rowId] = el;
+                          }}
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          value={row.appliedRate === 0 ? '' : String(row.appliedRate)}
+                          placeholder="0.00"
+                          onFocus={() => setFocusedRowId(row.rowId)}
+                          onChange={(e) => {
+                            const v = Math.max(0, Number(e.target.value) || 0);
+                            updateRow(row.rowId, { appliedRate: v });
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              discRefs.current[row.rowId]?.focus();
+                              discRefs.current[row.rowId]?.select();
+                            }
+                          }}
+                          className={`h-8 w-full rounded-lg border px-2 text-right font-mono text-xs font-bold tabular-nums focus:outline-none focus:ring-2 ${
+                            isLoss
+                              ? 'border-rose-500 bg-white text-rose-700 focus:ring-rose-500/30 dark:bg-slate-900 dark:text-rose-300'
+                              : isLowMargin
+                                ? 'border-amber-500 bg-white text-amber-900 focus:ring-amber-500/30 dark:bg-slate-900 dark:text-amber-200'
+                                : 'border-border bg-background focus:border-blue-500 focus:ring-blue-500/20'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setDealHistoryTargetRow(row)}
+                          title="Last 3 historical rates for this SKU & Party (Alt+L)"
+                          aria-label={`Last deal history for ${row.brandName}`}
+                          className="inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/50 hover:bg-blue-50 hover:border-blue-300 hover:text-blue-700 dark:hover:bg-blue-950/50 text-muted-foreground cursor-pointer"
+                        >
+                          <Clock className="size-3.5" />
+                        </button>
+                      </div>
                     </td>
 
                     {/* Disc % */}
@@ -1863,6 +2393,7 @@ const PartnerProformaPage: React.FC = () => {
                         step="0.5"
                         value={row.discountPct === 0 ? '' : String(row.discountPct)}
                         placeholder="0"
+                        onFocus={() => setFocusedRowId(row.rowId)}
                         onChange={(e) => {
                           const v = Math.max(0, Math.min(99, Number(e.target.value) || 0));
                           updateRow(row.rowId, { discountPct: v });
@@ -2080,7 +2611,7 @@ const PartnerProformaPage: React.FC = () => {
                                               Prev {formatINR(prev.rate)}
                                             </span>
                                           )}
-                                          {costSig?.costIncreased && (
+                                          {showMargins && costSig?.costIncreased && (
                                             <span className="rounded bg-orange-100 dark:bg-orange-950/60 px-1.5 py-0 text-[9.5px] font-bold text-orange-800 dark:text-orange-200">
                                               Cost ↑
                                             </span>
@@ -2357,24 +2888,25 @@ const PartnerProformaPage: React.FC = () => {
                 </span>
               </div>
 
-              {/* Risk Warning Rollup */}
-              {(riskCounts.lossCount > 0 ||
-                riskCounts.lowMarginCount > 0 ||
-                riskCounts.costIncreasedCount > 0 ||
+              {/* Risk Warning Rollup (strictly gates Cost/Margin warnings on showMargins) */}
+              {((showMargins &&
+                (riskCounts.lossCount > 0 ||
+                  riskCounts.lowMarginCount > 0 ||
+                  riskCounts.costIncreasedCount > 0)) ||
                 riskCounts.missingQtyCount > 0 ||
                 riskCounts.aboveMrpCount > 0) && (
                 <div className="mt-2 flex flex-wrap gap-1.5 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 p-2.5 text-[10.5px] font-bold">
-                  {riskCounts.lossCount > 0 && (
+                  {showMargins && riskCounts.lossCount > 0 && (
                     <span className="rounded bg-rose-600 px-2 py-0.5 text-white">
                       {riskCounts.lossCount} Loss Row{riskCounts.lossCount > 1 ? 's' : ''}
                     </span>
                   )}
-                  {riskCounts.lowMarginCount > 0 && (
+                  {showMargins && riskCounts.lowMarginCount > 0 && (
                     <span className="rounded bg-amber-400 px-2 py-0.5 text-amber-950">
                       {riskCounts.lowMarginCount} Low Margin (&lt;25%)
                     </span>
                   )}
-                  {riskCounts.costIncreasedCount > 0 && (
+                  {showMargins && riskCounts.costIncreasedCount > 0 && (
                     <span className="rounded bg-orange-500 px-2 py-0.5 text-white">
                       {riskCounts.costIncreasedCount} Cost Revised ↑
                     </span>
@@ -2423,7 +2955,7 @@ const PartnerProformaPage: React.FC = () => {
                 Freight {formatINR(totals.freightAmount)}
               </span>
             )}
-            {riskCounts.lossCount > 0 && (
+            {showMargins && riskCounts.lossCount > 0 && (
               <span className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-2 py-1 text-[10.5px] font-bold text-white">
                 <ShieldAlert className="size-3" /> {riskCounts.lossCount} Loss
               </span>
@@ -2603,11 +3135,46 @@ const PartnerProformaPage: React.FC = () => {
         products={effectiveCatalog}
         rateResolver={resolveCatalogListRate}
         prevRateLookup={(p) => lookupClientPreviousRate(clientRateMemory, p.id, p.brandName)?.rate ?? null}
-        costIncreasedLookup={(p) => Boolean(lookupCostSignal(p.id, p.brandName)?.costIncreased)}
+        costIncreasedLookup={(p) =>
+          showMargins && Boolean(lookupCostSignal(p.id, p.brandName)?.costIncreased)
+        }
         onSelect={addProductRow}
         onClose={() => {
           setMargModalOpen(false);
           setAddMenuOpen(false);
+          window.setTimeout(() => addInputRef.current?.focus(), 20);
+        }}
+      />
+
+      {sharedModals}
+
+      {dealHistoryTargetRow && (
+        <LastDealHistoryPopover
+          brandName={dealHistoryTargetRow.brandName}
+          deals={selectedRowDeals}
+          onApplyRate={(rate, source) => {
+            const targetId = dealHistoryTargetRow.rowId;
+            updateRow(targetId, {
+              appliedRate: rate,
+              rateSource: source === 'Invoice' ? 'last_invoice' : 'last_proforma',
+            });
+            setDealHistoryTargetRow(null);
+            window.setTimeout(() => {
+              rateRefs.current[targetId]?.focus();
+              rateRefs.current[targetId]?.select();
+            }, 20);
+          }}
+          onClose={() => setDealHistoryTargetRow(null)}
+        />
+      )}
+
+      <UnsavedChangesDialog
+        isOpen={unsavedPromptOpen}
+        isSaving={isSaving}
+        onSaveAndReturn={() => void handleSave(undefined, true)}
+        onDiscardChanges={returnToRegisterNow}
+        onContinueEditing={() => {
+          setUnsavedPromptOpen(false);
           window.setTimeout(() => addInputRef.current?.focus(), 20);
         }}
       />

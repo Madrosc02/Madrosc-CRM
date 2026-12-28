@@ -47,6 +47,7 @@ const AIChatAssistant: React.FC = () => {
   const { smartTasks, upcomingCallbacks } = useNotifications();
 
   const [isOpen, setIsOpen] = useState(false);
+  const [proformaBarOffset, setProformaBarOffset] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MSG]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -72,6 +73,21 @@ const AIChatAssistant: React.FC = () => {
     window.addEventListener(AI_ASSISTANT_TOGGLE_EVENT, handler);
     return () => window.removeEventListener(AI_ASSISTANT_TOGGLE_EVENT, handler);
   }, []);
+
+  useEffect(() => {
+    const syncBarState = (ev?: Event) => {
+      const detail = (ev as CustomEvent<{ active?: boolean }> | undefined)?.detail;
+      if (typeof detail?.active === 'boolean') {
+        setProformaBarOffset(detail.active);
+        return;
+      }
+      const isOnProformaRoute = pathname === '/proforma' || pathname === '/leads/proforma';
+      setProformaBarOffset(isOnProformaRoute && document.body.dataset.proformaSheetActive === 'true');
+    };
+    syncBarState();
+    window.addEventListener('madrosc:proforma-sheet-bar', syncBarState);
+    return () => window.removeEventListener('madrosc:proforma-sheet-bar', syncBarState);
+  }, [pathname]);
 
   /**
    * Build a lightweight, role-scoped live workspace snapshot.
@@ -249,6 +265,9 @@ const AIChatAssistant: React.FC = () => {
 
   const showStarterChips = messages.length <= 1 && !isLoading;
 
+  const showProformaLift =
+    proformaBarOffset && (pathname === '/proforma' || pathname === '/leads/proforma');
+
   return (
     <>
       {!isCallMode && (
@@ -257,7 +276,9 @@ const AIChatAssistant: React.FC = () => {
           onClick={() => setIsOpen((v) => !v)}
           aria-label="Toggle AI Assistant"
           title="Open Madrosc CRM AI Assistant"
-          className="fixed bottom-5 right-5 w-12 h-12 bg-gradient-to-br from-blue-600 to-indigo-700 hover:from-blue-700 hover:to-indigo-800 text-white rounded-full shadow-lg hover:shadow-xl transition-all flex items-center justify-center z-50 cursor-pointer"
+          className={`fixed right-5 w-12 h-12 bg-gradient-to-br from-blue-600 to-indigo-700 hover:from-blue-700 hover:to-indigo-800 text-white rounded-full shadow-lg hover:shadow-xl transition-all flex items-center justify-center z-50 cursor-pointer ${
+            showProformaLift ? 'bottom-20 sm:bottom-24' : 'bottom-5'
+          }`}
         >
           {isOpen ? <X className="w-5 h-5" /> : <Bot className="w-5 h-5" />}
         </button>
@@ -266,7 +287,7 @@ const AIChatAssistant: React.FC = () => {
       {isOpen && (
         <div
           className={`fixed right-5 w-[380px] max-w-[92vw] h-[520px] max-h-[82vh] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col z-[80] overflow-hidden ${
-            isCallMode ? 'bottom-16' : 'bottom-20'
+            isCallMode ? 'bottom-16' : showProformaLift ? 'bottom-36 sm:bottom-40' : 'bottom-20'
           }`}
         >
           {/* Header */}

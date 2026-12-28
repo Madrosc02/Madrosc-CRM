@@ -1837,7 +1837,94 @@ const mapProforma = (r: any): LeadProforma => ({
   revisionNo: Number(r.revision_no) || 1,
   lastEditedAt: r.last_edited_at ?? null,
   lastEditedBy: r.last_edited_by ?? null,
+  cancelReason: r.cancel_reason ?? null,
+  cancelledAt: r.cancelled_at ?? null,
+  cancelledBy: r.cancelled_by ?? null,
+  margBillNo: r.marg_bill_no ?? r.marg_bill_number ?? null,
+  convertedAt: r.converted_at ?? null,
 });
+
+export interface ProformaRegisterQueryResult {
+  rows: LeadProforma[];
+  totalCount: number;
+  truncated?: boolean;
+}
+
+/**
+ * Fetches date-windowed proformas using explicit `.range(from, to)` pagination + `{ count: 'exact', head: true }`
+ * so large datasets never silently stop at PostgREST's 1,000-row cap.
+ */
+export async function fetchProformaRegisterWindowFromDb(params: {
+  isDemo: boolean;
+  fromIso?: string | null;
+  toIso?: string | null;
+  page?: number;
+  pageSize?: number;
+  fetchAllInWindow?: boolean;
+}): Promise<ProformaRegisterQueryResult> {
+  await ensureAuthenticatedSession();
+
+  const buildBaseQuery = (headOnly: boolean) => {
+    let q = headOnly
+      ? supabase.from('lead_proformas').select('id', { count: 'exact', head: true })
+      : supabase.from('lead_proformas').select('*');
+    q = q.eq('is_demo', params.isDemo).is('deleted_at', null);
+    if (params.fromIso) q = q.gte('created_at', params.fromIso);
+    if (params.toIso) q = q.lte('created_at', params.toIso);
+    if (!headOnly) {
+      q = q.order('created_at', { ascending: false });
+    }
+    return q;
+  };
+
+  let totalCount = 0;
+  const countRes = await buildBaseQuery(true);
+  if (!countRes.error && typeof countRes.count === 'number') {
+    totalCount = countRes.count;
+  } else if (countRes.error && /does not exist|schema cache|42P01|PGRST/i.test(countRes.error.message || '')) {
+    return { rows: [], totalCount: 0 };
+  }
+
+  if (params.fetchAllInWindow) {
+    const chunkSize = 500;
+    const maxPages = 10;
+    const collected: LeadProforma[] = [];
+    for (let pageIdx = 0; pageIdx < maxPages; pageIdx += 1) {
+      const from = pageIdx * chunkSize;
+      const to = from + chunkSize - 1;
+      const { data, error } = await buildBaseQuery(false).range(from, to);
+      if (error) {
+        if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) break;
+        throw error;
+      }
+      const batch = (data || []).map(mapProforma);
+      collected.push(...batch);
+      if (batch.length < chunkSize) break;
+    }
+    return {
+      rows: collected,
+      totalCount: Math.max(totalCount, collected.length),
+      truncated: totalCount > collected.length,
+    };
+  }
+
+  const pageSize = Math.max(10, params.pageSize || 50);
+  const page = Math.max(0, params.page || 0);
+  const from = page * pageSize;
+  const to = from + pageSize - 1;
+  const { data, error } = await buildBaseQuery(false).range(from, to);
+  if (error) {
+    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) {
+      return { rows: [], totalCount: 0 };
+    }
+    throw error;
+  }
+  const rows = (data || []).map(mapProforma);
+  return {
+    rows,
+    totalCount: Math.max(totalCount, rows.length),
+  };
+}
 
 export async function fetchLeadProformasFromDb(
   isDemo: boolean,
@@ -1907,6 +1994,103 @@ export async function purgeLeadProformaForeverInDb(proformaId: string): Promise<
     .delete()
     .eq('id', proformaId);
   if (error) throw error;
+}
+
+export async function cancelProformaInDb(
+  proformaId: string,
+  reason: string,
+): Promise<LeadProforma> {
+  await ensureAuthenticatedSession();
+  const { data: userData } = await supabase.auth.getUser();
+  const nowIso = new Date().toISOString();
+  const cleanedReason = reason.replace(/\s+/g, ' ').trim();
+
+  const { data, error } = await supabase
+    .from('lead_proformas')
+    .update({
+      status: 'Cancelled',
+      cancel_reason: cleanedReason,
+      cancelled_at: nowIso,
+      cancelled_by: userData?.user?.id ?? null,
+      updated_at: nowIso,
+    })
+    .eq('id', proformaId)
+    .select()
+    .single();
+  if (error) {
+    if (/cancel_reason|cancelled_at|cancelled_by|lead_proformas_status_check|violates check constraint/i.test(error.message || '')) {
+      throw new Error(
+        'Please run supabase/migrations/migration_phase11b_proforma_register_audit.sql in Supabase SQL Editor first to enable audit-safe Cancelled status.',
+      );
+    }
+    throw error;
+  }
+  return mapProforma(data);
+}
+
+export async function markProformaConvertedInDb(
+  proformaId: string,
+  margBillNo: string,
+): Promise<LeadProforma> {
+  await ensureAuthenticatedSession();
+  const nowIso = new Date().toISOString();
+  const cleanedBillNo = margBillNo.trim();
+
+  let { data, error } = await supabase
+    .from('lead_proformas')
+    .update({
+      status: 'Converted',
+      marg_bill_no: cleanedBillNo,
+      marg_bill_number: cleanedBillNo,
+      converted_at: nowIso,
+      updated_at: nowIso,
+    })
+    .eq('id', proformaId)
+    .select()
+    .single();
+
+  if (error && /marg_bill_no|converted_at|column .* does not exist/i.test(error.message || '')) {
+    const retry = await supabase
+      .from('lead_proformas')
+      .update({
+        status: 'Converted',
+        marg_bill_number: cleanedBillNo,
+        updated_at: nowIso,
+      })
+      .eq('id', proformaId)
+      .select()
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
+  if (error) throw error;
+  return mapProforma(data);
+}
+
+export async function updateProformaStatusInDb(
+  proformaId: string,
+  status: ProformaStatus,
+): Promise<LeadProforma> {
+  await ensureAuthenticatedSession();
+  const nowIso = new Date().toISOString();
+  const { data, error } = await supabase
+    .from('lead_proformas')
+    .update({
+      status,
+      updated_at: nowIso,
+    })
+    .eq('id', proformaId)
+    .select()
+    .single();
+  if (error) {
+    if (/lead_proformas_status_check|violates check constraint/i.test(error.message || '')) {
+      throw new Error(
+        `Status "${status}" requires running supabase/migrations/migration_phase11b_proforma_register_audit.sql in Supabase SQL Editor.`,
+      );
+    }
+    throw error;
+  }
+  return mapProforma(data);
 }
 
 export async function fetchNextAvailableProformaNumberFromDb(isDemo = false): Promise<string> {

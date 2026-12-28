@@ -1051,7 +1051,15 @@ export interface ProformaItem {
   rateSourceNote?: string;
 }
 
-export type ProformaStatus = 'Draft' | 'Pending Approval' | 'Approved' | 'Shared' | 'Converted';
+export type ProformaStatus =
+  | 'Draft'
+  | 'Pending Approval'
+  | 'Sent'
+  | 'Approved'
+  | 'Shared'
+  | 'Converted'
+  | 'Expired'
+  | 'Cancelled';
 
 export interface LeadProforma {
   id: string;
@@ -1098,6 +1106,11 @@ export interface LeadProforma {
   revisionNo?: number;
   lastEditedAt?: string | null;
   lastEditedBy?: string | null;
+  cancelReason?: string | null;
+  cancelledAt?: string | null;
+  cancelledBy?: string | null;
+  margBillNo?: string | null;
+  convertedAt?: string | null;
 }
 
 export type RateApprovalRequestType =

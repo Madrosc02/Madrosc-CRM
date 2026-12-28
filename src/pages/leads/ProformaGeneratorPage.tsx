@@ -176,9 +176,12 @@ function buildProformaItemFromProduct(
 const STATUS_STYLE: Record<ProformaStatus, string> = {
   Draft: 'border-slate-400/35 bg-slate-100/80 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200',
   'Pending Approval': 'border-amber-500/40 bg-amber-50/80 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300',
+  Sent: 'border-sky-500/40 bg-sky-50/80 dark:bg-sky-950/35 text-sky-700 dark:text-sky-300',
   Approved: 'border-emerald-500/40 bg-emerald-50/80 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300',
   Shared: 'border-sky-500/40 bg-sky-50/80 dark:bg-sky-950/35 text-sky-700 dark:text-sky-300',
   Converted: 'border-violet-500/40 bg-violet-50/80 dark:bg-violet-950/35 text-violet-700 dark:text-violet-300',
+  Expired: 'border-orange-500/40 bg-orange-50/80 dark:bg-orange-950/35 text-orange-800 dark:text-orange-300',
+  Cancelled: 'border-rose-500/40 bg-rose-50/80 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300',
 };
 
 const ProformaGeneratorPage: React.FC = () => {
