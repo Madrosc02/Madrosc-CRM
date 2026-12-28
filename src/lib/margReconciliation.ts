@@ -1,5 +1,6 @@
 import type { Customer, Invoice, Payment } from '../types';
 import { extractPdfRawText, normalizeDateToIso } from './docParser';
+import { matchProvisionalCrmSaleForMargSync } from './proformaConversion';
 import { parseCsvRows } from '../utils';
 
 export interface MargColumnMapping {
@@ -254,12 +255,25 @@ export function buildMargReconciliationDiff(params: {
           )
         : undefined;
 
-      const hit = byRef || byDateAmt;
+      // Phase 11D: Reconcile Provisional CRM Proforma Sales within +-7 days & +-Rs.5 (zero double-counting)
+      const byProvisional =
+        !byRef && !byDateAmt
+          ? matchProvisionalCrmSaleForMargSync({
+              customerId: activeCrmInvoices[0]?.customerId || '',
+              margInvoiceNo: mr.voucherNo || '',
+              margDateIso: mr.date,
+              margAmount: mrAmt,
+              customerInvoices: activeCrmInvoices.filter((inv) => !matchedInvoiceIds.has(inv.id)),
+            }).invoice
+          : undefined;
+
+      const hit = byRef || byDateAmt || byProvisional;
       if (hit) {
         matchedInvoiceIds.add(hit.id);
         const amtDiff = Math.abs((Number(hit.totalAmount) || 0) - mrAmt);
         const dateDiff = hit.date.slice(0, 10) !== mr.date;
-        if (amtDiff < 1 && !dateDiff) {
+        const wasProvisional = Boolean(hit.isProvisionalCrmSale);
+        if (amtDiff < 1 && !dateDiff && !wasProvisional) {
           diffRows.push({
             key: `m-inv-${mr.rowIndex}`,
             status: 'matched',
@@ -273,6 +287,20 @@ export function buildMargReconciliationDiff(params: {
             crmAmount: Number(hit.totalAmount) || 0,
             note: 'Identical in CRM & Marg ERP',
           });
+        } else if (amtDiff < 1 && !dateDiff && wasProvisional) {
+          diffRows.push({
+            key: `m-inv-${mr.rowIndex}`,
+            status: 'matched',
+            kind: 'invoice',
+            margRow: mr,
+            crmInvoice: hit,
+            voucherNo: mr.voucherNo || hit.invoiceNo,
+            date: mr.date,
+            crmDate: hit.date.slice(0, 10),
+            margAmount: mrAmt,
+            crmAmount: Number(hit.totalAmount) || 0,
+            note: `Reconciled from CRM Provisional (${hit.invoiceNo}) → Marg #${mr.voucherNo || ''}`,
+          });
         } else {
           diffRows.push({
             key: `m-inv-${mr.rowIndex}`,
@@ -285,7 +313,9 @@ export function buildMargReconciliationDiff(params: {
             crmDate: hit.date.slice(0, 10),
             margAmount: mrAmt,
             crmAmount: Number(hit.totalAmount) || 0,
-            note: `CRM ₹${Math.round(hit.totalAmount).toLocaleString('en-IN')} (${hit.date.slice(0, 10)}) → Marg ₹${Math.round(mrAmt).toLocaleString('en-IN')} (${mr.date})`,
+            note: wasProvisional
+              ? `Provisional CRM (${hit.invoiceNo} · ₹${Math.round(hit.totalAmount).toLocaleString('en-IN')}) → Marg Official #${mr.voucherNo || ''} ₹${Math.round(mrAmt).toLocaleString('en-IN')} (${mr.date})`
+              : `CRM ₹${Math.round(hit.totalAmount).toLocaleString('en-IN')} (${hit.date.slice(0, 10)}) → Marg ₹${Math.round(mrAmt).toLocaleString('en-IN')} (${mr.date})`,
           });
         }
       } else {

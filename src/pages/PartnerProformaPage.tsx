@@ -14,6 +14,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileCheck2,
   FileSpreadsheet,
   HelpCircle,
   History,
@@ -32,6 +33,7 @@ import {
   Trash2,
   TrendingUp,
   Truck,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
@@ -64,6 +66,9 @@ import {
   ProformaAlterationModal,
   type AcquisitionLeadAdvanceStage,
 } from '../components/proforma/ProformaAlterationModal';
+import { ConvertPiToSaleModal } from '../components/proforma/ConvertPiToSaleModal';
+import { LeadToPartnerOnboardingModal } from '../components/proforma/LeadToPartnerOnboardingModal';
+import { canConvertProformaRecord } from '../lib/proformaConversion';
 import {
   LastDealHistoryPopover,
   UnsavedChangesDialog,
@@ -178,7 +183,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { customers, invoices, products: appProducts, userSettings, isDemoMode } = useApp();
-  const { user, userDisplayName, userRole } = useAuth();
+  const { user, userDisplayName, userRole, selectWorkspace } = useAuth();
   const { isSuperAdmin } = useUserPermissions();
   const { addToast } = useToast();
   const {
@@ -191,6 +196,8 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
     saveLeadProforma,
     cancelLeadProforma,
     markLeadProformaConverted,
+    convertPartnerProformaToSale,
+    onboardLeadAndConvertProforma,
     updateLeadProformaStatus,
     purgeLeadProforma,
   } = useLeads();
@@ -491,6 +498,9 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
     setRateApprovalModalOpen(false);
     setPendingCloneProforma(null);
     setAlterationProforma(null);
+    setConvertPiTarget(null);
+    setOnboardTarget(null);
+    lastSavedProformaRef.current = null;
     setSelectedCustomerId('');
     setSelectedLeadId('');
     setUnlistedProspect(null);
@@ -552,6 +562,16 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [savedDraftBanner, setSavedDraftBanner] = useState<SavedDraftPayload | null>(null);
   const [lastSavedProforma, setLastSavedProforma] = useState<LeadProforma | null>(null);
+  const lastSavedProformaRef = useRef<LeadProforma | null>(null);
+  const [convertPiTarget, setConvertPiTarget] = useState<LeadProforma | null>(null);
+  const [onboardTarget, setOnboardTarget] = useState<{
+    lead: Lead;
+    proforma: LeadProforma | null;
+  } | null>(null);
+
+  useEffect(() => {
+    lastSavedProformaRef.current = lastSavedProforma;
+  }, [lastSavedProforma]);
 
   // Inline Marg-style product picker state
   const [addSearch, setAddSearch] = useState('');
@@ -591,6 +611,35 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
       }
     };
   }, [viewMode]);
+
+  const handleTriggerCurrentSheetConvert = async () => {
+    if (status === 'Converted' || status === 'Cancelled') return;
+    if (!editingId || hasUnsavedChanges) {
+      const savedOk = await handleSave();
+      if (!savedOk) return;
+    }
+    const targetPf =
+      lastSavedProformaRef.current ||
+      lastSavedProforma ||
+      workspaceProformas.find((p) => p.id === editingId) ||
+      null;
+    if (!targetPf || !canConvertProformaRecord(targetPf)) {
+      addToast('Save a non-cancelled, non-converted Proforma with ≥ 1 SKU before converting.', 'error');
+      return;
+    }
+    if (isPartnerCrm) {
+      setConvertPiTarget(targetPf);
+      return;
+    }
+    const targetLead =
+      selectedLead ||
+      (targetPf.leadId ? leads.find((l) => l.id === targetPf.leadId) || null : null);
+    if (!targetLead) {
+      addToast('Select or save an Acquisition Lead (rather than walk-in prospect) before onboarding.', 'error');
+      return;
+    }
+    setOnboardTarget({ lead: targetLead, proforma: targetPf });
+  };
 
   // Paginated Supabase Register Loader (avoids PostgREST 1,000-row cap via date bounds + .range)
   const registerDateBounds = useMemo(
@@ -1854,6 +1903,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
       setEditingRevisionNo(saved.revisionNo || 1);
       setProformaNumber(saved.proformaNumber);
       setStatus(saved.status);
+      lastSavedProformaRef.current = saved;
       setLastSavedProforma(saved);
       setSavedDraftBanner(null);
       pendingBaselineSyncRef.current = true;
@@ -2347,6 +2397,23 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
             addToast('Clipboard permission denied.', 'error');
           }
         }}
+        onOpenConvertToSale={(pf) => {
+          setAlterationProforma(null);
+          setConvertPiTarget(pf);
+        }}
+        onOpenPartyLedger={(customerId) => {
+          setAlterationProforma(null);
+          navigate(`/ledger/${customerId}`);
+        }}
+        onOpenOnboardAndConvert={(pf) => {
+          const targetLead = pf.leadId ? leads.find((l) => l.id === pf.leadId) || null : null;
+          if (!targetLead) {
+            addToast('Link this quote to an Acquisition Lead first to onboard.', 'error');
+            return;
+          }
+          setAlterationProforma(null);
+          setOnboardTarget({ lead: targetLead, proforma: pf });
+        }}
         onMarkConverted={async (pf, billNo) => {
           const updated = await markLeadProformaConverted(pf.id, billNo);
           setAlterationProforma(updated);
@@ -2431,6 +2498,79 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
           addToast(`Permanently deleted ${pf.proformaNumber}`, 'success');
         }}
       />
+
+      {isPartnerCrm && (
+        <ConvertPiToSaleModal
+          isOpen={Boolean(convertPiTarget)}
+          proforma={convertPiTarget}
+          onClose={() => setConvertPiTarget(null)}
+          onConfirm={async (params) => {
+            const res = await convertPartnerProformaToSale(params);
+            if (editingId === params.proformaId) {
+              setStatus('Converted');
+              if (lastSavedProformaRef.current) {
+                const updatedPf: LeadProforma = {
+                  ...lastSavedProformaRef.current,
+                  status: 'Converted',
+                  margBillNo: params.margBillNo?.trim() || lastSavedProformaRef.current.margBillNo || null,
+                  convertedSaleId: res.saleId,
+                  convertedInvoiceId: res.invoiceId,
+                  convertedCustomerId: res.customerId,
+                  conversionMode: 'partner_sale',
+                  convertedAt: new Date().toISOString(),
+                };
+                lastSavedProformaRef.current = updatedPf;
+                setLastSavedProforma(updatedPf);
+              }
+            }
+            addToast(
+              `Converted ${res.proformaNo} to live Sale (${formatINR(res.grandTotal)} · ${res.skuCount} SKUs)`,
+              'success',
+            );
+            return res;
+          }}
+          onOpenPartyLedger={(customerId) => navigate(`/ledger/${customerId}`)}
+        />
+      )}
+
+      {isAcquisition && onboardTarget && (
+        <LeadToPartnerOnboardingModal
+          isOpen={Boolean(onboardTarget)}
+          lead={onboardTarget.lead}
+          initialProforma={onboardTarget.proforma}
+          availableProformas={workspaceProformas.filter((p) => p.leadId === onboardTarget.lead.id)}
+          onClose={() => setOnboardTarget(null)}
+          onConfirm={async (payload) => {
+            const res = await onboardLeadAndConvertProforma(payload);
+            if (payload.proformaId && editingId === payload.proformaId) {
+              setStatus('Converted');
+              if (lastSavedProformaRef.current) {
+                const updatedPf: LeadProforma = {
+                  ...lastSavedProformaRef.current,
+                  status: 'Converted',
+                  margBillNo: payload.margBillNo?.trim() || lastSavedProformaRef.current.margBillNo || null,
+                  convertedSaleId: res.saleId,
+                  convertedInvoiceId: res.invoiceId,
+                  convertedCustomerId: res.customerId,
+                  conversionMode: 'lead_onboarding',
+                  convertedAt: new Date().toISOString(),
+                };
+                lastSavedProformaRef.current = updatedPf;
+                setLastSavedProforma(updatedPf);
+              }
+            }
+            addToast(
+              `Onboarded ${payload.firmName} to Partner CRM${res.proformaNo ? ` & booked ${res.proformaNo}` : ''}`,
+              'success',
+            );
+            return res;
+          }}
+          onOpenNewPartnerInCrm={(customerId) => {
+            selectWorkspace('partner_crm');
+            navigate(`/ledger/${customerId}`);
+          }}
+        />
+      )}
     </>
   );
 
@@ -3810,6 +3950,53 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
               <Save className="size-3.5" />
               {isSaving ? 'Saving...' : editingId ? 'Update & Save' : isAcquisition ? 'Save Lead Quote' : 'Save Proforma'}
             </button>
+
+            {status === 'Converted' ? (
+              <div className="inline-flex items-center gap-1.5">
+                <span className="inline-flex h-9 items-center gap-1 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 px-3 text-xs font-extrabold text-emerald-800 dark:text-emerald-200">
+                  <CheckCircle2 className="size-3.5 text-emerald-600" />
+                  Converted ✓
+                </span>
+                {isPartnerCrm && (lastSavedProforma?.convertedCustomerId || selectedCustomerId) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate(
+                        `/ledger/${lastSavedProforma?.convertedCustomerId || selectedCustomerId}`,
+                      )
+                    }
+                    className="inline-flex h-9 items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 text-xs font-bold text-white cursor-pointer"
+                  >
+                    Party Ledger
+                    <ArrowUpRight className="size-3.5" />
+                  </button>
+                )}
+              </div>
+            ) : (
+              editingId &&
+              items.length > 0 &&
+              status !== 'Cancelled' &&
+              (isPartnerCrm || Boolean(selectedLead)) && (
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => void handleTriggerCurrentSheetConvert()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 px-3.5 text-xs font-extrabold text-white shadow-sm cursor-pointer"
+                  title={
+                    isAcquisition
+                      ? 'Onboard Lead to Partner CRM & book LPI into Ledger + SKU Velocity'
+                      : 'Convert saved PI into Live Sale (updates Party Ledger & SKU Velocity)'
+                  }
+                >
+                  {isAcquisition ? (
+                    <UserCheck className="size-3.5" />
+                  ) : (
+                    <FileCheck2 className="size-3.5" />
+                  )}
+                  {isAcquisition ? 'Convert & Onboard' : 'Convert to Sale'}
+                </button>
+              )
+            )}
           </div>
         </div>
       </div>

@@ -106,6 +106,8 @@ interface LedgerRow {
   source: string;
   originKind: 'invoice' | 'sale-sync' | 'payment' | 'cn';
   isSuperseded: boolean;
+  isProvisional?: boolean;
+  sourceProformaId?: string | null;
   gstDocUrl?: string;
   paymentProofUrl?: string;
   biltyUrl?: string;
@@ -350,6 +352,8 @@ const PartyLedgerPage: React.FC = () => {
         source: inv.reconciliationSource || 'CRM',
         originKind: 'invoice',
         isSuperseded: isSup,
+        isProvisional: Boolean(inv.isProvisionalCrmSale),
+        sourceProformaId: inv.sourceProformaId || null,
         gstDocUrl: inv.gstInvoiceFileUrl || inv.pdfUrl || undefined,
         biltyUrl: inv.biltyFileUrl || undefined,
         biltyLr: inv.biltyLrNumber || inv.transportLr || undefined,
@@ -1493,9 +1497,23 @@ const PartyLedgerPage: React.FC = () => {
                       </span>
                     </td>
                     <td className="px-3.5 py-2 whitespace-nowrap">
-                      {r.source === 'MARG_RECONCILED' || r.source === 'MARG_IMPORTED' ? (
-                        <span className="inline-flex rounded border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50 dark:bg-indigo-950/50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
-                          Marg Final
+                      {r.isProvisional ? (
+                        <span
+                          title="Booked from CRM Proforma — will auto-upgrade when Marg GST Bill syncs"
+                          className="inline-flex rounded border border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/40 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300"
+                        >
+                          CRM Provisional
+                        </span>
+                      ) : r.source === 'MARG_RECONCILED' || r.source === 'MARG_IMPORTED' ? (
+                        <span
+                          title={
+                            r.sourceProformaId
+                              ? 'Converted CRM Proforma Sale auto-reconciled with official Marg GST Bill'
+                              : 'Official Marg ERP Sale'
+                          }
+                          className="inline-flex rounded border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50 dark:bg-indigo-950/50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300"
+                        >
+                          {r.sourceProformaId ? 'Marg Final · CRM' : 'Marg Final'}
                         </span>
                       ) : r.source === 'SALES_SYNC' ? (
                         <span className="inline-flex rounded border border-sky-200 dark:border-sky-800/60 bg-sky-50 dark:bg-sky-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">

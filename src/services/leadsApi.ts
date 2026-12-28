@@ -195,7 +195,8 @@ const mapLead = (r: any): Lead => ({
   slaBreached: Boolean(r.sla_breached),
   territoryLockType: r.territory_lock_type ?? null,
   monopolyReservedUntil: r.monopoly_reserved_until ?? null,
-  convertedClientId: r.converted_client_id ?? null,
+  convertedClientId: r.converted_client_id ?? r.converted_customer_id ?? null,
+  convertedCustomerId: r.converted_customer_id ?? r.converted_client_id ?? null,
   convertedAt: r.converted_at ?? null,
   convertedBy: r.converted_by ?? null,
   allocatedCrmExecutive: r.allocated_crm_executive ?? null,
@@ -732,6 +733,108 @@ export async function convertLeadToClientInDb(
     clientId: data?.client_id,
     leadId: data?.lead_id || payload.leadId,
     allocatedCrmExecutive: data?.allocated_crm_executive || payload.allocatedCrmExecutive,
+  };
+}
+
+/**
+ * PHASE 11D: Atomic Partner CRM Proforma -> Sale / Party Ledger / SKU Velocity RPC.
+ */
+export async function convertPartnerProformaToSaleInDb(params: {
+  proformaId: string;
+  saleDate: string;
+  margBillNo?: string | null;
+  notes?: string | null;
+}) {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase.rpc('convert_partner_proforma_to_sale', {
+    p_proforma_id: params.proformaId,
+    p_sale_date: params.saleDate || null,
+    p_marg_bill_no: params.margBillNo?.trim() || null,
+    p_notes: params.notes?.trim() || null,
+  });
+  if (error) {
+    if (/function .*convert_partner_proforma_to_sale.* does not exist|PGRST202/i.test(error.message || '')) {
+      throw new Error('Run supabase/migrations/migration_phase11d_proforma_sale_and_onboarding.sql once in Supabase SQL Editor to enable atomic PI-to-Sale conversion.');
+    }
+    throw error;
+  }
+  return {
+    success: Boolean(data?.success),
+    saleId: String(data?.sale_id || ''),
+    invoiceId: String(data?.invoice_id || ''),
+    customerId: String(data?.customer_id || ''),
+    proformaNo: String(data?.proforma_no || ''),
+    invoiceNo: String(data?.invoice_no || ''),
+    isProvisional: Boolean(data?.is_provisional),
+    grandTotal: Number(data?.grand_total) || 0,
+    skuCount: Number(data?.sku_count) || 0,
+  };
+}
+
+/**
+ * PHASE 11D: Atomic Growth & Acquisition Lead Onboarding + Optional LPI Sale Conversion RPC.
+ */
+export async function onboardLeadAndConvertProformaInDb(payload: {
+  leadId: string;
+  proformaId?: string | null;
+  firmName: string;
+  contactName: string;
+  phone: string;
+  email?: string | null;
+  address?: string | null;
+  city?: string | null;
+  state: string;
+  dl20bNumber?: string | null;
+  dl21bNumber?: string | null;
+  gstin?: string | null;
+  isMonopoly: boolean;
+  monopolyDistricts: Array<{ state: string; district: string }>;
+  assignedExecutiveId?: string | null;
+  assignedExecutiveName: string;
+  saleDate?: string;
+  margBillNo?: string | null;
+  overrideConflict?: boolean;
+}) {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase.rpc('onboard_lead_and_convert_proforma', {
+    p_lead_id: payload.leadId,
+    p_proforma_id: payload.proformaId || null,
+    p_firm_name: payload.firmName.trim(),
+    p_contact_name: payload.contactName.trim(),
+    p_phone: payload.phone.trim(),
+    p_email: payload.email?.trim() || null,
+    p_address: payload.address?.trim() || null,
+    p_city: payload.city?.trim() || null,
+    p_state: payload.state.trim(),
+    p_dl_20b: payload.dl20bNumber?.trim() || null,
+    p_dl_21b: payload.dl21bNumber?.trim() || null,
+    p_gstin: normalizeGstinCode(payload.gstin || '') || null,
+    p_is_monopoly: Boolean(payload.isMonopoly),
+    p_monopoly_districts: payload.monopolyDistricts || [],
+    p_assigned_executive_id: payload.assignedExecutiveId || null,
+    p_assigned_executive_name: payload.assignedExecutiveName.trim(),
+    p_sale_date: payload.saleDate || null,
+    p_marg_bill_no: payload.margBillNo?.trim() || null,
+    p_override_conflict: Boolean(payload.overrideConflict),
+  });
+  if (error) {
+    if (/function .*onboard_lead_and_convert_proforma.* does not exist|PGRST202/i.test(error.message || '')) {
+      throw new Error('Run supabase/migrations/migration_phase11d_proforma_sale_and_onboarding.sql once in Supabase SQL Editor to enable atomic Lead Onboarding & LPI conversion.');
+    }
+    throw error;
+  }
+  return {
+    success: Boolean(data?.success),
+    customerId: String(data?.customer_id || ''),
+    saleId: data?.sale_id ? String(data.sale_id) : null,
+    invoiceId: data?.invoice_id ? String(data.invoice_id) : null,
+    leadId: String(data?.lead_id || payload.leadId),
+    proformaNo: data?.proforma_no ? String(data.proforma_no) : null,
+    invoiceNo: data?.invoice_no ? String(data.invoice_no) : null,
+    isProvisional: Boolean(data?.is_provisional),
+    grandTotal: Number(data?.grand_total) || 0,
+    skuCount: Number(data?.sku_count) || 0,
+    assignedExecutiveName: String(data?.assigned_executive_name || payload.assignedExecutiveName),
   };
 }
 
@@ -1856,6 +1959,10 @@ const mapProforma = (r: any): LeadProforma => {
     cancelledBy: r.cancelled_by ?? null,
     margBillNo: r.marg_bill_no ?? r.marg_bill_number ?? null,
     convertedAt: r.converted_at ?? null,
+    convertedSaleId: r.converted_sale_id ?? null,
+    convertedInvoiceId: r.converted_invoice_id ?? null,
+    convertedCustomerId: r.converted_customer_id ?? null,
+    conversionMode: r.conversion_mode === 'partner_sale' || r.conversion_mode === 'lead_onboarding' ? r.conversion_mode : null,
   };
 };
 

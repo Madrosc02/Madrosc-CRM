@@ -270,7 +270,7 @@ export interface InvoiceItem {
   amount: number;
 }
 
-export type InvoiceSourceTag = 'Manual CRM Entry' | 'Marg ERP Import' | 'PDF Scan';
+export type InvoiceSourceTag = 'Manual CRM Entry' | 'Marg ERP Import' | 'PDF Scan' | 'CRM Proforma Sale';
 
 export type ReconciliationSource =
   | 'CRM'
@@ -319,6 +319,8 @@ export interface Invoice {
   casesCount?: number;
   reconciliationSource?: ReconciliationSource;
   margVoucherRef?: string;
+  sourceProformaId?: string | null;
+  isProvisionalCrmSale?: boolean;
   isDemo?: boolean;
   items: InvoiceItem[];
   lineItems?: InvoiceLineItem[];
@@ -338,6 +340,8 @@ export interface Payment {
   bankName?: string;
   reconciliationSource?: ReconciliationSource;
   margVoucherRef?: string;
+  sourceProformaId?: string | null;
+  isProvisionalCrmSale?: boolean;
   isDemo?: boolean;
   createdAt?: string;
 }
@@ -649,6 +653,7 @@ export interface Lead {
   territoryLockType?: MonopolyStatus | null;
   monopolyReservedUntil?: string | null;
   convertedClientId?: string | null;
+  convertedCustomerId?: string | null;
   convertedAt?: string | null;
   convertedBy?: string | null;
   allocatedCrmExecutive?: string | null;
@@ -1115,6 +1120,58 @@ export interface LeadProforma {
   cancelledBy?: string | null;
   margBillNo?: string | null;
   convertedAt?: string | null;
+  convertedSaleId?: string | null;
+  convertedInvoiceId?: string | null;
+  convertedCustomerId?: string | null;
+  conversionMode?: 'partner_sale' | 'lead_onboarding' | null;
+}
+
+export interface ConvertPartnerPiResult {
+  success: boolean;
+  saleId: string;
+  invoiceId: string;
+  customerId: string;
+  proformaNo: string;
+  invoiceNo: string;
+  isProvisional: boolean;
+  grandTotal: number;
+  skuCount: number;
+}
+
+export interface OnboardLeadAndConvertPayload {
+  leadId: string;
+  proformaId?: string | null;
+  firmName: string;
+  contactName: string;
+  phone: string;
+  email?: string | null;
+  address?: string | null;
+  city?: string | null;
+  state: string;
+  dl20bNumber?: string | null;
+  dl21bNumber?: string | null;
+  gstin?: string | null;
+  isMonopoly: boolean;
+  monopolyDistricts: Array<{ state: string; district: string }>;
+  assignedExecutiveId?: string | null;
+  assignedExecutiveName: string;
+  saleDate?: string;
+  margBillNo?: string | null;
+  overrideConflict?: boolean;
+}
+
+export interface OnboardLeadAndConvertResult {
+  success: boolean;
+  customerId: string;
+  saleId: string | null;
+  invoiceId: string | null;
+  leadId: string;
+  proformaNo: string | null;
+  invoiceNo: string | null;
+  isProvisional: boolean;
+  grandTotal: number;
+  skuCount: number;
+  assignedExecutiveName: string;
 }
 
 export type RateApprovalRequestType =

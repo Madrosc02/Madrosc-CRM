@@ -17,6 +17,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useUserPermissions } from '../hooks/useUserPermissions';
 import { formatINR } from '../lib/currencyFormat';
+import { matchProvisionalCrmSaleForMargSync } from '../lib/proformaConversion';
+import type { Invoice } from '../types';
 
 type SyncTabId = 'SALE_REGISTER' | 'STOCK_AND_BATCH' | 'RECEIPT_REGISTER';
 
@@ -149,7 +151,7 @@ const DEFAULT_FIELDS: Record<SyncTabId, { key: string; label: string; hints: str
 };
 
 export const MargDailySyncPage: React.FC = () => {
-  const { customers, products } = useApp();
+  const { customers, products, invoices, retryLoadData } = useApp();
   const { user, userDisplayName } = useAuth();
   const { isSuperAdmin, hasAuthority } = useUserPermissions();
   const { addToast } = useToast();
@@ -158,6 +160,7 @@ export const MargDailySyncPage: React.FC = () => {
   const actor = userDisplayName || user?.email || 'Admin';
 
   const [activeTab, setActiveTab] = useState<SyncTabId>('SALE_REGISTER');
+  const [lastReconciledCount, setLastReconciledCount] = useState<number>(0);
   const [syncRuns, setSyncRuns] = useState<SyncRunRow[]>([]);
   const [loadingRuns, setLoadingRuns] = useState(true);
   const [unmatchedDrawerRun, setUnmatchedDrawerRun] = useState<SyncRunRow | null>(null);
@@ -267,7 +270,9 @@ export const MargDailySyncPage: React.FC = () => {
     let matched = 0;
     let unmatched = 0;
     let nearExpiryCount = 0;
+    let provisionalReconcileCount = 0;
     const unmatchedNames = new Set<string>();
+    const simulatedMatchedIds = new Set<string>();
 
     for (const row of rows) {
       if (activeTab === 'STOCK_AND_BATCH') {
@@ -287,8 +292,27 @@ export const MargDailySyncPage: React.FC = () => {
         const rawParty = (row[mapping.party] || '').trim();
         const key = rawParty.toLowerCase();
         const custId = manualPartyMap[key] || customerByName.get(key);
-        if (custId) matched += 1;
-        else {
+        if (custId) {
+          matched += 1;
+          if (activeTab === 'SALE_REGISTER') {
+            const invNo = (row[mapping.invoice_no] || '').trim();
+            const amount = Number(String(row[mapping.amount] || '0').replace(/,/g, '')) || 0;
+            const dateVal = parseMargExpiryDate(row[mapping.date] || '');
+            if (invNo && dateVal) {
+              const m = matchProvisionalCrmSaleForMargSync({
+                customerId: custId,
+                margInvoiceNo: invNo,
+                margDateIso: dateVal,
+                margAmount: amount,
+                customerInvoices: (invoices || []).filter((i) => !simulatedMatchedIds.has(i.id)),
+              });
+              if (m.action === 'reconcile_provisional' && m.invoice) {
+                simulatedMatchedIds.add(m.invoice.id);
+                provisionalReconcileCount += 1;
+              }
+            }
+          }
+        } else {
           unmatched += 1;
           if (rawParty) unmatchedNames.add(rawParty);
         }
@@ -299,9 +323,10 @@ export const MargDailySyncPage: React.FC = () => {
       matched,
       unmatched,
       nearExpiryCount,
+      provisionalReconcileCount,
       unmatchedNames: Array.from(unmatchedNames),
     };
-  }, [rows, mapping, activeTab, customerByName, productByName, manualPartyMap, manualProductMap]);
+  }, [rows, mapping, activeTab, customerByName, productByName, manualPartyMap, manualProductMap, invoices]);
 
   const handleCommitSync = async () => {
     if (rows.length === 0) return;
@@ -324,6 +349,7 @@ export const MargDailySyncPage: React.FC = () => {
 
       let inserted = 0;
       let updated = 0;
+      let reconciledProvisional = 0;
       let failed = 0;
       const unmatchedDetails: Array<Record<string, any>> = [];
 
@@ -386,6 +412,9 @@ export const MargDailySyncPage: React.FC = () => {
           }
         }
       } else if (activeTab === 'SALE_REGISTER') {
+        const reconciledProvisionalIds = new Set<string>();
+        const provisionalCache = new Map<string, Invoice[]>();
+
         for (const row of rows) {
           const rawParty = (row[mapping.party] || '').trim();
           const custId =
@@ -402,10 +431,13 @@ export const MargDailySyncPage: React.FC = () => {
             });
             continue;
           }
+
+          // 1. Check exact official invoice_no match for this customer first
           const { data: existing, error: lookupErr } = await supabase
             .from('invoices')
-            .select('id')
-            .eq('invoice_number', invNo)
+            .select('id, source_proforma_id, is_provisional_crm_sale')
+            .eq('customer_id', custId)
+            .eq('invoice_no', invNo)
             .maybeSingle();
           if (lookupErr) {
             failed += 1;
@@ -419,7 +451,9 @@ export const MargDailySyncPage: React.FC = () => {
                 customer_id: custId,
                 date: dateVal,
                 total_amount: amount,
-                reconciliation_source: 'MARG_IMPORTED',
+                marg_voucher_ref: invNo,
+                is_provisional_crm_sale: false,
+                reconciliation_source: 'MARG_RECONCILED',
               })
               .eq('id', existing.id);
             if (updErr) {
@@ -427,24 +461,102 @@ export const MargDailySyncPage: React.FC = () => {
               unmatchedDetails.push({ party: rawParty, invoice_no: invNo, amount, error: updErr.message });
             } else {
               updated += 1;
+              if (existing.is_provisional_crm_sale) reconciledProvisional += 1;
             }
-          } else {
-            const { error: insErr } = await supabase.from('invoices').insert([
-              {
-                customer_id: custId,
-                invoice_number: invNo,
+            continue;
+          }
+
+          // 2. Provisional CRM Proforma Sale Auto-Reconciliation (+-7 days & +-Rs.5)
+          let provList = provisionalCache.get(custId);
+          if (!provList) {
+            const { data: provRows } = await supabase
+              .from('invoices')
+              .select('id, customer_id, invoice_no, date, total_amount, marg_voucher_ref, source_proforma_id, is_provisional_crm_sale, reconciliation_source')
+              .eq('customer_id', custId)
+              .eq('is_provisional_crm_sale', true);
+            const fromDb: Invoice[] = Array.isArray(provRows)
+              ? provRows.map((r: any) => ({
+                  id: String(r.id),
+                  customerId: String(r.customer_id),
+                  invoiceNo: String(r.invoice_no || ''),
+                  date: String(r.date || ''),
+                  totalAmount: Number(r.total_amount) || 0,
+                  margVoucherRef: r.marg_voucher_ref || undefined,
+                  sourceProformaId: r.source_proforma_id || null,
+                  isProvisionalCrmSale: Boolean(r.is_provisional_crm_sale),
+                  reconciliationSource: r.reconciliation_source || 'CRM',
+                  items: [],
+                }))
+              : [];
+            const memFallback = (invoices || []).filter(
+              (i) => i.customerId === custId && Boolean(i.isProvisionalCrmSale) && !fromDb.some((d) => d.id === i.id),
+            );
+            provList = [...fromDb, ...memFallback];
+            provisionalCache.set(custId, provList);
+          }
+
+          const provMatch = matchProvisionalCrmSaleForMargSync({
+            customerId: custId,
+            margInvoiceNo: invNo,
+            margDateIso: dateVal,
+            margAmount: amount,
+            customerInvoices: provList.filter((inv) => !reconciledProvisionalIds.has(inv.id)),
+          });
+
+          if (provMatch.action === 'reconcile_provisional' && provMatch.invoice) {
+            reconciledProvisionalIds.add(provMatch.invoice.id);
+            const { error: recErr } = await supabase
+              .from('invoices')
+              .update({
+                invoice_no: invNo,
+                marg_voucher_ref: invNo,
                 date: dateVal,
                 total_amount: amount,
-                reconciliation_source: 'MARG_IMPORTED',
-                is_demo: false,
-              },
-            ]);
-            if (insErr) {
+                is_provisional_crm_sale: false,
+                source_tag: 'Marg ERP Import',
+                reconciliation_source: 'MARG_RECONCILED',
+              })
+              .eq('id', provMatch.invoice.id);
+            if (recErr) {
               failed += 1;
-              unmatchedDetails.push({ party: rawParty, invoice_no: invNo, amount, error: insErr.message });
+              unmatchedDetails.push({ party: rawParty, invoice_no: invNo, amount, error: recErr.message });
             } else {
-              inserted += 1;
+              updated += 1;
+              reconciledProvisional += 1;
+              const pfId = provMatch.invoice.sourceProformaId;
+              if (pfId) {
+                await supabase
+                  .from('sales')
+                  .update({ is_provisional_crm_sale: false })
+                  .eq('source_proforma_id', pfId);
+                await supabase
+                  .from('lead_proformas')
+                  .update({ marg_bill_no: invNo })
+                  .eq('id', pfId);
+              }
             }
+            continue;
+          }
+
+          // 3. New invoice from Marg ERP
+          const { error: insErr } = await supabase.from('invoices').insert([
+            {
+              customer_id: custId,
+              invoice_no: invNo,
+              marg_voucher_ref: invNo,
+              date: dateVal,
+              total_amount: amount,
+              source_tag: 'Marg ERP Import',
+              reconciliation_source: 'MARG_IMPORTED',
+              is_provisional_crm_sale: false,
+              is_demo: false,
+            },
+          ]);
+          if (insErr) {
+            failed += 1;
+            unmatchedDetails.push({ party: rawParty, invoice_no: invNo, amount, error: insErr.message });
+          } else {
+            inserted += 1;
           }
         }
       } else {
@@ -506,13 +618,21 @@ export const MargDailySyncPage: React.FC = () => {
         console.warn('marg_daily_sync_runs insert failed:', runErr.message);
       }
 
+      setLastReconciledCount(reconciledProvisional);
       if (failed > 0 && inserted + updated === 0) {
         addToast(`Sync failed: ${failed} row(s) could not be saved.`, 'error');
       } else {
         addToast(
-          `Sync complete: ${inserted} inserted, ${updated} updated, ${unmatchedDetails.length} unmatched/skipped${failed > 0 ? ` (${failed} errors)` : ''}.`,
+          `Sync complete: ${inserted} inserted, ${updated} updated${
+            reconciledProvisional > 0
+              ? ` (${reconciledProvisional} reconciled from CRM Proforma)`
+              : ''
+          }, ${unmatchedDetails.length} unmatched/skipped${failed > 0 ? ` (${failed} errors)` : ''}.`,
           failed > 0 ? 'info' : 'success',
         );
+      }
+      if (inserted + updated > 0) {
+        void retryLoadData();
       }
       resetUpload(activeTab);
       await loadRuns();
@@ -566,6 +686,20 @@ export const MargDailySyncPage: React.FC = () => {
       </div>
 
       {/* Top Daily Sync Status Strip */}
+      {lastReconciledCount > 0 && (
+        <div className="rounded-xl border border-indigo-300 dark:border-indigo-700 bg-indigo-50/70 dark:bg-indigo-950/35 px-4 py-2.5 text-xs font-bold text-indigo-900 dark:text-indigo-200 flex items-center justify-between gap-3">
+          <span>
+            Anti-Double-Count Guard Active: Reconciled from CRM Proforma ({lastReconciledCount} provisional CRM sale{lastReconciledCount === 1 ? '' : 's'} upgraded with official Marg GST Bill No.)
+          </span>
+          <button
+            type="button"
+            onClick={() => setLastReconciledCount(0)}
+            className="text-[11px] underline hover:opacity-80 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
         {SYNC_TABS.map((tab) => {
           const latest = latestRunFor(tab.id);
@@ -683,6 +817,11 @@ export const MargDailySyncPage: React.FC = () => {
                   <span className="text-amber-700 dark:text-amber-300">
                     Unmatched: {previewStats.unmatched}
                   </span>
+                  {activeTab === 'SALE_REGISTER' && previewStats.provisionalReconcileCount > 0 && (
+                    <span className="rounded-full bg-indigo-500/15 border border-indigo-400/40 px-2.5 py-0.5 text-indigo-700 dark:text-indigo-300">
+                      Reconciled from CRM Proforma: {previewStats.provisionalReconcileCount}
+                    </span>
+                  )}
                   {activeTab === 'STOCK_AND_BATCH' && previewStats.nearExpiryCount > 0 && (
                     <span className="rounded-full bg-rose-500/15 px-2.5 py-0.5 text-rose-700 dark:text-rose-300">
                       Near-Expiry (&lt;180d): {previewStats.nearExpiryCount}

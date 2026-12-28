@@ -1127,6 +1127,8 @@ const mapInvoice = (dbData: any): Invoice => ({
     casesCount: dbData.cases_count !== undefined && dbData.cases_count !== null ? Number(dbData.cases_count) : undefined,
     reconciliationSource: (dbData.reconciliation_source as ReconciliationSource) || 'CRM',
     margVoucherRef: dbData.marg_voucher_ref || undefined,
+    sourceProformaId: dbData.source_proforma_id ?? null,
+    isProvisionalCrmSale: Boolean(dbData.is_provisional_crm_sale),
     isDemo: Boolean(dbData.is_demo),
     items: [],
     lineItems: [],
@@ -1258,6 +1260,8 @@ const mapPaymentRecord = (dbData: any): Payment => ({
     bankName: dbData.bank_name || undefined,
     reconciliationSource: (dbData.reconciliation_source as ReconciliationSource) || 'CRM',
     margVoucherRef: dbData.marg_voucher_ref || undefined,
+    sourceProformaId: dbData.source_proforma_id ?? null,
+    isProvisionalCrmSale: Boolean(dbData.is_provisional_crm_sale),
     isDemo: Boolean(dbData.is_demo),
     createdAt: dbData.created_at
 });
@@ -1365,6 +1369,9 @@ export const patchInvoicePhase3aFields = async (
         casesCount?: number | null;
         reconciliationSource?: ReconciliationSource;
         margVoucherRef?: string | null;
+        invoiceNo?: string;
+        isProvisionalCrmSale?: boolean;
+        sourceTag?: string;
         date?: string;
         totalAmount?: number;
         transportLr?: string | null;
@@ -1380,6 +1387,9 @@ export const patchInvoicePhase3aFields = async (
     if (patch.casesCount !== undefined) dbPatch.cases_count = patch.casesCount;
     if (patch.reconciliationSource !== undefined) dbPatch.reconciliation_source = patch.reconciliationSource;
     if (patch.margVoucherRef !== undefined) dbPatch.marg_voucher_ref = patch.margVoucherRef;
+    if (patch.invoiceNo !== undefined) dbPatch.invoice_no = patch.invoiceNo;
+    if (patch.isProvisionalCrmSale !== undefined) dbPatch.is_provisional_crm_sale = patch.isProvisionalCrmSale;
+    if (patch.sourceTag !== undefined) dbPatch.source_tag = patch.sourceTag;
     if (patch.date !== undefined) dbPatch.date = patch.date;
     if (patch.totalAmount !== undefined) dbPatch.total_amount = patch.totalAmount;
 

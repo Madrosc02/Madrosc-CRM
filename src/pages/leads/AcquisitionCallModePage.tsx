@@ -81,11 +81,13 @@ import {
   type NewLeadsWindowId,
 } from '../../lib/leadQueueRules';
 import { filterProformasByWorkspace } from '../../lib/partnerProforma';
+import { canConvertProformaRecord } from '../../lib/proformaConversion';
 import type {
   Lead,
   LeadActivityType,
   LeadDeliveryStatus,
   LeadKitType,
+  LeadProforma,
   LeadStage,
   PitchCatalogProduct,
   RateApprovalStatus,
@@ -115,7 +117,7 @@ import {
 } from '../../services/activityLogger';
 import { LiveSelfScorecardPill } from '../../components/call-mode/LiveSelfScorecardPill';
 import type { PolishOutcomeHint } from '../../utils/localRemarkCleaner';
-import { ConvertLeadWizardModal } from '../../components/leads/ConvertLeadWizardModal';
+import { LeadToPartnerOnboardingModal } from '../../components/proforma/LeadToPartnerOnboardingModal';
 import { EditLeadModal } from '../../components/leads/EditLeadModal';
 import { SaltProductQuickSearch } from '../../components/leads/SaltProductQuickSearch';
 import { MarginSimulatorModal } from '../../components/leads/MarginSimulatorModal';
@@ -226,6 +228,7 @@ export const AcquisitionCallModePage: React.FC = () => {
     releaseLeadMonopoly,
     dispatchSampleKit,
     toggleLeadDndOptOut,
+    onboardLeadAndConvertProforma,
     refreshLeads,
   } = useLeads();
   const { addToast } = useToast();
@@ -350,7 +353,10 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [usesModalBrand, setUsesModalBrand] = useState<{ brand: string; uses: string[] } | null>(null);
   const [dossierLeadId, setDossierLeadId] = useState<string | null>(null);
   const [editLeadOpen, setEditLeadOpen] = useState(false);
-  const [convertLead, setConvertLead] = useState<Lead | null>(null);
+  const [onboardState, setOnboardState] = useState<{
+    lead: Lead;
+    initialProforma: LeadProforma | null;
+  } | null>(null);
   const [sampleModalOpen, setSampleModalOpen] = useState(false);
   const [marginModalOpen, setMarginModalOpen] = useState(false);
   const [collateralDrawerOpen, setCollateralDrawerOpen] = useState(false);
@@ -1466,14 +1472,28 @@ export const AcquisitionCallModePage: React.FC = () => {
                     <span>Task</span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setConvertLead(currentLead)}
-                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-transparent hover:border-white/20 hover:bg-white/12 px-2.5 text-xs font-medium text-sky-200 hover:text-white cursor-pointer"
-                  >
-                    <UserCheck className="size-3.5" />
-                    <span>Convert</span>
-                  </button>
+                  {currentLead.stage === 'Converted' ? (
+                    <span className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-2.5 text-xs font-bold text-emerald-100">
+                      <UserCheck className="size-3.5" />
+                      <span>Converted ✓</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const newestConvertible =
+                          leadSavedProformas.find((pf) => canConvertProformaRecord(pf)) || null;
+                        setOnboardState({
+                          lead: currentLead,
+                          initialProforma: newestConvertible,
+                        });
+                      }}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/20 hover:bg-emerald-500/35 px-2.5 text-xs font-semibold text-emerald-100 hover:text-white cursor-pointer whitespace-nowrap"
+                    >
+                      <UserCheck className="size-3.5" />
+                      <span>Onboard Client / Convert Sale</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -2463,6 +2483,21 @@ export const AcquisitionCallModePage: React.FC = () => {
                               </span>
                             </td>
                             <td className="px-4 py-2.5 text-right space-x-2 whitespace-nowrap">
+                              {canConvertProformaRecord(pf) && currentLead.stage !== 'Converted' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setOnboardState({
+                                      lead: currentLead,
+                                      initialProforma: pf,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1 text-xs font-bold text-white cursor-pointer"
+                                >
+                                  <UserCheck className="size-3" />
+                                  Convert &amp; Onboard
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() =>
@@ -2800,12 +2835,40 @@ export const AcquisitionCallModePage: React.FC = () => {
       <LeadDossierDrawer
         leadId={dossierLeadId}
         onClose={() => setDossierLeadId(null)}
-        onOpenConvert={(lead) => setConvertLead(lead)}
+        onOpenConvert={(lead) =>
+          setOnboardState({
+            lead,
+            initialProforma:
+              acquisitionProformas.find(
+                (pf) => pf.leadId === lead.id && canConvertProformaRecord(pf),
+              ) || null,
+          })
+        }
       />
-      <ConvertLeadWizardModal
-        lead={convertLead}
-        isOpen={Boolean(convertLead)}
-        onClose={() => setConvertLead(null)}
+      <LeadToPartnerOnboardingModal
+        isOpen={Boolean(onboardState)}
+        lead={onboardState?.lead || null}
+        initialProforma={onboardState?.initialProforma || null}
+        availableProformas={
+          onboardState
+            ? acquisitionProformas.filter((pf) => pf.leadId === onboardState.lead.id)
+            : []
+        }
+        onClose={() => setOnboardState(null)}
+        onConfirm={async (payload) => {
+          const res = await onboardLeadAndConvertProforma(payload);
+          addToast(
+            `${payload.firmName} onboarded to Partner CRM${
+              res.proformaNo ? ` · ${res.proformaNo} booked to Ledger & SKU Velocity` : ''
+            }`,
+            'success',
+          );
+          return res;
+        }}
+        onOpenNewPartnerInCrm={(customerId) => {
+          selectWorkspace('partner_crm');
+          navigate(`/ledger/${customerId}`);
+        }}
       />
     </div>
   );

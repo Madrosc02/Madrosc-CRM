@@ -35,6 +35,12 @@ import {
 import { inferDosageForm, loadPcdProductOverrides } from '../lib/pcdUnitEconomics';
 import { upsertStructuredTag } from '../lib/partnerMetadata';
 import { resolveProformaWorkspace, type ProformaWorkspaceMode } from '../lib/partnerProforma';
+import {
+  buildConvertedInvoiceFromProforma,
+  canConvertProformaRecord,
+  checkDistrictMonopolyConflicts,
+  getIstTodayYmd,
+} from '../lib/proformaConversion';
 import * as leadsApi from '../services/leadsApi';
 import {
   AcquisitionBattlecard,
@@ -51,6 +57,7 @@ import {
   CollateralType,
   CompanyPitchAsset,
   ConvertLeadPayload,
+  ConvertPartnerPiResult,
   DistrictAvailabilityInfo,
   Lead,
   LeadActivity,
@@ -63,6 +70,8 @@ import {
   LeadSampleDispatch,
   LeadSource,
   LeadStage,
+  OnboardLeadAndConvertPayload,
+  OnboardLeadAndConvertResult,
   PitchAssetType,
   PitchCatalogProduct,
   ProformaStatus,
@@ -337,6 +346,15 @@ interface LeadsContextType {
     leadId: string;
     allocatedCrmExecutive: string;
   }>;
+  convertPartnerProformaToSale: (params: {
+    proformaId: string;
+    saleDate: string;
+    margBillNo?: string | null;
+    notes?: string | null;
+  }) => Promise<ConvertPartnerPiResult>;
+  onboardLeadAndConvertProforma: (
+    payload: OnboardLeadAndConvertPayload,
+  ) => Promise<OnboardLeadAndConvertResult>;
   resetDemoLeads: () => void;
 }
 
@@ -431,6 +449,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     products: appProducts,
     invoices: appInvoices,
     addCustomer,
+    addInvoice,
     addTask,
     retryLoadData,
   } = useApp();
@@ -3007,6 +3026,389 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [isDemoMode],
   );
 
+  const convertPartnerProformaToSale = useCallback(
+    async (params: {
+      proformaId: string;
+      saleDate: string;
+      margBillNo?: string | null;
+      notes?: string | null;
+    }): Promise<ConvertPartnerPiResult> => {
+      const target = leadProformas.find((p) => p.id === params.proformaId);
+      const saleDate = (params.saleDate || '').slice(0, 10) || getIstTodayYmd();
+      const cleanBillNo = params.margBillNo?.trim() || null;
+
+      if (target && resolveProformaWorkspace(target) !== 'partner_crm') {
+        throw new Error('Only Partner CRM (PI) proformas can be converted via Convert PI to Sale.');
+      }
+      if (target && !canConvertProformaRecord(target)) {
+        throw new Error('This Proforma is already converted, cancelled, deleted, or empty.');
+      }
+
+      if (isDemoMode) {
+        if (!target || !target.customerId) {
+          throw new Error('Partner customer reference missing on Proforma.');
+        }
+        const newInv = buildConvertedInvoiceFromProforma({
+          proforma: target,
+          customerId: target.customerId,
+          invoiceId: `demo-inv-pi-${Date.now()}`,
+          saleDateIso: saleDate,
+          margBillNo: cleanBillNo,
+          isDemo: true,
+        });
+        await addInvoice(newInv);
+
+        const nowIso = new Date().toISOString();
+        setLeadProformas((prev) =>
+          prev.map((p) =>
+            p.id === target.id
+              ? {
+                  ...p,
+                  status: 'Converted',
+                  margBillNo: cleanBillNo || p.margBillNo || null,
+                  convertedSaleId: newInv.id,
+                  convertedInvoiceId: newInv.id,
+                  convertedCustomerId: target.customerId,
+                  conversionMode: 'partner_sale',
+                  convertedAt: nowIso,
+                  updatedAt: nowIso,
+                }
+              : p,
+          ),
+        );
+
+        return {
+          success: true,
+          saleId: newInv.id,
+          invoiceId: newInv.id,
+          customerId: target.customerId,
+          proformaNo: target.proformaNumber,
+          invoiceNo: newInv.invoiceNo,
+          isProvisional: !cleanBillNo,
+          grandTotal: target.grandTotal,
+          skuCount: newInv.items?.length || 0,
+        };
+      }
+
+      const res = await leadsApi.convertPartnerProformaToSaleInDb({
+        proformaId: params.proformaId,
+        saleDate,
+        margBillNo: cleanBillNo,
+        notes: params.notes,
+      });
+
+      const nowIso = new Date().toISOString();
+      setLeadProformas((prev) =>
+        prev.map((p) =>
+          p.id === params.proformaId
+            ? {
+                ...p,
+                status: 'Converted',
+                margBillNo: cleanBillNo || p.margBillNo || null,
+                convertedSaleId: res.saleId || null,
+                convertedInvoiceId: res.invoiceId || null,
+                convertedCustomerId: res.customerId || null,
+                conversionMode: 'partner_sale',
+                convertedAt: nowIso,
+                updatedAt: nowIso,
+              }
+            : p,
+        ),
+      );
+
+      if (target) {
+        void logCrmActivity({
+          workspace: 'partner_crm',
+          actionType: 'order_booked',
+          entityType: 'proforma',
+          entityId: target.id,
+          entityName: target.billToFirm,
+          districtState: [target.billToDistrict, target.billToState].filter(Boolean).join(', ') || null,
+          outcome: res.isProvisional ? `Provisional CRM Sale (${res.invoiceNo})` : `Marg Bill #${res.invoiceNo}`,
+          summaryText: `Converted ${res.proformaNo} to Sale (${res.skuCount} SKUs · ₹${Math.round(res.grandTotal).toLocaleString('en-IN')})`,
+          metadata: {
+            amount_inr: res.grandTotal,
+            proforma_number: res.proformaNo,
+            invoice_no: res.invoiceNo,
+            is_provisional: res.isProvisional,
+            customer_id: res.customerId,
+          },
+        }).catch(() => {});
+      }
+
+      await retryLoadData();
+      return res;
+    },
+    [leadProformas, isDemoMode, addInvoice, retryLoadData],
+  );
+
+  const onboardLeadAndConvertProforma = useCallback(
+    async (payload: OnboardLeadAndConvertPayload): Promise<OnboardLeadAndConvertResult> => {
+      const targetLead = leads.find((l) => l.id === payload.leadId);
+      if (!targetLead) throw new Error('Lead record not found.');
+      if (targetLead.stage === 'Converted' || targetLead.convertedCustomerId || targetLead.convertedClientId) {
+        throw new Error('Lead has already been converted to a Franchise Partner.');
+      }
+
+      const linkedProforma = payload.proformaId
+        ? leadProformas.find((p) => p.id === payload.proformaId) || null
+        : null;
+      if (payload.proformaId && linkedProforma) {
+        if (resolveProformaWorkspace(linkedProforma) !== 'acquisition') {
+          throw new Error('Cross-workspace error: Only Acquisition (LPI) proformas can convert with Lead Onboarding.');
+        }
+        if (!canConvertProformaRecord(linkedProforma)) {
+          throw new Error('This Lead Proforma is already converted, cancelled, deleted, or empty.');
+        }
+      }
+
+      const saleDate = (payload.saleDate || '').slice(0, 10) || getIstTodayYmd();
+      const cleanBillNo = payload.margBillNo?.trim() || null;
+
+      if (isDemoMode) {
+        const districtsToCheck =
+          payload.monopolyDistricts.length > 0
+            ? payload.monopolyDistricts
+            : [{ state: payload.state, district: payload.city || targetLead.district || '' }];
+
+        if (payload.isMonopoly && !payload.overrideConflict) {
+          const check = checkDistrictMonopolyConflicts({
+            selectedDistricts: districtsToCheck,
+            isMonopoly: true,
+            customers,
+            leads,
+            excludeLeadId: targetLead.id,
+          });
+          if (check.hasConflict) {
+            const first = check.conflicts[0];
+            throw new Error(
+              `Monopoly conflict: ${first.district}, ${first.state} is already assigned to ${first.holderName}.`,
+            );
+          }
+        }
+
+        const primaryDistrict =
+          districtsToCheck[0]?.district || payload.city || targetLead.district || payload.state;
+        const cleanGstin = payload.gstin ? normalizeGstinCode(payload.gstin) : '';
+        let tags = upsertStructuredTag([], 'Owner:', payload.assignedExecutiveName);
+        tags = upsertStructuredTag(tags, 'Source:', targetLead.source);
+        tags = upsertStructuredTag(tags, 'LeadCode:', targetLead.leadCode);
+        tags = upsertStructuredTag(tags, 'NewPartnerHandover:', saleDate);
+        if (cleanGstin) tags = upsertStructuredTag(tags, 'GSTIN:', cleanGstin);
+        if (payload.dl20bNumber) tags = upsertStructuredTag(tags, 'DL20BNo:', payload.dl20bNumber.trim());
+        if (payload.dl21bNumber) tags = upsertStructuredTag(tags, 'DL21BNo:', payload.dl21bNumber.trim());
+
+        const newCustomer = await addCustomer({
+          firmName: payload.firmName.trim(),
+          personName: payload.contactName.trim(),
+          email: payload.email?.trim() || undefined,
+          contact: normalizeIndianPhone(payload.phone) || payload.phone.trim(),
+          state: payload.state.trim(),
+          district: primaryDistrict.trim(),
+          city: (payload.city || primaryDistrict).trim(),
+          address: payload.address?.trim() || undefined,
+          gstin: cleanGstin || undefined,
+          dl20bNumber: payload.dl20bNumber?.trim() || undefined,
+          dl21bNumber: payload.dl21bNumber?.trim() || undefined,
+          agreementSigned: true,
+          agreementStatus: 'Signed',
+          coveredDivisions: targetLead.interestedSegments,
+          monthlyPotential: linkedProforma ? linkedProforma.grandTotal : targetLead.expectedFirstOrderValue,
+          preferredPaymentMode: 'NEFT',
+          tier: 'Bronze',
+          monopolyStatus: payload.isMonopoly ? 'Monopoly' : 'Open',
+          tags,
+        });
+
+        let createdInvId: string | null = null;
+        let createdInvNo: string | null = null;
+        let skuCount = 0;
+
+        if (linkedProforma) {
+          const demoInv = buildConvertedInvoiceFromProforma({
+            proforma: linkedProforma,
+            customerId: newCustomer.id,
+            invoiceId: `demo-inv-onb-${Date.now()}`,
+            saleDateIso: saleDate,
+            margBillNo: cleanBillNo,
+            isDemo: true,
+          });
+          await addInvoice(demoInv);
+          createdInvId = demoInv.id;
+          createdInvNo = demoInv.invoiceNo;
+          skuCount = demoInv.items?.length || 0;
+        }
+
+        await addTask({
+          customerId: newCustomer.id,
+          customerName: newCustomer.firmName,
+          task: `[TaskType:General Follow-Up | Priority:High | Exec:${payload.assignedExecutiveName}] New Partner Onboarded${linkedProforma ? ` (${linkedProforma.proformaNumber})` : ''} — Welcome Call (${primaryDistrict}, ${payload.state})`,
+          dueDate: new Date(Date.now() + 4 * 3_600_000).toISOString(),
+          taskType: 'General Follow-Up',
+          priority: 'High',
+          assignedExecutive: payload.assignedExecutiveName,
+        });
+
+        const nowIso = new Date().toISOString();
+        setLeads((prev) =>
+          prev.map((l) =>
+            l.id === targetLead.id
+              ? {
+                  ...l,
+                  stage: 'Converted',
+                  firmName: payload.firmName.trim(),
+                  contactPerson: payload.contactName.trim(),
+                  state: payload.state.trim(),
+                  district: primaryDistrict.trim(),
+                  cityTown: payload.city?.trim() || primaryDistrict.trim(),
+                  territoryLockType: payload.isMonopoly ? 'Monopoly' : 'Open',
+                  monopolyReservedUntil: null,
+                  gstin: cleanGstin || l.gstin,
+                  dl20bNumber: payload.dl20bNumber?.trim() || l.dl20bNumber,
+                  dl21bNumber: payload.dl21bNumber?.trim() || l.dl21bNumber,
+                  convertedClientId: newCustomer.id,
+                  convertedCustomerId: newCustomer.id,
+                  convertedAt: nowIso,
+                  convertedBy: actorName,
+                  allocatedCrmExecutive: payload.assignedExecutiveName,
+                  updatedAt: nowIso,
+                }
+              : l,
+          ),
+        );
+
+        if (linkedProforma) {
+          setLeadProformas((prev) =>
+            prev.map((p) =>
+              p.id === linkedProforma.id
+                ? {
+                    ...p,
+                    status: 'Converted',
+                    margBillNo: cleanBillNo || p.margBillNo || null,
+                    convertedSaleId: createdInvId,
+                    convertedInvoiceId: createdInvId,
+                    convertedCustomerId: newCustomer.id,
+                    conversionMode: 'lead_onboarding',
+                    convertedAt: nowIso,
+                    updatedAt: nowIso,
+                  }
+                : p,
+            ),
+          );
+        }
+
+        const act: LeadActivity = {
+          id: `demo-la-onb-${Date.now()}`,
+          leadId: targetLead.id,
+          activityType: 'Stage Change',
+          outcome: 'Converted',
+          notes: `Onboarded ${payload.firmName.trim()} to Partner CRM (${payload.assignedExecutiveName})${linkedProforma ? ` & booked ${linkedProforma.proformaNumber} (${skuCount} SKUs · ₹${Math.round(linkedProforma.grandTotal).toLocaleString('en-IN')})` : ''}.`,
+          performedBy: actorName,
+          isDemo: true,
+          createdAt: nowIso,
+        };
+        setLeadActivities((prev) => [act, ...prev]);
+
+        return {
+          success: true,
+          customerId: newCustomer.id,
+          saleId: createdInvId,
+          invoiceId: createdInvId,
+          leadId: targetLead.id,
+          proformaNo: linkedProforma?.proformaNumber || null,
+          invoiceNo: createdInvNo,
+          isProvisional: Boolean(linkedProforma && !cleanBillNo),
+          grandTotal: linkedProforma ? linkedProforma.grandTotal : 0,
+          skuCount,
+        };
+      }
+
+      const res = await leadsApi.onboardLeadAndConvertProformaInDb({
+        leadId: payload.leadId,
+        proformaId: payload.proformaId || null,
+        firmName: payload.firmName,
+        contactName: payload.contactName,
+        phone: payload.phone,
+        email: payload.email,
+        address: payload.address,
+        city: payload.city,
+        state: payload.state,
+        dl20bNumber: payload.dl20bNumber,
+        dl21bNumber: payload.dl21bNumber,
+        gstin: payload.gstin,
+        isMonopoly: payload.isMonopoly,
+        monopolyDistricts: payload.monopolyDistricts,
+        assignedExecutiveId: payload.assignedExecutiveId,
+        assignedExecutiveName: payload.assignedExecutiveName,
+        saleDate,
+        margBillNo: cleanBillNo,
+        overrideConflict: payload.overrideConflict,
+      });
+
+      const nowIso = new Date().toISOString();
+      setLeads((prev) =>
+        prev.map((l) =>
+          l.id === payload.leadId
+            ? {
+                ...l,
+                stage: 'Converted',
+                convertedClientId: res.customerId,
+                convertedCustomerId: res.customerId,
+                convertedAt: nowIso,
+                allocatedCrmExecutive: payload.assignedExecutiveName,
+                updatedAt: nowIso,
+              }
+            : l,
+        ),
+      );
+      if (payload.proformaId) {
+        setLeadProformas((prev) =>
+          prev.map((p) =>
+            p.id === payload.proformaId
+              ? {
+                  ...p,
+                  status: 'Converted',
+                  margBillNo: cleanBillNo || p.margBillNo || null,
+                  convertedSaleId: res.saleId,
+                  convertedInvoiceId: res.invoiceId,
+                  convertedCustomerId: res.customerId,
+                  conversionMode: 'lead_onboarding',
+                  convertedAt: nowIso,
+                  updatedAt: nowIso,
+                }
+              : p,
+          ),
+        );
+      }
+
+      void logCrmActivity({
+        workspace: 'leads_acquisition',
+        actionType: res.proformaNo ? 'order_booked' : 'lead_stage_changed',
+        entityType: 'lead',
+        entityId: targetLead.id,
+        entityName: payload.firmName.trim(),
+        districtState: [payload.city || targetLead.district, payload.state].filter(Boolean).join(', ') || null,
+        outcome: res.proformaNo
+          ? `Converted & Booked ${res.proformaNo}`
+          : 'Converted to Franchise Partner',
+        summaryText: res.proformaNo
+          ? `Onboarded ${payload.firmName.trim()} to Partner CRM + booked ${res.proformaNo} (₹${Math.round(res.grandTotal).toLocaleString('en-IN')})`
+          : `Onboarded ${payload.firmName.trim()} to Partner CRM (${payload.assignedExecutiveName})`,
+        metadata: {
+          lead_id: targetLead.id,
+          customer_id: res.customerId,
+          proforma_number: res.proformaNo,
+          amount_inr: res.grandTotal,
+          is_monopoly: payload.isMonopoly,
+        },
+      }).catch(() => {});
+
+      await Promise.all([refreshLeads(), retryLoadData()]);
+      return res;
+    },
+    [leads, leadProformas, isDemoMode, customers, addCustomer, addInvoice, addTask, actorName, refreshLeads, retryLoadData],
+  );
+
   const updateLeadProformaStatus = useCallback(
     async (proformaId: string, nextStatus: ProformaStatus): Promise<LeadProforma> => {
       const nowIso = new Date().toISOString();
@@ -3296,6 +3698,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       recordAcquisitionProformaActivity,
       cancelLeadProforma,
       markLeadProformaConverted,
+      convertPartnerProformaToSale,
+      onboardLeadAndConvertProforma,
       updateLeadProformaStatus,
       purgeLeadProforma,
       submitRateApproval,
@@ -3377,6 +3781,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       recordAcquisitionProformaActivity,
       cancelLeadProforma,
       markLeadProformaConverted,
+      convertPartnerProformaToSale,
+      onboardLeadAndConvertProforma,
       updateLeadProformaStatus,
       purgeLeadProforma,
       submitRateApproval,

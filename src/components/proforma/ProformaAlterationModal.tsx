@@ -2,15 +2,18 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   Copy,
   Download,
   Edit3,
   Eye,
+  FileCheck2,
   MessageCircle,
   Printer,
   Receipt,
   Trash2,
+  UserCheck,
   X,
   XCircle,
 } from 'lucide-react';
@@ -22,6 +25,7 @@ import {
   getProformaTerritoryFromRecord,
   validateCancellationReason,
 } from '../../lib/proformaCommandHub';
+import { canConvertProformaRecord } from '../../lib/proformaConversion';
 import type { EnterpriseSettings } from '../../lib/workspace';
 import type { Lead, LeadProforma, ProformaStatus } from '../../types';
 
@@ -62,6 +66,9 @@ interface ProformaAlterationModalProps {
   onExportExcel: (proforma: LeadProforma) => Promise<void> | void;
   onShareWhatsApp: (proforma: LeadProforma) => Promise<void> | void;
   onMarkConverted: (proforma: LeadProforma, margBillNo: string) => Promise<void>;
+  onOpenConvertToSale?: (proforma: LeadProforma) => void;
+  onOpenPartyLedger?: (customerId: string) => void;
+  onOpenOnboardAndConvert?: (proforma: LeadProforma) => void;
   onMarkSentAccepted?: (
     proforma: LeadProforma,
     nextStatus: 'Sent' | 'Accepted',
@@ -87,6 +94,9 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
   onExportExcel,
   onShareWhatsApp,
   onMarkConverted,
+  onOpenConvertToSale,
+  onOpenPartyLedger,
+  onOpenOnboardAndConvert,
   onMarkSentAccepted,
   onCancelProforma,
   onDeletePermanent,
@@ -366,42 +376,129 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
                 </button>
 
                 {isAcquisition ? (
-                  <button
-                    type="button"
-                    onClick={() => setSubPane('sent_accepted')}
-                    disabled={proforma.status === 'Cancelled'}
-                    className="flex items-center justify-between rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-950/50 disabled:opacity-45 p-3.5 text-left transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3">
-                      <CheckCircle2 className="size-4 text-emerald-700 dark:text-emerald-300" />
-                      <div>
-                        <div className="text-xs font-extrabold text-emerald-900 dark:text-emerald-100">
-                          Mark Sent / Accepted
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setSubPane('sent_accepted')}
+                      disabled={proforma.status === 'Cancelled' || proforma.status === 'Converted'}
+                      className="flex items-center justify-between rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 hover:bg-sky-100 dark:hover:bg-sky-950/50 disabled:opacity-45 p-3.5 text-left transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3">
+                        <CheckCircle2 className="size-4 text-sky-700 dark:text-sky-300" />
+                        <div>
+                          <div className="text-xs font-extrabold text-sky-900 dark:text-sky-100">
+                            Mark Sent / Accepted
+                          </div>
+                          <div className="text-[10.5px] text-sky-700/80 dark:text-sky-300">
+                            Update quote status &amp; advance lead stage
+                          </div>
                         </div>
-                        <div className="text-[10.5px] text-emerald-700/80 dark:text-emerald-300">
-                          Update quote status &amp; advance lead stage
+                      </div>
+                    </button>
+
+                    {proforma.status === 'Converted' || linkedLead?.stage === 'Converted' ? (
+                      <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3">
+                        <div className="flex items-center gap-2.5">
+                          <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          <div>
+                            <div className="text-xs font-extrabold text-emerald-900 dark:text-emerald-100">
+                              Converted · Onboarded → {linkedLead?.firmName || proforma.billToFirm} ✓
+                            </div>
+                            <div className="text-[10.5px] text-emerald-700 dark:text-emerald-300">
+                              {proforma.margBillNo
+                                ? `Marg Bill #${proforma.margBillNo} · Booked to Party Ledger & SKU Velocity`
+                                : 'Booked as Provisional CRM Sale into Partner Ledger & SKU Velocity'}
+                            </div>
+                          </div>
+                        </div>
+                        {onOpenPartyLedger && (proforma.convertedCustomerId || linkedLead?.convertedCustomerId || linkedLead?.convertedClientId) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenPartyLedger(
+                                (proforma.convertedCustomerId ||
+                                  linkedLead?.convertedCustomerId ||
+                                  linkedLead?.convertedClientId)!,
+                              )
+                            }
+                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 text-[11px] font-bold text-white cursor-pointer"
+                          >
+                            Open Party Ledger <ArrowRight className="size-3" />
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onOpenOnboardAndConvert?.(proforma)}
+                        disabled={!proforma.leadId || !canConvertProformaRecord(proforma) || !onOpenOnboardAndConvert}
+                        className="sm:col-span-2 flex items-center justify-between rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/35 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 disabled:opacity-45 p-3.5 text-left transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-3">
+                          <UserCheck className="size-4 text-emerald-700 dark:text-emerald-300 shrink-0" />
+                          <div>
+                            <div className="text-xs font-extrabold text-emerald-950 dark:text-emerald-100">
+                              Convert Proforma to Sale &amp; Onboard
+                            </div>
+                            <div className="text-[10.5px] text-emerald-700 dark:text-emerald-300">
+                              {proforma.leadId
+                                ? 'Onboard Lead to Partner CRM (KYC + Monopoly Guard) & book LPI into Party Ledger + SKU Velocity'
+                                : 'Save with an Acquisition Lead (rather than walk-in prospect) to onboard & book sale'}
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowRight className="size-4 text-emerald-700 dark:text-emerald-300 shrink-0" />
+                      </button>
+                    )}
+                  </>
+                ) : proforma.status === 'Converted' ? (
+                  <div className="flex flex-col justify-between gap-2 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50/80 dark:bg-emerald-950/40 p-3.5">
+                    <div className="flex items-center gap-2.5">
+                      <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-emerald-950 dark:text-emerald-100">
+                          Converted to Sale ✓
+                        </div>
+                        <div className="text-[10.5px] text-emerald-700 dark:text-emerald-300 truncate">
+                          {proforma.margBillNo
+                            ? `Marg Bill #${proforma.margBillNo}`
+                            : 'Provisional CRM Sale · Ledger & Velocity active'}
                         </div>
                       </div>
                     </div>
-                  </button>
+                    {onOpenPartyLedger && (proforma.convertedCustomerId || proforma.customerId) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenPartyLedger((proforma.convertedCustomerId || proforma.customerId)!)
+                        }
+                        className="inline-flex h-7 items-center justify-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 text-[11px] font-bold text-white cursor-pointer"
+                      >
+                        Open Party Ledger <ArrowRight className="size-3" />
+                      </button>
+                    )}
+                  </div>
                 ) : (
                   <button
                     type="button"
-                    onClick={() => setSubPane('convert')}
-                    disabled={proforma.status === 'Cancelled'}
-                    className="flex items-center justify-between rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-950/50 disabled:opacity-45 p-3.5 text-left transition-colors cursor-pointer"
+                    onClick={() =>
+                      onOpenConvertToSale ? onOpenConvertToSale(proforma) : setSubPane('convert')
+                    }
+                    disabled={!canConvertProformaRecord(proforma)}
+                    className="flex items-center justify-between rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50/80 dark:bg-emerald-950/35 hover:bg-emerald-100 dark:hover:bg-emerald-950/55 disabled:opacity-45 p-3.5 text-left transition-colors cursor-pointer"
                   >
                     <div className="flex items-center gap-3">
-                      <Receipt className="size-4 text-emerald-700 dark:text-emerald-300" />
+                      <FileCheck2 className="size-4 text-emerald-700 dark:text-emerald-300 shrink-0" />
                       <div>
-                        <div className="text-xs font-extrabold text-emerald-900 dark:text-emerald-100">
-                          Mark Converted / Link Marg Bill
+                        <div className="text-xs font-extrabold text-emerald-950 dark:text-emerald-100">
+                          Convert PI to Sale
                         </div>
-                        <div className="text-[10.5px] text-emerald-700/80 dark:text-emerald-300">
-                          Record final Marg ERP GST Invoice No.
+                        <div className="text-[10.5px] text-emerald-700/85 dark:text-emerald-300">
+                          Books Party Ledger, SKU Velocity &amp; optional Marg Bill #
                         </div>
                       </div>
                     </div>
+                    <Receipt className="size-3.5 text-emerald-700 dark:text-emerald-300 shrink-0" />
                   </button>
                 )}
               </div>

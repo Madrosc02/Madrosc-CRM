@@ -1564,12 +1564,31 @@ export const useCrmData = () => {
     for (const row of diff.diffRows) {
       if (row.status === 'matched') {
         if (row.crmInvoice) {
+          const wasProvisional = Boolean(row.crmInvoice.isProvisionalCrmSale);
           const idx = updatedInvoices.findIndex((i) => i.id === row.crmInvoice!.id);
           if (idx >= 0) {
-            updatedInvoices[idx] = { ...updatedInvoices[idx], reconciliationSource: 'MARG_RECONCILED', margVoucherRef: row.voucherNo };
+            updatedInvoices[idx] = {
+              ...updatedInvoices[idx],
+              ...(wasProvisional
+                ? {
+                    invoiceNo: row.voucherNo || updatedInvoices[idx].invoiceNo,
+                    isProvisionalCrmSale: false,
+                    sourceTag: 'Marg ERP Import' as const,
+                  }
+                : {}),
+              reconciliationSource: 'MARG_RECONCILED',
+              margVoucherRef: row.voucherNo,
+            };
           }
           if (!isDemoMode) {
             await api.patchInvoicePhase3aFields(row.crmInvoice.id, {
+              ...(wasProvisional
+                ? {
+                    invoiceNo: row.voucherNo || row.crmInvoice.invoiceNo,
+                    isProvisionalCrmSale: false,
+                    sourceTag: 'Marg ERP Import',
+                  }
+                : {}),
               reconciliationSource: 'MARG_RECONCILED',
               margVoucherRef: row.voucherNo,
             });
@@ -1589,10 +1608,18 @@ export const useCrmData = () => {
       } else if (row.status === 'mismatch' && row.margRow) {
         correctedCount++;
         if (row.crmInvoice) {
+          const wasProvisional = Boolean(row.crmInvoice.isProvisionalCrmSale);
           const idx = updatedInvoices.findIndex((i) => i.id === row.crmInvoice!.id);
           if (idx >= 0) {
             updatedInvoices[idx] = {
               ...updatedInvoices[idx],
+              ...(wasProvisional
+                ? {
+                    invoiceNo: row.voucherNo || updatedInvoices[idx].invoiceNo,
+                    isProvisionalCrmSale: false,
+                    sourceTag: 'Marg ERP Import' as const,
+                  }
+                : {}),
               date: row.margRow.date,
               totalAmount: row.margRow.debit,
               reconciliationSource: 'MARG_RECONCILED',
@@ -1601,6 +1628,13 @@ export const useCrmData = () => {
           }
           if (!isDemoMode) {
             await api.patchInvoicePhase3aFields(row.crmInvoice.id, {
+              ...(wasProvisional
+                ? {
+                    invoiceNo: row.voucherNo || row.crmInvoice.invoiceNo,
+                    isProvisionalCrmSale: false,
+                    sourceTag: 'Marg ERP Import',
+                  }
+                : {}),
               date: row.margRow.date,
               totalAmount: row.margRow.debit,
               reconciliationSource: 'MARG_RECONCILED',
