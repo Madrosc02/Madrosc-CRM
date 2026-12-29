@@ -44,6 +44,8 @@ import {
   fetchAcquisitionFunnelBriefFromAi,
   fetchSuperAdminLeadExplorerFromDb,
   fetchSuperAdminLeadIntelligenceFromDb,
+  formatPhase11fRpcError,
+  type FormattedRpcDiagnostic,
   upsertAcquisitionAdSpendBatchInDb,
   upsertAcquisitionIntelligenceSettingsInDb,
 } from '../../services/leadsApi';
@@ -311,7 +313,22 @@ export const SuperAdminLeadIntelligencePage: React.FC = () => {
   const [dbPayload, setDbPayload] = useState<SuperAdminLeadIntelligencePayload | null>(null);
   const [dbExplorerRows, setDbExplorerRows] = useState<SuperAdminLeadExplorerRow[]>([]);
   const [dbExplorerTotal, setDbExplorerTotal] = useState(0);
+  const [rpcDiagnostic, setRpcDiagnostic] = useState<FormattedRpcDiagnostic | null>(null);
+  const lastToastDiagRef = React.useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
   const [reloadNonce, setReloadNonce] = useState(0);
+
+  const reportRpcFailure = useCallback(
+    (diag: FormattedRpcDiagnostic, isPrimary = true) => {
+      setRpcDiagnostic((prev) => (isPrimary ? diag : prev || diag));
+      const now = Date.now();
+      const key = `${diag.code}:${diag.message}`;
+      if (lastToastDiagRef.current.key !== key || now - lastToastDiagRef.current.ts > 2000) {
+        lastToastDiagRef.current = { key, ts: now };
+        addToast(diag.displayMessage, 'error');
+      }
+    },
+    [addToast],
+  );
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -400,6 +417,7 @@ export const SuperAdminLeadIntelligencePage: React.FC = () => {
   const loadLiveIntelligence = useCallback(async () => {
     if (isDemoMode || !isOwnerSuperAdmin) return;
     setLoadingHub(true);
+    setRpcDiagnostic(null);
     try {
       const data = await fetchSuperAdminLeadIntelligenceFromDb({
         dateFrom: dateBounds.dateFromIso,
@@ -417,10 +435,8 @@ export const SuperAdminLeadIntelligencePage: React.FC = () => {
         }
       }
     } catch (err) {
-      addToast(
-        err instanceof Error ? err.message : 'Run Phase 11F migration in Supabase SQL Editor.',
-        'error',
-      );
+      const diag = formatPhase11fRpcError(err);
+      reportRpcFailure(diag, true);
     } finally {
       setLoadingHub(false);
     }
@@ -432,7 +448,7 @@ export const SuperAdminLeadIntelligencePage: React.FC = () => {
     execFilter,
     sourceFilter,
     stateFilter,
-    addToast,
+    reportRpcFailure,
   ]);
 
   // Fetch Live Supabase Server-Paginated Explorer
@@ -455,9 +471,11 @@ export const SuperAdminLeadIntelligencePage: React.FC = () => {
       });
       setDbExplorerTotal(Number(data?.total_count) || 0);
       setDbExplorerRows(Array.isArray(data?.rows) ? data.rows : []);
-    } catch {
+    } catch (err) {
+      const diag = formatPhase11fRpcError(err);
       setDbExplorerTotal(0);
       setDbExplorerRows([]);
+      reportRpcFailure(diag, false);
     } finally {
       setLoadingExplorer(false);
     }
@@ -473,6 +491,7 @@ export const SuperAdminLeadIntelligencePage: React.FC = () => {
     debouncedSearch,
     localSettings.unresponsive_streak_threshold,
     page,
+    reportRpcFailure,
   ]);
 
   useEffect(() => {
@@ -931,6 +950,41 @@ export const SuperAdminLeadIntelligencePage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Subtle Diagnostic Banner on Live RPC Failure (Exposes Exact Error Code & Message) */}
+      {!isDemoMode && rpcDiagnostic && (
+        <div className="rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50/80 dark:bg-rose-950/35 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-900 dark:text-rose-200 shadow-xs">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle className="size-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="rounded bg-rose-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                  {rpcDiagnostic.code}
+                </span>
+                <span className="font-semibold">
+                  {rpcDiagnostic.isMissingMigration
+                    ? 'Phase 11F SQL migration required:'
+                    : 'Supabase RPC diagnostic:'}
+                </span>
+                <span className="break-words">{rpcDiagnostic.message}</span>
+              </div>
+              {(rpcDiagnostic.hint || rpcDiagnostic.details) && (
+                <p className="font-mono text-[10.5px] text-rose-700/90 dark:text-rose-300/90 break-words">
+                  {[rpcDiagnostic.hint, rpcDiagnostic.details].filter(Boolean).join(' · ')}
+                </p>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleRefresh}
+            className="inline-flex items-center gap-1 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-rose-800 dark:text-rose-200 hover:bg-rose-100 cursor-pointer shrink-0"
+          >
+            <RefreshCw className="size-3" />
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Active filter chip strip when cross-filtered */}
       {(execFilter || sourceFilter || stateFilter) && (
@@ -1827,8 +1881,30 @@ export const SuperAdminLeadIntelligencePage: React.FC = () => {
                 </tr>
               ) : explorerRows.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="px-4 py-10 text-center text-xs text-slate-400">
-                    No leads match the selected filters &amp; bucket.
+                  <td colSpan={10} className="px-4 py-8 text-center text-xs text-slate-400">
+                    {!isDemoMode && rpcDiagnostic ? (
+                      <div className="mx-auto max-w-xl rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50/75 dark:bg-rose-950/30 px-4 py-3 text-left text-rose-900 dark:text-rose-200 space-y-1">
+                        <div className="flex items-center gap-2">
+                          <AlertTriangle className="size-3.5 text-rose-600 shrink-0" />
+                          <span className="rounded bg-rose-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                            {rpcDiagnostic.code}
+                          </span>
+                          <span className="font-semibold text-xs">{rpcDiagnostic.message}</span>
+                        </div>
+                        {rpcDiagnostic.isMissingMigration && (
+                          <p className="text-[11px] text-rose-700 dark:text-rose-300 pl-5">
+                            Run <code className="font-mono font-semibold">migration_phase11f_super_admin_lead_intelligence.sql</code> once in Supabase SQL Editor.
+                          </p>
+                        )}
+                        {(rpcDiagnostic.hint || rpcDiagnostic.details) && (
+                          <p className="font-mono text-[10px] text-rose-700/85 dark:text-rose-300/85 pl-5 break-words">
+                            {[rpcDiagnostic.hint, rpcDiagnostic.details].filter(Boolean).join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      'No leads match the selected filters & bucket.'
+                    )}
                   </td>
                 </tr>
               ) : (

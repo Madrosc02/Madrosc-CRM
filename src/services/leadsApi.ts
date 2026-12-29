@@ -2614,6 +2614,56 @@ export async function searchPitchProductsLiveFromDb(query: string): Promise<Pitc
 // PHASE 11F: SUPER ADMIN ACQUISITION INTELLIGENCE HUB RPCS & AI BRIEF
 // ============================================================================
 
+export interface FormattedRpcDiagnostic {
+  code: string;
+  message: string;
+  details: string | null;
+  hint: string | null;
+  isMissingMigration: boolean;
+  displayMessage: string;
+}
+
+export function formatPhase11fRpcError(err: unknown): FormattedRpcDiagnostic {
+  const raw = (err && typeof err === 'object' ? err : {}) as {
+    code?: unknown;
+    message?: unknown;
+    details?: unknown;
+    hint?: unknown;
+  };
+  const code =
+    typeof raw.code === 'string' && raw.code.trim()
+      ? raw.code.trim().toUpperCase()
+      : 'UNKNOWN';
+  const message =
+    err instanceof Error
+      ? err.message
+      : typeof raw.message === 'string' && raw.message.trim()
+        ? raw.message.trim()
+        : String(err || 'Unknown Supabase RPC error');
+  const details =
+    typeof raw.details === 'string' && raw.details.trim() ? raw.details.trim() : null;
+  const hint =
+    typeof raw.hint === 'string' && raw.hint.trim() ? raw.hint.trim() : null;
+
+  const isMissingMigration =
+    code === 'PGRST202' || code === '42883' || code === '42P01';
+
+  const displayMessage = isMissingMigration
+    ? `[${code}] Phase 11F schema/RPC missing (${message}) — Run migration_phase11f_super_admin_lead_intelligence.sql once in Supabase SQL Editor.`
+    : code !== 'UNKNOWN'
+      ? `[${code}] ${message}${hint ? ` (${hint})` : ''}`
+      : message;
+
+  return {
+    code,
+    message,
+    details,
+    hint,
+    isMissingMigration,
+    displayMessage,
+  };
+}
+
 export async function fetchSuperAdminLeadIntelligenceFromDb(params: {
   dateFrom?: string | null;
   dateTo?: string | null;

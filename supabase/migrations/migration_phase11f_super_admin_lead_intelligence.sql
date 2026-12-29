@@ -477,7 +477,7 @@ BEGIN
            ORDER BY
                CASE WHEN COALESCE(s2.data_source, 'marg_erp') = 'marg_erp' AND COALESCE(s2.is_provisional, FALSE) = FALSE THEN 0 ELSE 1 END ASC,
                s2.date ASC,
-               s2.created_at ASC
+               s2.id ASC
            LIMIT 1
         ) sale_best ON sl.eff_customer_id IS NOT NULL AND inv_best.first_bill_amount IS NULL
     ),
