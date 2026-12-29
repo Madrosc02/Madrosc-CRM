@@ -1,7 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Calendar, IndianRupee, Save, Settings2, X } from 'lucide-react';
+import { Calendar, Globe2, IndianRupee, RefreshCw, Save, Settings2, X } from 'lucide-react';
 import { useLeads } from '../../contexts/LeadsContext';
+import { useApp } from '../../contexts/AppContext';
+import { useToast } from '../../contexts/ToastContext';
 import { mergeAllLeadSources } from '../../lib/leadSourceResolver';
+import {
+  fetchPortalSyncConfigs,
+  triggerPortalLeadPull,
+  type PortalLeadSyncConfigRow,
+} from '../../services/workingCapitalApi';
 import type { AcquisitionIntelligenceSettings } from '../../types';
 
 interface IntelligenceSettingsModalProps {
@@ -29,14 +36,51 @@ export const IntelligenceSettingsModal: React.FC<IntelligenceSettingsModalProps>
   onClose,
 }) => {
   const { availableSources } = useLeads();
+  const { isDemoMode } = useApp();
+  const { addToast } = useToast();
   const spendSources = useMemo(
     () => mergeAllLeadSources(availableSources, Object.keys(adSpendBySource || {})),
     [availableSources, adSpendBySource],
   );
-  const [tab, setTab] = useState<'rules' | 'spend'>('spend');
+  const [tab, setTab] = useState<'rules' | 'spend' | 'portals'>('spend');
   const [rulesDraft, setRulesDraft] = useState<AcquisitionIntelligenceSettings>(settings);
   const [spendDraft, setSpendDraft] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const [portalConfigs, setPortalConfigs] = useState<PortalLeadSyncConfigRow[]>([]);
+  const [pullingPortal, setPullingPortal] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void fetchPortalSyncConfigs(isDemoMode).then((rows) => {
+      if (active) setPortalConfigs(rows);
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, isDemoMode]);
+
+  const handleManualPortalPull = async (portal: 'indiamart' | 'tradeindia') => {
+    if (pullingPortal) return;
+    setPullingPortal(portal);
+    try {
+      const res = await triggerPortalLeadPull(portal);
+      if (res.status === 'not_configured') {
+        addToast(res.message || `${portal} API key not configured in Supabase secrets yet.`, 'info');
+      } else {
+        addToast(
+          `${portal.toUpperCase()} sync: ${res.created || 0} new leads imported, ${res.duplicates || 0} duplicates linked.`,
+          'success',
+        );
+      }
+      const refreshed = await fetchPortalSyncConfigs(isDemoMode);
+      setPortalConfigs(refreshed);
+    } catch (err: any) {
+      addToast(err?.message || `Portal pull failed for ${portal}.`, 'error');
+    } finally {
+      setPullingPortal(null);
+    }
+  };
 
   useEffect(() => {
     setRulesDraft(settings);
@@ -123,6 +167,18 @@ export const IntelligenceSettingsModal: React.FC<IntelligenceSettingsModalProps>
             <Settings2 className="size-3.5" />
             Streak &amp; SLA Thresholds
           </button>
+          <button
+            type="button"
+            onClick={() => setTab('portals')}
+            className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold cursor-pointer ${
+              tab === 'portals'
+                ? 'border-[#0F6B54] text-[#0F6B54] dark:border-emerald-400 dark:text-emerald-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <Globe2 className="size-3.5" />
+            Portal Ingestion ({portalConfigs.filter((p) => p.isEnabled).length})
+          </button>
         </div>
 
         <form onSubmit={(e) => void handleSave(e)} className="flex-1 overflow-y-auto p-5 space-y-4">
@@ -174,6 +230,60 @@ export const IntelligenceSettingsModal: React.FC<IntelligenceSettingsModalProps>
                     ))}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          ) : tab === 'portals' ? (
+            <div className="space-y-3 text-xs">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-3.5 py-2.5 text-[11px] text-slate-600 dark:text-slate-300">
+                Separate webhook &amp; puller Edge Function (<code>portal-lead-sync</code>) with +91 normalization, phone deduplication, and round-robin assignment. Configure API secrets cleanly when ready — zero impact on Meta Ads HMAC.
+              </div>
+              <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+                {(portalConfigs.length > 0
+                  ? portalConfigs
+                  : ([
+                      { portalKey: 'indiamart', displayName: 'IndiaMART CRM Pull', isEnabled: false, lastSyncedAt: null, lastStatus: 'never_synced', lastImportedCount: 0, lastDuplicateCount: 0, lastError: null },
+                      { portalKey: 'tradeindia', displayName: 'TradeIndia CRM Pull', isEnabled: false, lastSyncedAt: null, lastStatus: 'never_synced', lastImportedCount: 0, lastDuplicateCount: 0, lastError: null },
+                      { portalKey: 'website', displayName: 'Website / Custom Webhook', isEnabled: false, lastSyncedAt: null, lastStatus: 'never_synced', lastImportedCount: 0, lastDuplicateCount: 0, lastError: null },
+                    ] as PortalLeadSyncConfigRow[])
+                ).map((cfg) => (
+                  <div key={cfg.portalKey} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-white dark:bg-slate-900">
+                    <div>
+                      <div className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                        <span>{cfg.displayName}</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            cfg.lastStatus === 'ok'
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                              : cfg.lastStatus === 'not_configured'
+                                ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          {cfg.lastStatus || 'standby'}
+                        </span>
+                      </div>
+                      <p className="text-[10.5px] text-slate-500 mt-0.5 tabular-nums">
+                        Last sync: {cfg.lastSyncedAt ? new Date(cfg.lastSyncedAt).toLocaleString('en-IN') : 'Never'} · Imported {cfg.lastImportedCount} · Deduped {cfg.lastDuplicateCount}
+                      </p>
+                      {cfg.lastError && (
+                        <p className="text-[10.5px] text-amber-700 dark:text-amber-300 mt-0.5">
+                          {cfg.lastError}
+                        </p>
+                      )}
+                    </div>
+                    {(cfg.portalKey === 'indiamart' || cfg.portalKey === 'tradeindia') && (
+                      <button
+                        type="button"
+                        disabled={Boolean(pullingPortal)}
+                        onClick={() => void handleManualPortalPull(cfg.portalKey as 'indiamart' | 'tradeindia')}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold hover:bg-slate-100 cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`size-3 ${pullingPortal === cfg.portalKey ? 'animate-spin' : ''}`} />
+                        {pullingPortal === cfg.portalKey ? 'Pulling...' : 'Sync Now'}
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
             </div>
           ) : (

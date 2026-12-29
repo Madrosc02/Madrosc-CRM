@@ -47,6 +47,7 @@ import { computeDaysSinceOrderDate, formatOrderRecency } from '../lib/orderRecen
 import { formatINR, formatIstTime, formatLakh } from './crm-dashboard/format';
 import { FranchiseTable, type WorklistCounts } from './crm-dashboard/franchise-table';
 import { MorningBriefBar } from './crm-dashboard/morning-brief-bar';
+import { OwnerExceptionBriefCard } from './crm-dashboard/owner-exception-brief-card';
 import { OpsGrowthBridgeTab } from './crm-dashboard/ops-growth-bridge-tab';
 import { OverlayDialog } from './crm-dashboard/overlay-dialog';
 import { StatusPill } from './crm-dashboard/panel';
@@ -482,6 +483,7 @@ const Dashboard: React.FC = () => {
     sales,
     invoices,
     allPayments,
+    paymentCommitments,
     remarks,
     tasks,
     userSettings,
@@ -3166,6 +3168,18 @@ const Dashboard: React.FC = () => {
           />
 
           {/* ZONE 1C: Founder Control Tower Signals (Approvals, Concentration Risk, Team Pulse, Stock/Expiry Vault) */}
+          <OwnerExceptionBriefCard
+            isOwnerSuperAdmin={isOwnerSuperAdmin}
+            isDemoMode={isDemoMode}
+            customers={customers}
+            invoices={invoices}
+            products={products}
+            leads={founderSnapshot.openLeads}
+            paymentCommitments={paymentCommitments || []}
+            onOpenRedReceivables={() =>
+              setFilters((prev) => ({ ...prev, paymentHealth: 'overdue' }))
+            }
+          />
           <FounderControlStrip
             snapshot={founderSnapshot}
             isSuperAdmin={isOwnerSuperAdmin}

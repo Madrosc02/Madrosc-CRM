@@ -331,6 +331,9 @@ export interface InvoiceLineItem {
   syncBatchId?: string | null;
   supersededByBatchId?: string | null;
   supersededAt?: string | null;
+  fulfillmentStatus?: 'Marg Billed' | 'Packed' | 'LR Dispatched' | 'Delivered' | 'Claim Raised';
+  deliveredAt?: string | null;
+  fulfillmentUpdatedBy?: string | null;
   isDemo?: boolean;
   createdAt?: string;
 }
@@ -365,6 +368,9 @@ export interface Invoice {
   syncBatchId?: string | null;
   supersededByBatchId?: string | null;
   supersededAt?: string | null;
+  fulfillmentStatus?: 'Marg Billed' | 'Packed' | 'LR Dispatched' | 'Delivered' | 'Claim Raised';
+  deliveredAt?: string | null;
+  fulfillmentUpdatedBy?: string | null;
   isDemo?: boolean;
   items: InvoiceItem[];
   lineItems?: InvoiceLineItem[];
@@ -392,6 +398,9 @@ export interface Payment {
   syncBatchId?: string | null;
   supersededByBatchId?: string | null;
   supersededAt?: string | null;
+  fulfillmentStatus?: 'Marg Billed' | 'Packed' | 'LR Dispatched' | 'Delivered' | 'Claim Raised';
+  deliveredAt?: string | null;
+  fulfillmentUpdatedBy?: string | null;
   isDemo?: boolean;
   createdAt?: string;
 }
@@ -1206,6 +1215,11 @@ export interface LeadProforma {
   finalizedByMarg?: boolean;
   finalizedMargBatchId?: string | null;
   finalizedMargAt?: string | null;
+  creditLightStatus?: 'green' | 'amber' | 'red' | null;
+  creditScore?: number | null;
+  creditOverrideReason?: string | null;
+  creditOverrideBy?: string | null;
+  creditOverrideAt?: string | null;
 }
 
 export interface ConvertPartnerPiResult {

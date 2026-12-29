@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
     AlertCircle,
+    AlertTriangle,
     CheckCircle2,
+    Flame,
     Info,
     Layers,
     Plus,
@@ -11,13 +13,25 @@ import {
     Stethoscope,
     TrendingDown,
     TrendingUp,
+    Users,
     X,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
 import { extractPartnerMeta } from '../../lib/partnerMetadata';
 import { computePartnerTrajectory } from '../../lib/partnerTrajectory';
 import { getPcdUnitEconomics, loadPcdProductOverrides } from '../../lib/pcdUnitEconomics';
 import { computePartnerCrossSellRecommendations } from '../../lib/portfolioWeaponsEngine';
+import {
+    computeTwinPartnerMissingSkus,
+    type NearExpiryBatchBuyerMatch,
+} from '../../lib/workingCapitalEngine';
+import {
+    fetchNearExpiryBuyerMatchesFromDb,
+    recordLostOrderEvent,
+    type LostOrderEventInput,
+} from '../../services/workingCapitalApi';
 import * as api from '../../services/api';
 import { formatINR, formatLakh } from '../crm-dashboard/format';
 import { type DrawerQuoteLine, type SlabRule } from './InCallQuoteDrawer';
@@ -292,12 +306,55 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
     onAddToQuote,
     onOpenQuoteDrawer,
 }) => {
-    const { isDemoMode, products, invoices: allInvoices } = useApp();
+    const { isDemoMode, products, invoices: allInvoices, customers: allCustomers } = useApp();
+    const { userDisplayName } = useAuth();
+    const { addToast } = useToast();
 
     const [activeTab, setActiveTab] = useState<PitchSubTab>('billing');
     const [selectedSegment, setSelectedSegment] = useState<string | null>(null);
     const [dbClientRows, setDbClientRows] = useState<ClientProductIntelligenceRow[] | null>(null);
     const [dbCompanyRows, setDbCompanyRows] = useState<CompanyTopSkuRow[] | null>(null);
+    const [nearExpiryMatches, setNearExpiryMatches] = useState<NearExpiryBatchBuyerMatch[]>([]);
+    const [showTwinPanel, setShowTwinPanel] = useState(true);
+    const [stockoutModalOpen, setStockoutModalOpen] = useState(false);
+    const [stockoutBrand, setStockoutBrand] = useState('');
+    const [stockoutProductId, setStockoutProductId] = useState<string>('');
+    const [stockoutRate, setStockoutRate] = useState<number>(0);
+    const [stockoutReason, setStockoutReason] =
+        useState<LostOrderEventInput['reasonCode']>('out_of_stock');
+    const [stockoutBoxes, setStockoutBoxes] = useState('20');
+    const [stockoutNotes, setStockoutNotes] = useState('');
+    const [savingStockout, setSavingStockout] = useState(false);
+
+    useEffect(() => {
+        let active = true;
+        void fetchNearExpiryBuyerMatchesFromDb(12, isDemoMode).then((rows) => {
+            if (active) setNearExpiryMatches(rows);
+        });
+        return () => {
+            active = false;
+        };
+    }, [isDemoMode, customer.id]);
+
+    const twinMissingSkus = useMemo(
+        () =>
+            computeTwinPartnerMissingSkus({
+                targetCustomer: customer,
+                allCustomers,
+                allInvoices,
+                products,
+                limit: 4,
+            }),
+        [customer, allCustomers, allInvoices, products],
+    );
+
+    const partyNearExpiryPushes = useMemo(() => {
+        const direct = nearExpiryMatches.filter((m) =>
+            m.matchedBuyers.some((b) => b.customerId === customer.id),
+        );
+        const list = direct.length > 0 ? direct : nearExpiryMatches.slice(0, 3);
+        return list.slice(0, 4);
+    }, [nearExpiryMatches, customer.id]);
 
     const trajectory = useMemo(
         () => computePartnerTrajectory(customer, customerSales, new Date()),
@@ -802,17 +859,120 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                     </div>
                 </div>
 
-                {(quoteLines.length > 0 || savedQuoteCount > 0) && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                         type="button"
-                        onClick={onOpenQuoteDrawer}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 cursor-pointer shrink-0"
+                        onClick={() => {
+                            setStockoutBrand('');
+                            setStockoutProductId('');
+                            setStockoutRate(0);
+                            setStockoutReason('out_of_stock');
+                            setStockoutModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-amber-400/50 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
                     >
-                        <ShoppingBag className="h-3.5 w-3.5" />
-                        Quote Drawer ({quoteLines.length} Live · {savedQuoteCount} Saved)
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                        Log Stockout
                     </button>
-                )}
+                    {(quoteLines.length > 0 || savedQuoteCount > 0) && (
+                        <button
+                            type="button"
+                            onClick={onOpenQuoteDrawer}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 cursor-pointer shrink-0"
+                        >
+                            <ShoppingBag className="h-3.5 w-3.5" />
+                            Quote Drawer ({quoteLines.length} Live · {savedQuoteCount} Saved)
+                        </button>
+                    )}
+                </div>
             </div>
+
+            {/* Twin-Partner Missing SKUs & Near-Expiry Push Radar (Rate & MRP Only) */}
+            {(twinMissingSkus.length > 0 || partyNearExpiryPushes.length > 0) && (
+                <div className="border-b border-border bg-indigo-50/40 dark:bg-indigo-950/20 px-4 py-2.5 md:px-5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-[10.5px] font-extrabold uppercase tracking-wider text-indigo-800 dark:text-indigo-200">
+                            <Users className="h-3.5 w-3.5" />
+                            <span>
+                                Call Mode Alpha ({twinMissingSkus.length} Twin Gaps · {partyNearExpiryPushes.length} Near-Expiry Pushes)
+                            </span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setShowTwinPanel((v) => !v)}
+                            className="text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-300 hover:underline cursor-pointer"
+                        >
+                            {showTwinPanel ? 'Minimize' : 'Expand'}
+                        </button>
+                    </div>
+                    {showTwinPanel && (
+                        <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5">
+                            {twinMissingSkus.length > 0 && (
+                                <div className="rounded-lg border border-indigo-200/80 dark:border-indigo-800/60 bg-card p-2.5 space-y-1.5">
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300 flex items-center gap-1">
+                                        <Users className="h-3 w-3" /> Twin-Partner Fast-Moving Gaps
+                                    </div>
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {twinMissingSkus.map((t) => (
+                                            <button
+                                                key={t.product.id}
+                                                type="button"
+                                                title={`${t.pitchLine} Rate ${formatINR(t.rate)} · MRP ${formatINR(t.mrp)}`}
+                                                onClick={() => onAddToQuote(t.product, '10+1')}
+                                                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/60 dark:bg-indigo-950/40 px-2.5 py-1 text-[11px] font-semibold text-foreground hover:border-indigo-500 cursor-pointer"
+                                            >
+                                                <Plus className="h-3 w-3 text-indigo-600" />
+                                                <span>{t.product.brandName}</span>
+                                                <span className="text-[10px] font-mono text-muted-foreground tabular-nums">
+                                                    {t.peerCount}/{t.peerBuyersTotal} peers · Rate {formatINR(t.rate)}
+                                                </span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
+                            {partyNearExpiryPushes.length > 0 && (
+                                <div className="rounded-lg border border-amber-300/80 dark:border-amber-800/60 bg-card p-2.5 space-y-1.5">
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300 flex items-center gap-1">
+                                        <Flame className="h-3 w-3" /> Near-Expiry Liquidation Push (&lt;12m · Rate &amp; MRP Only)
+                                    </div>
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {partyNearExpiryPushes.map((m) => {
+                                            const matchedProd = productByName.get(m.brandName.trim().toLowerCase());
+                                            const isExactBuyer = m.matchedBuyers.some((b) => b.customerId === customer.id);
+                                            return (
+                                                <button
+                                                    key={`${m.productId}-${m.batchNo}`}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        if (matchedProd) {
+                                                            onAddToQuote(matchedProd, '10+2');
+                                                        } else {
+                                                            addToast(
+                                                                `${m.brandName} Batch ${m.batchNo} (${m.qtyAvailable} left, Scheme ${m.suggestedScheme}) — quote from Proforma if custom.`,
+                                                                'info',
+                                                            );
+                                                        }
+                                                    }}
+                                                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50/70 dark:bg-amber-950/40 px-2.5 py-1 text-[11px] font-semibold text-foreground hover:border-amber-500 cursor-pointer"
+                                                >
+                                                    <Plus className="h-3 w-3 text-amber-600" />
+                                                    <span>{m.brandName}</span>
+                                                    <span className="font-mono text-[10px] text-amber-800 dark:text-amber-300 tabular-nums">
+                                                        {Math.max(1, Math.round(m.daysToExpiry / 30))}m · {m.qtyAvailable}u · Rate {formatINR(m.rate)} · MRP {formatINR(m.mrp)} · {m.suggestedScheme}
+                                                        {isExactBuyer ? ' ★Buyer' : ''}
+                                                    </span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
+            )}
 
             {/* Segment Penetration & Pitch Bar */}
             <div className="border-b border-border bg-slate-50/70 dark:bg-slate-900/50 px-4 py-3 md:px-5 space-y-2">
@@ -1140,6 +1300,23 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
 
                                         <button
                                             type="button"
+                                            title="Log missed stockout or rate-gap demand for this SKU"
+                                            onClick={() => {
+                                                setStockoutBrand(row.brandName);
+                                                setStockoutProductId(row.product.id);
+                                                setStockoutRate(row.ptr || row.netRate || 0);
+                                                setStockoutReason('out_of_stock');
+                                                setStockoutBoxes('20');
+                                                setStockoutNotes('');
+                                                setStockoutModalOpen(true);
+                                            }}
+                                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-300/70 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 px-2 text-[11px] font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-100 cursor-pointer"
+                                        >
+                                            <AlertTriangle className="h-3 w-3" />
+                                        </button>
+
+                                        <button
+                                            type="button"
                                             onClick={() => onAddToQuote(row.product, row.schemeLabel)}
                                             className={`inline-flex h-8 items-center gap-1 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                                                 inQuoteQty > 0
@@ -1157,6 +1334,155 @@ export const ProductIntelligenceGrid: React.FC<ProductIntelligenceGridProps> = (
                     })}
                 </div>
             )}
+
+            {stockoutModalOpen &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                    <div
+                        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+                        onClick={() => setStockoutModalOpen(false)}
+                    >
+                        <div
+                            className="w-full max-w-sm rounded-2xl border border-border bg-card shadow-2xl overflow-hidden"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <div className="flex items-center justify-between border-b border-border bg-amber-50/70 dark:bg-amber-950/30 px-4 py-3">
+                                <div>
+                                    <h4 className="text-sm font-bold text-foreground">Log Stockout / Missed Order</h4>
+                                    <p className="text-[11px] text-muted-foreground">
+                                        {customer.firmName || customer.name} · feeds Purchase Reorder Queue
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setStockoutModalOpen(false)}
+                                    className="rounded-lg p-1 text-muted-foreground hover:bg-muted cursor-pointer"
+                                >
+                                    <X className="h-4 w-4" />
+                                </button>
+                            </div>
+                            <form
+                                onSubmit={async (e) => {
+                                    e.preventDefault();
+                                    if (!stockoutBrand.trim()) {
+                                        addToast('Enter product brand name.', 'error');
+                                        return;
+                                    }
+                                    setSavingStockout(true);
+                                    try {
+                                        const prod =
+                                            products.find((p) => p.id === stockoutProductId) ||
+                                            productByName.get(stockoutBrand.trim().toLowerCase());
+                                        const rate = stockoutRate || Number(prod?.sellingRate) || Number(prod?.mrp) || 0;
+                                        const saved = await recordLostOrderEvent({
+                                            workspace: 'partner_crm',
+                                            customerId: customer.id,
+                                            partyName: customer.firmName || customer.name,
+                                            productId: prod?.id || null,
+                                            brandName: stockoutBrand.trim(),
+                                            reasonCode: stockoutReason,
+                                            estimatedBoxes: Math.max(1, Number(stockoutBoxes) || 1),
+                                            appliedRate: rate,
+                                            notes: stockoutNotes.trim() || null,
+                                            recordedBy: userDisplayName || 'Executive',
+                                            isDemo: isDemoMode,
+                                        });
+                                        addToast(
+                                            `Logged ${saved.brandName} (${saved.estimatedBoxes} boxes · ${formatINR(saved.estimatedValue)}).`,
+                                            'success',
+                                        );
+                                        setStockoutModalOpen(false);
+                                    } catch (err: any) {
+                                        addToast(err?.message || 'Failed to log stockout.', 'error');
+                                    } finally {
+                                        setSavingStockout(false);
+                                    }
+                                }}
+                                className="p-4 space-y-3 text-xs"
+                            >
+                                <div>
+                                    <label className="block text-[11px] font-bold mb-1">Product / Brand *</label>
+                                    <input
+                                        type="text"
+                                        list="callmode-stockout-brands"
+                                        value={stockoutBrand}
+                                        onChange={(e) => {
+                                            setStockoutBrand(e.target.value);
+                                            const hit = productByName.get(e.target.value.trim().toLowerCase());
+                                            if (hit) {
+                                                setStockoutProductId(hit.id);
+                                                setStockoutRate(Number(hit.sellingRate) || Number(hit.mrp) || 0);
+                                            }
+                                        }}
+                                        placeholder="Enter brand or salt..."
+                                        className="w-full h-9 rounded-lg border border-border bg-background px-3 text-xs"
+                                        autoFocus
+                                    />
+                                    <datalist id="callmode-stockout-brands">
+                                        {products.slice(0, 250).map((p) => (
+                                            <option key={p.id} value={p.brandName} />
+                                        ))}
+                                    </datalist>
+                                </div>
+                                <div className="grid grid-cols-2 gap-2.5">
+                                    <div>
+                                        <label className="block text-[11px] font-bold mb-1">Reason</label>
+                                        <select
+                                            value={stockoutReason}
+                                            onChange={(e) =>
+                                                setStockoutReason(e.target.value as LostOrderEventInput['reasonCode'])
+                                            }
+                                            className="w-full h-9 rounded-lg border border-border bg-background px-2 text-xs"
+                                        >
+                                            <option value="out_of_stock">Out of Stock</option>
+                                            <option value="short_expiry">Short Expiry</option>
+                                            <option value="rate_gap">Rate Gap</option>
+                                            <option value="not_in_catalog">Not in Catalog</option>
+                                            <option value="other">Other</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="block text-[11px] font-bold mb-1">Boxes Needed</label>
+                                        <input
+                                            type="number"
+                                            min={1}
+                                            value={stockoutBoxes}
+                                            onChange={(e) => setStockoutBoxes(e.target.value)}
+                                            className="w-full h-9 rounded-lg border border-border bg-background px-3 font-mono font-bold text-xs tabular-nums"
+                                        />
+                                    </div>
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] font-bold mb-1">Remark</label>
+                                    <input
+                                        type="text"
+                                        value={stockoutNotes}
+                                        onChange={(e) => setStockoutNotes(e.target.value)}
+                                        placeholder="Optional context..."
+                                        className="w-full h-9 rounded-lg border border-border bg-background px-3 text-xs"
+                                    />
+                                </div>
+                                <div className="flex justify-end gap-2 pt-2 border-t border-border">
+                                    <button
+                                        type="button"
+                                        onClick={() => setStockoutModalOpen(false)}
+                                        className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold hover:bg-muted cursor-pointer"
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={savingStockout}
+                                        className="rounded-lg bg-amber-600 hover:bg-amber-700 px-3.5 py-1.5 text-xs font-bold text-white cursor-pointer disabled:opacity-60"
+                                    >
+                                        {savingStockout ? 'Saving...' : 'Save Stockout'}
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>,
+                    document.body,
+                )}
         </section>
     );
 };

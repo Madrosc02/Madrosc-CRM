@@ -10,8 +10,10 @@ const corsHeaders = {
 }
 
 interface ParseRequest {
-  action?: 'extract' | 'polish_remark' | 'crm_chat' | 'activity_eod_brief' | 'gemini_generate' | 'acquisition_funnel_brief'
+  action?: 'extract' | 'polish_remark' | 'crm_chat' | 'activity_eod_brief' | 'gemini_generate' | 'acquisition_funnel_brief' | 'transcribe_audio'
   tier?: 'fast' | 'strategic'
+  audioBase64?: string
+  mimeType?: string
   dateRangeLabel?: string
   funnelSummary?: Record<string, unknown>
   byExecutive?: Array<Record<string, unknown>>
@@ -464,6 +466,52 @@ Deno.serve(async (req: Request) => {
     }
 
     const body = (await req.json()) as ParseRequest
+
+    // Multimodal Hinglish + Pharma Molecule Audio Dictation Transcription
+    if (body?.action === 'transcribe_audio') {
+      const audioBase64 = String(body.audioBase64 ?? '').trim()
+      const mimeType = String(body.mimeType || 'audio/webm')
+      if (!audioBase64) {
+        return new Response(JSON.stringify({ error: 'audioBase64 is required' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        })
+      }
+      if (!geminiKey) {
+        return new Response(
+          JSON.stringify({ transcript: '', source: 'unavailable', error: 'GEMINI_API_KEY missing' }),
+          { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        )
+      }
+      const trPrompt = `Transcribe this Indian PCD Pharma inside-sales call remark into clean, crisp, accurate professional English.
+- The speaker may speak English, Hindi, or Hinglish (e.g., "party kal 25k NEFT karegi, MadroCef-200 20 box aur Panmad-DSR 10+2 scheme maanga hai").
+- Preserve EVERY exact rupee amount, quantity, free scheme (10+2), drug license ref (20B/21B), date, and molecule/brand spelling accurately.
+- Return ONLY the clean remark text (1-3 sentences), with no markdown or preamble.`
+      const res = await callGeminiGenerateContent(geminiKey, {
+        contents: [
+          {
+            parts: [
+              { text: trPrompt },
+              { inlineData: { mimeType, data: audioBase64 } },
+            ],
+          },
+        ],
+        generationConfig: { temperature: 0.1, maxOutputTokens: 350 },
+      }, 'fast')
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '')
+        return new Response(
+          JSON.stringify({ transcript: '', source: 'error', error: errBody.slice(0, 200) }),
+          { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        )
+      }
+      const json = await res.json()
+      const transcript = String(json?.candidates?.[0]?.content?.parts?.[0]?.text ?? '').trim()
+      return new Response(
+        JSON.stringify({ transcript, source: 'ai' }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      )
+    }
 
     // Wave 2: Unified authenticated server-side Gemini proxy for all CRM AI actions
     // Routes fast tasks -> gemini-3.5-flash-lite, strategic tasks -> gemini-helium

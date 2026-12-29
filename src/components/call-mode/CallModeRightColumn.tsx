@@ -52,6 +52,7 @@ import {
     AIRemarkSuggestionCard,
     useAIRemarkPolish,
 } from '../common/AIRemarkPolisher';
+import { transcribeHinglishAudioViaGemini } from '../../utils/audioDictation';
 import type { PolishOutcomeHint } from '../../utils/localRemarkCleaner';
 import type { Customer, Invoice, Payment, Remark } from '../../types';
 
@@ -159,6 +160,8 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
     const [isSaving, setIsSaving] = useState(false);
     const [remarkQualityError, setRemarkQualityError] = useState<string | null>(null);
     const [isRecording, setIsRecording] = useState(false);
+    const [isGeminiMicActive, setIsGeminiMicActive] = useState(false);
+    const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
     const [voiceTriggerKey, setVoiceTriggerKey] = useState(0);
     const [feedFilter, setFeedFilter] = useState<ActivityFeedFilter>('all');
     const [showGstModal, setShowGstModal] = useState(false);
@@ -166,6 +169,9 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
     const [showBiltyModal, setShowBiltyModal] = useState(false);
     const [previewDoc, setPreviewDoc] = useState<{ title: string; subtitle?: string; url: string } | null>(null);
     const recognitionRef = useRef<any>(null);
+    const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+    const audioChunksRef = useRef<BlobPart[]>([]);
+    const audioStreamRef = useRef<MediaStream | null>(null);
     const cardOpenedAtRef = useRef<number>(Date.now());
     const usedAiPolishRef = useRef<boolean>(false);
 
@@ -222,11 +228,67 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
         );
     };
 
+    const handleGeminiAudioRecord = async () => {
+        if (isTranscribingAudio) return;
+        if (isGeminiMicActive && mediaRecorderRef.current) {
+            mediaRecorderRef.current.stop();
+            setIsGeminiMicActive(false);
+            return;
+        }
+        if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+            addToast('Audio recording is not supported in this browser.', 'error');
+            return;
+        }
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            audioStreamRef.current = stream;
+            audioChunksRef.current = [];
+            const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+                ? 'audio/webm;codecs=opus'
+                : MediaRecorder.isTypeSupported('audio/webm')
+                  ? 'audio/webm'
+                  : '';
+            const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+            recorder.ondataavailable = (ev) => {
+                if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
+            };
+            recorder.onstop = async () => {
+                audioStreamRef.current?.getTracks().forEach((t) => t.stop());
+                audioStreamRef.current = null;
+                const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+                audioChunksRef.current = [];
+                if (blob.size < 400) return;
+                setIsTranscribingAudio(true);
+                try {
+                    const transcript = await transcribeHinglishAudioViaGemini(blob);
+                    if (transcript) {
+                        setRemarkText((prev) => (prev ? `${prev.trim()} ${transcript}` : transcript));
+                        setVoiceTriggerKey((k) => k + 1);
+                        addToast('Hinglish voice note transcribed cleanly.', 'success');
+                    } else {
+                        addToast('No speech detected in recording.', 'info');
+                    }
+                } catch (err: any) {
+                    addToast(err?.message || 'Hinglish audio transcription failed.', 'error');
+                } finally {
+                    setIsTranscribingAudio(false);
+                }
+            };
+            mediaRecorderRef.current = recorder;
+            recorder.start();
+            setIsGeminiMicActive(true);
+            addToast('Recording Hinglish voice note... click Stop when done.', 'info');
+        } catch (err: any) {
+            setIsGeminiMicActive(false);
+            addToast(err?.message || 'Microphone access denied.', 'error');
+        }
+    };
+
     const handleVoiceRecord = () => {
         const SpeechRecognition =
             (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
         if (!SpeechRecognition) {
-            addToast('Speech recognition is not supported in this browser.', 'error');
+            void handleGeminiAudioRecord();
             return;
         }
         if (isRecording) {
@@ -586,7 +648,7 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                     <button
                         type="button"
                         onClick={handleVoiceRecord}
-                        title={isRecording ? 'Stop dictation' : 'Voice dictation'}
+                        title={isRecording ? 'Stop dictation' : 'Live browser speech dictation'}
                         className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold transition-colors cursor-pointer ${
                             isRecording
                                 ? 'border-red-500/50 bg-red-500/15 text-red-700 dark:text-red-300 animate-pulse'
@@ -595,6 +657,20 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                     >
                         {isRecording ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
                         {isRecording ? 'Listening…' : 'Voice note'}
+                    </button>
+                    <button
+                        type="button"
+                        disabled={isTranscribingAudio}
+                        onClick={() => void handleGeminiAudioRecord()}
+                        title="Record Hinglish audio & transcribe via Gemini AI"
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
+                            isGeminiMicActive
+                                ? 'border-rose-500 bg-rose-600 text-white animate-pulse'
+                                : 'border-emerald-300/70 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100'
+                        }`}
+                    >
+                        {isGeminiMicActive ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
+                        {isTranscribingAudio ? 'AI Transcribing…' : isGeminiMicActive ? 'Stop AI Mic' : 'Hinglish AI'}
                     </button>
                 </div>
             </div>

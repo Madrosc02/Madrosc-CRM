@@ -28,6 +28,9 @@ import { formatINR } from '../../lib/currencyFormat';
 import { getEnterpriseSettings } from '../../lib/workspace';
 import { numberToIndianWords } from '../../lib/leadsEngine';
 import { useCanonicalProducts } from '../../hooks/useCanonicalProducts';
+import { useApp } from '../../contexts/AppContext';
+import { computePurchaseStockRunway } from '../../lib/workingCapitalEngine';
+import { fetchLostOrderEvents, type LostOrderEventRow } from '../../services/workingCapitalApi';
 import {
   buildPoWhatsAppSummary,
   openPurchaseOrderPrintWindow,
@@ -171,7 +174,18 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
 }) => {
   const { user, enterpriseRole } = useAuth();
   const { addToast } = useToast();
+  const { invoices: appInvoices, sales: appSales, isDemoMode } = useApp();
   const { products: canonicalProducts, loading: loadingProducts } = useCanonicalProducts();
+  const [lostOrderEvents, setLostOrderEvents] = useState<LostOrderEventRow[]>([]);
+  useEffect(() => {
+    let active = true;
+    void fetchLostOrderEvents(isDemoMode).then((rows) => {
+      if (active) setLostOrderEvents(rows);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isDemoMode]);
   const isSuperAdmin =
     enterpriseRole === 'super_admin' ||
     String(user?.email || '').toLowerCase() === 'mirmehrajahmad31@gmail.com';
@@ -938,12 +952,46 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
     });
   }, [activeOrders, deletedOrders, showDeletedPos, trackerSearch, filterMfg, filterOrderType, filterStage, filterMail, filterOverdueOnly]);
 
-  // --- Marg Low-Stock Reorder Queue ---
+  // --- Marg Low-Stock & 65d Runway Reorder Queue ---
+  const lostDemandMap = useMemo(() => {
+    const cutoff = Date.now() - 30 * 86_400_000;
+    const map = new Map<string, { boxes: number; value: number; count: number }>();
+    for (const ev of lostOrderEvents) {
+      if (ev.reasonCode !== 'out_of_stock') continue;
+      if (new Date(ev.createdAt).getTime() < cutoff) continue;
+      const keys = [
+        ev.productId ? `id:${ev.productId}` : '',
+        `brand:${(ev.brandName || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '')}`,
+      ].filter(Boolean);
+      for (const k of keys) {
+        const cur = map.get(k) || { boxes: 0, value: 0, count: 0 };
+        cur.boxes += Number(ev.estimatedBoxes) || 0;
+        cur.value += Number(ev.estimatedValue) || 0;
+        cur.count += 1;
+        map.set(k, cur);
+      }
+    }
+    return map;
+  }, [lostOrderEvents]);
+
   const reorderQueue = useMemo(() => {
     const openPos = activeOrders.filter((po) => !isPoClosed(po.production_stage));
+    const runwayEntries = computePurchaseStockRunway({
+      products: canonicalProducts,
+      invoices: appInvoices,
+      sales: appSales,
+      defaultThresholdDays: 65,
+    });
+    const runwayById = new Map(runwayEntries.map((r) => [r.product.id, r]));
+
     return canonicalProducts
-      .filter((p) => p.stockQty !== null && p.stockQty !== undefined && Number(p.stockQty) <= 50)
+      .filter((p) => {
+        if (p.status === 'Inactive') return false;
+        if (runwayById.has(p.id)) return true;
+        return p.stockQty !== null && p.stockQty !== undefined && Number(p.stockQty) <= 50;
+      })
       .map((p) => {
+        const runway = runwayById.get(p.id) || null;
         const brandKey = (p.brandName || '').trim().toLowerCase();
         const normComp = normalizeComposition(p.composition);
         const existingOpenPo = openPos.find((po) =>
@@ -956,14 +1004,31 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
         const matchedApprovals = normComp
           ? approvals.filter((a) => a.normalized_composition === normComp)
           : [];
+        const lostStats =
+          lostDemandMap.get(`id:${p.id}`) ||
+          lostDemandMap.get(`brand:${brandKey.replace(/[^a-z0-9]/g, '')}`) ||
+          null;
         return {
           product: p,
+          runway,
           existingOpenPo: existingOpenPo || null,
           matchedApprovals,
+          lostStats,
         };
       })
-      .sort((a, b) => Number(a.product.stockQty ?? 0) - Number(b.product.stockQty ?? 0));
-  }, [canonicalProducts, purchaseOrders, approvals]);
+      .sort((a, b) => {
+        const aZero = Number(a.product.stockQty ?? 0) <= 0 ? 0 : 1;
+        const bZero = Number(b.product.stockQty ?? 0) <= 0 ? 0 : 1;
+        if (aZero !== bZero) return aZero - bZero;
+        const aLost = a.lostStats?.value || 0;
+        const bLost = b.lostStats?.value || 0;
+        if (aLost !== bLost) return bLost - aLost;
+        const aDays = a.runway?.daysOfStock ?? 9999;
+        const bDays = b.runway?.daysOfStock ?? 9999;
+        if (aDays !== bDays) return aDays - bDays;
+        return Number(a.product.stockQty ?? 0) - Number(b.product.stockQty ?? 0);
+      });
+  }, [canonicalProducts, appInvoices, appSales, purchaseOrders, approvals, lostDemandMap]);
 
   const queueReorderItem = (entry: (typeof reorderQueue)[number]) => {
     const firstMatch = entry.matchedApprovals[0];
@@ -971,6 +1036,10 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
       setManufacturerId(firstMatch.manufacturer_id);
     }
     setOrderType('Repeat Order');
+    const suggestedBatchQty = Math.max(
+      firstMatch?.moq || 500,
+      Math.min(5000, entry.runway?.recommendedReorderQty || 0),
+    );
     const line = computeLineItem(
       {
         line_no: items.length + 1,
@@ -981,7 +1050,7 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
         dosage_form: firstMatch?.dosage_form || '',
         packing: entry.product.packing || firstMatch?.packing || '10x10',
         hsn_code: entry.product.hsnCode || firstMatch?.hsn_code || '3004',
-        batch_qty: firstMatch?.moq || 500,
+        batch_qty: suggestedBatchQty,
         qty_unit: 'Strips / Units',
         unit_rate: Number(firstMatch?.quoted_rate) || 0,
         gst_percent: firstMatch?.gst_percent ?? 5,
@@ -1897,10 +1966,10 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
           <div className="border-b border-border px-4 py-3 flex items-center justify-between">
             <div>
               <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">
-                Marg Low-Stock &amp; Zero-Stock Reorder Queue ({reorderQueue.length})
+                Marg ≤65d Runway &amp; Low-Stock Reorder Queue ({reorderQueue.length})
               </h3>
               <p className="text-[11px] text-muted-foreground">
-                Live stock from Marg Daily Sync cross-checked against open POs to prevent accidental double-ordering.
+                Live stock &amp; 60d billing velocity (WHO-GMP lead-time runway) + 30d missed stockout demand cross-checked against open POs.
               </p>
             </div>
             <button
@@ -1913,7 +1982,7 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
           </div>
           {reorderQueue.length === 0 ? (
             <div className="p-10 text-center text-xs text-muted-foreground">
-              No low-stock SKUs (≤50 units) detected in live Marg Daily Sync data.
+              No low-runway (&le;65 days) or low-stock (&le;50 units) SKUs detected in live Marg Daily Sync data.
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -1923,6 +1992,8 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
                     <th className="px-4 py-2.5">Brand Name &amp; Composition</th>
                     <th className="px-4 py-2.5">Packing</th>
                     <th className="px-4 py-2.5 text-right">Marg Stock</th>
+                    <th className="px-4 py-2.5">Runway / 60d Velocity</th>
+                    <th className="px-4 py-2.5 text-right">Missed Demand (30d)</th>
                     <th className="px-4 py-2.5">Approved Plants</th>
                     <th className="px-4 py-2.5">Open PO Guard</th>
                     <th className="px-4 py-2.5 text-right">Action</th>
@@ -1936,10 +2007,46 @@ export const ProformaPosTab: React.FC<ProformaPosTabProps> = ({
                         <div className="text-[10px] text-muted-foreground">{entry.product.composition || '—'}</div>
                       </td>
                       <td className="px-4 py-2.5 text-muted-foreground">{entry.product.packing || '—'}</td>
-                      <td className="px-4 py-2.5 text-right font-extrabold">
+                      <td className="px-4 py-2.5 text-right font-extrabold tabular-nums">
                         <span className={Number(entry.product.stockQty ?? 0) <= 0 ? 'text-rose-600' : 'text-amber-600'}>
                           {Number(entry.product.stockQty ?? 0).toLocaleString('en-IN')}
                         </span>
+                      </td>
+                      <td className="px-4 py-2.5 text-[11px]">
+                        {entry.runway ? (
+                          <div>
+                            <span
+                              className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                                entry.runway.daysOfStock !== null && entry.runway.daysOfStock <= 25
+                                  ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                              }`}
+                            >
+                              {entry.runway.reasonTag}
+                            </span>
+                            {entry.runway.dailyVelocity > 0 && (
+                              <div className="mt-0.5 text-[10px] text-muted-foreground tabular-nums">
+                                {entry.runway.dailyVelocity.toFixed(1)}/d ({entry.runway.units60d} in 60d · Rec: {entry.runway.recommendedReorderQty.toLocaleString('en-IN')})
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">Low buffer (&le;50)</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5 text-right tabular-nums">
+                        {entry.lostStats ? (
+                          <div>
+                            <div className="font-bold text-rose-600 dark:text-rose-400">
+                              {formatINR(entry.lostStats.value)}
+                            </div>
+                            <div className="text-[10px] text-muted-foreground">
+                              {entry.lostStats.boxes} boxes ({entry.lostStats.count}x)
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
                       </td>
                       <td className="px-4 py-2.5 text-[11px] text-muted-foreground">
                         {entry.matchedApprovals.length > 0

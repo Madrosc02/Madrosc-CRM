@@ -54,6 +54,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { transcribeHinglishAudioViaGemini } from '../../utils/audioDictation';
 import { useAuth } from '../../contexts/AuthContext';
 import { useLeads } from '../../contexts/LeadsContext';
 import { useUserPermissions } from '../../hooks/useUserPermissions';
@@ -343,10 +344,15 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [isTogglingHold, setIsTogglingHold] = useState(false);
   const [isTogglingDnd, setIsTogglingDnd] = useState(false);
 
-  // Voice-to-Text Dictation
+  // Voice-to-Text Dictation (Web Speech + Gemini Hinglish Audio fallback)
   const [isListening, setIsListening] = useState(false);
+  const [isGeminiMicActive, setIsGeminiMicActive] = useState(false);
+  const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
   const [voiceTriggerKey, setVoiceTriggerKey] = useState(0);
   const recognitionRef = useRef<any>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<BlobPart[]>([]);
+  const audioStreamRef = useRef<MediaStream | null>(null);
   const speechSupported =
     typeof window !== 'undefined' &&
     Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
@@ -945,9 +951,69 @@ export const AcquisitionCallModePage: React.FC = () => {
     }
   };
 
+  const handleToggleGeminiMic = async () => {
+    if (isTranscribingAudio) return;
+    if (isGeminiMicActive && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setIsGeminiMicActive(false);
+      return;
+    }
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      addToast('Audio recording is unavailable in this browser.', 'error');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      audioStreamRef.current = stream;
+      audioChunksRef.current = [];
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : '';
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        audioStreamRef.current?.getTracks().forEach((t) => t.stop());
+        audioStreamRef.current = null;
+        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        audioChunksRef.current = [];
+        if (blob.size < 400) return;
+        setIsTranscribingAudio(true);
+        try {
+          const transcript = await transcribeHinglishAudioViaGemini(blob);
+          if (transcript) {
+            setCallNotes((prev) => (prev ? `${prev.trim()} ${transcript}` : transcript));
+            setVoiceTriggerKey((k) => k + 1);
+            addToast('Hinglish audio transcribed cleanly.', 'success');
+          } else {
+            addToast('No speech detected in audio clip.', 'info');
+          }
+        } catch (err: any) {
+          addToast(err?.message || 'Audio transcription failed.', 'error');
+        } finally {
+          setIsTranscribingAudio(false);
+        }
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setIsGeminiMicActive(true);
+      addToast('Recording Hinglish voice note... click Stop when finished.', 'info');
+    } catch (err: any) {
+      setIsGeminiMicActive(false);
+      addToast(err?.message || 'Microphone access denied.', 'error');
+    }
+  };
+
   const handleToggleDictation = () => {
     if (!speechSupported) {
-      addToast('Browser speech recognition is unavailable here. Use Chrome or Edge.', 'info');
+      void handleToggleGeminiMic();
       return;
     }
     if (isListening && recognitionRef.current) {
@@ -1381,7 +1447,7 @@ export const AcquisitionCallModePage: React.FC = () => {
             const todayCalls = myTodayActs.filter((a) => a.activityType === 'Call');
             const todayConn = todayCalls.filter((a) => a.isConnected).length;
             const todayQuotes = myTodayActs.filter(
-              (a) => a.activityType === 'Price List Shared' || a.activityType === 'Proforma Sent',
+              (a) => a.activityType === 'Price List Shared' || a.activityType === 'Proforma Generated',
             ).length;
             const schedDueNow = queues.scheduled.filter((l) => {
               if (!l.nextFollowupAt) return false;
@@ -2805,6 +2871,20 @@ export const AcquisitionCallModePage: React.FC = () => {
                       >
                         {isListening ? <MicOff className="size-3" /> : <Mic className="size-3" />}
                         {isListening ? 'Stop' : 'Dictate'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isTranscribingAudio}
+                        onClick={() => void handleToggleGeminiMic()}
+                        title="Record Hinglish audio & transcribe with Gemini AI"
+                        className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer disabled:opacity-60 ${
+                          isGeminiMicActive
+                            ? 'bg-rose-600 text-white animate-pulse'
+                            : 'border border-emerald-300/70 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100'
+                        }`}
+                      >
+                        {isGeminiMicActive ? <MicOff className="size-3" /> : <Mic className="size-3" />}
+                        {isTranscribingAudio ? 'AI…' : isGeminiMicActive ? 'Stop AI' : 'Hinglish AI'}
                       </button>
                     </div>
                   </div>

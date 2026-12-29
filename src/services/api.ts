@@ -1149,6 +1149,9 @@ const mapInvoiceLineItem = (dbData: any): InvoiceLineItem => ({
     syncBatchId: dbData.sync_batch_id ?? null,
     supersededByBatchId: dbData.superseded_by_batch_id ?? null,
     supersededAt: dbData.superseded_at ?? null,
+    fulfillmentStatus: dbData.fulfillment_status || 'Marg Billed',
+    deliveredAt: dbData.delivered_at ?? null,
+    fulfillmentUpdatedBy: dbData.fulfillment_updated_by ?? null,
     isDemo: Boolean(dbData.is_demo),
     createdAt: dbData.created_at,
 });
@@ -1183,6 +1186,9 @@ const mapInvoice = (dbData: any): Invoice => ({
     syncBatchId: dbData.sync_batch_id ?? null,
     supersededByBatchId: dbData.superseded_by_batch_id ?? null,
     supersededAt: dbData.superseded_at ?? null,
+    fulfillmentStatus: dbData.fulfillment_status || 'Marg Billed',
+    deliveredAt: dbData.delivered_at ?? null,
+    fulfillmentUpdatedBy: dbData.fulfillment_updated_by ?? null,
     isDemo: Boolean(dbData.is_demo),
     items: [],
     lineItems: [],
@@ -1342,6 +1348,9 @@ const mapPaymentRecord = (dbData: any): Payment => ({
     syncBatchId: dbData.sync_batch_id ?? null,
     supersededByBatchId: dbData.superseded_by_batch_id ?? null,
     supersededAt: dbData.superseded_at ?? null,
+    fulfillmentStatus: dbData.fulfillment_status || 'Marg Billed',
+    deliveredAt: dbData.delivered_at ?? null,
+    fulfillmentUpdatedBy: dbData.fulfillment_updated_by ?? null,
     isDemo: Boolean(dbData.is_demo),
     createdAt: dbData.created_at
 });
@@ -1526,17 +1535,27 @@ export const patchPaymentPhase3aFields = async (
 export const fetchMargReconciliations = async (customerId?: string): Promise<MargLedgerReconciliation[]> => {
     try {
         await ensureAuthenticatedSession();
-        let query = supabase
-            .from('marg_ledger_reconciliations')
-            .select('*')
-            .order('created_at', { ascending: false });
-        if (customerId) query = query.eq('customer_id', customerId);
-        const { data, error } = await query;
-        if (error) {
-            if (/relation|does not exist|PGRST205/i.test(error.message || '')) return [];
-            throw error;
+        const all: any[] = [];
+        const chunk = 1000;
+        for (let i = 0; i < 20; i += 1) {
+            const from = i * chunk;
+            const to = from + chunk - 1;
+            let query = supabase
+                .from('marg_ledger_reconciliations')
+                .select('*')
+                .order('created_at', { ascending: false })
+                .range(from, to);
+            if (customerId) query = query.eq('customer_id', customerId);
+            const { data, error } = await query;
+            if (error) {
+                if (/relation|does not exist|PGRST205/i.test(error.message || '')) return [];
+                throw error;
+            }
+            const batch = data || [];
+            all.push(...batch);
+            if (batch.length < chunk) break;
         }
-        return (data || []).map(mapMargReconciliation);
+        return all.map(mapMargReconciliation);
     } catch {
         return [];
     }
@@ -2371,16 +2390,26 @@ const mapPaymentCommitment = (r: any): PaymentCommitment => ({
 
 export const fetchPaymentCommitments = async (): Promise<PaymentCommitment[]> => {
     await ensureAuthenticatedSession();
-    const { data, error } = await supabase
-        .from('payment_commitments')
-        .select('*')
-        .order('promised_date', { ascending: true });
+    const all: any[] = [];
+    const chunk = 1000;
+    for (let i = 0; i < 20; i += 1) {
+        const from = i * chunk;
+        const to = from + chunk - 1;
+        const { data, error } = await supabase
+            .from('payment_commitments')
+            .select('*')
+            .order('promised_date', { ascending: true })
+            .range(from, to);
 
-    if (error) {
-        console.warn('payment_commitments unavailable:', error.message);
-        return [];
+        if (error) {
+            console.warn('payment_commitments unavailable:', error.message);
+            return all.map(mapPaymentCommitment);
+        }
+        const batch = data || [];
+        all.push(...batch);
+        if (batch.length < chunk) break;
     }
-    return (data || []).map(mapPaymentCommitment);
+    return all.map(mapPaymentCommitment);
 };
 
 export const createPaymentCommitment = async (input: {

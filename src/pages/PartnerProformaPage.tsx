@@ -54,8 +54,20 @@ import {
 } from '../lib/margProformaEngine';
 import { computeDefaultFreeQty, numberToIndianWords } from '../lib/leadsEngine';
 import { formatPartnerDisplayName } from '../lib/partnerDisplay';
-import { extractPartnerMeta, isValidGstin } from '../lib/partnerMetadata';
+import { extractPartnerMeta, getSanctionedCreditLimit, isValidGstin } from '../lib/partnerMetadata';
 import { openProformaPrintWindow } from '../lib/proformaPrint';
+import {
+  DEFAULT_CREDIT_GOV_SETTINGS,
+  evaluateProformaCreditTrafficLight,
+  type CreditGovernanceSettings,
+} from '../lib/workingCapitalEngine';
+import {
+  fetchCreditGovernanceSettings,
+  recordLostOrderEvent,
+  upsertCreditGovernanceSettings,
+  type LostOrderEventInput,
+} from '../services/workingCapitalApi';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { searchProductsSmart } from '../lib/smartProductSearch';
 import { MargProductSelectModal } from '../components/leads/MargProductSelectModal';
 import { RequestRateApprovalModal } from '../components/leads/RequestRateApprovalModal';
@@ -182,7 +194,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
   const isPartnerCrm = !isAcquisition;
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { customers, invoices, products: appProducts, userSettings, isDemoMode } = useApp();
+  const { customers, invoices, products: appProducts, userSettings, paymentCommitments, isDemoMode } = useApp();
   const { user, userDisplayName, userRole, selectWorkspace } = useAuth();
   const { isSuperAdmin } = useUserPermissions();
   const { addToast } = useToast();
@@ -426,6 +438,47 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
   const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
   const [dealHistoryTargetRow, setDealHistoryTargetRow] = useState<PartnerProformaRow | null>(null);
   const [unsavedPromptOpen, setUnsavedPromptOpen] = useState(false);
+
+  // Credit Traffic Light + Stockout / Lost Order modal state
+  const [creditGovSettings, setCreditGovSettings] = useState<CreditGovernanceSettings>(
+    DEFAULT_CREDIT_GOV_SETTINGS,
+  );
+  const [margSyncHoursAgo, setMargSyncHoursAgo] = useState<number | null>(null);
+  const [verifiedPromiseDate, setVerifiedPromiseDate] = useState('');
+  const [creditOverrideEnabled, setCreditOverrideEnabled] = useState(false);
+  const [creditOverrideReason, setCreditOverrideReason] = useState('');
+  const [togglingShadowMode, setTogglingShadowMode] = useState(false);
+  const [lostOrderModalOpen, setLostOrderModalOpen] = useState(false);
+  const [lostBrandName, setLostBrandName] = useState('');
+  const [lostProductId, setLostProductId] = useState<string>('');
+  const [lostReasonCode, setLostReasonCode] =
+    useState<LostOrderEventInput['reasonCode']>('out_of_stock');
+  const [lostBoxes, setLostBoxes] = useState('20');
+  const [lostNotes, setLostNotes] = useState('');
+  const [savingLostOrder, setSavingLostOrder] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void fetchCreditGovernanceSettings(isDemoMode).then((cfg) => {
+      if (active) setCreditGovSettings(cfg);
+    });
+    if (!isDemoMode && isSupabaseConfigured && isPartnerCrm) {
+      void supabase
+        .from('marg_daily_sync_runs')
+        .select('created_at')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+        .then(({ data }) => {
+          if (!active || !data?.created_at) return;
+          const hrs = Math.max(0, (Date.now() - new Date(data.created_at).getTime()) / 3_600_000);
+          setMargSyncHoursAgo(Math.round(hrs * 10) / 10);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [isDemoMode, isPartnerCrm]);
 
   const selectedCustomer: Customer | null = useMemo(() => {
     if (!isPartnerCrm || !selectedCustomerId) return null;
@@ -1824,6 +1877,14 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
         status: finalStatus,
         approvalId: null,
         createdBy: actorName,
+        creditLightStatus: creditTrafficLight?.effectiveLight ?? null,
+        creditScore: creditTrafficLight?.creditScore ?? null,
+        creditOverrideReason:
+          creditOverrideEnabled && creditOverrideReason.trim()
+            ? creditOverrideReason.trim()
+            : null,
+        creditOverrideBy: creditOverrideEnabled ? user?.id || null : null,
+        creditOverrideAt: creditOverrideEnabled ? new Date().toISOString() : null,
       };
     },
     [
@@ -1888,6 +1949,24 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
         'error',
       );
       if (firstBlank) qtyRefs.current[firstBlank.rowId]?.focus();
+      return false;
+    }
+    if (isPartnerCrm && creditTrafficLight?.blocked) {
+      if (creditTrafficLight.effectiveLight === 'red') {
+        addToast(
+          'Credit Traffic Light is RED — Super Admin override reason is required while Shadow Mode is off.',
+          'error',
+        );
+      } else {
+        addToast(
+          'Credit Traffic Light is AMBER — enter a verified Payment Promise Date or Super Admin override.',
+          'error',
+        );
+      }
+      return false;
+    }
+    if (isPartnerCrm && creditOverrideEnabled && !creditOverrideReason.trim()) {
+      addToast('Enter a brief Super Admin override reason.', 'error');
       return false;
     }
     return true;
@@ -2183,10 +2262,109 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
     return {
       ok: issues.length === 0,
       issues,
-      creditLimit: Number(partnerMeta.creditLimit) || 0,
+      creditLimit: getSanctionedCreditLimit(selectedCustomer),
       outstanding: Number(selectedCustomer.outstandingBalance) || 0,
     };
   }, [selectedCustomer, partnerMeta, billToGstin]);
+
+  const creditTrafficLight = useMemo(() => {
+    if (!isPartnerCrm || !selectedCustomer) return null;
+    const custInvoices = (invoices || []).filter((inv) => inv.customerId === selectedCustomer.id);
+    return evaluateProformaCreditTrafficLight({
+      customer: selectedCustomer,
+      proformaGrandTotal: totals.grandTotal,
+      customerInvoices: custInvoices,
+      paymentCommitments: paymentCommitments || [],
+      margSyncHoursAgo,
+      settings: creditGovSettings,
+      hasAdminOverride: isSuperAdmin && creditOverrideEnabled && Boolean(creditOverrideReason.trim()),
+      hasVerifiedPromiseDate: Boolean(verifiedPromiseDate),
+    });
+  }, [
+    isPartnerCrm,
+    selectedCustomer,
+    invoices,
+    totals.grandTotal,
+    paymentCommitments,
+    margSyncHoursAgo,
+    creditGovSettings,
+    isSuperAdmin,
+    creditOverrideEnabled,
+    creditOverrideReason,
+    verifiedPromiseDate,
+  ]);
+
+  const handleToggleShadowMode = async () => {
+    if (!isSuperAdmin || togglingShadowMode) return;
+    setTogglingShadowMode(true);
+    try {
+      const nextCfg: CreditGovernanceSettings = {
+        ...creditGovSettings,
+        shadowModeEnabled: !creditGovSettings.shadowModeEnabled,
+      };
+      await upsertCreditGovernanceSettings(nextCfg, user?.id || null);
+      setCreditGovSettings(nextCfg);
+      addToast(
+        nextCfg.shadowModeEnabled
+          ? 'Credit Traffic Light switched to Shadow Mode (warning badges only).'
+          : 'Credit Traffic Light switched to Enforcement Mode (Red/Amber guard active).',
+        'success',
+      );
+    } catch (err: any) {
+      addToast(err?.message || 'Unable to save governance mode.', 'error');
+    } finally {
+      setTogglingShadowMode(false);
+    }
+  };
+
+  const handleSaveLostOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!lostBrandName.trim()) {
+      addToast('Enter or choose a product name.', 'error');
+      return;
+    }
+    setSavingLostOrder(true);
+    try {
+      const matchedProd = appProducts.find(
+        (p) =>
+          p.id === lostProductId ||
+          (p.brandName || '').trim().toLowerCase() === lostBrandName.trim().toLowerCase(),
+      );
+      const rate =
+        Number(matchedProd?.sellingRate) ||
+        Number(matchedProd?.mrp) ||
+        0;
+      const res = await recordLostOrderEvent({
+        workspace: isAcquisition ? 'acquisition' : 'partner_crm',
+        customerId: isPartnerCrm ? selectedCustomerId || null : null,
+        leadId: isAcquisition ? selectedLeadId || null : null,
+        partyName:
+          billToFirm.trim() ||
+          (isAcquisition ? selectedLead?.firmName : selectedCustomer?.firmName) ||
+          'Walk-in Prospect',
+        productId: matchedProd?.id || null,
+        brandName: lostBrandName.trim(),
+        reasonCode: lostReasonCode,
+        estimatedBoxes: Math.max(1, Number(lostBoxes) || 1),
+        appliedRate: rate,
+        notes: lostNotes.trim() || null,
+        recordedBy: actorName,
+        isDemo: isDemoMode,
+      });
+      addToast(
+        `Logged missed demand: ${res.brandName} · ${res.estimatedBoxes} boxes (${formatINR(res.estimatedValue)}). Feeds Purchase Reorder Queue.`,
+        'success',
+      );
+      setLostOrderModalOpen(false);
+      setLostBrandName('');
+      setLostProductId('');
+      setLostNotes('');
+    } catch (err: any) {
+      addToast(err?.message || 'Failed to record lost demand.', 'error');
+    } finally {
+      setSavingLostOrder(false);
+    }
+  };
 
   const visibleHistoryList = useMemo(() => {
     const hasSelectedEntity = isAcquisition ? Boolean(selectedLead) : Boolean(selectedCustomer);
@@ -3873,7 +4051,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
                 </div>
               )}
 
-              {compliance && compliance.creditLimit > 0 && compliance.outstanding + totals.grandTotal > compliance.creditLimit && (
+              {compliance && compliance.creditLimit > 0 && compliance.outstanding + totals.grandTotal > compliance.creditLimit && !creditTrafficLight && (
                 <div className="flex items-start gap-2 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 p-2.5 text-[11px] font-medium text-rose-800 dark:text-rose-200">
                   <AlertTriangle className="size-4 shrink-0 mt-0.5 text-rose-600" />
                   <span>
@@ -3881,6 +4059,122 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
                   </span>
                 </div>
               )}
+
+              {/* Proforma Credit Traffic Light & Shadow Governance (Partner CRM) */}
+              {isPartnerCrm && creditTrafficLight && (
+                <div
+                  className={`rounded-xl border p-3 text-[11px] space-y-2 ${
+                    creditTrafficLight.effectiveLight === 'red'
+                      ? 'border-rose-300 dark:border-rose-800 bg-rose-50/75 dark:bg-rose-950/30 text-rose-900 dark:text-rose-100'
+                      : creditTrafficLight.effectiveLight === 'amber'
+                        ? 'border-amber-300 dark:border-amber-800 bg-amber-50/75 dark:bg-amber-950/30 text-amber-900 dark:text-amber-100'
+                        : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/25 text-emerald-900 dark:text-emerald-100'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-extrabold">
+                      <span
+                        className={`inline-block size-2.5 rounded-full ${
+                          creditTrafficLight.effectiveLight === 'red'
+                            ? 'bg-rose-600'
+                            : creditTrafficLight.effectiveLight === 'amber'
+                              ? 'bg-amber-500'
+                              : 'bg-emerald-600'
+                        }`}
+                      />
+                      <span className="uppercase tracking-wider">
+                        Credit Light: {creditTrafficLight.effectiveLight.toUpperCase()} · Score {creditTrafficLight.creditScore}/100
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded-full border border-current/25 px-2 py-0.5 text-[9.5px] font-bold uppercase">
+                        {creditTrafficLight.shadowModeActive ? 'Shadow Mode' : 'Enforced'}
+                      </span>
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          disabled={togglingShadowMode}
+                          onClick={() => void handleToggleShadowMode()}
+                          className="rounded border border-current/30 bg-white/60 dark:bg-slate-900/50 px-1.5 py-0.5 text-[9.5px] font-bold hover:opacity-85 cursor-pointer"
+                        >
+                          {creditTrafficLight.shadowModeActive ? 'Enable Enforce' : 'Set Shadow'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10.5px] tabular-nums opacity-90">
+                    <span>Due: <strong>{formatINR(creditTrafficLight.outstanding)}</strong></span>
+                    <span>
+                      Limit:{' '}
+                      <strong>
+                        {creditTrafficLight.sanctionedLimit > 0
+                          ? formatINR(creditTrafficLight.sanctionedLimit)
+                          : 'Unset'}
+                      </strong>
+                    </span>
+                    <span>Aging: <strong>{creditTrafficLight.maxOverdueDays}d</strong></span>
+                    {creditTrafficLight.brokenPromisesCount > 0 && (
+                      <span>Broken Promises: <strong>{creditTrafficLight.brokenPromisesCount}</strong></span>
+                    )}
+                  </div>
+                  {creditTrafficLight.reasons.length > 0 && (
+                    <ul className="list-disc pl-4 space-y-0.5 text-[10.5px]">
+                      {creditTrafficLight.reasons.map((r, i) => (
+                        <li key={i}>{r}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {creditTrafficLight.effectiveLight !== 'green' && (
+                    <div className="grid grid-cols-1 gap-1.5 pt-1 border-t border-current/15">
+                      <label className="flex items-center justify-between gap-2 text-[10.5px] font-semibold">
+                        <span>Verified Payment Promise Date:</span>
+                        <input
+                          type="date"
+                          value={verifiedPromiseDate}
+                          onChange={(e) => setVerifiedPromiseDate(e.target.value)}
+                          className="h-6 rounded border border-current/25 bg-white/80 dark:bg-slate-900 px-1.5 text-[10.5px] font-mono text-foreground"
+                        />
+                      </label>
+                      {isSuperAdmin && (
+                        <div className="space-y-1">
+                          <label className="inline-flex items-center gap-1.5 text-[10.5px] font-bold cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={creditOverrideEnabled}
+                              onChange={(e) => setCreditOverrideEnabled(e.target.checked)}
+                              className="size-3.5 rounded accent-slate-900"
+                            />
+                            Super Admin Override (permit billing)
+                          </label>
+                          {creditOverrideEnabled && (
+                            <input
+                              type="text"
+                              value={creditOverrideReason}
+                              onChange={(e) => setCreditOverrideReason(e.target.value)}
+                              placeholder="Reason (e.g. RTGS UTR promised tomorrow)"
+                              className="w-full h-7 rounded border border-current/30 bg-white/90 dark:bg-slate-900 px-2 text-[11px] text-foreground"
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Missed Demand / Stockout Logger Trigger (Both Workspaces) */}
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-border bg-muted/25 px-3 py-2 text-[11px]">
+                <span className="text-muted-foreground">
+                  Party asked for out-of-stock / unavailable SKU?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setLostOrderModalOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1 text-[10.5px] font-bold text-amber-800 dark:text-amber-200 hover:bg-amber-100 cursor-pointer whitespace-nowrap"
+                >
+                  <AlertTriangle className="size-3" /> Log Stockout / Lost Demand
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -4452,6 +4746,125 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
                 <kbd className="rounded border border-border px-1.5 py-0.5 font-mono text-[10px]">Esc / N</kbd>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Stockout / Lost-Order Attribution Modal */}
+      {lostOrderModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+          onClick={() => setLostOrderModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-border bg-card shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-border bg-amber-50/70 dark:bg-amber-950/30 px-4 py-3">
+              <div>
+                <h3 className="text-sm font-extrabold text-foreground">
+                  Log Stockout / Missed SKU Demand
+                </h3>
+                <p className="text-[11px] text-muted-foreground">
+                  Feeds Purchase Reorder Queue with true lost rupee demand (30d).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLostOrderModalOpen(false)}
+                className="rounded-lg p-1 text-muted-foreground hover:bg-muted cursor-pointer"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleSaveLostOrder(e)} className="p-4 space-y-3 text-xs">
+              <div>
+                <label className="block text-[11px] font-bold text-foreground mb-1">
+                  Product / Requested Brand *
+                </label>
+                <input
+                  type="text"
+                  list="madrosc-lost-sku-datalist"
+                  value={lostBrandName}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setLostBrandName(val);
+                    const hit = appProducts.find(
+                      (p) => (p.brandName || '').toLowerCase() === val.trim().toLowerCase(),
+                    );
+                    setLostProductId(hit?.id || '');
+                  }}
+                  placeholder="Type brand or salt requested by party..."
+                  className="w-full h-9 rounded-lg border border-border bg-background px-3 text-xs text-foreground"
+                  autoFocus
+                />
+                <datalist id="madrosc-lost-sku-datalist">
+                  {appProducts.slice(0, 300).map((p) => (
+                    <option key={p.id} value={p.brandName} />
+                  ))}
+                </datalist>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-foreground mb-1">
+                    Reason
+                  </label>
+                  <select
+                    value={lostReasonCode}
+                    onChange={(e) =>
+                      setLostReasonCode(e.target.value as LostOrderEventInput['reasonCode'])
+                    }
+                    className="w-full h-9 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground"
+                  >
+                    <option value="out_of_stock">Out of Stock</option>
+                    <option value="short_expiry">Short Expiry Rejected</option>
+                    <option value="rate_gap">Rate Gap</option>
+                    <option value="not_in_catalog">Not in Catalog</option>
+                    <option value="other">Other</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-foreground mb-1">
+                    Missed Boxes
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={lostBoxes}
+                    onChange={(e) => setLostBoxes(e.target.value)}
+                    className="w-full h-9 rounded-lg border border-border bg-background px-3 font-mono font-bold text-xs text-foreground tabular-nums"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-foreground mb-1">
+                  Note (optional)
+                </label>
+                <input
+                  type="text"
+                  value={lostNotes}
+                  onChange={(e) => setLostNotes(e.target.value)}
+                  placeholder="e.g. Party wanted 30 boxes urgent today"
+                  className="w-full h-9 rounded-lg border border-border bg-background px-3 text-xs text-foreground"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-border">
+                <button
+                  type="button"
+                  onClick={() => setLostOrderModalOpen(false)}
+                  className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold hover:bg-muted cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingLostOrder}
+                  className="rounded-lg bg-amber-600 hover:bg-amber-700 px-3.5 py-1.5 text-xs font-bold text-white cursor-pointer disabled:opacity-60"
+                >
+                  {savingLostOrder ? 'Logging...' : 'Log Missed Demand'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

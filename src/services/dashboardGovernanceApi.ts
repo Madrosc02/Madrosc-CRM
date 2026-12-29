@@ -424,28 +424,59 @@ export async function fetchDashboardOpsPulse(
     0,
   ).toISOString()
 
+  const fetchChunked = async <T,>(
+    buildQuery: (from: number, to: number) => any,
+  ): Promise<{ data: T[] | null; error: any }> => {
+    const all: T[] = []
+    const step = 1000
+    for (let i = 0; i < 30; i += 1) {
+      const from = i * step
+      const to = from + step - 1
+      const { data, error } = await buildQuery(from, to)
+      if (error) return { data: all.length > 0 ? all : null, error }
+      const batch = Array.isArray(data) ? (data as T[]) : []
+      all.push(...batch)
+      if (batch.length < step) break
+    }
+    return { data: all, error: null }
+  }
+
   const [margRes, proformaRes, leadsRes, eventsRes] = await Promise.allSettled([
     supabase
       .from('marg_daily_sync_runs')
       .select('sync_type, sync_date, created_at, status, unmatched_rows, matched_rows, total_rows, file_name')
       .order('created_at', { ascending: false })
       .limit(12),
-    supabase
-      .from('lead_proformas')
-      .select('status, grand_total, customer_id, lead_id, entity_context, proforma_number')
-      .eq('is_demo', false)
-      .is('deleted_at', null)
-      .in('status', ['Draft', 'Pending Approval', 'Approved', 'Shared', 'Sent', 'Accepted']),
-    supabase
-      .from('leads')
-      .select('stage, state, district, expected_first_order_value, converted_at')
-      .eq('is_demo', false),
-    supabase
-      .from('crm_activity_events')
-      .select('user_email, user_name, action_type, outcome, created_at')
-      .eq('workspace', 'partner_crm')
-      .gte('created_at', monthStartIso)
-      .limit(2000),
+    fetchChunked((from, to) =>
+      supabase
+        .from('lead_proformas')
+        .select('status, grand_total, customer_id, lead_id, entity_context, proforma_number')
+        .eq('is_demo', false)
+        .is('deleted_at', null)
+        .in('status', ['Draft', 'Pending Approval', 'Approved', 'Shared', 'Sent', 'Accepted'])
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    fetchChunked((from, to) =>
+      supabase
+        .from('leads')
+        .select('stage, state, district, expected_first_order_value, converted_at')
+        .eq('is_demo', false)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    fetchChunked((from, to) =>
+      supabase
+        .from('crm_activity_events')
+        .select('user_email, user_name, action_type, outcome, created_at')
+        .eq('workspace', 'partner_crm')
+        .gte('created_at', monthStartIso)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
   ])
 
   let margSyncRuns: MargSyncRunSummary[] = []

@@ -952,14 +952,16 @@ export async function fetchPitchCatalogProductsFromDb(): Promise<PitchCatalogPro
       'id, brand_name, composition, mrp, packing, segment, hsn_code, gst_percentage, clinical_uses, lifecycle_tag, peak_season_months, status',
     )
     .eq('status', 'Active')
-    .order('brand_name', { ascending: true });
+    .order('brand_name', { ascending: true })
+    .range(0, 1999);
 
   if (error) {
     // Minimal column projection if extended columns aren't present
     const basic = await supabase
       .from('products')
       .select('id, brand_name, composition, mrp, packing, segment, hsn_code, gst_percentage, status')
-      .order('brand_name', { ascending: true });
+      .order('brand_name', { ascending: true })
+      .range(0, 1999);
     if (basic.error) return [];
     return (basic.data || [])
       .filter((r: any) => r.status !== 'Inactive')
@@ -1610,16 +1612,26 @@ export async function upsertAcquisitionTargetInDb(input: {
 
 export async function fetchAcquisitionTasksFromDb(isDemo: boolean): Promise<AcquisitionTask[]> {
   await ensureAuthenticatedSession();
-  const { data, error } = await supabase
-    .from('acquisition_tasks')
-    .select('*')
-    .eq('is_demo', isDemo)
-    .order('due_at', { ascending: true });
-  if (error) {
-    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
-    throw error;
+  const all: any[] = [];
+  const chunk = 1000;
+  for (let i = 0; i < 20; i += 1) {
+    const from = i * chunk;
+    const to = from + chunk - 1;
+    const { data, error } = await supabase
+      .from('acquisition_tasks')
+      .select('*')
+      .eq('is_demo', isDemo)
+      .order('due_at', { ascending: true })
+      .range(from, to);
+    if (error) {
+      if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+      throw error;
+    }
+    const batch = data || [];
+    all.push(...batch);
+    if (batch.length < chunk) break;
   }
-  return (data || []).map(mapAcquisitionTask);
+  return all.map(mapAcquisitionTask);
 }
 
 export async function createAcquisitionTaskInDb(input: {
@@ -1993,6 +2005,11 @@ const mapProforma = (r: any): LeadProforma => {
     finalizedByMarg: Boolean(r.finalized_by_marg),
     finalizedMargBatchId: r.finalized_marg_batch_id ?? null,
     finalizedMargAt: r.finalized_marg_at ?? null,
+    creditLightStatus: r.credit_light_status ?? null,
+    creditScore: r.credit_score != null ? Number(r.credit_score) : null,
+    creditOverrideReason: r.credit_override_reason ?? null,
+    creditOverrideBy: r.credit_override_by ?? null,
+    creditOverrideAt: r.credit_override_at ?? null,
   };
 };
 
@@ -2094,12 +2111,14 @@ export async function fetchLeadProformasFromDb(
 ): Promise<LeadProforma[]> {
   await ensureAuthenticatedSession();
 
-  const runQuery = async (withDeletedFilter: boolean, withWorkspaceFilter: boolean) => {
+  const runQuery = async (withDeletedFilter: boolean, withWorkspaceFilter: boolean, from: number, to: number) => {
     let q = supabase
       .from('lead_proformas')
       .select('*')
       .eq('is_demo', isDemo)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(from, to);
     if (withDeletedFilter) {
       q = q.is('deleted_at', null);
     }
@@ -2111,26 +2130,35 @@ export async function fetchLeadProformasFromDb(
 
   let withDeleted = !includeDeleted;
   let withWorkspace = Boolean(workspaceMode);
-  let { data, error } = await runQuery(withDeleted, withWorkspace);
+  const allRows: any[] = [];
+  const chunk = 1000;
+  for (let i = 0; i < 20; i += 1) {
+    const from = i * chunk;
+    const to = from + chunk - 1;
+    let { data, error } = await runQuery(withDeleted, withWorkspace, from, to);
 
-  if (error && /workspace|column .* does not exist|schema cache|42703|PGRST204/i.test(error.message || '')) {
-    if (/deleted_at/i.test(error.message || '')) withDeleted = false;
-    if (/workspace/i.test(error.message || '')) withWorkspace = false;
-    const retry = await runQuery(withDeleted, withWorkspace);
-    data = retry.data;
-    error = retry.error;
-    if (retry.error && /deleted_at/i.test(retry.error.message || '')) {
-      withDeleted = false;
-      const retry2 = await runQuery(false, withWorkspace);
-      data = retry2.data;
-      error = retry2.error;
+    if (error && /workspace|column .* does not exist|schema cache|42703|PGRST204/i.test(error.message || '')) {
+      if (/deleted_at/i.test(error.message || '')) withDeleted = false;
+      if (/workspace/i.test(error.message || '')) withWorkspace = false;
+      const retry = await runQuery(withDeleted, withWorkspace, from, to);
+      data = retry.data;
+      error = retry.error;
+      if (retry.error && /deleted_at/i.test(retry.error.message || '')) {
+        withDeleted = false;
+        const retry2 = await runQuery(false, withWorkspace, from, to);
+        data = retry2.data;
+        error = retry2.error;
+      }
     }
+    if (error) {
+      if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+      throw error;
+    }
+    const batch = data || [];
+    allRows.push(...batch);
+    if (batch.length < chunk) break;
   }
-  if (error) {
-    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
-    throw error;
-  }
-  const mapped = (data || []).map(mapProforma);
+  const mapped = allRows.map(mapProforma);
   return workspaceMode ? filterProformasByWorkspace(mapped, workspaceMode) : mapped;
 }
 
@@ -2370,13 +2398,27 @@ export async function upsertLeadProformaInDb(
     status: proforma.status,
     approval_id: proforma.approvalId || null,
     created_by: proforma.createdBy,
+    credit_light_status: proforma.creditLightStatus ?? null,
+    credit_score: proforma.creditScore ?? null,
+    credit_override_reason: proforma.creditOverrideReason ?? null,
+    credit_override_by: proforma.creditOverrideBy ?? null,
+    credit_override_at: proforma.creditOverrideAt ?? null,
     is_demo: proforma.isDemo,
     updated_at: new Date().toISOString(),
   };
 
-  const stripWorkspaceCol = (obj: Record<string, any>) => {
-    const { workspace: _ws, ...rest } = obj;
-    return rest;
+  const stripOptionalCols = (obj: Record<string, any>, dropWorkspace: boolean) => {
+    const {
+      credit_light_status: _cls,
+      credit_score: _cs,
+      credit_override_reason: _cor,
+      credit_override_by: _cob,
+      credit_override_at: _coa,
+      ...withoutCredit
+    } = obj;
+    if (!dropWorkspace) return withoutCredit;
+    const { workspace: _ws, ...withoutWs } = withoutCredit;
+    return withoutWs;
   };
 
   if (proforma.id && !proforma.id.startsWith('demo-')) {
@@ -2393,10 +2435,8 @@ export async function upsertLeadProformaInDb(
       .eq('id', proforma.id)
       .select()
       .single();
-    if (error && /workspace|revision_no|last_edited|column .* does not exist/i.test(error.message || '')) {
-      const legacyUpdate = /workspace/i.test(error.message || '')
-        ? stripWorkspaceCol(payload)
-        : payload;
+    if (error && /workspace|revision_no|last_edited|credit_light|credit_score|credit_override|column .* does not exist|schema cache/i.test(error.message || '')) {
+      const legacyUpdate = stripOptionalCols(payload, /workspace/i.test(error.message || ''));
       const retry = await supabase
         .from('lead_proformas')
         .update(legacyUpdate)
@@ -2410,14 +2450,14 @@ export async function upsertLeadProformaInDb(
     return mapProforma(data);
   }
 
-  let insertPayload = payload;
+  let insertPayload: Record<string, any> = payload;
   let { data, error } = await supabase
     .from('lead_proformas')
     .insert([insertPayload])
     .select()
     .single();
-  if (error && /workspace.*does not exist|schema cache|42703|PGRST204/i.test(error.message || '')) {
-    insertPayload = stripWorkspaceCol(payload);
+  if (error && /workspace|credit_light|credit_score|credit_override|does not exist|schema cache|42703|PGRST204/i.test(error.message || '')) {
+    insertPayload = stripOptionalCols(payload, /workspace/i.test(error.message || ''));
     const retry = await supabase
       .from('lead_proformas')
       .insert([insertPayload])
