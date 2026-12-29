@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  FileSpreadsheet,
   GitMerge,
   Sparkles,
   Upload,
@@ -18,9 +19,14 @@ import {
   matchMasterStateAndDistrict,
   normalizeGstinCode,
 } from '../../lib/leadsEngine';
+import {
+  buildBulkLeadsExcelTemplateUint8Array,
+  resolveSmartLeadSource,
+} from '../../lib/leadSourceResolver';
 import { cleanIndianLeadPhone } from '../../utils/phoneSanitizer';
 import type { Lead, LeadDuplicateMatch, LeadFormData, LeadSource } from '../../types';
 import { DuplicateMergeModal } from './DuplicateMergeModal';
+import { SmartLeadSourcePicker } from './SmartLeadSourcePicker';
 import Spinner from '../ui/Spinner';
 
 interface BulkCsvLeadsModalProps {
@@ -45,6 +51,10 @@ interface ParsedLeadCsvRow {
   stateMatched: boolean;
   districtMatched: boolean;
   source: LeadSource;
+  rawSourceInput?: string;
+  wasSourceCorrected?: boolean;
+  sourceCorrectionNote?: string | null;
+  isNewCustomSource?: boolean;
   platformDisplay: string | null;
   campaignName: string;
   gstin: string;
@@ -426,61 +436,6 @@ function smartNormalizeRawLocation(
   };
 }
 
-function resolveLeadSourceAndPlatform(params: {
-  rawSource: string;
-  rawPlatform: string;
-  isMetaSheet: boolean;
-}): { source: LeadSource; platformDisplay: string | null } {
-  const platformLower = params.rawPlatform.trim().toLowerCase();
-  let platformDisplay: string | null = null;
-  if (platformLower === 'fb' || platformLower.includes('facebook')) {
-    platformDisplay = 'Facebook Ads';
-  } else if (platformLower === 'ig' || platformLower.includes('instagram')) {
-    platformDisplay = 'Instagram Ads';
-  } else if (platformLower.includes('meta')) {
-    platformDisplay = 'Meta Ads';
-  }
-
-  const srcLower = params.rawSource.trim().toLowerCase();
-  if (srcLower) {
-    if (
-      srcLower.includes('meta') ||
-      srcLower.includes('facebook') ||
-      srcLower === 'fb' ||
-      srcLower.includes('instagram') ||
-      srcLower === 'ig'
-    ) {
-      return {
-        source: 'Meta Ads',
-        platformDisplay:
-          platformDisplay ||
-          (srcLower.includes('instagram') || srcLower === 'ig'
-            ? 'Instagram Ads'
-            : srcLower.includes('facebook') || srcLower === 'fb'
-            ? 'Facebook Ads'
-            : null),
-      };
-    }
-    if (srcLower.includes('indiamart')) return { source: 'IndiaMART', platformDisplay };
-    if (srcLower.includes('pharmahoper')) return { source: 'PharmaHopers', platformDisplay };
-    if (srcLower.includes('tradeindia')) return { source: 'TradeIndia', platformDisplay };
-    if (srcLower.includes('web')) return { source: 'Website', platformDisplay };
-    if (srcLower.includes('refer')) return { source: 'Referral', platformDisplay };
-    if (srcLower.includes('walk') || srcLower.includes('direct')) {
-      return { source: 'Walk-In / Direct', platformDisplay };
-    }
-    if (srcLower.includes('csv') || srcLower.includes('excel') || srcLower.includes('bulk')) {
-      return { source: 'Bulk CSV', platformDisplay };
-    }
-  }
-
-  if (platformDisplay || params.isMetaSheet) {
-    return { source: 'Meta Ads', platformDisplay };
-  }
-
-  return { source: 'Bulk CSV', platformDisplay: null };
-}
-
 function summarizeCleanReasons(autoCleanedRows: ParsedLeadCsvRow[]): string {
   if (autoCleanedRows.length === 0) return 'All phone numbers were already clean';
   const tags = new Set<string>();
@@ -509,7 +464,7 @@ const SAMPLE_CSV = [
 ].join('\n');
 
 export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, onClose }) => {
-  const { leads, checkDuplicate, bulkImportLeads } = useLeads();
+  const { leads, availableSources, checkDuplicate, bulkImportLeads, addCustomLeadSource } = useLeads();
   const { addToast } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -519,6 +474,8 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
   const [isImporting, setIsImporting] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [completeOnly, setCompleteOnly] = useState(false);
+  const [defaultSheetSource, setDefaultSheetSource] = useState<LeadSource>('Bulk CSV');
+  const [applyDefaultToAllRows, setApplyDefaultToAllRows] = useState(false);
   const [mergeTarget, setMergeTarget] = useState<{
     rowNum: number;
     existingLead: Lead;
@@ -581,6 +538,24 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
     a.download = 'madrosc_meta_leads_import_template.csv';
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadExcelTemplate = () => {
+    const bytes = buildBulkLeadsExcelTemplateUint8Array(availableSources);
+    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    const blob = new Blob([buffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'madrosc_smart_leads_template.xlsx';
+    a.click();
+    URL.revokeObjectURL(url);
+    addToast(
+      `Downloaded Smart Excel Template with ${availableSources.length} Lead Sources in Dropdown!`,
+      'success',
+    );
   };
 
   const processFile = async (file: File) => {
@@ -706,14 +681,18 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
         const rawCityState = pickField(map, ['city_state', 'city_and_state']);
         const loc = smartNormalizeRawLocation(rawState, rawDistrict, rawCityState);
 
-        // 4. Campaign / Source / Platform auto-mapping (safe for DB source CHECK constraint)
-        const rawSource = pickField(map, ['source', 'lead_source']);
+        // 4. Smart Campaign / Source / Platform resolution (fuzzy spelling + custom sources!)
+        const rawSource = pickField(map, ['lead_source', 'source', 'channel']);
         const rawPlatform = pickField(map, ['platform']);
-        const { source, platformDisplay } = resolveLeadSourceAndPlatform({
-          rawSource,
+        const resolvedSrc = resolveSmartLeadSource({
+          rawSource: applyDefaultToAllRows ? defaultSheetSource : rawSource,
           rawPlatform,
           isMetaSheet,
+          knownSources: availableSources,
+          fallbackSource: defaultSheetSource || 'Bulk CSV',
         });
+        const source = resolvedSrc.canonicalSource;
+        const platformDisplay = resolvedSrc.platformDisplay;
 
         const baseCampaign =
           pickField(map, ['campaign_name', 'campaign', 'form_name', 'ad_name', 'adset_name']) || '';
@@ -769,6 +748,10 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
           stateMatched: loc.stateMatched,
           districtMatched: loc.districtMatched,
           source,
+          rawSourceInput: rawSource,
+          wasSourceCorrected: resolvedSrc.wasCorrected,
+          sourceCorrectionNote: resolvedSrc.correctionNote,
+          isNewCustomSource: resolvedSrc.isNewCustom,
           platformDisplay,
           campaignName,
           gstin,
@@ -811,10 +794,65 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
     );
   };
 
+  const handleRowSourceChange = (rowNum: number, nextSource: LeadSource) => {
+    setRows((prev) =>
+      prev.map((r) =>
+        r.rowNum === rowNum
+          ? {
+              ...r,
+              source: nextSource,
+              wasSourceCorrected: false,
+              isNewCustomSource: !availableSources.some(
+                (s) => s.toLowerCase() === nextSource.toLowerCase(),
+              ),
+              sourceCorrectionNote: null,
+            }
+          : r,
+      ),
+    );
+  };
+
+  const handleApplyDefaultSourceToRows = (overrideAll: boolean) => {
+    setRows((prev) =>
+      prev.map((r) => {
+        if (!overrideAll && r.rawSourceInput) return r;
+        return {
+          ...r,
+          source: defaultSheetSource,
+          wasSourceCorrected: false,
+          sourceCorrectionNote: null,
+          isNewCustomSource: !availableSources.some(
+            (s) => s.toLowerCase() === defaultSheetSource.toLowerCase(),
+          ),
+        };
+      }),
+    );
+    addToast(
+      overrideAll
+        ? `Applied "${defaultSheetSource}" to all uploaded rows.`
+        : `Applied "${defaultSheetSource}" to rows missing a source.`,
+      'info',
+    );
+  };
+
   const handleImportValid = async () => {
     if (importableRows.length === 0) return;
     setIsImporting(true);
     try {
+      const uniqueCustomSources = Array.from(
+        new Set(
+          importableRows
+            .map((r) => String(r.source || '').trim())
+            .filter(
+              (s) =>
+                s.length >= 2 &&
+                !availableSources.some((known) => known.toLowerCase() === s.toLowerCase()),
+            ),
+        ),
+      );
+      for (const newSrc of uniqueCustomSources) {
+        await addCustomLeadSource(newSrc).catch(() => {});
+      }
       const payload: LeadFormData[] = importableRows.map((r) => {
         const locConfirmed = Boolean(r.stateMatched && r.districtMatched && r.state && r.district);
         return {
@@ -872,6 +910,15 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={handleDownloadExcelTemplate}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white shadow-xs cursor-pointer"
+              title="Downloads .xlsx workbook with a Dropdown Selector on lead_source + Sources sheet"
+            >
+              <FileSpreadsheet className="size-3.5" />
+              Excel Template (.xlsx Dropdown)
+            </button>
+            <button
+              type="button"
               onClick={handleDownloadSample}
               className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
             >
@@ -923,6 +970,39 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
               className="hidden"
               onChange={(e) => handleFileChange(e.target.files?.[0])}
             />
+          </div>
+
+          {/* Inline Smart Source Selector & "+ Add Source" right inside Bulk Import */}
+          <div className="rounded-xl border border-border bg-muted/25 p-3.5 flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+            <SmartLeadSourcePicker
+              value={defaultSheetSource}
+              onChange={(nextSrc) => {
+                setDefaultSheetSource(nextSrc);
+              }}
+              label="Sheet Default / Add New Source (Syncs to Lead Intelligence & Excel Dropdown)"
+              compact
+              className="flex-1 max-w-md"
+            />
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <label className="inline-flex items-center gap-1.5 text-muted-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={applyDefaultToAllRows}
+                  onChange={(e) => setApplyDefaultToAllRows(e.target.checked)}
+                  className="rounded border-input text-primary"
+                />
+                Force this source on next upload
+              </label>
+              {rows.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleApplyDefaultSourceToRows(true)}
+                  className="rounded-lg border border-primary/40 bg-primary/10 px-2.5 py-1.5 font-semibold text-primary hover:bg-primary/15 cursor-pointer"
+                >
+                  Apply to Loaded Rows
+                </button>
+              )}
+            </div>
           </div>
 
           {isParsing && (
@@ -983,6 +1063,7 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
                       <th className="px-3 py-2.5">Row</th>
                       <th className="px-3 py-2.5">Firm &amp; Contact</th>
                       <th className="px-3 py-2.5">Phone</th>
+                      <th className="px-3 py-2.5">Source (Smart Fix)</th>
                       <th className="px-3 py-2.5">State / District (Optional Quick-Fix)</th>
                       <th className="px-3 py-2.5">Status</th>
                     </tr>
@@ -1062,6 +1143,38 @@ export const BulkCsvLeadsModal: React.FC<BulkCsvLeadsModalProps> = ({ isOpen, on
                                 )}
                               </div>
                             )}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="space-y-1">
+                              <select
+                                value={r.source}
+                                onChange={(e) => handleRowSourceChange(r.rowNum, e.target.value as LeadSource)}
+                                className="rounded border border-input bg-background px-2 py-1 text-[11px] font-semibold text-foreground max-w-[155px]"
+                              >
+                                {!availableSources.includes(r.source) && (
+                                  <option value={r.source}>{r.source}</option>
+                                )}
+                                {availableSources.map((s) => (
+                                  <option key={s} value={s}>
+                                    {s}
+                                  </option>
+                                ))}
+                              </select>
+                              {r.wasSourceCorrected && (
+                                <p
+                                  title={r.sourceCorrectionNote || ''}
+                                  className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-700 dark:text-emerald-300"
+                                >
+                                  <Sparkles className="size-2.5" />
+                                  Fixed from &ldquo;{r.rawSourceInput}&rdquo;
+                                </p>
+                              )}
+                              {r.isNewCustomSource && (
+                                <span className="inline-flex items-center rounded-full bg-indigo-500/15 px-1.5 py-0.5 text-[9.5px] font-bold text-indigo-700 dark:text-indigo-300">
+                                  New Source (Will Save)
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="px-3 py-2.5">
                             {needsLocFix ? (

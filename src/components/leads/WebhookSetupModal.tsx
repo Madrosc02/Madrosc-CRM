@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { Check, Copy, Play, Webhook, X } from 'lucide-react';
 import { useLeads } from '../../contexts/LeadsContext';
 import { useToast } from '../../contexts/ToastContext';
-import { LEAD_EXECUTIVES, LEAD_SOURCES, matchMasterStateAndDistrict, normalizeIndianPhone } from '../../lib/leadsEngine';
+import { LEAD_EXECUTIVES, matchMasterStateAndDistrict, normalizeIndianPhone } from '../../lib/leadsEngine';
+import { SmartLeadSourcePicker } from './SmartLeadSourcePicker';
 import type { LeadSource } from '../../types';
 import Spinner from '../ui/Spinner';
 
@@ -203,18 +204,11 @@ export const WebhookSetupModal: React.FC<WebhookSetupModalProps> = ({ isOpen, on
                 />
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-muted-foreground">Source</label>
-                <select
+                <SmartLeadSourcePicker
                   value={simSource}
-                  onChange={(e) => setSimSource(e.target.value as LeadSource)}
-                  className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground"
-                >
-                  {LEAD_SOURCES.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setSimSource}
+                  label="Source"
+                />
               </div>
               <div>
                 <label className="mb-1 block font-semibold text-muted-foreground">State</label>

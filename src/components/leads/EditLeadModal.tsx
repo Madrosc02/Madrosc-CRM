@@ -6,8 +6,8 @@ import {
   LEAD_BUSINESS_PROFILES,
   LEAD_LICENSE_READINESS,
   LEAD_SEGMENTS,
-  LEAD_SOURCES,
 } from '../../lib/leadsEngine';
+import { SmartLeadSourcePicker } from './SmartLeadSourcePicker';
 import { useLeads } from '../../contexts/LeadsContext';
 import { useToast } from '../../contexts/ToastContext';
 import { cleanIndianLeadPhone } from '../../utils/phoneSanitizer';
@@ -348,18 +348,11 @@ export const EditLeadModal: React.FC<EditLeadModalProps> = ({
             </div>
 
             <div className="sm:col-span-2">
-              <label className="font-semibold text-muted-foreground">Lead Source</label>
-              <select
+              <SmartLeadSourcePicker
                 value={source}
-                onChange={(e) => setSource(e.target.value as LeadSource)}
-                className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-foreground"
-              >
-                {LEAD_SOURCES.map((src) => (
-                  <option key={src} value={src}>
-                    {src}
-                  </option>
-                ))}
-              </select>
+                onChange={setSource}
+                label="Lead Source"
+              />
             </div>
           </div>
 

@@ -25,7 +25,6 @@ import {
   getSpeedToLeadMinutes,
   LEAD_EXECUTIVES,
   LEAD_LOST_REASONS,
-  LEAD_SOURCES,
   LEAD_STAGES,
   STAGE_PROBABILITY_WEIGHTS,
 } from '../../lib/leadsEngine';
@@ -45,7 +44,7 @@ const TABS: {
 ];
 
 export const AcquisitionAnalyticsPage: React.FC = () => {
-  const { leads, channelSpend, upsertChannelSpend } = useLeads();
+  const { leads, channelSpend, availableSources, upsertChannelSpend } = useLeads();
   const { addToast } = useToast();
 
   const [activeTab, setActiveTab] = useState<AnalyticsTabId>('funnel');
@@ -106,7 +105,7 @@ export const AcquisitionAnalyticsPage: React.FC = () => {
       spendMap.set(row.source, (spendMap.get(row.source) || 0) + (row.spendAmount || 0));
     }
 
-    return LEAD_SOURCES.map((source) => {
+    return availableSources.map((source) => {
       const list = leads.filter((l) => l.source === source);
       const qualified = list.filter((l) => l.stage !== 'New' && l.stage !== 'Lost').length;
       const converted = list.filter((l) => l.stage === 'Converted');
@@ -130,7 +129,7 @@ export const AcquisitionAnalyticsPage: React.FC = () => {
         roiMultiple,
       };
     });
-  }, [leads, channelSpend]);
+  }, [leads, channelSpend, availableSources]);
 
   const forecastRows = useMemo(() => {
     return LEAD_STAGES.filter((s) => s !== 'Lost').map((stage) => {

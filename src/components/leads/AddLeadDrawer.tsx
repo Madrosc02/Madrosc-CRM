@@ -8,10 +8,10 @@ import {
   LEAD_EXECUTIVES,
   LEAD_LICENSE_READINESS,
   LEAD_SEGMENTS,
-  LEAD_SOURCES,
   normalizeGstinCode,
   normalizeIndianPhone,
 } from '../../lib/leadsEngine';
+import { SmartLeadSourcePicker } from './SmartLeadSourcePicker';
 import { isValidGstin } from '../../lib/partnerMetadata';
 import { cleanIndianLeadPhone } from '../../utils/phoneSanitizer';
 import type {
@@ -456,20 +456,11 @@ export const AddLeadDrawer: React.FC<AddLeadDrawerProps> = ({
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-muted-foreground">Lead Source *</label>
-                <select
-                  value={source}
-                  onChange={(e) => setSource(e.target.value as LeadSource)}
-                  className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                >
-                  {LEAD_SOURCES.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <SmartLeadSourcePicker
+                value={source}
+                onChange={setSource}
+                label="Lead Source *"
+              />
               <div>
                 <label className="mb-1 block text-xs font-semibold text-muted-foreground">
                   Campaign Name

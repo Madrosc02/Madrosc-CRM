@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar, IndianRupee, Save, Settings2, X } from 'lucide-react';
-import { LEAD_SOURCES } from '../../lib/leadsEngine';
+import { useLeads } from '../../contexts/LeadsContext';
+import { mergeAllLeadSources } from '../../lib/leadSourceResolver';
 import type { AcquisitionIntelligenceSettings } from '../../types';
 
 interface IntelligenceSettingsModalProps {
@@ -17,22 +18,6 @@ interface IntelligenceSettingsModalProps {
   onClose: () => void;
 }
 
-const SPEND_SOURCES = Array.from(
-  new Set<string>([
-    'Meta Ads',
-    'Instagram',
-    'Google Ads',
-    'IndiaMART',
-    'PharmaHopers',
-    'TradeIndia',
-    'Website',
-    'Referral',
-    'Walk-In / Direct',
-    'Bulk CSV',
-    ...LEAD_SOURCES,
-  ]),
-);
-
 export const IntelligenceSettingsModal: React.FC<IntelligenceSettingsModalProps> = ({
   open,
   settings,
@@ -43,6 +28,11 @@ export const IntelligenceSettingsModal: React.FC<IntelligenceSettingsModalProps>
   onSaveAdSpend,
   onClose,
 }) => {
+  const { availableSources } = useLeads();
+  const spendSources = useMemo(
+    () => mergeAllLeadSources(availableSources, Object.keys(adSpendBySource || {})),
+    [availableSources, adSpendBySource],
+  );
   const [tab, setTab] = useState<'rules' | 'spend'>('spend');
   const [rulesDraft, setRulesDraft] = useState<AcquisitionIntelligenceSettings>(settings);
   const [spendDraft, setSpendDraft] = useState<Record<string, string>>({});
@@ -54,12 +44,12 @@ export const IntelligenceSettingsModal: React.FC<IntelligenceSettingsModalProps>
 
   useEffect(() => {
     const initial: Record<string, string> = {};
-    for (const src of SPEND_SOURCES) {
+    for (const src of spendSources) {
       const val = adSpendBySource[src] ?? adSpendBySource[src.toLowerCase()] ?? 0;
       initial[src] = val > 0 ? String(val) : '';
     }
     setSpendDraft(initial);
-  }, [adSpendBySource, monthStartYmd, open]);
+  }, [adSpendBySource, monthStartYmd, open, spendSources]);
 
   if (!open) return null;
 
@@ -69,7 +59,7 @@ export const IntelligenceSettingsModal: React.FC<IntelligenceSettingsModalProps>
     setSaving(true);
     try {
       await onSaveSettings(rulesDraft);
-      const entries = SPEND_SOURCES.map((src) => ({
+      const entries = spendSources.map((src) => ({
         source: src,
         spend_amount: Math.max(0, Number(spendDraft[src] || 0) || 0),
       }));
@@ -162,7 +152,7 @@ export const IntelligenceSettingsModal: React.FC<IntelligenceSettingsModalProps>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {SPEND_SOURCES.map((src) => (
+                    {spendSources.map((src) => (
                       <tr key={src} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
                         <td className="px-3.5 py-2 font-semibold text-slate-800 dark:text-slate-100">
                           {src}

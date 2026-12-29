@@ -43,6 +43,7 @@ import {
 import { inferDosageForm, loadPcdProductOverrides } from '../lib/pcdUnitEconomics';
 import { ensureAuthenticatedSession } from './api';
 import { normalizeGstinCode, normalizeIndianPhone } from '../lib/leadsEngine';
+import { resolveSmartLeadSource } from '../lib/leadSourceResolver';
 import {
   filterProformasByWorkspace,
   resolveProformaWorkspace,
@@ -102,19 +103,7 @@ function toDbBusinessProfile(raw?: string | null): string {
 function toDbSource(raw?: string | null, fallback = 'Bulk CSV'): string {
   const s = String(raw ?? '').trim();
   if (!s) return fallback;
-  if (ALLOWED_DB_SOURCES.has(s)) return s;
-  const lower = s.toLowerCase();
-  for (const allowed of ALLOWED_DB_SOURCES) {
-    if (allowed.toLowerCase() === lower) return allowed;
-  }
-  if (lower.includes('meta') || lower.includes('facebook') || lower.includes('fb') || lower.includes('instagram')) return 'Meta Ads';
-  if (lower.includes('indiamart')) return 'IndiaMART';
-  if (lower.includes('pharmahoper')) return 'PharmaHopers';
-  if (lower.includes('tradeindia')) return 'TradeIndia';
-  if (lower.includes('web')) return 'Website';
-  if (lower.includes('refer')) return 'Referral';
-  if (lower.includes('walk') || lower.includes('direct')) return 'Walk-In / Direct';
-  return fallback;
+  return resolveSmartLeadSource({ rawSource: s, fallbackSource: fallback }).canonicalSource;
 }
 
 function toDbLicenseReadiness(raw?: string | null): string {
@@ -140,7 +129,7 @@ function formatLeadsConstraintError(err: any): string {
     return 'Import blocked: invalid Business Profile value (database requires Wholesale/Distributor, Retail Chemist, MR Startup, Hospital Supplier, or Other).';
   }
   if (/leads_source_check/i.test(msg)) {
-    return 'Import blocked: invalid Lead Source value.';
+    return 'Custom Lead Source requires running migration_phase11g_dynamic_lead_sources.sql once in Supabase SQL Editor.';
   }
   if (/leads_license_readiness_check/i.test(msg)) {
     return 'Import blocked: invalid License Readiness value.';
@@ -2813,5 +2802,50 @@ export async function fetchAcquisitionFunnelBriefFromAi(params: {
     source: data?.source === 'ai' ? 'ai' : 'fallback',
     modelUsed: data?.modelUsed,
   };
+}
+
+// ============================================================================
+// PHASE 11G: DYNAMIC CUSTOM LEAD SOURCES MASTER
+// ============================================================================
+
+export async function fetchLeadSourcesFromDb(): Promise<string[]> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('lead_sources_master')
+    .select('name')
+    .eq('is_active', true)
+    .order('name', { ascending: true })
+    .range(0, 999);
+  if (error) {
+    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+    throw error;
+  }
+  return (data || [])
+    .map((r: any) => String(r?.name || '').trim())
+    .filter(Boolean);
+}
+
+export async function upsertCustomLeadSourcesInDb(names: string[]): Promise<void> {
+  const cleanNames = Array.from(
+    new Set(
+      names
+        .map((n) => String(n || '').trim())
+        .filter((n) => n.length >= 2 && n.length <= 80),
+    ),
+  );
+  if (cleanNames.length === 0) return;
+
+  await ensureAuthenticatedSession();
+  const rows = cleanNames.map((name) => ({
+    name,
+    category: 'Custom Channel',
+    is_active: true,
+  }));
+  const { error } = await supabase
+    .from('lead_sources_master')
+    .upsert(rows, { onConflict: 'name', ignoreDuplicates: true });
+  if (error && !/does not exist|schema cache|42P01|PGRST|23505/i.test(error.message || '')) {
+    throw error;
+  }
 }
 

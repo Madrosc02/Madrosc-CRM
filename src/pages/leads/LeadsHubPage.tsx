@@ -24,7 +24,6 @@ import {
   LEAD_EXECUTIVES,
   LEAD_LICENSE_READINESS,
   LEAD_LOST_REASONS,
-  LEAD_SOURCES,
   LEAD_STAGES,
 } from '../../lib/leadsEngine';
 import { formatINR } from '../../lib/currencyFormat';
@@ -65,6 +64,7 @@ export const LeadsHubPage: React.FC = () => {
     leads,
     leadActivities,
     sequences,
+    availableSources,
     getDistrictAvailability,
     updateLeadStage,
     reassignLeads,
@@ -367,7 +367,7 @@ export const LeadsHubPage: React.FC = () => {
             className="rounded-lg border border-input bg-background px-2.5 py-1.5 text-foreground"
           >
             <option value="All">All Sources</option>
-            {LEAD_SOURCES.map((s) => (
+            {availableSources.map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>

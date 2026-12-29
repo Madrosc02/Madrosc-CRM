@@ -34,6 +34,11 @@ import {
 } from '../lib/leadsEngine';
 import { inferDosageForm, loadPcdProductOverrides } from '../lib/pcdUnitEconomics';
 import { getDeadReasonMeta, resolveDeadReasonFromLegacy } from '../lib/superAdminIntelligenceEngine';
+import {
+  mergeAllLeadSources,
+  resolveSmartLeadSource,
+  type SmartSourceResolution,
+} from '../lib/leadSourceResolver';
 import { upsertStructuredTag } from '../lib/partnerMetadata';
 import { resolveProformaWorkspace, type ProformaWorkspaceMode } from '../lib/partnerProforma';
 import {
@@ -108,6 +113,8 @@ interface LeadsContextType {
   acquisitionTargets: AcquisitionTarget[];
   acquisitionTasks: AcquisitionTask[];
   leadsLoading: boolean;
+  availableSources: string[];
+  addCustomLeadSource: (rawName: string) => Promise<SmartSourceResolution>;
   refreshLeads: () => Promise<void>;
   getDistrictAvailability: (state?: string | null, district?: string | null) => DistrictAvailabilityInfo | null;
   checkDuplicate: (phone?: string | null, gstin?: string | null, excludeLeadId?: string) => Promise<LeadDuplicateMatch>;
@@ -514,6 +521,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [dbWhitespaceRows, setDbWhitespaceRows] = useState<TerritoryWhitespaceInfo[]>([]);
   const [livePitchProducts, setLivePitchProducts] = useState<PitchCatalogProduct[]>([]);
   const [liveTopDemandingProducts, setLiveTopDemandingProducts] = useState<PitchCatalogProduct[]>([]);
+  const [customSources, setCustomSources] = useState<string[]>([]);
   const [leadsLoading, setLeadsLoading] = useState(false);
 
   const actorName = userDisplayName || user?.email?.split('@')[0] || 'Executive';
@@ -616,6 +624,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         spendRes,
         targetsRes,
         tasksRes,
+        sourcesRes,
       ] = await Promise.all([
         leadsApi.fetchLeadsFromDb(false).catch(() => []),
         leadsApi.fetchLeadActivitiesFromDb(false).catch(() => []),
@@ -647,6 +656,9 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         canFetchPitchCatalog
           ? leadsApi.fetchAcquisitionTasksFromDb(false).catch(() => [])
           : Promise.resolve([]),
+        canFetchPitchCatalog
+          ? leadsApi.fetchLeadSourcesFromDb().catch(() => [])
+          : Promise.resolve([]),
       ]);
 
       setLeads(leadsRes);
@@ -667,6 +679,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setChannelSpend(spendRes);
       setAcquisitionTargets(targetsRes.length > 0 ? targetsRes : createDefaultTargets(false));
       setAcquisitionTasks(tasksRes);
+      setCustomSources(sourcesRes);
       if (canFetchPitchCatalog) {
         setLivePitchProducts(pitchRes);
         setLiveTopDemandingProducts(topRes);
@@ -675,6 +688,35 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setLeadsLoading(false);
     }
   }, [isDemoMode, user?.id, session?.access_token, workspaceAccess]);
+
+  const availableSources = useMemo(
+    () =>
+      mergeAllLeadSources(
+        customSources,
+        leads.map((l) => l.source),
+        channelSpend.map((s) => s.source),
+      ),
+    [customSources, leads, channelSpend],
+  );
+
+  const addCustomLeadSource = useCallback(
+    async (rawName: string): Promise<SmartSourceResolution> => {
+      const resolved = resolveSmartLeadSource({
+        rawSource: rawName,
+        knownSources: availableSources,
+        fallbackSource: 'Walk-In / Direct',
+      });
+      const canonical = resolved.canonicalSource;
+      if (canonical && !availableSources.some((s) => s.toLowerCase() === canonical.toLowerCase())) {
+        setCustomSources((prev) => mergeAllLeadSources(prev, [canonical]));
+        if (!isDemoMode) {
+          await leadsApi.upsertCustomLeadSourcesInDb([canonical]).catch(() => {});
+        }
+      }
+      return resolved;
+    },
+    [availableSources, isDemoMode],
+  );
 
   useEffect(() => {
     void refreshLeads();
@@ -978,6 +1020,16 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
 
       const created = await leadsApi.createLeadInDb(canonicalForm, false);
+      if (canonicalForm.source) {
+        const resolvedSrc = resolveSmartLeadSource({
+          rawSource: canonicalForm.source,
+          knownSources: availableSources,
+        }).canonicalSource;
+        if (!customSources.some((s) => s.toLowerCase() === resolvedSrc.toLowerCase())) {
+          setCustomSources((prev) => mergeAllLeadSources(prev, [resolvedSrc]));
+          void leadsApi.upsertCustomLeadSourcesInDb([resolvedSrc]).catch(() => {});
+        }
+      }
       const act = await leadsApi
         .logLeadActivityInDb({
           leadId: created.id,
@@ -992,7 +1044,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (act) setLeadActivities((prev) => [act, ...prev]);
       return created;
     },
-    [isDemoMode, leads.length, actorName],
+    [isDemoMode, leads.length, actorName, availableSources, customSources],
   );
 
   const bulkImportLeads = useCallback(
@@ -1060,10 +1112,21 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
 
       const created = await leadsApi.bulkCreateLeadsInDb(canonicalForms, false);
+      const batchSources = Array.from(
+        new Set(
+          canonicalForms
+            .map((f) => resolveSmartLeadSource({ rawSource: f.source, knownSources: availableSources }).canonicalSource)
+            .filter(Boolean),
+        ),
+      );
+      if (batchSources.length > 0) {
+        setCustomSources((prev) => mergeAllLeadSources(prev, batchSources));
+        void leadsApi.upsertCustomLeadSourcesInDb(batchSources).catch(() => {});
+      }
       setLeads((prev) => [...created, ...prev]);
       return created;
     },
-    [isDemoMode, leads.length],
+    [isDemoMode, leads.length, availableSources],
   );
 
   const updateLeadStage = useCallback(
@@ -3840,6 +3903,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       acquisitionTargets,
       acquisitionTasks,
       leadsLoading,
+      availableSources,
+      addCustomLeadSource,
       refreshLeads,
       getDistrictAvailability,
       checkDuplicate,
@@ -3924,6 +3989,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       acquisitionTargets,
       acquisitionTasks,
       leadsLoading,
+      availableSources,
+      addCustomLeadSource,
       refreshLeads,
       getDistrictAvailability,
       checkDuplicate,

@@ -595,7 +595,8 @@ export type LeadSource =
   | 'Website'
   | 'Referral'
   | 'Walk-In / Direct'
-  | 'Bulk CSV';
+  | 'Bulk CSV'
+  | (string & {});
 
 export type LeadBusinessProfile =
   | 'Prospect · Wholesale Medical'
