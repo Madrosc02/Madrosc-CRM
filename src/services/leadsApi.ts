@@ -203,6 +203,14 @@ const mapLead = (r: any): Lead => ({
   duplicateOfLeadId: r.duplicate_of_lead_id ?? null,
   metaCampaignName: r.meta_campaign_name ?? null,
   metaAdName: r.meta_ad_name ?? null,
+  transferredAt: r.transferred_at ?? null,
+  transferredFrom: r.transferred_from ?? null,
+  transferredBy: r.transferred_by ?? null,
+  transferReason: r.transfer_reason ?? null,
+  reactivatedAt: r.reactivated_at ?? null,
+  reactivatedBy: r.reactivated_by ?? null,
+  pendingReinquiryAlert: Boolean(r.pending_reinquiry_alert),
+  pendingReinquiryNote: r.pending_reinquiry_note ?? null,
   isDemo: Boolean(r.is_demo),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -1478,6 +1486,7 @@ export async function mergeDuplicateLeadInDb(params: {
   newSource?: string;
   newNotes?: string;
   performedBy: string;
+  reactivateDead?: boolean;
 }): Promise<Lead> {
   await ensureAuthenticatedSession();
   const { data, error } = await supabase.rpc('merge_duplicate_lead', {
@@ -1486,6 +1495,7 @@ export async function mergeDuplicateLeadInDb(params: {
     p_new_source: params.newSource || null,
     p_new_notes: params.newNotes || null,
     p_performed_by: params.performedBy,
+    p_reactivate_dead: Boolean(params.reactivateDead),
   });
   if (error) throw error;
   return mapLead(data);
@@ -2847,5 +2857,72 @@ export async function upsertCustomLeadSourcesInDb(names: string[]): Promise<void
   if (error && !/does not exist|schema cache|42P01|PGRST|23505/i.test(error.message || '')) {
     throw error;
   }
+}
+
+// ============================================================================
+// PHASE 11H: DEAD VAULT REACTIVATION & EXECUTIVE LEAD TRANSFER RPCs
+// ============================================================================
+
+export async function reactivateDeadLeadInDb(params: {
+  leadId: string;
+  targetStage?: LeadStage;
+  reason?: string;
+  assignTo?: string;
+  nextFollowupAt?: string | null;
+}): Promise<Lead> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase.rpc('reactivate_dead_lead', {
+    p_lead_id: params.leadId,
+    p_target_stage: params.targetStage || 'Qualified',
+    p_reason: params.reason || null,
+    p_assign_to: params.assignTo || null,
+    p_next_followup_at: params.nextFollowupAt || null,
+  });
+  if (error) throw error;
+  return mapLead(data);
+}
+
+export interface TransferLeadsRpcResult {
+  success: boolean;
+  transferredCount: number;
+  skippedConvertedCount: number;
+  skippedDeadCount: number;
+  toExecutive: string;
+  toUserId?: string | null;
+  transferredBy: string;
+  transferredAt: string;
+}
+
+export async function transferLeadsBetweenExecutivesInDb(params: {
+  leadIds: string[];
+  toExecutiveName: string;
+  toUserId?: string | null;
+  reason: string;
+  handoverNote?: string;
+  resetHandoverSla?: boolean;
+  includeDead?: boolean;
+}): Promise<TransferLeadsRpcResult> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase.rpc('transfer_leads_between_executives', {
+    p_lead_ids: params.leadIds,
+    p_to_executive_name: params.toExecutiveName,
+    p_to_user_id: params.toUserId || null,
+    p_reason: params.reason || 'Territory / Load Rebalance',
+    p_handover_note: params.handoverNote || null,
+    p_reset_handover_sla: params.resetHandoverSla ?? true,
+    p_include_dead: Boolean(params.includeDead),
+  });
+  if (error) throw error;
+  const raw = (data || {}) as Record<string, any>;
+  return {
+    success: Boolean(raw.success),
+    transferredCount: Number(raw.transferred_count) || 0,
+    skippedConvertedCount: Number(raw.skipped_converted_count) || 0,
+    skippedDeadCount: Number(raw.skipped_dead_count) || 0,
+    toExecutive: String(raw.to_executive || params.toExecutiveName),
+    toUserId: raw.to_user_id ?? params.toUserId ?? null,
+    transferredBy: String(raw.transferred_by || ''),
+    transferredAt: String(raw.transferred_at || new Date().toISOString()),
+  };
 }
 

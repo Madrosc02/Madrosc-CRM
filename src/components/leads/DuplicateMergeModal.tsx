@@ -55,6 +55,9 @@ export const DuplicateMergeModal: React.FC<DuplicateMergeModalProps> = ({
       }`,
   );
   const [isMerging, setIsMerging] = useState(false);
+  const [reactivateDead, setReactivateDead] = useState(false);
+
+  const isDeadExistingLead = existingLead?.stage === 'Lost';
 
   const parsedNewMolecules = useMemo(
     () =>
@@ -77,10 +80,13 @@ export const DuplicateMergeModal: React.FC<DuplicateMergeModalProps> = ({
         newMolecules: parsedNewMolecules,
         newSource: newInquiry.source,
         newNotes: mergeNotes.trim() || undefined,
+        reactivateDead: isDeadExistingLead ? reactivateDead : undefined,
       });
       addToast(
-        `Merged new demand into ${updated.leadCode} (${updated.firmName}) & reset 15-min SLA!`,
-        'success',
+        isDeadExistingLead && !reactivateDead
+          ? `Logged re-inquiry on Dead lead ${updated.leadCode} — kept safely in Dead Vault (pending review).`
+          : `Merged new demand into ${updated.leadCode} (${updated.firmName}) & reset 15-min SLA!`,
+        isDeadExistingLead && !reactivateDead ? 'info' : 'success',
       );
       onMerged?.(updated);
       onClose();
@@ -220,24 +226,47 @@ export const DuplicateMergeModal: React.FC<DuplicateMergeModalProps> = ({
             </div>
           </div>
 
-          {/* Merge Outcome Preview Strip */}
-          <div className="rounded-xl border border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 p-3.5 flex flex-wrap items-center justify-between gap-3 text-emerald-900 dark:text-emerald-200">
-            <div className="flex flex-wrap items-center gap-4">
-              <span className="inline-flex items-center gap-1.5 font-semibold">
-                <Sparkles className="size-4 text-emerald-600 dark:text-emerald-400" />
-                Readiness Score: {existingLead.readinessScore} <ArrowRight className="size-3" />{' '}
-                <strong>{projectedScore}/100</strong>
-              </span>
-              <span className="inline-flex items-center gap-1.5 font-semibold">
-                <Clock className="size-4 text-emerald-600 dark:text-emerald-400" />
-                Next Follow-Up SLA: <strong>Reset to 15 min from now</strong>
-              </span>
-              <span className="inline-flex items-center gap-1.5 font-semibold">
-                <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />
-                Activity Log: <strong>Re-Inquiry Merged</strong>
-              </span>
+          {/* Dead Lead Re-Inquiry Guard OR Standard Merge Outcome Preview */}
+          {isDeadExistingLead ? (
+            <div className="rounded-xl border border-rose-500/40 bg-rose-50/75 dark:bg-rose-950/35 p-3.5 space-y-2.5 text-rose-900 dark:text-rose-200">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="size-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                <div>
+                  <p className="font-bold">Dead Lead Re-Inquiry Guard Active</p>
+                  <p className="text-[11px] opacity-90">
+                    This prospect is currently inside the Dead Leads Vault. Merging by default records the new demand &amp; raises a Pending Re-Inquiry alert without automatically putting them back into active calling loops.
+                  </p>
+                </div>
+              </div>
+              <label className="flex items-center gap-2 rounded-lg border border-rose-400/50 bg-white/80 dark:bg-slate-900/70 px-3 py-2 font-semibold text-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={reactivateDead}
+                  onChange={(e) => setReactivateDead(e.target.checked)}
+                  className="rounded border-input text-emerald-600"
+                />
+                <span>Explicitly Reactivate this Dead Lead into Qualified Call Loop (15m SLA)</span>
+              </label>
             </div>
-          </div>
+          ) : (
+            <div className="rounded-xl border border-emerald-500/35 bg-emerald-50/75 dark:bg-emerald-950/35 p-3.5 flex flex-wrap items-center justify-between gap-3 text-emerald-900 dark:text-emerald-200">
+              <div className="flex flex-wrap items-center gap-4">
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <Sparkles className="size-4 text-emerald-600 dark:text-emerald-400" />
+                  Readiness Score: {existingLead.readinessScore} <ArrowRight className="size-3" />{' '}
+                  <strong>{projectedScore}/100</strong>
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <Clock className="size-4 text-emerald-600 dark:text-emerald-400" />
+                  Next Follow-Up SLA: <strong>Reset to 15 min from now</strong>
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />
+                  Activity Log: <strong>Re-Inquiry Merged</strong>
+                </span>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-end gap-2.5 border-t border-border bg-muted/40 px-6 py-4">

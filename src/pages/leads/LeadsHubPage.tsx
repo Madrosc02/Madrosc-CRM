@@ -9,6 +9,9 @@ import {
   Phone,
   PhoneCall,
   Plus,
+  Archive,
+  ArrowRightLeft,
+  RotateCcw,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -16,16 +19,22 @@ import {
   Webhook,
 } from 'lucide-react';
 import { indianStates } from '../../data/indianStatesAndDistricts';
+import { useApp } from '../../contexts/AppContext';
+import { useAuth } from '../../contexts/AuthContext';
 import { useLeads } from '../../contexts/LeadsContext';
+import { useUserPermissions } from '../../hooks/useUserPermissions';
+import { useTeamMembers } from '../../hooks/useTeamMembers';
 import { useToast } from '../../contexts/ToastContext';
 import {
   formatLeadStageLabel,
   getSlaStatus,
-  LEAD_EXECUTIVES,
   LEAD_LICENSE_READINESS,
   LEAD_LOST_REASONS,
   LEAD_STAGES,
 } from '../../lib/leadsEngine';
+import { canActorTransferAnyTeamLead } from '../../lib/leadTransferEngine';
+import { TransferLeadsModal } from '../../components/leads/TransferLeadsModal';
+import { ReactivateDeadLeadModal } from '../../components/leads/ReactivateDeadLeadModal';
 import { formatINR } from '../../lib/currencyFormat';
 import { buildWhatsAppUrl } from '../../utils';
 import type {
@@ -46,7 +55,7 @@ import { LeadDossierDrawer } from '../../components/leads/LeadDossierDrawer';
 import { ConvertLeadWizardModal } from '../../components/leads/ConvertLeadWizardModal';
 import { LeadFocusDialer } from '../../components/leads/LeadFocusDialer';
 
-type HubViewMode = 'kanban' | 'table' | 'dialer';
+type HubViewMode = 'kanban' | 'table' | 'dialer' | 'dead_vault';
 
 const STAGE_BADGE_STYLES: Record<LeadStage, string> = {
   New: 'border-sky-300/70 bg-sky-50/75 text-sky-800 dark:border-sky-800/60 dark:bg-sky-950/35 dark:text-sky-200',
@@ -71,7 +80,38 @@ export const LeadsHubPage: React.FC = () => {
     enrollLeadsInSequence,
     reserveLeadMonopoly,
   } = useLeads();
+  const { isDemoMode } = useApp();
+  const { user, userDisplayName, enterpriseRole } = useAuth();
+  const { isSuperAdmin, hasAuthority } = useUserPermissions();
+  const { memberNames } = useTeamMembers({ workspace: 'leads_acquisition', isDemoMode });
   const { addToast } = useToast();
+
+  const canTransferLeads = useMemo(
+    () =>
+      canActorTransferAnyTeamLead({
+        email: user?.email,
+        displayName: userDisplayName,
+        isSuperAdmin,
+        enterpriseRole,
+        canReassignOwn: hasAuthority('can_reassign_leads'),
+        canTransferTeam: hasAuthority('can_transfer_team_leads'),
+      }),
+    [user?.email, userDisplayName, isSuperAdmin, enterpriseRole, hasAuthority],
+  );
+
+  const execChoices = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          [
+            ...memberNames,
+            ...leads.map((l) => l.assignedTo),
+            'Unassigned',
+          ].filter(Boolean) as string[],
+        ),
+      ),
+    [memberNames, leads],
+  );
 
   const callsCountByLeadId = useMemo(() => {
     const map = new Map<string, number>();
@@ -94,9 +134,11 @@ export const LeadsHubPage: React.FC = () => {
   const [needsDetailsOnly, setNeedsDetailsOnly] = useState(false);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [bulkExec, setBulkExec] = useState<string>(LEAD_EXECUTIVES[0] || '');
+  const [bulkExec, setBulkExec] = useState<string>('');
   const [bulkStage, setBulkStage] = useState<LeadStage>('Qualified');
   const [bulkSeqId, setBulkSeqId] = useState<string>('');
+  const [transferModalLeads, setTransferModalLeads] = useState<Lead[]>([]);
+  const [reactivateTargetLead, setReactivateTargetLead] = useState<Lead | null>(null);
 
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isCsvOpen, setIsCsvOpen] = useState(false);
@@ -110,9 +152,20 @@ export const LeadsHubPage: React.FC = () => {
   const [selectedDeadNote, setSelectedDeadNote] = useState('');
   const [draggingLeadId, setDraggingLeadId] = useState<string | null>(null);
 
+  const deadVaultCount = useMemo(
+    () => leads.filter((l) => l.stage === 'Lost').length,
+    [leads],
+  );
+
   const filteredLeads = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return leads.filter((l) => {
+      if (viewMode === 'dead_vault') {
+        if (l.stage !== 'Lost') return false;
+      } else {
+        // Strict isolation: Dead / Lost leads NEVER mix into active Kanban, Action Table, or Dialer queues
+        if (l.stage === 'Lost') return false;
+      }
       if (execFilter !== 'All' && l.assignedTo !== execFilter) return false;
       if (sourceFilter !== 'All' && l.source !== sourceFilter) return false;
       if (stateFilter !== 'All' && l.state !== stateFilter) return false;
@@ -146,6 +199,7 @@ export const LeadsHubPage: React.FC = () => {
     availFilter,
     slaDueOnly,
     needsDetailsOnly,
+    viewMode,
     getDistrictAvailability,
   ]);
 
@@ -324,6 +378,7 @@ export const LeadsHubPage: React.FC = () => {
                 { id: 'kanban', label: 'Pipeline Board', icon: LayoutGrid },
                 { id: 'table', label: 'Action Table', icon: Table2 },
                 { id: 'dialer', label: 'Focus Dialer', icon: Phone },
+                { id: 'dead_vault', label: `Dead Vault (${deadVaultCount})`, icon: Archive },
               ].map((v) => {
                 const Icon = v.icon;
                 const active = viewMode === v.id;
@@ -331,7 +386,10 @@ export const LeadsHubPage: React.FC = () => {
                   <button
                     key={v.id}
                     type="button"
-                    onClick={() => setViewMode(v.id as HubViewMode)}
+                    onClick={() => {
+                      setSelectedIds(new Set());
+                      setViewMode(v.id as HubViewMode);
+                    }}
                     className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                       active
                         ? 'bg-card text-foreground shadow-xs'
@@ -354,7 +412,7 @@ export const LeadsHubPage: React.FC = () => {
             className="rounded-lg border border-input bg-background px-2.5 py-1.5 text-foreground"
           >
             <option value="All">All Executives</option>
-            {LEAD_EXECUTIVES.map((ex) => (
+            {execChoices.map((ex) => (
               <option key={ex} value={ex}>
                 {ex}
               </option>
@@ -413,10 +471,10 @@ export const LeadsHubPage: React.FC = () => {
         </div>
       </div>
 
-      {/* View 1: 7-Stage Pipeline Board (Kanban) */}
+      {/* View 1: Active Pipeline Board (Kanban — Dead / Lost strictly isolated in Dead Vault) */}
       {viewMode === 'kanban' && (
         <div className="flex gap-3.5 overflow-x-auto pb-3 custom-scrollbar">
-          {LEAD_STAGES.map((stage) => {
+          {LEAD_STAGES.filter((s) => s !== 'Lost').map((stage) => {
             const colLeads = filteredLeads.filter((l) => l.stage === stage);
             const colVal = colLeads.reduce((s, l) => s + (l.expectedFirstOrderValue || 0), 0);
             return (
@@ -661,26 +719,18 @@ export const LeadsHubPage: React.FC = () => {
                   </button>
                 </div>
 
-                <div className="flex items-center gap-1">
-                  <select
-                    value={bulkExec}
-                    onChange={(e) => setBulkExec(e.target.value)}
-                    className="rounded border border-input bg-background px-2.5 py-1 text-xs"
-                  >
-                    {LEAD_EXECUTIVES.map((ex) => (
-                      <option key={ex} value={ex}>
-                        {ex}
-                      </option>
-                    ))}
-                  </select>
+                {canTransferLeads && (
                   <button
                     type="button"
-                    onClick={handleBulkReassign}
-                    className="rounded bg-primary px-3 py-1 font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer"
+                    onClick={() =>
+                      setTransferModalLeads(leads.filter((l) => selectedIds.has(l.id)))
+                    }
+                    className="inline-flex items-center gap-1.5 rounded bg-primary px-3 py-1 font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer"
                   >
-                    Reassign
+                    <ArrowRightLeft className="size-3.5" />
+                    Transfer Selected ({selectedIds.size})
                   </button>
-                </div>
+                )}
               </div>
             </div>
           )}
@@ -863,6 +913,142 @@ export const LeadsHubPage: React.FC = () => {
         />
       )}
 
+      {/* View 4: Strict Dead Leads Vault (No auto-entry into active Call Loops; explicit Reactivate required) */}
+      {viewMode === 'dead_vault' && (
+        <div className="card-base overflow-hidden">
+          <div className="border-b border-rose-200 dark:border-rose-900/60 bg-rose-50/75 dark:bg-rose-950/25 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-rose-900 dark:text-rose-200">
+              <Archive className="size-4 text-rose-600 dark:text-rose-400 shrink-0" />
+              <span>
+                <strong>Dead Leads Vault ({filteredLeads.length}):</strong> Completely isolated from Acquisition Call Mode, Alarms &amp; Kanban. Only clicking <strong>Reactivate</strong> returns a prospect into active queues.
+              </span>
+            </div>
+            {selectedIds.size > 0 && canTransferLeads && (
+              <button
+                type="button"
+                onClick={() =>
+                  setTransferModalLeads(leads.filter((l) => selectedIds.has(l.id)))
+                }
+                className="inline-flex items-center gap-1.5 rounded bg-primary px-3 py-1 font-semibold text-primary-foreground hover:bg-primary-hover cursor-pointer"
+              >
+                <ArrowRightLeft className="size-3.5" />
+                Transfer Dead Archive ({selectedIds.size})
+              </button>
+            )}
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-border bg-muted/40 text-[11px] uppercase tracking-wider text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-3 w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all dead leads"
+                      checked={filteredLeads.length > 0 && selectedIds.size === filteredLeads.length}
+                      onChange={(e) => {
+                        if (e.target.checked) setSelectedIds(new Set(filteredLeads.map((l) => l.id)));
+                        else setSelectedIds(new Set());
+                      }}
+                    />
+                  </th>
+                  <th className="px-3 py-3">Prospect / Territory</th>
+                  <th className="px-3 py-3">Source &amp; Re-Inquiry</th>
+                  <th className="px-3 py-3">Dead Reason &amp; Note</th>
+                  <th className="px-3 py-3">Owner &amp; Marked Date</th>
+                  <th className="px-3 py-3 text-right">Vault Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {filteredLeads.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-10 text-center text-muted-foreground">
+                      No leads in the Dead Vault match the current filters.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredLeads.map((lead) => {
+                    const meta = getDeadReasonMeta(lead.deadReasonCode, lead.deadReasonCategory);
+                    return (
+                      <tr
+                        key={lead.id}
+                        onClick={() => setActiveDossierLeadId(lead.id)}
+                        className="hover:bg-muted/35 cursor-pointer"
+                      >
+                        <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.has(lead.id)}
+                            onChange={() => toggleRowSelect(lead.id)}
+                          />
+                        </td>
+                        <td className="px-3 py-3">
+                          <p className="font-bold text-foreground">{lead.firmName}</p>
+                          <p className="text-[11px] text-muted-foreground">
+                            {lead.contactPerson} · <span className="font-mono">{lead.phoneNormalized}</span> · {lead.district}, {lead.state}
+                          </p>
+                        </td>
+                        <td className="px-3 py-3">
+                          <span className="rounded bg-muted px-2 py-0.5 font-semibold text-foreground">
+                            {lead.source}
+                          </span>
+                          {lead.pendingReinquiryAlert && (
+                            <span className="ml-1.5 inline-flex rounded-full bg-amber-500/20 border border-amber-500/40 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                              Re-Inquiry Alert
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 max-w-[260px]">
+                          <p className="font-semibold text-rose-700 dark:text-rose-300">{meta.label}</p>
+                          <p className="text-[11px] text-muted-foreground truncate">
+                            {lead.deadNote || lead.lostReason || '—'}
+                          </p>
+                        </td>
+                        <td className="px-3 py-3">
+                          <p className="font-semibold text-foreground">{lead.assignedTo}</p>
+                          <p className="text-[11px] text-muted-foreground">
+                            {lead.markedDeadAt ? new Date(lead.markedDeadAt).toLocaleDateString('en-IN') : 'Legacy'}
+                          </p>
+                        </td>
+                        <td className="px-3 py-3 text-right" onClick={(e) => e.stopPropagation()}>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setReactivateTargetLead(lead)}
+                              className="inline-flex items-center gap-1 rounded bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+                            >
+                              <RotateCcw className="size-3" />
+                              Reactivate
+                            </button>
+                            {canTransferLeads && (
+                              <button
+                                type="button"
+                                onClick={() => setTransferModalLeads([lead])}
+                                className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] font-semibold hover:bg-muted cursor-pointer"
+                              >
+                                <ArrowRightLeft className="size-3" />
+                                Transfer
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setActiveDossierLeadId(lead.id)}
+                              className="rounded border border-border px-2 py-1 text-[11px] font-semibold hover:bg-muted cursor-pointer"
+                            >
+                              Dossier
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* Lost Reason Prompt Modal */}
       {lostPromptLead && (
         <div
@@ -939,6 +1125,17 @@ export const LeadsHubPage: React.FC = () => {
         lead={convertTargetLead}
         isOpen={Boolean(convertTargetLead)}
         onClose={() => setConvertTargetLead(null)}
+      />
+      <TransferLeadsModal
+        isOpen={transferModalLeads.length > 0}
+        leadsToTransfer={transferModalLeads}
+        onClose={() => setTransferModalLeads([])}
+        onTransferred={() => setSelectedIds(new Set())}
+      />
+      <ReactivateDeadLeadModal
+        isOpen={Boolean(reactivateTargetLead)}
+        lead={reactivateTargetLead}
+        onClose={() => setReactivateTargetLead(null)}
       />
     </div>
   );

@@ -729,6 +729,14 @@ export interface Lead {
   duplicateOfLeadId?: string | null;
   metaCampaignName?: string | null;
   metaAdName?: string | null;
+  transferredAt?: string | null;
+  transferredFrom?: string | null;
+  transferredBy?: string | null;
+  transferReason?: string | null;
+  reactivatedAt?: string | null;
+  reactivatedBy?: string | null;
+  pendingReinquiryAlert?: boolean;
+  pendingReinquiryNote?: string | null;
   consentSource: string;
   consentCapturedAt: string;
   doNotDisturb: boolean;

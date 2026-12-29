@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
+  ArrowRightLeft,
   BarChart3,
   Download,
   ExternalLink,
@@ -60,9 +61,12 @@ import {
 import { formatLeadStageLabel } from '../../lib/leadsEngine';
 import { IntelligenceSettingsModal } from '../../components/leads/IntelligenceSettingsModal';
 import { AiFunnelBriefDrawer } from '../../components/leads/AiFunnelBriefDrawer';
+import { TransferLeadsModal } from '../../components/leads/TransferLeadsModal';
+import { ReactivateDeadLeadModal } from '../../components/leads/ReactivateDeadLeadModal';
 import type {
   AcquisitionIntelligenceSettings,
   ExplorerBucketKey,
+  Lead,
   LeadStage,
   SuperAdminLeadExplorerRow,
   SuperAdminLeadIntelligencePayload,
@@ -293,6 +297,60 @@ export const SuperAdminLeadIntelligencePage: React.FC = () => {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkExecTarget, setBulkExecTarget] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [transferModalLeads, setTransferModalLeads] = useState<Lead[]>([]);
+  const [reactivateModalLead, setReactivateModalLead] = useState<Lead | null>(null);
+
+  const explorerRowToLeadStub = useCallback(
+    (row: SuperAdminLeadExplorerRow): Lead => {
+      const existing = leads.find((l) => l.id === row.id);
+      if (existing) return existing;
+      return {
+        id: row.id,
+        leadCode: row.lead_code,
+        firmName: row.firm_name,
+        contactPerson: row.contact_person || row.firm_name,
+        phoneNormalized: row.phone_normalized,
+        alternatePhone: null,
+        whatsappNumber: row.phone_normalized,
+        email: null,
+        state: row.state,
+        district: row.district,
+        cityTown: null,
+        source: row.source as Lead['source'],
+        campaignName: row.meta_campaign_name ?? null,
+        businessProfile: 'Prospect · Wholesale Medical',
+        licenseReadiness: (row.license_readiness || 'Applied / Under Process') as Lead['licenseReadiness'],
+        expectedFirstOrderValue: Number(row.lpi_total) || 0,
+        interestedSegments: [],
+        demandedMolecules: [],
+        demandNotes: row.demand_notes ?? null,
+        readinessScore: 60,
+        callAttempts: 0,
+        callsConnected: 0,
+        lastCallDisposition: row.last_call_disposition ?? null,
+        sequenceId: null,
+        sequenceStep: 0,
+        nextBestAction: null,
+        stage: row.stage,
+        assignedTo: row.executive || 'Unassigned',
+        assignedAt: row.created_at,
+        nextFollowupAt: null,
+        slaBreached: false,
+        deadReasonCategory: row.dead_reason_category ?? null,
+        deadReasonCode: row.dead_reason_code ?? null,
+        deadNote: row.dead_note ?? null,
+        markedDeadAt: row.stage === 'Lost' ? row.created_at : null,
+        whatsappOptIn: true,
+        consentSource: row.source,
+        consentCapturedAt: row.created_at,
+        doNotDisturb: false,
+        isDemo: isDemoMode,
+        createdAt: row.created_at,
+        updatedAt: row.created_at,
+      };
+    },
+    [leads, isDemoMode],
+  );
 
   // Settings & Ad Spend + AI Brief State
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
@@ -1815,6 +1873,21 @@ export const SuperAdminLeadIntelligencePage: React.FC = () => {
                 >
                   Bulk Reassign
                 </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() =>
+                    setTransferModalLeads(
+                      explorerRows
+                        .filter((r) => selectedIds.has(r.id))
+                        .map(explorerRowToLeadStub),
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg bg-primary text-primary-foreground px-2.5 py-1 text-[11px] font-semibold disabled:opacity-45 cursor-pointer"
+                >
+                  <ArrowRightLeft className="size-3" />
+                  Transfer + Audit Note
+                </button>
               </div>
 
               <button
@@ -2033,6 +2106,26 @@ export const SuperAdminLeadIntelligencePage: React.FC = () => {
                       </td>
                       <td className="px-2.5 py-2 text-right">
                         <div className="inline-flex items-center gap-1">
+                          {row.stage === 'Lost' && (
+                            <button
+                              type="button"
+                              onClick={() => setReactivateModalLead(explorerRowToLeadStub(row))}
+                              title="Reactivate Lead from Dead Vault"
+                              className="rounded bg-emerald-600 hover:bg-emerald-700 p-1 text-white cursor-pointer"
+                            >
+                              <RotateCcw className="size-3" />
+                            </button>
+                          )}
+                          {row.stage !== 'Converted' && (
+                            <button
+                              type="button"
+                              onClick={() => setTransferModalLeads([explorerRowToLeadStub(row)])}
+                              title="Transfer Lead to Another Executive"
+                              className="rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 p-1 text-slate-700 dark:text-slate-200 cursor-pointer"
+                            >
+                              <ArrowRightLeft className="size-3" />
+                            </button>
+                          )}
                           {streak >= threshold && row.stage !== 'Lost' && row.stage !== 'Converted' && (
                             <button
                               type="button"
@@ -2117,6 +2210,23 @@ export const SuperAdminLeadIntelligencePage: React.FC = () => {
         dateRangeLabel={dateBounds.label}
         onRegenerate={() => void handleOpenBrief(true)}
         onClose={() => setBriefDrawerOpen(false)}
+      />
+
+      <TransferLeadsModal
+        isOpen={transferModalLeads.length > 0}
+        leadsToTransfer={transferModalLeads}
+        onClose={() => setTransferModalLeads([])}
+        onTransferred={() => {
+          setSelectedIds(new Set());
+          setReloadNonce((n) => n + 1);
+        }}
+      />
+
+      <ReactivateDeadLeadModal
+        isOpen={Boolean(reactivateModalLead)}
+        lead={reactivateModalLead}
+        onClose={() => setReactivateModalLead(null)}
+        onReactivated={() => setReloadNonce((n) => n + 1)}
       />
     </div>
   );

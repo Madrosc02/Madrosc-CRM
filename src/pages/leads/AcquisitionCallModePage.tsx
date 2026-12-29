@@ -46,6 +46,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  ArrowRightLeft,
   Sun,
   Swords,
   Truck,
@@ -55,6 +56,7 @@ import {
 import { useApp } from '../../contexts/AppContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useLeads } from '../../contexts/LeadsContext';
+import { useUserPermissions } from '../../hooks/useUserPermissions';
 import { useToast } from '../../contexts/ToastContext';
 import { useNotifications } from '../../components/notifications/GlobalNotificationCenter';
 import {
@@ -145,6 +147,9 @@ import {
   CallModeBattlecardsPanel,
   QuickCollateralDrawer,
 } from '../../components/leads/CallModeBattlecardsAndVaultDrawer';
+import { TransferLeadsModal } from '../../components/leads/TransferLeadsModal';
+import { ReactivateDeadLeadModal } from '../../components/leads/ReactivateDeadLeadModal';
+import { canActorTransferLead } from '../../lib/leadTransferEngine';
 import Spinner from '../../components/ui/Spinner';
 
 type QueueFilterId =
@@ -226,6 +231,7 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const { userSettings } = useApp();
   const { userDisplayName, user, enterpriseRole, selectWorkspace } = useAuth();
+  const { isSuperAdmin: isOwnerSuperAdmin, hasAuthority } = useUserPermissions();
   const {
     leads,
     leadActivities,
@@ -387,6 +393,20 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [marginModalOpen, setMarginModalOpen] = useState(false);
   const [collateralDrawerOpen, setCollateralDrawerOpen] = useState(false);
   const [battlecardsDrawerOpen, setBattlecardsDrawerOpen] = useState(false);
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
+  const [reactivateModalOpen, setReactivateModalOpen] = useState(false);
+
+  const transferActor = useMemo(
+    () => ({
+      email: user?.email,
+      displayName: userDisplayName,
+      isSuperAdmin: isSuperAdmin || isOwnerSuperAdmin,
+      enterpriseRole,
+      canReassignOwn: hasAuthority('can_reassign_leads'),
+      canTransferTeam: hasAuthority('can_transfer_team_leads'),
+    }),
+    [user?.email, userDisplayName, isSuperAdmin, isOwnerSuperAdmin, enterpriseRole, hasAuthority],
+  );
   const [approvalModalOpen, setApprovalModalOpen] = useState(false);
   const [kitType, setKitType] = useState<LeadKitType>('Visual Aid + Product Samples');
   const [courierPartner, setCourierPartner] = useState<string>('Blue Dart');
@@ -552,6 +572,15 @@ export const AcquisitionCallModePage: React.FC = () => {
   }, [activeLeads, touchedLeadIds, newWindow, deliveredLeadIds, myLeadsPool]);
 
   const activeQueue = queues[queueFilter];
+  const directPinnedLead = useMemo(
+    () => (pinnedLeadId ? leads.find((l) => l.id === pinnedLeadId) || null : null),
+    [pinnedLeadId, leads],
+  );
+  const isDeadReadOnlyMode = Boolean(
+    directPinnedLead &&
+      directPinnedLead.stage === 'Lost' &&
+      !activeQueue.some((l) => l.id === directPinnedLead.id),
+  );
   const safeIndex = useMemo(() => {
     if (pinnedLeadId) {
       const idx = activeQueue.findIndex((l) => l.id === pinnedLeadId);
@@ -560,7 +589,14 @@ export const AcquisitionCallModePage: React.FC = () => {
     return activeQueue.length > 0 ? Math.min(cursor, activeQueue.length - 1) : 0;
   }, [activeQueue, cursor, pinnedLeadId]);
 
-  const currentLead = activeQueue[safeIndex] || null;
+  const currentLead = isDeadReadOnlyMode ? directPinnedLead : activeQueue[safeIndex] || null;
+  const currentTransferPerm = useMemo(
+    () =>
+      currentLead
+        ? canActorTransferLead(currentLead, transferActor)
+        : { allowed: false },
+    [currentLead, transferActor],
+  );
 
   // Reset per-lead drafts when lead changes (deliberately start with NO outcome pre-selected!)
   useEffect(() => {
@@ -1002,7 +1038,7 @@ export const AcquisitionCallModePage: React.FC = () => {
   // Keyboard shortcuts [1]-[7] on Activity tab to pick call outcomes in <1s
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (activeTab !== 'activity') return;
+      if (activeTab !== 'activity' || isDeadReadOnlyMode || currentLead?.stage === 'Lost') return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (
         editLeadOpen ||
@@ -1040,7 +1076,7 @@ export const AcquisitionCallModePage: React.FC = () => {
     advanceAfterSave: boolean,
     postAction: 'proforma' | 'onboard' | null = null,
   ) => {
-    if (!currentLead || isLoggingCall) return;
+    if (!currentLead || isLoggingCall || currentLead.stage === 'Lost') return;
     if (!selectedOutcome) {
       addToast('Select a Call Outcome (1–7) before saving this call.', 'error');
       return;
@@ -1593,6 +1629,18 @@ export const AcquisitionCallModePage: React.FC = () => {
                           SLA breached
                         </span>
                       )}
+                      {currentLead.transferredFrom && (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-sky-400/40 bg-sky-500/20 px-2 py-0.5 text-[10.5px] font-semibold text-sky-100">
+                          <ArrowRightLeft className="size-3" />
+                          From {currentLead.transferredFrom}
+                        </span>
+                      )}
+                      {currentLead.stage === 'Lost' && (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-rose-400/60 bg-rose-500/30 px-2 py-0.5 text-[10.5px] font-bold text-rose-100">
+                          <Lock className="size-3" />
+                          Dead Vault · Excluded from Calling Loop
+                        </span>
+                      )}
                       {currentLeadStreak.streak >= 3 && currentLead.stage !== 'Converted' && currentLead.stage !== 'Lost' && (
                         <span
                           className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold tabular-nums ${
@@ -1707,11 +1755,31 @@ export const AcquisitionCallModePage: React.FC = () => {
                     <span>Task</span>
                   </button>
 
+                  {currentTransferPerm.allowed && currentLead.stage !== 'Converted' && (
+                    <button
+                      type="button"
+                      onClick={() => setTransferModalOpen(true)}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 px-2.5 text-xs font-semibold text-slate-100 hover:text-white cursor-pointer whitespace-nowrap"
+                    >
+                      <ArrowRightLeft className="size-3.5" />
+                      <span>Transfer</span>
+                    </button>
+                  )}
+
                   {currentLead.stage === 'Converted' ? (
                     <span className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-2.5 text-xs font-bold text-emerald-100">
                       <UserCheck className="size-3.5" />
                       <span>Converted ✓</span>
                     </span>
+                  ) : currentLead.stage === 'Lost' ? (
+                    <button
+                      type="button"
+                      onClick={() => setReactivateModalOpen(true)}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-400/60 bg-emerald-600 hover:bg-emerald-500 px-3 text-xs font-bold text-white cursor-pointer whitespace-nowrap"
+                    >
+                      <RotateCcw className="size-3.5" />
+                      <span>Reactivate Lead</span>
+                    </button>
                   ) : (
                     <button
                       type="button"
@@ -2371,6 +2439,29 @@ export const AcquisitionCallModePage: React.FC = () => {
                   </button>
                 </div>
 
+                {/* Dead Vault Lock Banner inside Right Rail when inspecting a Dead lead */}
+                {(isDeadReadOnlyMode || currentLead.stage === 'Lost') && (
+                  <div className="rounded-lg border border-rose-300 dark:border-rose-800/80 bg-rose-50/90 dark:bg-rose-950/35 p-3 space-y-2 text-xs text-rose-900 dark:text-rose-200">
+                    <div className="flex items-start gap-2">
+                      <Lock className="size-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                      <div className="space-y-0.5">
+                        <p className="font-bold">Dead Lead — Calling Outcomes Locked</p>
+                        <p className="text-[11px] opacity-90">
+                          Dead prospects stay strictly outside active calling loops. Reactivate first if this party wants to resume business.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setReactivateModalOpen(true)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 py-2 text-xs font-bold text-white cursor-pointer"
+                    >
+                      <RotateCcw className="size-3.5" />
+                      Reactivate into Active Pipeline
+                    </button>
+                  </div>
+                )}
+
                 {/* Single Unified Synced TALK-TIME STOPWATCH */}
                 <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 p-3 space-y-2">
                   <div className="flex items-center justify-between">
@@ -2785,19 +2876,21 @@ export const AcquisitionCallModePage: React.FC = () => {
                 <div className="flex flex-col gap-1.5">
                   <button
                     type="button"
-                    disabled={isLoggingCall || !selectedOutcome}
+                    disabled={isLoggingCall || !selectedOutcome || isDeadReadOnlyMode || currentLead.stage === 'Lost'}
                     onClick={() => void handleLogCall(true)}
                     className="w-full rounded-lg bg-[#0F6B54] hover:bg-[#0D5B47] py-2.5 text-xs font-semibold text-white shadow-xs transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    {isLoggingCall
-                      ? 'Saving...'
-                      : !selectedOutcome
-                        ? 'Select Call Outcome (1–7) to Save'
-                        : 'Save & next lead →'}
+                    {currentLead.stage === 'Lost'
+                      ? 'Locked (Lead is in Dead Vault)'
+                      : isLoggingCall
+                        ? 'Saving...'
+                        : !selectedOutcome
+                          ? 'Select Call Outcome (1–7) to Save'
+                          : 'Save & next lead →'}
                   </button>
                   <button
                     type="button"
-                    disabled={isLoggingCall || !selectedOutcome}
+                    disabled={isLoggingCall || !selectedOutcome || isDeadReadOnlyMode || currentLead.stage === 'Lost'}
                     onClick={() => void handleLogCall(false)}
                     className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 py-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
                   >
@@ -3271,11 +3364,27 @@ export const AcquisitionCallModePage: React.FC = () => {
 
       <InvalidNumberConfirmModal
         open={invalidNumberConfirmOpen}
-        leadName={currentLead.firmName}
-        phoneNormalized={currentLead.phoneNormalized}
+        leadName={currentLead?.firmName || ''}
+        phoneNormalized={currentLead?.phoneNormalized || ''}
         busy={invalidNumberBusy}
         onConfirm={() => void handleConfirmInvalidNumberDead()}
         onCancel={() => setInvalidNumberConfirmOpen(false)}
+      />
+
+      <TransferLeadsModal
+        isOpen={transferModalOpen}
+        leadsToTransfer={currentLead ? [currentLead] : []}
+        onClose={() => setTransferModalOpen(false)}
+      />
+
+      <ReactivateDeadLeadModal
+        isOpen={reactivateModalOpen}
+        lead={currentLead}
+        onClose={() => setReactivateModalOpen(false)}
+        onReactivated={(updated) => {
+          setQueueFilter('scheduled');
+          setPinnedLeadId(updated.id);
+        }}
       />
     </div>
   );

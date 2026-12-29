@@ -35,6 +35,7 @@ export type UserAuthorityKey =
   | 'can_approve_special_rates'
   | 'can_convert_lead_to_client'
   | 'can_reassign_leads'
+  | 'can_transfer_team_leads'
   | 'can_override_monopoly'
   | 'can_upload_marg_ledger'
   | 'can_access_purchase'
@@ -86,7 +87,8 @@ export const USER_AUTHORITY_DEFS: PermissionItemDef<UserAuthorityKey>[] = [
   { key: 'can_generate_proforma', label: 'Can Generate Proforma Invoices' },
   { key: 'can_approve_special_rates', label: 'Can Approve Special Rates & Schemes' },
   { key: 'can_convert_lead_to_client', label: 'Can Convert Lead to Active Client' },
-  { key: 'can_reassign_leads', label: 'Can Reassign Leads Across Team' },
+  { key: 'can_reassign_leads', label: 'Can Transfer Own / Assigned Leads Between Executives' },
+  { key: 'can_transfer_team_leads', label: 'Can Transfer Leads Across Team (Bulk / Any Executive)' },
   { key: 'can_override_monopoly', label: 'Can Override Monopoly Territory' },
   { key: 'can_upload_marg_ledger', label: 'Can Upload & Reconcile Marg Ledger' },
   { key: 'can_access_purchase', label: 'Purchase & Manufacturing Vault (Trade-Secret Restricted)' },
@@ -146,6 +148,7 @@ export function getDefaultUserAuthorities(
     can_approve_special_rates: isSuperAdmin || isManager,
     can_convert_lead_to_client: isSuperAdmin || isManager,
     can_reassign_leads: isSuperAdmin || isManager,
+    can_transfer_team_leads: isSuperAdmin || isManager,
     can_override_monopoly: isSuperAdmin,
     can_upload_marg_ledger: isSuperAdmin || isAccounts,
     can_access_purchase: isSuperAdmin,

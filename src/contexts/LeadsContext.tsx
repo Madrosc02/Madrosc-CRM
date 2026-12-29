@@ -9,6 +9,12 @@ import React, {
 import { useAuth } from './AuthContext';
 import { useApp } from './AppContext';
 import { logCrmActivity } from '../services/activityLogger';
+import { emitScheduleUpdated } from '../components/common/FollowUpDateTimePicker';
+import {
+  formatIstTimestamp,
+  formatTransferAuditRemarkIST,
+  TRANSFER_REASONS,
+} from '../lib/leadTransferEngine';
 import {
   createDefaultAcquisitionTasks,
   createDefaultBattlecards,
@@ -125,6 +131,7 @@ interface LeadsContextType {
     newMolecules: string[];
     newSource?: string;
     newNotes?: string;
+    reactivateDead?: boolean;
   }) => Promise<Lead>;
   toggleLeadDndOptOut: (leadId: string, doNotDisturb: boolean, optOutReason?: string | null) => Promise<Lead>;
   updateLeadStage: (
@@ -143,6 +150,22 @@ interface LeadsContextType {
     durationSeconds?: number;
   }) => Promise<Lead>;
   reassignLeads: (leadIds: string[], assignedTo: string) => Promise<void>;
+  reactivateDeadLead: (params: {
+    leadId: string;
+    targetStage?: LeadStage;
+    reason?: string;
+    assignTo?: string;
+    nextFollowupAt?: string | null;
+  }) => Promise<Lead>;
+  transferLeadsBetweenExecutives: (params: {
+    leadIds: string[];
+    toExecutiveName: string;
+    toUserId?: string | null;
+    reason: string;
+    handoverNote?: string;
+    resetHandoverSla?: boolean;
+    includeDead?: boolean;
+  }) => Promise<leadsApi.TransferLeadsRpcResult>;
   addDemandedMolecule: (leadId: string, molecule: string) => Promise<void>;
   removeDemandedMolecule: (leadId: string, molecule: string) => Promise<void>;
   updateLeadDemandNotes: (leadId: string, demandNotes: string) => Promise<void>;
@@ -1184,6 +1207,22 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         };
         setLeads((prev) => prev.map((l) => (l.id === leadId ? updated : l)));
         setLeadActivities((prev) => [act, ...prev]);
+        if (stage === 'Lost') {
+          setAcquisitionTasks((prev) =>
+            prev.map((t) =>
+              t.entityType === 'LEAD' && t.entityId === leadId && t.status !== 'Completed'
+                ? {
+                    ...t,
+                    status: 'Completed',
+                    assigneeResponse: t.assigneeResponse || 'Auto-closed: Lead marked Dead / Lost',
+                    respondedAt: nowIso,
+                    updatedAt: nowIso,
+                  }
+                : t,
+            ),
+          );
+          emitScheduleUpdated();
+        }
         return updated;
       }
 
@@ -1212,6 +1251,22 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         .catch(() => null);
       setLeads((prev) => prev.map((l) => (l.id === leadId ? updated : l)));
       if (act) setLeadActivities((prev) => [act, ...prev]);
+      if (stage === 'Lost') {
+        setAcquisitionTasks((prev) =>
+          prev.map((t) =>
+            t.entityType === 'LEAD' && t.entityId === leadId && t.status !== 'Completed'
+              ? {
+                  ...t,
+                  status: 'Completed',
+                  assigneeResponse: t.assigneeResponse || 'Auto-closed: Lead marked Dead / Lost',
+                  respondedAt: nowIso,
+                  updatedAt: nowIso,
+                }
+              : t,
+          ),
+        );
+        emitScheduleUpdated();
+      }
       void logCrmActivity({
         userName: actorName,
         workspace: 'leads_acquisition',
@@ -1266,6 +1321,20 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         };
         setLeads((prev) => prev.map((l) => (l.id === target.id ? updated : l)));
         setLeadActivities((prev) => [act, ...prev]);
+        setAcquisitionTasks((prev) =>
+          prev.map((t) =>
+            t.entityType === 'LEAD' && t.entityId === target.id && t.status !== 'Completed'
+              ? {
+                  ...t,
+                  status: 'Completed',
+                  assigneeResponse: t.assigneeResponse || 'Auto-closed: Invalid Number marked Dead',
+                  respondedAt: nowIso,
+                  updatedAt: nowIso,
+                }
+              : t,
+          ),
+        );
+        emitScheduleUpdated();
         return updated;
       }
 
@@ -1293,6 +1362,20 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       });
       setLeads((prev) => prev.map((l) => (l.id === target.id ? updated : l)));
       setLeadActivities((prev) => [act, ...prev]);
+      setAcquisitionTasks((prev) =>
+        prev.map((t) =>
+          t.entityType === 'LEAD' && t.entityId === target.id && t.status !== 'Completed'
+            ? {
+                ...t,
+                status: 'Completed',
+                assigneeResponse: t.assigneeResponse || 'Auto-closed: Invalid Number marked Dead',
+                respondedAt: nowIso,
+                updatedAt: nowIso,
+              }
+            : t,
+        ),
+      );
+      emitScheduleUpdated();
       void logCrmActivity({
         userName: actorName,
         workspace: 'leads_acquisition',
@@ -1329,6 +1412,217 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       );
     },
     [isDemoMode],
+  );
+
+  const reactivateDeadLead = useCallback(
+    async (params: {
+      leadId: string;
+      targetStage?: LeadStage;
+      reason?: string;
+      assignTo?: string;
+      nextFollowupAt?: string | null;
+    }): Promise<Lead> => {
+      const target = leads.find((l) => l.id === params.leadId);
+      if (!target) throw new Error('Lead not found');
+      if (target.stage !== 'Lost') throw new Error('Only Dead / Lost leads can be reactivated.');
+
+      const nowIso = new Date().toISOString();
+      const targetStage = params.targetStage || 'Qualified';
+      const nextExec = params.assignTo?.trim() || target.assignedTo || 'Unassigned';
+      const nextFollowup = params.nextFollowupAt || new Date(Date.now() + 2 * 3600_000).toISOString();
+      const istTime = formatIstTimestamp(nowIso);
+      const reasonClean = params.reason?.trim() || 'Explicit reactivation from Dead Vault';
+
+      if (isDemoMode) {
+        const updated: Lead = {
+          ...target,
+          stage: targetStage,
+          assignedTo: nextExec,
+          lostReason: null,
+          deadReasonCategory: null,
+          deadReasonCode: null,
+          deadNote: null,
+          markedDeadAt: null,
+          pendingReinquiryAlert: false,
+          pendingReinquiryNote: null,
+          reactivatedAt: nowIso,
+          reactivatedBy: actorName,
+          nextFollowupAt: nextFollowup,
+          slaBreached: false,
+          updatedAt: nowIso,
+        };
+        const act: LeadActivity = {
+          id: `demo-la-react-${Date.now()}`,
+          leadId: target.id,
+          activityType: 'Stage Change',
+          outcome: 'Reactivated from Dead',
+          notes: `Reactivated from Dead Vault → ${targetStage} by ${actorName} on ${istTime} · Reason: ${reasonClean}`,
+          performedBy: actorName,
+          isDemo: true,
+          createdAt: nowIso,
+        };
+        setLeads((prev) => prev.map((l) => (l.id === target.id ? updated : l)));
+        setLeadActivities((prev) => [act, ...prev]);
+        emitScheduleUpdated();
+        return updated;
+      }
+
+      const updated = await leadsApi.reactivateDeadLeadInDb({
+        leadId: params.leadId,
+        targetStage,
+        reason: reasonClean,
+        assignTo: nextExec,
+        nextFollowupAt: nextFollowup,
+      });
+      setLeads((prev) => prev.map((l) => (l.id === target.id ? updated : l)));
+      await refreshLeads();
+      emitScheduleUpdated();
+      void logCrmActivity({
+        userName: actorName,
+        workspace: 'leads_acquisition',
+        actionType: 'lead_stage_changed',
+        entityType: 'lead',
+        entityId: target.id,
+        entityName: target.firmName,
+        summaryText: `Reactivated from Dead Vault → ${targetStage} · Reason: ${reasonClean}`,
+      }).catch(() => {});
+      return updated;
+    },
+    [leads, isDemoMode, actorName, refreshLeads],
+  );
+
+  const transferLeadsBetweenExecutives = useCallback(
+    async (params: {
+      leadIds: string[];
+      toExecutiveName: string;
+      toUserId?: string | null;
+      reason: string;
+      handoverNote?: string;
+      resetHandoverSla?: boolean;
+      includeDead?: boolean;
+    }): Promise<leadsApi.TransferLeadsRpcResult> => {
+      if (params.leadIds.length === 0) {
+        return {
+          success: true,
+          transferredCount: 0,
+          skippedConvertedCount: 0,
+          skippedDeadCount: 0,
+          toExecutive: params.toExecutiveName,
+          transferredBy: actorName,
+          transferredAt: new Date().toISOString(),
+        };
+      }
+      const nowIso = new Date().toISOString();
+      const toExec = params.toExecutiveName.trim();
+      const reasonClean = params.reason?.trim() || TRANSFER_REASONS[0];
+      const resetSla = params.resetHandoverSla ?? true;
+      const includeDead = Boolean(params.includeDead);
+
+      if (isDemoMode) {
+        const idSet = new Set(params.leadIds);
+        let transferredCount = 0;
+        let skippedConvertedCount = 0;
+        let skippedDeadCount = 0;
+        const auditActs: LeadActivity[] = [];
+        const transferredLeadIds = new Set<string>();
+
+        setLeads((prev) =>
+          prev.map((l) => {
+            if (!idSet.has(l.id)) return l;
+            if (l.stage === 'Converted') {
+              skippedConvertedCount += 1;
+              return l;
+            }
+            if (l.stage === 'Lost' && !includeDead) {
+              skippedDeadCount += 1;
+              return l;
+            }
+            const prevOwner = (l.assignedTo || '').trim() || 'Unassigned';
+            if (prevOwner.toLowerCase() === toExec.toLowerCase()) {
+              return l;
+            }
+            transferredCount += 1;
+            transferredLeadIds.add(l.id);
+            auditActs.push({
+              id: `demo-la-tr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              leadId: l.id,
+              activityType: 'Note',
+              outcome: 'Lead Transferred',
+              notes: formatTransferAuditRemarkIST({
+                fromExecutive: prevOwner,
+                toExecutive: toExec,
+                transferredBy: actorName,
+                timestampIso: nowIso,
+                reason: reasonClean,
+                handoverNote: params.handoverNote,
+              }),
+              performedBy: actorName,
+              isDemo: true,
+              createdAt: nowIso,
+            });
+            return {
+              ...l,
+              assignedTo: toExec,
+              assignedAt: resetSla && l.stage !== 'Lost' ? nowIso : l.assignedAt,
+              slaBreached: resetSla && l.stage !== 'Lost' ? false : l.slaBreached,
+              transferredAt: nowIso,
+              transferredFrom: prevOwner,
+              transferredBy: actorName,
+              transferReason: reasonClean,
+              updatedAt: nowIso,
+            };
+          }),
+        );
+
+        if (auditActs.length > 0) {
+          setLeadActivities((prev) => [...auditActs, ...prev]);
+        }
+        if (transferredLeadIds.size > 0) {
+          setAcquisitionTasks((prev) =>
+            prev.map((t) =>
+              t.entityType === 'LEAD' && t.entityId && transferredLeadIds.has(t.entityId) && t.status !== 'Completed'
+                ? { ...t, assignedTo: toExec, updatedAt: nowIso }
+                : t,
+            ),
+          );
+          emitScheduleUpdated();
+        }
+
+        return {
+          success: true,
+          transferredCount,
+          skippedConvertedCount,
+          skippedDeadCount,
+          toExecutive: toExec,
+          toUserId: params.toUserId || null,
+          transferredBy: actorName,
+          transferredAt: nowIso,
+        };
+      }
+
+      const result = await leadsApi.transferLeadsBetweenExecutivesInDb({
+        leadIds: params.leadIds,
+        toExecutiveName: toExec,
+        toUserId: params.toUserId || null,
+        reason: reasonClean,
+        handoverNote: params.handoverNote,
+        resetHandoverSla: resetSla,
+        includeDead,
+      });
+
+      await refreshLeads();
+      emitScheduleUpdated();
+      void logCrmActivity({
+        userName: actorName,
+        workspace: 'leads_acquisition',
+        actionType: 'remark_added',
+        entityType: 'lead',
+        entityName: `${result.transferredCount} Lead(s) → ${toExec}`,
+        summaryText: `Transferred ${result.transferredCount} lead(s) to ${toExec} (${reasonClean})`,
+      }).catch(() => {});
+      return result;
+    },
+    [isDemoMode, actorName, refreshLeads],
   );
 
   const addDemandedMolecule = useCallback(
@@ -2334,6 +2628,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       newMolecules: string[];
       newSource?: string;
       newNotes?: string;
+      reactivateDead?: boolean;
     }): Promise<Lead> => {
       const target = leads.find((l) => l.id === params.existingLeadId);
       if (!target) throw new Error('Existing lead not found');
@@ -2341,6 +2636,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       const nowIso = new Date().toISOString();
       const nextFollowup = new Date(Date.now() + 15 * 60_000).toISOString();
+      const isDeadTarget = target.stage === 'Lost';
+      const shouldWakeDead = isDeadTarget && Boolean(params.reactivateDead);
 
       if (isDemoMode) {
         const mergedMols = Array.from(
@@ -2355,14 +2652,31 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             : params.newNotes.trim()
           : target.demandNotes;
         const nextScore = Math.min(100, (target.readinessScore || 50) + 10);
+        const istTime = formatIstTimestamp(nowIso);
         const updated: Lead = {
           ...target,
+          stage: shouldWakeDead ? 'Qualified' : target.stage,
+          lostReason: shouldWakeDead ? null : target.lostReason,
+          deadReasonCategory: shouldWakeDead ? null : target.deadReasonCategory,
+          deadReasonCode: shouldWakeDead ? null : target.deadReasonCode,
+          deadNote: shouldWakeDead ? null : target.deadNote,
+          markedDeadAt: shouldWakeDead ? null : target.markedDeadAt,
+          reactivatedAt: shouldWakeDead ? nowIso : target.reactivatedAt,
+          reactivatedBy: shouldWakeDead ? actorName : target.reactivatedBy,
+          pendingReinquiryAlert: isDeadTarget && !shouldWakeDead,
+          pendingReinquiryNote:
+            isDeadTarget && !shouldWakeDead
+              ? `Re-inquiry via ${params.newSource || target.source} on ${istTime} (kept Dead in Vault)`
+              : null,
           demandedMolecules: mergedMols,
           demandNotes: mergedNotes,
           readinessScore: nextScore,
-          nextFollowupAt: nextFollowup,
-          slaBreached: false,
-          nextBestAction: `HOT RE-INQUIRY (${params.newSource || target.source}): Call within 15m SLA`,
+          nextFollowupAt: isDeadTarget && !shouldWakeDead ? null : nextFollowup,
+          slaBreached: isDeadTarget && !shouldWakeDead ? target.slaBreached : false,
+          nextBestAction:
+            isDeadTarget && !shouldWakeDead
+              ? 'DEAD LEAD RE-INQUIRY ALERT: Review in Dead Vault before calling'
+              : `HOT RE-INQUIRY (${params.newSource || target.source}): Call within 15m SLA`,
           updatedAt: nowIso,
         };
         const act: LeadActivity = {
@@ -2370,7 +2684,12 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           leadId: target.id,
           activityType: 'Re-Inquiry Merged',
           outcome: params.newSource || 'Duplicate Inquiry',
-          notes: `Merged repeat inquiry. Added molecules: ${params.newMolecules.join(', ') || 'None'}. Readiness bumped to ${nextScore}/100; 15m SLA reset.`,
+          notes:
+            isDeadTarget && !shouldWakeDead
+              ? `Dead-Lead Re-Inquiry logged (${params.newSource || target.source}) on ${istTime}. Kept Dead in Vault to protect Call Loop.`
+              : shouldWakeDead
+                ? `Merged repeat inquiry & explicitly Reactivated from Dead Vault by ${actorName} on ${istTime}.`
+                : `Merged repeat inquiry. Added molecules: ${params.newMolecules.join(', ') || 'None'}. Readiness bumped to ${nextScore}/100; 15m SLA reset.`,
           performedBy: actorName,
           isDemo: true,
           createdAt: nowIso,
@@ -2386,6 +2705,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         newSource: params.newSource,
         newNotes: params.newNotes,
         performedBy: actorName,
+        reactivateDead: params.reactivateDead,
       });
       await refreshLeads();
       return updated;
@@ -3915,6 +4235,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       updateLeadStage,
       markLeadInvalidNumberDead,
       reassignLeads,
+      reactivateDeadLead,
+      transferLeadsBetweenExecutives,
       addDemandedMolecule,
       removeDemandedMolecule,
       updateLeadDemandNotes,
@@ -4001,6 +4323,8 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       updateLeadStage,
       markLeadInvalidNumberDead,
       reassignLeads,
+      reactivateDeadLead,
+      transferLeadsBetweenExecutives,
       addDemandedMolecule,
       removeDemandedMolecule,
       updateLeadDemandNotes,

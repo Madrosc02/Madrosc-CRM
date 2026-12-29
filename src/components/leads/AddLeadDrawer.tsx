@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Building2, GitMerge, ShieldAlert, X } from 'lucide-react';
 import { indianStates, indianStatesAndDistricts } from '../../data/indianStatesAndDistricts';
 import { useLeads } from '../../contexts/LeadsContext';
+import { useApp } from '../../contexts/AppContext';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import { useTeamMembers } from '../../hooks/useTeamMembers';
 import {
   LEAD_BUSINESS_PROFILES,
-  LEAD_EXECUTIVES,
   LEAD_LICENSE_READINESS,
   LEAD_SEGMENTS,
   normalizeGstinCode,
@@ -36,7 +38,10 @@ export const AddLeadDrawer: React.FC<AddLeadDrawerProps> = ({
   onOpenExistingLead,
 }) => {
   const { leads, addLead, checkDuplicate, getDistrictAvailability } = useLeads();
+  const { isDemoMode } = useApp();
+  const { userDisplayName } = useAuth();
   const { addToast } = useToast();
+  const { memberNames } = useTeamMembers({ workspace: 'leads_acquisition', isDemoMode });
 
   const [firmName, setFirmName] = useState('');
   const [contactPerson, setContactPerson] = useState('');
@@ -53,7 +58,16 @@ export const AddLeadDrawer: React.FC<AddLeadDrawerProps> = ({
   const [gstin, setGstin] = useState('');
   const [expectedOrder, setExpectedOrder] = useState('100000');
   const [segments, setSegments] = useState<string[]>(['General', 'Gastro']);
-  const [assignedTo, setAssignedTo] = useState<string>(LEAD_EXECUTIVES[0] || '');
+  const [assignedTo, setAssignedTo] = useState<string>('');
+  const execChoices = useMemo(
+    () => Array.from(new Set([...memberNames, userDisplayName, 'Unassigned'].filter(Boolean) as string[])),
+    [memberNames, userDisplayName],
+  );
+  useEffect(() => {
+    if (!assignedTo && execChoices.length > 0) {
+      setAssignedTo(userDisplayName || execChoices[0]);
+    }
+  }, [assignedTo, execChoices, userDisplayName]);
 
   const [dupMatch, setDupMatch] = useState<LeadDuplicateMatch>({ matchType: 'NONE' });
   const [isCheckingDup, setIsCheckingDup] = useState(false);
@@ -482,7 +496,7 @@ export const AddLeadDrawer: React.FC<AddLeadDrawerProps> = ({
                   onChange={(e) => setAssignedTo(e.target.value)}
                   className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                 >
-                  {LEAD_EXECUTIVES.map((exec) => (
+                  {execChoices.map((exec) => (
                     <option key={exec} value={exec}>
                       {exec}
                     </option>

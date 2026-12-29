@@ -461,6 +461,10 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
       if (t.assignedToUserId && t.assignedToUserId !== userId) continue;
       const linkedCust = t.customerId ? customers.find((c) => c.id === t.customerId) : undefined;
       const linkedLead = t.leadId ? leads.find((l) => l.id === t.leadId) : undefined;
+      // Dead / Lost and Converted leads must NEVER resurface in live calling alarms
+      if (linkedLead && (linkedLead.stage === 'Lost' || linkedLead.stage === 'Converted')) {
+        continue;
+      }
       const entityType: 'lead' | 'customer' | 'task' = t.customerId
         ? 'customer'
         : t.leadId

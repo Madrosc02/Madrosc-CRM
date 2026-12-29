@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  ArrowRightLeft,
   Award,
   CheckCircle2,
   Clock,
@@ -9,6 +10,7 @@ import {
   Package,
   Phone,
   PhoneCall,
+  RotateCcw,
   Send,
   ShieldAlert,
   ShieldCheck,
@@ -16,8 +18,14 @@ import {
   Truck,
   X,
 } from 'lucide-react';
+import { useApp } from '../../contexts/AppContext';
+import { useAuth } from '../../contexts/AuthContext';
 import { useLeads } from '../../contexts/LeadsContext';
+import { useUserPermissions } from '../../hooks/useUserPermissions';
 import { useToast } from '../../contexts/ToastContext';
+import { canActorTransferLead } from '../../lib/leadTransferEngine';
+import { ReactivateDeadLeadModal } from './ReactivateDeadLeadModal';
+import { TransferLeadsModal } from './TransferLeadsModal';
 import {
   getMonopolyHoldStatus,
   getSlaStatus,
@@ -73,6 +81,9 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
   onOpenConvert,
 }) => {
   const navigate = useNavigate();
+  useApp();
+  const { user, userDisplayName, enterpriseRole } = useAuth();
+  const { isSuperAdmin, hasAuthority } = useUserPermissions();
   const {
     leads,
     leadActivities,
@@ -110,6 +121,20 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
   const [courierPartner, setCourierPartner] = useState<string>('Blue Dart');
   const [awbNumber, setAwbNumber] = useState('');
   const [isDispatching, setIsDispatching] = useState(false);
+  const [isReactivateOpen, setIsReactivateOpen] = useState(false);
+  const [isTransferOpen, setIsTransferOpen] = useState(false);
+
+  const transferActor = useMemo(
+    () => ({
+      email: user?.email,
+      displayName: userDisplayName,
+      isSuperAdmin,
+      enterpriseRole,
+      canReassignOwn: hasAuthority('can_reassign_leads'),
+      canTransferTeam: hasAuthority('can_transfer_team_leads'),
+    }),
+    [user?.email, userDisplayName, isSuperAdmin, enterpriseRole, hasAuthority],
+  );
 
   const lead = useMemo(() => leads.find((l) => l.id === leadId) || null, [leads, leadId]);
   const activities = useMemo(
@@ -124,6 +149,8 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
   if (!lead) return null;
 
   const isConverted = lead.stage === 'Converted';
+  const isDead = lead.stage === 'Lost';
+  const transferPerm = canActorTransferLead(lead, transferActor);
   const availability = getDistrictAvailability(lead.state, lead.district);
   const hold = getMonopolyHoldStatus(lead);
   const sla = getSlaStatus(lead);
@@ -321,6 +348,21 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
                     {whatsappBlocked ? 'Restore Opt-In' : 'Mark DND'}
                   </button>
                 )}
+                {transferPerm.allowed && !isConverted && (
+                  <button
+                    type="button"
+                    onClick={() => setIsTransferOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-full border border-primary/35 bg-info-soft px-2 py-0.5 text-[10px] font-bold text-primary hover:opacity-90 cursor-pointer"
+                  >
+                    <ArrowRightLeft className="size-2.5" />
+                    Transfer Lead
+                  </button>
+                )}
+                {lead.transferredFrom && (
+                  <span className="rounded-full border border-slate-300/70 dark:border-slate-700 bg-muted/60 px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                    From {lead.transferredFrom}
+                  </span>
+                )}
               </div>
               <h2 className="mt-1.5 text-xl font-bold text-foreground truncate">{lead.firmName}</h2>
               <p className="text-xs text-muted-foreground">
@@ -345,6 +387,32 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
               <span className="font-mono text-[11px]">
                 {lead.convertedAt ? new Date(lead.convertedAt).toLocaleDateString('en-IN') : ''}
               </span>
+            </div>
+          ) : isDead ? (
+            <div className="rounded-xl border border-rose-300 dark:border-rose-800/80 bg-rose-50/85 dark:bg-rose-950/35 px-3.5 py-2.5 text-xs text-rose-900 dark:text-rose-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <p className="flex items-center gap-1.5 font-bold">
+                  <Lock className="size-3.5 shrink-0" />
+                  Dead Leads Vault (Excluded from Active Calling Loops)
+                  {lead.pendingReinquiryAlert && (
+                    <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-white">
+                      Pending Re-Inquiry Alert
+                    </span>
+                  )}
+                </p>
+                <p className="text-[11px] opacity-90">
+                  Reason: <strong>{getDeadReasonMeta(lead.deadReasonCode, lead.deadReasonCategory).label}</strong>
+                  {lead.markedDeadAt ? ` · Marked ${new Date(lead.markedDeadAt).toLocaleDateString('en-IN')}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsReactivateOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-xs cursor-pointer"
+              >
+                <RotateCcw className="size-3.5" />
+                Reactivate Lead
+              </button>
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -477,7 +545,7 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
                 </div>
               </div>
 
-              {!isConverted && (
+              {!isConverted && !isDead && (
                 <div className="rounded-xl border border-border bg-muted/25 p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
@@ -767,6 +835,16 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
           )}
         </div>
       </div>
+      <TransferLeadsModal
+        isOpen={isTransferOpen}
+        leadsToTransfer={[lead]}
+        onClose={() => setIsTransferOpen(false)}
+      />
+      <ReactivateDeadLeadModal
+        isOpen={isReactivateOpen}
+        lead={lead}
+        onClose={() => setIsReactivateOpen(false)}
+      />
     </div>
   );
 };
