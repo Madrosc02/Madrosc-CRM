@@ -1,0 +1,312 @@
+import React, { useEffect, useState } from 'react';
+import { Calendar, IndianRupee, Save, Settings2, X } from 'lucide-react';
+import { LEAD_SOURCES } from '../../lib/leadsEngine';
+import type { AcquisitionIntelligenceSettings } from '../../types';
+
+interface IntelligenceSettingsModalProps {
+  open: boolean;
+  settings: AcquisitionIntelligenceSettings;
+  adSpendBySource: Record<string, number>;
+  monthStartYmd: string;
+  onChangeMonth: (monthStartYmd: string) => void;
+  onSaveSettings: (next: AcquisitionIntelligenceSettings) => Promise<void>;
+  onSaveAdSpend: (
+    monthStartYmd: string,
+    entries: Array<{ source: string; spend_amount: number }>,
+  ) => Promise<void>;
+  onClose: () => void;
+}
+
+const SPEND_SOURCES = Array.from(
+  new Set<string>([
+    'Meta Ads',
+    'Instagram',
+    'Google Ads',
+    'IndiaMART',
+    'PharmaHopers',
+    'TradeIndia',
+    'Website',
+    'Referral',
+    'Walk-In / Direct',
+    'Bulk CSV',
+    ...LEAD_SOURCES,
+  ]),
+);
+
+export const IntelligenceSettingsModal: React.FC<IntelligenceSettingsModalProps> = ({
+  open,
+  settings,
+  adSpendBySource,
+  monthStartYmd,
+  onChangeMonth,
+  onSaveSettings,
+  onSaveAdSpend,
+  onClose,
+}) => {
+  const [tab, setTab] = useState<'rules' | 'spend'>('spend');
+  const [rulesDraft, setRulesDraft] = useState<AcquisitionIntelligenceSettings>(settings);
+  const [spendDraft, setSpendDraft] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setRulesDraft(settings);
+  }, [settings, open]);
+
+  useEffect(() => {
+    const initial: Record<string, string> = {};
+    for (const src of SPEND_SOURCES) {
+      const val = adSpendBySource[src] ?? adSpendBySource[src.toLowerCase()] ?? 0;
+      initial[src] = val > 0 ? String(val) : '';
+    }
+    setSpendDraft(initial);
+  }, [adSpendBySource, monthStartYmd, open]);
+
+  if (!open) return null;
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    try {
+      await onSaveSettings(rulesDraft);
+      const entries = SPEND_SOURCES.map((src) => ({
+        source: src,
+        spend_amount: Math.max(0, Number(spendDraft[src] || 0) || 0),
+      }));
+      await onSaveAdSpend(monthStartYmd, entries);
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const monthInputValue = monthStartYmd.slice(0, 7);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
+      <div className="w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 px-5 py-3.5 bg-slate-50/80 dark:bg-slate-800/40">
+          <div className="flex items-center gap-2.5">
+            <div className="flex size-8 items-center justify-center rounded-lg bg-[#162338] text-white dark:bg-sky-500/20 dark:text-sky-300">
+              <Settings2 className="size-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Acquisition Rules &amp; Monthly Ad Spend
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Super Admin controls · powers 7× Unresponsive &amp; First-Bill ROAS
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 px-5 pt-2.5">
+          <button
+            type="button"
+            onClick={() => setTab('spend')}
+            className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold cursor-pointer ${
+              tab === 'spend'
+                ? 'border-[#0F6B54] text-[#0F6B54] dark:border-emerald-400 dark:text-emerald-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <IndianRupee className="size-3.5" />
+            Monthly Ad Spend (ROAS)
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('rules')}
+            className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold cursor-pointer ${
+              tab === 'rules'
+                ? 'border-[#0F6B54] text-[#0F6B54] dark:border-emerald-400 dark:text-emerald-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <Settings2 className="size-3.5" />
+            Streak &amp; SLA Thresholds
+          </button>
+        </div>
+
+        <form onSubmit={(e) => void handleSave(e)} className="flex-1 overflow-y-auto p-5 space-y-4">
+          {tab === 'spend' ? (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-3.5 py-2.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  <Calendar className="size-3.5 text-[#0F6B54] dark:text-emerald-400" />
+                  <span>Target Spend Month:</span>
+                </div>
+                <input
+                  type="month"
+                  value={monthInputValue}
+                  onChange={(e) => {
+                    if (e.target.value) onChangeMonth(`${e.target.value}-01`);
+                  }}
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-xs font-mono font-semibold text-foreground"
+                />
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+                <table className="w-full text-xs">
+                  <thead className="bg-[#EBF2FC] dark:bg-slate-800 text-[10.5px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    <tr>
+                      <th className="px-3.5 py-2 text-left">Lead Source / Channel</th>
+                      <th className="px-3.5 py-2 text-right">Monthly Spend (₹)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {SPEND_SOURCES.map((src) => (
+                      <tr key={src} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
+                        <td className="px-3.5 py-2 font-semibold text-slate-800 dark:text-slate-100">
+                          {src}
+                        </td>
+                        <td className="px-3.5 py-1.5 text-right">
+                          <input
+                            type="number"
+                            min={0}
+                            step={100}
+                            placeholder="0"
+                            value={spendDraft[src] ?? ''}
+                            onChange={(e) =>
+                              setSpendDraft((prev) => ({ ...prev, [src]: e.target.value }))
+                            }
+                            className="w-36 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-right font-mono font-semibold tabular-nums text-foreground"
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block">
+                  Unresponsive Consecutive Streak Threshold
+                </label>
+                <input
+                  type="number"
+                  min={2}
+                  max={25}
+                  value={rulesDraft.unresponsive_streak_threshold}
+                  onChange={(e) =>
+                    setRulesDraft((p) => ({
+                      ...p,
+                      unresponsive_streak_threshold: Math.max(2, Number(e.target.value) || 7),
+                    }))
+                  }
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono font-bold tabular-nums"
+                />
+                <p className="text-[10.5px] text-slate-500">Default: 7 consecutive No Answer / Busy / Ringing / Switched Off calls.</p>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block">
+                  Negotiation Stall Alert (Days)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={rulesDraft.negotiation_stall_days}
+                  onChange={(e) =>
+                    setRulesDraft((p) => ({
+                      ...p,
+                      negotiation_stall_days: Math.max(1, Number(e.target.value) || 7),
+                    }))
+                  }
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono font-bold tabular-nums"
+                />
+                <p className="text-[10.5px] text-slate-500">Flags Pitching/Closing leads without touchpoints after N days.</p>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block">
+                  Speed-to-Lead Warning SLA (Minutes)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={240}
+                  value={rulesDraft.speed_to_lead_warn_mins}
+                  onChange={(e) =>
+                    setRulesDraft((p) => ({
+                      ...p,
+                      speed_to_lead_warn_mins: Math.max(1, Number(e.target.value) || 15),
+                    }))
+                  }
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono font-bold tabular-nums"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block">
+                  Speed-to-Lead Critical SLA (Minutes)
+                </label>
+                <input
+                  type="number"
+                  min={5}
+                  max={1440}
+                  value={rulesDraft.speed_to_lead_crit_mins}
+                  onChange={(e) =>
+                    setRulesDraft((p) => ({
+                      ...p,
+                      speed_to_lead_crit_mins: Math.max(5, Number(e.target.value) || 60),
+                    }))
+                  }
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono font-bold tabular-nums"
+                />
+              </div>
+
+              <div className="space-y-1 sm:col-span-2">
+                <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block">
+                  LPI Expiry Warning Window (Hours Before Expiry)
+                </label>
+                <input
+                  type="number"
+                  min={4}
+                  max={240}
+                  value={rulesDraft.lpi_expiry_warn_hours}
+                  onChange={(e) =>
+                    setRulesDraft((p) => ({
+                      ...p,
+                      lpi_expiry_warn_hours: Math.max(4, Number(e.target.value) || 48),
+                    }))
+                  }
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono font-bold tabular-nums"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2 border-t border-slate-200 dark:border-slate-800 pt-3">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={saving}
+              className="rounded-lg border border-slate-200 dark:border-slate-700 px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F6B54] hover:bg-[#0D5B47] px-4 py-1.5 text-xs font-bold text-white shadow-xs disabled:opacity-50 cursor-pointer"
+            >
+              <Save className="size-3.5" />
+              {saving ? 'Saving...' : 'Save Rules & Spend'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};

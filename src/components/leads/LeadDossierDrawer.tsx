@@ -29,6 +29,8 @@ import {
 import { formatINR } from '../../lib/currencyFormat';
 import { buildWhatsAppUrl } from '../../utils';
 import type {
+  DeadReasonCategory,
+  DeadReasonCode,
   Lead,
   LeadDeliveryStatus,
   LeadKitType,
@@ -36,6 +38,8 @@ import type {
   LeadStage,
 } from '../../types';
 import { TerritoryStatusPill } from './TerritoryStatusPill';
+import { ControlledDeadReasonPicker } from './DeadReasonPicker';
+import { getDeadReasonMeta } from '../../lib/superAdminIntelligenceEngine';
 import Spinner from '../ui/Spinner';
 
 interface LeadDossierDrawerProps {
@@ -91,6 +95,10 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
   const [callNotes, setCallNotes] = useState('');
   const [nextFollowupDate, setNextFollowupDate] = useState('');
   const [lostReason, setLostReason] = useState<LeadLostReason>('Price / Margin Mismatch');
+  const [deadReasonCode, setDeadReasonCode] = useState<DeadReasonCode>('price_rate_high');
+  const [deadReasonCategory, setDeadReasonCategory] = useState<DeadReasonCategory>('commercial_loss');
+  const [deadNote, setDeadNote] = useState('');
+  const [pendingLostConfirm, setPendingLostConfirm] = useState(false);
   const [isLoggingCall, setIsLoggingCall] = useState(false);
   const [isUpdatingLock, setIsUpdatingLock] = useState(false);
   const [isTogglingDnd, setIsTogglingDnd] = useState(false);
@@ -156,11 +164,33 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
       await handleToggleMonopolyLock();
       return;
     }
+    if (nextStage === 'Lost') {
+      setPendingLostConfirm(true);
+      return;
+    }
+    setPendingLostConfirm(false);
     try {
-      await updateLeadStage(lead.id, nextStage, nextStage === 'Lost' ? lostReason : null);
-      addToast(`Stage updated to ${nextStage}`, 'success');
+      await updateLeadStage(lead.id, nextStage, null);
+      addToast(`Stage moved to ${nextStage}`, 'success');
     } catch (err: any) {
-      addToast(err?.message || 'Stage update failed', 'error');
+      addToast(err?.message || 'Unable to update stage', 'error');
+    }
+  };
+
+  const handleConfirmLostDossier = async () => {
+    if (!lead) return;
+    try {
+      const meta = getDeadReasonMeta(deadReasonCode, deadReasonCategory);
+      await updateLeadStage(lead.id, 'Lost', (lostReason || meta.legacyLostReason) as LeadLostReason, {
+        deadReasonCategory,
+        deadReasonCode,
+        deadNote: deadNote.trim() || null,
+      });
+      setPendingLostConfirm(false);
+      setDeadNote('');
+      addToast(`Marked Dead / Lost (${meta.label})`, 'info');
+    } catch (err: any) {
+      addToast(err?.message || 'Unable to update stage', 'error');
     }
   };
 
@@ -461,29 +491,53 @@ export const LeadDossierDrawer: React.FC<LeadDossierDrawerProps> = ({
                       >
                         {LEAD_STAGES.map((st) => (
                           <option key={st} value={st}>
-                            Stage: {st}
+                            Stage: {st === 'Lost' ? 'Dead / Lost' : st}
                           </option>
                         ))}
                       </select>
                       {lead.stage === 'Lost' && (
-                        <select
-                          value={lead.lostReason || lostReason}
-                          onChange={(e) => {
-                            const r = e.target.value as LeadLostReason;
-                            setLostReason(r);
-                            void updateLeadStage(lead.id, 'Lost', r);
-                          }}
-                          className="rounded-lg border border-rose-300 bg-background px-2.5 py-1 text-xs text-foreground"
+                        <button
+                          type="button"
+                          onClick={() => setPendingLostConfirm((v) => !v)}
+                          className="rounded-lg border border-rose-300 bg-rose-50 dark:bg-rose-950/30 px-2.5 py-1 text-xs font-semibold text-rose-700 dark:text-rose-200 cursor-pointer"
                         >
-                          {LEAD_LOST_REASONS.map((lr) => (
-                            <option key={lr} value={lr}>
-                              {lr}
-                            </option>
-                          ))}
-                        </select>
+                          {getDeadReasonMeta(lead.deadReasonCode, lead.deadReasonCategory).label} · Edit
+                        </button>
                       )}
                     </div>
                   </div>
+
+                  {pendingLostConfirm && (
+                    <div className="rounded-lg border border-rose-200 dark:border-rose-800/60 bg-rose-50/50 dark:bg-rose-950/20 p-3 space-y-2">
+                      <ControlledDeadReasonPicker
+                        selectedCode={deadReasonCode}
+                        note={deadNote}
+                        onChangeCode={(code, category, legacyReason) => {
+                          setDeadReasonCode(code);
+                          setDeadReasonCategory(category);
+                          setLostReason(legacyReason);
+                        }}
+                        onChangeNote={setDeadNote}
+                        compact
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setPendingLostConfirm(false)}
+                          className="rounded-md border border-border px-2.5 py-1 text-[11px] font-semibold hover:bg-muted cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleConfirmLostDossier()}
+                          className="rounded-md bg-rose-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-rose-700 cursor-pointer"
+                        >
+                          Confirm Dead / Lost
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   <form onSubmit={handleLogCall} className="space-y-3">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

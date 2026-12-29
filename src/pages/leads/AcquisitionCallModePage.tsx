@@ -26,6 +26,7 @@ import {
   Info,
   Layers,
   Lock,
+  MessageSquare,
   Mic,
   MicOff,
   Newspaper,
@@ -33,6 +34,7 @@ import {
   Pause,
   Phone,
   PhoneCall,
+  PhoneOff,
   Play,
   Plus,
   RefreshCw,
@@ -88,15 +90,26 @@ import {
 import { filterProformasByWorkspace } from '../../lib/partnerProforma';
 import { canConvertProformaRecord } from '../../lib/proformaConversion';
 import type {
+  DeadReasonCategory,
+  DeadReasonCode,
   Lead,
   LeadActivityType,
   LeadDeliveryStatus,
   LeadKitType,
+  LeadLostReason,
   LeadProforma,
   LeadStage,
   PitchCatalogProduct,
   RateApprovalStatus,
 } from '../../types';
+import { ControlledDeadReasonPicker, InvalidNumberConfirmModal } from '../../components/leads/DeadReasonPicker';
+import {
+  buildBreakupWhatsAppMessage,
+  computeConsecutiveUnansweredStreak,
+  getDeadReasonMeta,
+  isInvalidNumberDisposition,
+} from '../../lib/superAdminIntelligenceEngine';
+import { buildWhatsAppUrl } from '../../utils';
 import { TerritoryStatusPill } from '../../components/leads/TerritoryStatusPill';
 import { AdminPiDeleteButton } from '../../components/leads/AdminPiDeleteControls';
 import { QuickConfirmLeadBar } from '../../components/leads/QuickConfirmLeadBar';
@@ -230,6 +243,8 @@ export const AcquisitionCallModePage: React.FC = () => {
     removeDemandedMolecule,
     updateLeadDemandNotes,
     logLeadCall,
+    logLeadWhatsApp,
+    markLeadInvalidNumberDead,
     reserveLeadMonopoly,
     releaseLeadMonopoly,
     dispatchSampleKit,
@@ -308,6 +323,11 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [overrideStageOpen, setOverrideStageOpen] = useState(false);
   const [manualStage, setManualStage] = useState<LeadStage | ''>('');
   const [lostReason, setLostReason] = useState<string>(LEAD_LOST_REASONS[0]);
+  const [deadReasonCode, setDeadReasonCode] = useState<DeadReasonCode>('price_rate_high');
+  const [deadReasonCategory, setDeadReasonCategory] = useState<DeadReasonCategory>('commercial_loss');
+  const [deadNote, setDeadNote] = useState('');
+  const [invalidNumberConfirmOpen, setInvalidNumberConfirmOpen] = useState(false);
+  const [invalidNumberBusy, setInvalidNumberBusy] = useState(false);
   const [nextFollowup, setNextFollowup] = useState('');
   const [callNotes, setCallNotes] = useState('');
   const [notesQualityError, setNotesQualityError] = useState<string | null>(null);
@@ -550,7 +570,11 @@ export const AcquisitionCallModePage: React.FC = () => {
     setSelectedOutcomeIdx(null);
     setOverrideStageOpen(false);
     setManualStage('');
-    setLostReason(LEAD_LOST_REASONS[0]);
+    setLostReason('Price / Margin Mismatch');
+    setDeadReasonCode('price_rate_high');
+    setDeadReasonCategory('commercial_loss');
+    setDeadNote('');
+    setInvalidNumberConfirmOpen(false);
     setCallNotes('');
     setNotesQualityError(null);
     cardOpenedAtRef.current = Date.now();
@@ -647,6 +671,14 @@ export const AcquisitionCallModePage: React.FC = () => {
     () => detectOutcomeNoteContradiction(selectedOutcome, callNotes),
     [selectedOutcome, callNotes],
   );
+
+  const currentLeadStreak = useMemo(() => {
+    if (!currentLead) return { streak: 0, isFlagged: false, lastConnectedAt: null };
+    return computeConsecutiveUnansweredStreak(
+      leadActivities.filter((a) => a.leadId === currentLead.id),
+      7,
+    );
+  }, [currentLead, leadActivities]);
 
   const leadInteractionStats = useMemo(() => {
     if (!currentLead) {
@@ -939,8 +971,17 @@ export const AcquisitionCallModePage: React.FC = () => {
     if (opt.isTerminal) {
       setOverrideStageOpen(false);
       setManualStage('');
-      if (/\b(wrong|wrog|invalid|galat)\b/i.test(callNotes)) {
-        setLostReason('Wrong Number / Invalid Lead');
+      if (isInvalidNumberDisposition('', callNotes)) {
+        const spec = getDeadReasonMeta('invalid_wrong_number');
+        setDeadReasonCode(spec.code);
+        setDeadReasonCategory(spec.category);
+        setLostReason(spec.legacyLostReason);
+        if (currentLead) setInvalidNumberConfirmOpen(true);
+      } else if ((currentLead?.callAttempts || 0) >= 6 || currentLeadStreak.streak >= 7) {
+        const spec = getDeadReasonMeta('unresponsive_7x');
+        setDeadReasonCode(spec.code);
+        setDeadReasonCategory(spec.category);
+        setLostReason(spec.legacyLostReason);
       }
     } else if (!opt.isConnected && overrideStageOpen && manualStage) {
       // Clear forward stages automatically when picking an unconnected disposition
@@ -1017,12 +1058,17 @@ export const AcquisitionCallModePage: React.FC = () => {
     const prevStage = currentLead.stage;
     const dwellSecs = Math.max(0, Math.round((Date.now() - cardOpenedAtRef.current) / 1000));
     try {
+      const spec = getDeadReasonMeta(deadReasonCode, deadReasonCategory);
+      const finalLostLabel =
+        effectiveNextStage === 'Lost' ? (spec.legacyLostReason as LeadLostReason) : undefined;
       const lostSuffix =
-        effectiveNextStage === 'Lost' && lostReason ? ` [Reason: ${lostReason}]` : '';
-      const composedSummary = `${callNotes.trim() || (effectiveNextStage === 'Lost' ? lostReason : selectedOutcome.outcome)}${lostSuffix}`;
+        effectiveNextStage === 'Lost'
+          ? ` [Dead: ${spec.label}${deadNote.trim() ? ` — ${deadNote.trim()}` : ''}]`
+          : '';
+      const composedSummary = `${callNotes.trim() || (effectiveNextStage === 'Lost' ? spec.label : selectedOutcome.outcome)}${lostSuffix}`;
       const followIso =
         effectiveNextStage === 'Lost'
-          ? undefined
+          ? null
           : nextFollowup
             ? localDateTimeToIso(nextFollowup) || undefined
             : undefined;
@@ -1035,6 +1081,14 @@ export const AcquisitionCallModePage: React.FC = () => {
         nextStage: effectiveNextStage,
         durationSeconds: callDurationSecs,
         isConnected: selectedOutcome.isConnected,
+        ...(effectiveNextStage === 'Lost'
+          ? {
+              lostReason: finalLostLabel,
+              deadReasonCategory,
+              deadReasonCode,
+              deadNote: deadNote.trim() || null,
+            }
+          : {}),
       });
 
       if (followIso) {
@@ -1126,6 +1180,59 @@ export const AcquisitionCallModePage: React.FC = () => {
     } finally {
       setIsLoggingCall(false);
     }
+  };
+
+  const handleConfirmInvalidNumberDead = async () => {
+    if (!currentLead || invalidNumberBusy) return;
+    setInvalidNumberBusy(true);
+    const savedLead = currentLead;
+    try {
+      await markLeadInvalidNumberDead({
+        leadId: savedLead.id,
+        notes: callNotes.trim() || 'Invalid / Wrong Number verified on call',
+        durationSeconds: callDurationSecs,
+      });
+      setInvalidNumberConfirmOpen(false);
+      setIsTimerRunning(false);
+      setCallDurationSecs(0);
+      markCalled({
+        entityId: savedLead.id,
+        entityName: savedLead.firmName,
+        index: safeIndex,
+        queueKey: queueFilter,
+        activeFilters: { queueFilter },
+      });
+      addToast(`Marked ${savedLead.firmName} Dead → Contact Issue (Invalid / Wrong Number)`, 'success');
+      if (autoAdvance && safeIndex < activeQueue.length - 1) {
+        stepLead(1);
+      }
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Unable to mark lead Dead.', 'error');
+    } finally {
+      setInvalidNumberBusy(false);
+    }
+  };
+
+  const handleSendBreakupWhatsApp = async () => {
+    if (!currentLead) return;
+    const msg = buildBreakupWhatsAppMessage({
+      firmName: currentLead.firmName,
+      contactPerson: currentLead.contactPerson,
+      district: currentLead.district,
+      state: currentLead.state,
+    });
+    const url = buildWhatsAppUrl(currentLead.whatsappNumber || currentLead.phoneNormalized, msg);
+    if (url) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+    await logLeadWhatsApp({
+      leadId: currentLead.id,
+      templateName: '8th-Touch Breakup Message',
+      renderedBody: msg,
+      activityType: 'WhatsApp Pitch',
+      outcome: 'Breakup Message Sent (7x Streak)',
+    });
+    addToast(`Breakup WhatsApp opened & logged for ${currentLead.firmName}`, 'success');
   };
 
   const handleDispatchSample = async (e: React.FormEvent) => {
@@ -1484,6 +1591,30 @@ export const AcquisitionCallModePage: React.FC = () => {
                         <span className="inline-flex items-center gap-1 rounded-md border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[10.5px] font-semibold text-rose-100">
                           <span className="size-1.5 rounded-full bg-rose-400" />
                           SLA breached
+                        </span>
+                      )}
+                      {currentLeadStreak.streak >= 3 && currentLead.stage !== 'Converted' && currentLead.stage !== 'Lost' && (
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold tabular-nums ${
+                            currentLeadStreak.streak >= 7
+                              ? 'border-rose-400/60 bg-rose-500/25 text-rose-100'
+                              : 'border-amber-400/60 bg-amber-500/20 text-amber-100'
+                          }`}
+                          title="Consecutive unanswered call streak (resets on any connected call; Invalid Number excluded)"
+                        >
+                          {currentLeadStreak.streak >= 7
+                            ? `${currentLeadStreak.streak}× Unresponsive`
+                            : `${currentLeadStreak.streak}× Missed`}
+                          {currentLeadStreak.streak >= 7 && (
+                            <button
+                              type="button"
+                              onClick={() => void handleSendBreakupWhatsApp()}
+                              className="inline-flex items-center gap-1 rounded bg-white/90 hover:bg-white px-1.5 py-0.5 text-[9.5px] font-bold text-rose-800 cursor-pointer"
+                            >
+                              <MessageSquare className="size-2.5" />
+                              Breakup WA
+                            </button>
+                          )}
                         </span>
                       )}
                     </div>
@@ -2312,9 +2443,22 @@ export const AcquisitionCallModePage: React.FC = () => {
                     <label className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       Call outcome (Keys 1–7)
                     </label>
-                    <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500">
-                      {selectedOutcome ? (selectedOutcome.isConnected ? 'Connected' : 'Unconnected / Exit') : 'Required'}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {currentLead.stage !== 'Converted' && currentLead.stage !== 'Lost' && (
+                        <button
+                          type="button"
+                          onClick={() => setInvalidNumberConfirmOpen(true)}
+                          className="inline-flex items-center gap-1 rounded-md border border-rose-200 dark:border-rose-800/70 bg-rose-50/80 dark:bg-rose-950/35 hover:bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300 cursor-pointer"
+                          title="One-click mark Dead -> Contact Issue (Invalid / Wrong Number) and remove from queues"
+                        >
+                          <PhoneOff className="size-2.5" />
+                          Invalid No.
+                        </button>
+                      )}
+                      <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500">
+                        {selectedOutcome ? (selectedOutcome.isConnected ? 'Connected' : 'Unconnected / Exit') : 'Required'}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Group 1: Connected Outcomes (1–5) */}
@@ -2379,10 +2523,10 @@ export const AcquisitionCallModePage: React.FC = () => {
                   {/* Repeat Unanswered Escalation Prompt */}
                   {selectedOutcome?.group === 'retry_or_exit' &&
                     !selectedOutcome.isTerminal &&
-                    (currentLead.callAttempts || 0) >= 2 && (
+                    currentLeadStreak.streak >= 6 && (
                       <div className="rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50/75 dark:bg-amber-950/35 px-2.5 py-1.5 text-[10.5px] font-medium text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
                         <span>
-                          Attempt #{(currentLead.callAttempts || 0) + 1} without answer — consider marking Unresponsive.
+                          Streak #{currentLeadStreak.streak + 1} unanswered — consider Breakup WA or 7× Unresponsive.
                         </span>
                         <button
                           type="button"
@@ -2390,12 +2534,15 @@ export const AcquisitionCallModePage: React.FC = () => {
                             const lostIdx = UNIFIED_CALL_OUTCOMES.findIndex((o) => o.isTerminal);
                             if (lostIdx >= 0) {
                               handleSelectOutcome(lostIdx);
-                              setLostReason('Unresponsive (3+ Attempts)');
+                              const spec = getDeadReasonMeta('unresponsive_7x');
+                              setDeadReasonCode(spec.code);
+                              setDeadReasonCategory(spec.category);
+                              setLostReason(spec.legacyLostReason);
                             }
                           }}
                           className="shrink-0 rounded border border-amber-400 bg-white dark:bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200 cursor-pointer"
                         >
-                          Mark Lost
+                          Mark 7× Dead
                         </button>
                       </div>
                     )}
@@ -2476,31 +2623,19 @@ export const AcquisitionCallModePage: React.FC = () => {
                     )}
                   </div>
 
-                  {/* Fast 1-Click Lost Reason Chips */}
+                  {/* Controlled 3-Bucket Dead / Lost Taxonomy Picker */}
                   {effectiveNextStage === 'Lost' && (
-                    <div className="rounded-lg border border-rose-200 dark:border-rose-800/70 bg-rose-50/50 dark:bg-rose-950/25 p-2.5 space-y-1.5">
-                      <label className="text-[10px] font-bold uppercase text-rose-700 dark:text-rose-300 block">
-                        Lost / Disqualification Reason *
-                      </label>
-                      <div className="flex flex-wrap gap-1">
-                        {LEAD_LOST_REASONS.map((r) => {
-                          const selected = lostReason === r;
-                          return (
-                            <button
-                              key={r}
-                              type="button"
-                              onClick={() => setLostReason(r)}
-                              className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
-                                selected
-                                  ? 'border-rose-600 bg-rose-600 text-white'
-                                  : 'border-rose-200 dark:border-rose-800 bg-white dark:bg-slate-900 text-rose-800 dark:text-rose-200 hover:bg-rose-100/60'
-                              }`}
-                            >
-                              {r}
-                            </button>
-                          );
-                        })}
-                      </div>
+                    <div className="rounded-lg border border-rose-200 dark:border-rose-800/70 bg-rose-50/50 dark:bg-rose-950/25 p-2.5 space-y-2">
+                      <ControlledDeadReasonPicker
+                        selectedCode={deadReasonCode}
+                        note={deadNote}
+                        onChangeCode={(code, category, legacyReason) => {
+                          setDeadReasonCode(code);
+                          setDeadReasonCategory(category);
+                          setLostReason(legacyReason);
+                        }}
+                        onChangeNote={setDeadNote}
+                      />
                     </div>
                   )}
 
@@ -3132,6 +3267,15 @@ export const AcquisitionCallModePage: React.FC = () => {
           selectWorkspace('partner_crm');
           navigate(`/ledger/${customerId}`);
         }}
+      />
+
+      <InvalidNumberConfirmModal
+        open={invalidNumberConfirmOpen}
+        leadName={currentLead.firmName}
+        phoneNormalized={currentLead.phoneNormalized}
+        busy={invalidNumberBusy}
+        onConfirm={() => void handleConfirmInvalidNumberDead()}
+        onCancel={() => setInvalidNumberConfirmOpen(false)}
       />
     </div>
   );

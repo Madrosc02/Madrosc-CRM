@@ -30,6 +30,8 @@ import {
 import { formatINR } from '../../lib/currencyFormat';
 import { buildWhatsAppUrl } from '../../utils';
 import type {
+  DeadReasonCategory,
+  DeadReasonCode,
   DistrictAvailabilityStatus,
   Lead,
   LeadLostReason,
@@ -37,6 +39,8 @@ import type {
 } from '../../types';
 import { TerritoryStatusPill } from '../../components/leads/TerritoryStatusPill';
 import { AddLeadDrawer } from '../../components/leads/AddLeadDrawer';
+import { ControlledDeadReasonPicker } from '../../components/leads/DeadReasonPicker';
+import { getDeadReasonMeta } from '../../lib/superAdminIntelligenceEngine';
 import { BulkCsvLeadsModal } from '../../components/leads/BulkCsvLeadsModal';
 import { WebhookSetupModal } from '../../components/leads/WebhookSetupModal';
 import { LeadDossierDrawer } from '../../components/leads/LeadDossierDrawer';
@@ -101,6 +105,9 @@ export const LeadsHubPage: React.FC = () => {
   const [convertTargetLead, setConvertTargetLead] = useState<Lead | null>(null);
   const [lostPromptLead, setLostPromptLead] = useState<Lead | null>(null);
   const [lostReasonChoice, setLostReasonChoice] = useState<LeadLostReason>('District Locked');
+  const [selectedDeadCode, setSelectedDeadCode] = useState<DeadReasonCode>('district_already_booked');
+  const [selectedDeadCategory, setSelectedDeadCategory] = useState<DeadReasonCategory>('eligibility');
+  const [selectedDeadNote, setSelectedDeadNote] = useState('');
   const [draggingLeadId, setDraggingLeadId] = useState<string | null>(null);
 
   const filteredLeads = useMemo(() => {
@@ -870,17 +877,16 @@ export const LeadsHubPage: React.FC = () => {
             <p className="text-xs text-muted-foreground">
               Select the reason <strong>{lostPromptLead.firmName}</strong> did not convert:
             </p>
-            <select
-              value={lostReasonChoice}
-              onChange={(e) => setLostReasonChoice(e.target.value as LeadLostReason)}
-              className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm"
-            >
-              {LEAD_LOST_REASONS.map((lr) => (
-                <option key={lr} value={lr}>
-                  {lr}
-                </option>
-              ))}
-            </select>
+            <ControlledDeadReasonPicker
+              selectedCode={selectedDeadCode}
+              note={selectedDeadNote}
+              onChangeCode={(code, category, legacyReason) => {
+                setSelectedDeadCode(code);
+                setSelectedDeadCategory(category);
+                setLostReasonChoice(legacyReason);
+              }}
+              onChangeNote={setSelectedDeadNote}
+            />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -892,13 +898,24 @@ export const LeadsHubPage: React.FC = () => {
               <button
                 type="button"
                 onClick={async () => {
-                  await updateLeadStage(lostPromptLead.id, 'Lost', lostReasonChoice);
-                  addToast(`Marked ${lostPromptLead.firmName} as Lost (${lostReasonChoice})`, 'info');
+                  const meta = getDeadReasonMeta(selectedDeadCode, selectedDeadCategory);
+                  await updateLeadStage(
+                    lostPromptLead.id,
+                    'Lost',
+                    (lostReasonChoice || meta.legacyLostReason) as LeadLostReason,
+                    {
+                      deadReasonCategory: selectedDeadCategory,
+                      deadReasonCode: selectedDeadCode,
+                      deadNote: selectedDeadNote.trim() || null,
+                    },
+                  );
+                  addToast(`Marked ${lostPromptLead.firmName} as Dead / Lost (${meta.label})`, 'info');
                   setLostPromptLead(null);
+                  setSelectedDeadNote('');
                 }}
                 className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
               >
-                Confirm Lost
+                Confirm Dead / Lost
               </button>
             </div>
           </div>

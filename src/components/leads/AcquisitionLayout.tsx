@@ -57,6 +57,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/leads/samples': 'Sample Kit & Courier Tracker',
   '/leads/catalog': 'Product Pitch Catalog',
   '/leads/vault': 'Brand & Collateral Vault',
+  '/leads/intelligence': 'Lead Intelligence Hub',
 };
 
 const ROUTE_TITLES_SHORT: Record<string, string> = {
@@ -72,6 +73,7 @@ const ROUTE_TITLES_SHORT: Record<string, string> = {
   '/leads/samples': 'Samples',
   '/leads/catalog': 'Catalog',
   '/leads/vault': 'Vault',
+  '/leads/intelligence': 'Intelligence',
 };
 
 export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -160,6 +162,9 @@ export const AcquisitionLayout: React.FC<{ children: React.ReactNode }> = ({ chi
       : []),
     ...(isSuperAdmin || enterpriseRole === 'sales_manager'
       ? [{ path: '/leads/activity', label: 'Activity Monitor', icon: Activity }]
+      : []),
+    ...((user?.email || '').trim().toLowerCase() === 'mirmehrajahmad31@gmail.com'
+      ? [{ path: '/leads/intelligence', label: 'Lead Intelligence', icon: BarChart3 }]
       : []),
   ];
 

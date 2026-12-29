@@ -14,6 +14,8 @@ import {
   CollateralType,
   CompanyPitchAsset,
   ConvertLeadPayload,
+  DeadReasonCategory,
+  DeadReasonCode,
   DistrictAvailabilityInfo,
   Lead,
   LeadActivity,
@@ -205,6 +207,13 @@ const mapLead = (r: any): Lead => ({
   consentCapturedAt: r.consent_captured_at || r.created_at,
   doNotDisturb: Boolean(r.do_not_disturb),
   optOutReason: r.opt_out_reason ?? null,
+  deadReasonCategory: r.dead_reason_category ?? null,
+  deadReasonCode: r.dead_reason_code ?? null,
+  deadNote: r.dead_note ?? null,
+  markedDeadAt: r.marked_dead_at ?? null,
+  duplicateOfLeadId: r.duplicate_of_lead_id ?? null,
+  metaCampaignName: r.meta_campaign_name ?? null,
+  metaAdName: r.meta_ad_name ?? null,
   isDemo: Boolean(r.is_demo),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -499,6 +508,13 @@ export async function updateLeadInDb(
     optOutReason: string | null;
     nextFollowupOwnerId: string | null;
     nextFollowupNote: string | null;
+    deadReasonCategory: DeadReasonCategory | null;
+    deadReasonCode: DeadReasonCode | null;
+    deadNote: string | null;
+    markedDeadAt: string | null;
+    duplicateOfLeadId: string | null;
+    metaCampaignName: string | null;
+    metaAdName: string | null;
   }>,
 ): Promise<Lead> {
   await ensureAuthenticatedSession();
@@ -519,6 +535,11 @@ export async function updateLeadInDb(
   if (patch.expectedFirstOrderValue !== undefined) dbPatch.expected_first_order_value = Number(patch.expectedFirstOrderValue) || 0;
   if (patch.stage !== undefined) dbPatch.stage = toDbStage(patch.stage);
   if (patch.lostReason !== undefined) dbPatch.lost_reason = patch.lostReason;
+  if (patch.deadReasonCategory !== undefined) dbPatch.dead_reason_category = patch.deadReasonCategory;
+  if (patch.deadReasonCode !== undefined) dbPatch.dead_reason_code = patch.deadReasonCode;
+  if (patch.deadNote !== undefined) dbPatch.dead_note = patch.deadNote;
+  if (patch.markedDeadAt !== undefined) dbPatch.marked_dead_at = patch.markedDeadAt;
+  if (patch.duplicateOfLeadId !== undefined) dbPatch.duplicate_of_lead_id = patch.duplicateOfLeadId;
   if (patch.assignedTo !== undefined) dbPatch.assigned_to = patch.assignedTo;
   if (patch.firstContactedAt !== undefined) dbPatch.first_contacted_at = patch.firstContactedAt;
   if (patch.nextFollowupAt !== undefined) dbPatch.next_followup_at = patch.nextFollowupAt;
@@ -572,6 +593,13 @@ export async function updateLeadInDb(
       delete legacyPatch.opt_out_reason;
       delete legacyPatch.next_followup_owner_id;
       delete legacyPatch.next_followup_note;
+      delete legacyPatch.dead_reason_category;
+      delete legacyPatch.dead_reason_code;
+      delete legacyPatch.dead_note;
+      delete legacyPatch.marked_dead_at;
+      delete legacyPatch.duplicate_of_lead_id;
+      delete legacyPatch.meta_campaign_name;
+      delete legacyPatch.meta_ad_name;
       if (Object.keys(legacyPatch).length === 0) {
         const existing = await supabase.from('leads').select('*').eq('id', leadId).single();
         if (existing.error) throw existing.error;
@@ -2581,3 +2609,159 @@ export async function searchPitchProductsLiveFromDb(query: string): Promise<Pitc
     };
   });
 }
+
+// ============================================================================
+// PHASE 11F: SUPER ADMIN ACQUISITION INTELLIGENCE HUB RPCS & AI BRIEF
+// ============================================================================
+
+export async function fetchSuperAdminLeadIntelligenceFromDb(params: {
+  dateFrom?: string | null;
+  dateTo?: string | null;
+  executive?: string | null;
+  source?: string | null;
+  state?: string | null;
+  streakThreshold?: number | null;
+  isDemo?: boolean;
+}) {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase.rpc('get_super_admin_lead_intelligence', {
+    p_date_from: params.dateFrom || null,
+    p_date_to: params.dateTo || null,
+    p_executive_id: params.executive || null,
+    p_source: params.source || null,
+    p_state: params.state || null,
+    p_streak_threshold: params.streakThreshold ?? null,
+    p_is_demo: Boolean(params.isDemo),
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function fetchSuperAdminLeadExplorerFromDb(params: {
+  dateFrom?: string | null;
+  dateTo?: string | null;
+  executive?: string | null;
+  source?: string | null;
+  state?: string | null;
+  bucket?: string;
+  search?: string;
+  streakThreshold?: number;
+  limit?: number;
+  offset?: number;
+  isDemo?: boolean;
+}) {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase.rpc('get_super_admin_lead_explorer', {
+    p_date_from: params.dateFrom || null,
+    p_date_to: params.dateTo || null,
+    p_executive_id: params.executive || null,
+    p_source: params.source || null,
+    p_state: params.state || null,
+    p_bucket: params.bucket || 'all',
+    p_search: params.search || null,
+    p_streak_threshold: params.streakThreshold ?? 7,
+    p_limit: params.limit ?? 50,
+    p_offset: params.offset ?? 0,
+    p_is_demo: Boolean(params.isDemo),
+  });
+  if (error) throw error;
+  return data as { total_count: number; rows: any[] };
+}
+
+export async function fetchAcquisitionAdSpendForMonthFromDb(monthStartYmd: string): Promise<
+  Array<{ source: string; spend_amount: number; notes?: string | null }>
+> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase
+    .from('acquisition_ad_spend')
+    .select('source, spend_amount, notes')
+    .eq('month_start', monthStartYmd)
+    .range(0, 999);
+  if (error) {
+    if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+    throw error;
+  }
+  return (data || []).map((r: any) => ({
+    source: r.source,
+    spend_amount: Number(r.spend_amount) || 0,
+    notes: r.notes ?? null,
+  }));
+}
+
+export async function upsertAcquisitionIntelligenceSettingsInDb(input: {
+  unresponsive_streak_threshold: number;
+  negotiation_stall_days: number;
+  speed_to_lead_warn_mins: number;
+  speed_to_lead_crit_mins: number;
+  lpi_expiry_warn_hours: number;
+}) {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase.rpc('upsert_acquisition_intelligence_settings', {
+    p_unresponsive_streak_threshold: input.unresponsive_streak_threshold,
+    p_negotiation_stall_days: input.negotiation_stall_days,
+    p_speed_to_lead_warn_mins: input.speed_to_lead_warn_mins,
+    p_speed_to_lead_crit_mins: input.speed_to_lead_crit_mins,
+    p_lpi_expiry_warn_hours: input.lpi_expiry_warn_hours,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function upsertAcquisitionAdSpendBatchInDb(
+  monthStartYmd: string,
+  entries: Array<{ source: string; spend_amount: number; notes?: string | null }>,
+) {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase.rpc('upsert_acquisition_ad_spend_batch', {
+    p_month_start: monthStartYmd,
+    p_entries: entries,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function bulkUpdateLeadsSuperAdminInDb(params: {
+  leadIds: string[];
+  action: 'reassign' | 'move_to_retry_pool';
+  assignedTo?: string | null;
+}) {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase.rpc('bulk_update_leads_super_admin', {
+    p_lead_ids: params.leadIds,
+    p_action: params.action,
+    p_assigned_to: params.assignedTo || null,
+  });
+  if (error) throw error;
+  return data as { success: boolean; updated_count: number; action: string };
+}
+
+export async function fetchAcquisitionFunnelBriefFromAi(params: {
+  dateRangeLabel: string;
+  summary: Record<string, unknown>;
+  byExecutive: Array<Record<string, unknown>>;
+  bySource: Array<Record<string, unknown>>;
+  deadAutopsy: Record<string, unknown>;
+  vacantHotspots: Array<Record<string, unknown>>;
+  criticalCounts: Record<string, unknown>;
+}): Promise<{ brief: string; source: 'ai' | 'fallback'; modelUsed?: string }> {
+  await ensureAuthenticatedSession();
+  const { data, error } = await supabase.functions.invoke('ai-remark-parser', {
+    body: {
+      action: 'acquisition_funnel_brief',
+      dateRangeLabel: params.dateRangeLabel,
+      funnelSummary: params.summary,
+      byExecutive: params.byExecutive,
+      bySource: params.bySource,
+      deadAutopsy: params.deadAutopsy,
+      vacantHotspots: params.vacantHotspots,
+      criticalCounts: params.criticalCounts,
+    },
+  });
+  if (error) throw error;
+  return {
+    brief: String(data?.brief || ''),
+    source: data?.source === 'ai' ? 'ai' : 'fallback',
+    modelUsed: data?.modelUsed,
+  };
+}
+

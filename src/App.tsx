@@ -41,6 +41,7 @@ const SampleTrackerPage = React.lazy(() => import('./pages/leads/SampleTrackerPa
 const PitchCatalogPage = React.lazy(() => import('./pages/leads/PitchCatalogPage'));
 const CollateralVaultPage = React.lazy(() => import('./pages/leads/CollateralVaultPage'));
 const CollateralShareViewerPage = React.lazy(() => import('./pages/leads/CollateralShareViewerPage'));
+const SuperAdminLeadIntelligencePage = React.lazy(() => import('./pages/leads/SuperAdminLeadIntelligencePage'));
 
 // Lazy load Partner CRM heavy modals
 const CustomerDetailDrawer = React.lazy(() => import('./components/CustomerDetailDrawer'));
@@ -223,6 +224,15 @@ const PartnerWorkspaceShell: React.FC = () => {
     );
 };
 
+const SuperAdminOwnerRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+    const { user } = useAuth();
+    const email = (user?.email || '').trim().toLowerCase();
+    if (email !== 'mirmehrajahmad31@gmail.com') {
+        return <Navigate to="/leads/dashboard" replace />;
+    }
+    return <>{children}</>;
+};
+
 const AcquisitionWorkspaceShell: React.FC = () => {
     const { workspaceAccess } = useAuth();
 
@@ -240,6 +250,7 @@ const AcquisitionWorkspaceShell: React.FC = () => {
                     <Route path="/call-mode" element={<AcquisitionCallModePage />} />
                     <Route path="/tasks" element={<TasksCommandCenterPage />} />
                     <Route path="/activity" element={<ActivityMonitorRoute><ActivityCommandCenterPage /></ActivityMonitorRoute>} />
+                    <Route path="/intelligence" element={<SuperAdminOwnerRoute><SuperAdminLeadIntelligencePage /></SuperAdminOwnerRoute>} />
                     <Route path="/proforma" element={<PartnerProformaPage key="proforma-acquisition" workspaceMode="acquisition" />} />
                     <Route path="/pipeline" element={<LeadsHubPage />} />
                     <Route path="/sequences" element={<SmartSequencesPage />} />

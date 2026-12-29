@@ -623,11 +623,24 @@ export type LeadStage =
   | 'Lost';
 
 export type LeadLostReason =
+  | 'Wrong Number / Invalid Lead'
+  | 'Not Interested / Refused'
   | 'District Locked'
   | 'Price / Margin Mismatch'
   | 'No Drug License'
+  | 'Already Existing Partner'
   | 'Competitor Chosen'
+  | 'Unresponsive (3+ Attempts)'
+  | 'Unresponsive (7+ Attempts)'
   | 'Unresponsive'
+  | 'Non-Pharma / Spam'
+  | 'Duplicate Inquiry'
+  | 'Low Investment'
+  | 'Credit Terms'
+  | 'MOQ Issue'
+  | 'Product Range Gap'
+  | 'Deferred Plan'
+  | 'Legacy / Uncategorized'
   | 'Other';
 
 export type LeadActivityType =
@@ -708,6 +721,13 @@ export interface Lead {
   convertedBy?: string | null;
   allocatedCrmExecutive?: string | null;
   whatsappOptIn: boolean;
+  deadReasonCategory?: DeadReasonCategory | null;
+  deadReasonCode?: DeadReasonCode | null;
+  deadNote?: string | null;
+  markedDeadAt?: string | null;
+  duplicateOfLeadId?: string | null;
+  metaCampaignName?: string | null;
+  metaAdName?: string | null;
   consentSource: string;
   consentCapturedAt: string;
   doNotDisturb: boolean;
@@ -1257,6 +1277,240 @@ export interface AcquisitionRateApproval {
   isDemo: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+// ============================================================================
+// PHASE 11F: SUPER ADMIN ACQUISITION INTELLIGENCE HUB TYPES
+// ============================================================================
+
+export type DeadReasonCategory =
+  | 'contact_junk'
+  | 'eligibility'
+  | 'commercial_loss'
+  | 'legacy_uncategorized';
+
+export type DeadReasonCode =
+  | 'invalid_wrong_number'
+  | 'non_pharma_spam'
+  | 'duplicate_inquiry'
+  | 'unresponsive_7x'
+  | 'no_drug_license'
+  | 'district_already_booked'
+  | 'low_investment'
+  | 'price_rate_high'
+  | 'credit_terms'
+  | 'moq_issue'
+  | 'product_range_gap'
+  | 'joined_competitor'
+  | 'deferred_plan'
+  | 'legacy_uncategorized';
+
+export interface AcquisitionIntelligenceSettings {
+  unresponsive_streak_threshold: number;
+  negotiation_stall_days: number;
+  speed_to_lead_warn_mins: number;
+  speed_to_lead_crit_mins: number;
+  lpi_expiry_warn_hours: number;
+}
+
+export interface SuperAdminIntelligenceSummary {
+  raw_leads: number;
+  unique_leads: number;
+  duplicate_junk_count: number;
+  dl_qualified_count: number;
+  dl_qualified_pct: number;
+  booked_district_count: number;
+  qualified_base_count: number;
+  unassigned_count: number;
+  negotiating_count: number;
+  negotiating_value: number;
+  negotiating_avg_days: number;
+  negotiating_stalled_count: number;
+  lpi_shared_count: number;
+  lpi_quoted_value: number;
+  lpi_expiring_count: number;
+  lpi_to_order_pct: number;
+  unresponsive_count: number;
+  dead_count: number;
+  dead_pct_of_closed: number;
+  dead_lost_lpi_value: number;
+  onboarded_count: number;
+  total_first_bill_value: number;
+  avg_first_bill: number;
+  raw_conversion_pct: number;
+  qualified_conversion_pct: number;
+  median_speed_to_lead_mins: number | null;
+  weighted_pipeline_forecast: number;
+  total_ad_spend: number;
+  overall_roas: number;
+  cost_per_partner: number;
+  top_dead_reason_code: DeadReasonCode | string | null;
+  price_skew_flag: boolean;
+}
+
+export interface SuperAdminExecutiveRow {
+  executive: string;
+  assigned: number;
+  connected_pct: number;
+  median_speed_to_lead_mins: number | null;
+  negotiating: number;
+  lpi_shared_count: number;
+  lpi_quoted_value: number;
+  unresponsive_7x: number;
+  dead_count: number;
+  dead_pct: number;
+  is_dead_outlier: boolean;
+  onboarded_count: number;
+  first_bill_value: number;
+  raw_conv_pct: number;
+  qual_conv_pct: number;
+  repeat_90d_pct: number;
+  stall_alerts: number;
+}
+
+export interface SuperAdminSourceRow {
+  source: string;
+  raw_leads: number;
+  junk_invalid_count: number;
+  junk_pct: number;
+  booked_district_count: number;
+  qualified_pool_count: number;
+  dl_qualified_pct: number;
+  negotiating: number;
+  lpi_shared: number;
+  lpi_quoted_value: number;
+  unresponsive_7x: number;
+  dead_count: number;
+  dead_pct: number;
+  onboarded_count: number;
+  raw_conv_pct: number;
+  qual_conv_pct: number;
+  first_bill_value: number;
+  avg_first_bill: number;
+  rev_per_100_leads: number;
+  median_speed_to_lead_mins: number | null;
+  ad_spend: number;
+  cost_per_lead: number;
+  cost_per_qualified: number;
+  cost_per_partner: number;
+  first_bill_roas: number;
+}
+
+export interface SuperAdminFunnelStageRow {
+  stage: LeadStage;
+  count: number;
+  median_days: number;
+  pipeline_value: number;
+}
+
+export interface SuperAdminDeadReasonRow {
+  category: DeadReasonCategory;
+  reason_code: DeadReasonCode;
+  count: number;
+  pct: number;
+  lost_lpi_value: number;
+}
+
+export interface SuperAdminVacantHotspotRow {
+  state: string;
+  district: string;
+  inquiry_count: number;
+  unique_firms: number;
+  top_source: string;
+  pipeline_value: number;
+}
+
+export interface SuperAdminCriticalAlertItem {
+  id: string;
+  lead_code: string;
+  firm_name: string;
+  state: string | null;
+  district: string | null;
+  executive: string;
+  phone_normalized: string;
+  consecutive_unanswered_streak?: number;
+  days_in_stage?: number;
+  lpi_total?: number;
+  expected_first_order_value?: number;
+  latest_lpi_number?: string | null;
+  latest_lpi_at?: string | null;
+  last_connected_at?: string | null;
+}
+
+export interface SuperAdminLeadIntelligencePayload {
+  settings: AcquisitionIntelligenceSettings;
+  summary: SuperAdminIntelligenceSummary;
+  by_executive: SuperAdminExecutiveRow[];
+  by_source: SuperAdminSourceRow[];
+  funnel_stages: SuperAdminFunnelStageRow[];
+  dead_autopsy: {
+    total_dead: number;
+    price_skew_flag: boolean;
+    price_pct_of_commercial: number;
+    reasons: SuperAdminDeadReasonRow[];
+  };
+  district_demand: {
+    booked_inquiries: number;
+    vacant_inquiries: number;
+    vacant_hotspots: SuperAdminVacantHotspotRow[];
+  };
+  critical_alerts: {
+    unresponsive_7x: SuperAdminCriticalAlertItem[];
+    stalled_negotiations: SuperAdminCriticalAlertItem[];
+    expiring_lpis: SuperAdminCriticalAlertItem[];
+  };
+  filter_options: {
+    executives: string[];
+    sources: string[];
+    states: string[];
+  };
+}
+
+export type ExplorerBucketKey =
+  | 'all'
+  | 'negotiating'
+  | 'lpi_shared'
+  | 'unresponsive_7x'
+  | 'dead'
+  | 'onboarded'
+  | 'unassigned'
+  | 'junk_duplicates';
+
+export interface SuperAdminLeadExplorerRow {
+  id: string;
+  lead_code: string;
+  firm_name: string;
+  contact_person: string;
+  phone_normalized: string;
+  state: string | null;
+  district: string | null;
+  city_town: string | null;
+  source: string;
+  campaign_name?: string | null;
+  meta_campaign_name?: string | null;
+  meta_ad_name?: string | null;
+  executive: string;
+  license_readiness: string;
+  is_booked_district: boolean;
+  stage: LeadStage;
+  days_old: number;
+  days_in_stage: number;
+  consecutive_unanswered_streak: number;
+  last_connected_at?: string | null;
+  last_call_disposition?: string | null;
+  speed_to_lead_mins?: number | null;
+  lpi_number?: string | null;
+  lpi_total: number;
+  first_bill_amount: number;
+  first_bill_source?: string | null;
+  dead_reason_category?: DeadReasonCategory | null;
+  dead_reason_code?: DeadReasonCode | null;
+  dead_note?: string | null;
+  lost_reason?: string | null;
+  demand_notes?: string | null;
+  duplicate_of_lead_id?: string | null;
+  expected_first_order_value: number;
+  created_at: string;
 }
 
 

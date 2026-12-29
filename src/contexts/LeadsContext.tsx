@@ -33,6 +33,7 @@ import {
   normalizeIndianPhone,
 } from '../lib/leadsEngine';
 import { inferDosageForm, loadPcdProductOverrides } from '../lib/pcdUnitEconomics';
+import { getDeadReasonMeta, resolveDeadReasonFromLegacy } from '../lib/superAdminIntelligenceEngine';
 import { upsertStructuredTag } from '../lib/partnerMetadata';
 import { resolveProformaWorkspace, type ProformaWorkspaceMode } from '../lib/partnerProforma';
 import {
@@ -58,6 +59,8 @@ import {
   CompanyPitchAsset,
   ConvertLeadPayload,
   ConvertPartnerPiResult,
+  DeadReasonCategory,
+  DeadReasonCode,
   DistrictAvailabilityInfo,
   Lead,
   LeadActivity,
@@ -117,7 +120,21 @@ interface LeadsContextType {
     newNotes?: string;
   }) => Promise<Lead>;
   toggleLeadDndOptOut: (leadId: string, doNotDisturb: boolean, optOutReason?: string | null) => Promise<Lead>;
-  updateLeadStage: (leadId: string, stage: LeadStage, lostReason?: LeadLostReason | null) => Promise<Lead>;
+  updateLeadStage: (
+    leadId: string,
+    stage: LeadStage,
+    lostReason?: LeadLostReason | null,
+    deadMeta?: {
+      deadReasonCategory?: DeadReasonCategory | null;
+      deadReasonCode?: DeadReasonCode | null;
+      deadNote?: string | null;
+    } | null,
+  ) => Promise<Lead>;
+  markLeadInvalidNumberDead: (params: {
+    leadId: string;
+    notes?: string;
+    durationSeconds?: number;
+  }) => Promise<Lead>;
   reassignLeads: (leadIds: string[], assignedTo: string) => Promise<void>;
   addDemandedMolecule: (leadId: string, molecule: string) => Promise<void>;
   removeDemandedMolecule: (leadId: string, molecule: string) => Promise<void>;
@@ -228,6 +245,10 @@ interface LeadsContextType {
     nextStage?: LeadStage;
     durationSeconds?: number;
     isConnected?: boolean;
+    lostReason?: LeadLostReason | null;
+    deadReasonCategory?: DeadReasonCategory | null;
+    deadReasonCode?: DeadReasonCode | null;
+    deadNote?: string | null;
   }) => Promise<void>;
   rescheduleLeadFollowup: (leadId: string, nextFollowupAt: string) => Promise<Lead>;
   upsertExecutiveTarget: (input: {
@@ -1046,19 +1067,41 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const updateLeadStage = useCallback(
-    async (leadId: string, stage: LeadStage, lostReason?: LeadLostReason | null): Promise<Lead> => {
+    async (
+      leadId: string,
+      stage: LeadStage,
+      lostReason?: LeadLostReason | null,
+      deadMeta?: {
+        deadReasonCategory?: DeadReasonCategory | null;
+        deadReasonCode?: DeadReasonCode | null;
+        deadNote?: string | null;
+      } | null,
+    ): Promise<Lead> => {
       const target = leads.find((l) => l.id === leadId);
       if (!target) throw new Error('Lead not found');
       if (target.stage === 'Converted') throw new Error('Converted leads are read-only.');
 
       const nowIso = new Date().toISOString();
       const clearingHold = target.stage === 'Monopoly Reserved' && stage !== 'Monopoly Reserved';
+      const resolvedDead =
+        stage === 'Lost'
+          ? resolveDeadReasonFromLegacy(lostReason, deadMeta?.deadReasonCategory, deadMeta?.deadReasonCode)
+          : null;
+      const deadSpec = resolvedDead ? getDeadReasonMeta(resolvedDead.code, resolvedDead.category) : null;
+      const effectiveLostReason =
+        stage === 'Lost' ? (lostReason || (deadSpec?.legacyLostReason as LeadLostReason) || 'Other') : null;
+      const cleanDeadNote = stage === 'Lost' ? (deadMeta?.deadNote?.trim() || null) : null;
 
       if (isDemoMode) {
         const updated: Lead = {
           ...target,
           stage,
-          lostReason: stage === 'Lost' ? (lostReason || 'Other') : null,
+          lostReason: effectiveLostReason,
+          deadReasonCategory: stage === 'Lost' ? resolvedDead?.category || null : null,
+          deadReasonCode: stage === 'Lost' ? resolvedDead?.code || null : null,
+          deadNote: cleanDeadNote,
+          markedDeadAt: stage === 'Lost' ? nowIso : null,
+          nextFollowupAt: stage === 'Lost' ? null : target.nextFollowupAt,
           monopolyReservedUntil: clearingHold ? null : target.monopolyReservedUntil,
           territoryLockType: clearingHold ? null : target.territoryLockType,
           updatedAt: nowIso,
@@ -1068,7 +1111,10 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           leadId,
           activityType: 'Stage Change',
           outcome: stage,
-          notes: stage === 'Lost' && lostReason ? `Marked Lost · Reason: ${lostReason}` : `Moved stage to ${stage}`,
+          notes:
+            stage === 'Lost'
+              ? `Marked Dead / Lost · ${deadSpec?.label || effectiveLostReason}${cleanDeadNote ? ` (${cleanDeadNote})` : ''}`
+              : `Moved stage to ${stage}`,
           performedBy: actorName,
           isDemo: true,
           createdAt: nowIso,
@@ -1080,7 +1126,12 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       const updated = await leadsApi.updateLeadInDb(leadId, {
         stage,
-        lostReason: stage === 'Lost' ? (lostReason || 'Other') : null,
+        lostReason: effectiveLostReason,
+        deadReasonCategory: stage === 'Lost' ? resolvedDead?.category || null : null,
+        deadReasonCode: stage === 'Lost' ? resolvedDead?.code || null : null,
+        deadNote: cleanDeadNote,
+        markedDeadAt: stage === 'Lost' ? nowIso : null,
+        ...(stage === 'Lost' ? { nextFollowupAt: null } : {}),
         ...(clearingHold ? { monopolyReservedUntil: null, territoryLockType: null } : {}),
       });
       const act = await leadsApi
@@ -1088,13 +1139,106 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           leadId,
           activityType: 'Stage Change',
           outcome: stage,
-          notes: stage === 'Lost' && lostReason ? `Marked Lost · Reason: ${lostReason}` : `Moved stage to ${stage}`,
+          notes:
+            stage === 'Lost'
+              ? `Marked Dead / Lost · ${deadSpec?.label || effectiveLostReason}${cleanDeadNote ? ` (${cleanDeadNote})` : ''}`
+              : `Moved stage to ${stage}`,
           performedBy: actorName,
           isDemo: false,
         })
         .catch(() => null);
       setLeads((prev) => prev.map((l) => (l.id === leadId ? updated : l)));
       if (act) setLeadActivities((prev) => [act, ...prev]);
+      void logCrmActivity({
+        userName: actorName,
+        workspace: 'leads_acquisition',
+        actionType: 'lead_stage_changed',
+        entityType: 'lead',
+        entityId: leadId,
+        entityName: target.firmName,
+        summaryText: `Stage changed to ${stage}${stage === 'Lost' ? ` (${deadSpec?.label || effectiveLostReason})` : ''}`,
+      }).catch(() => {});
+      return updated;
+    },
+    [leads, isDemoMode, actorName],
+  );
+
+  const markLeadInvalidNumberDead = useCallback(
+    async (params: { leadId: string; notes?: string; durationSeconds?: number }): Promise<Lead> => {
+      const target = leads.find((l) => l.id === params.leadId);
+      if (!target) throw new Error('Lead not found');
+      if (target.stage === 'Converted') throw new Error('Converted leads cannot be marked dead.');
+
+      const nowIso = new Date().toISOString();
+      const firstContactedAt = target.firstContactedAt || nowIso;
+      const cleanNote = params.notes?.trim() || 'Invalid / Wrong Number verified on call';
+      const outcomeLabel = 'Wrong Number / Invalid Lead';
+
+      if (isDemoMode) {
+        const updated: Lead = {
+          ...target,
+          firstContactedAt,
+          stage: 'Lost',
+          lostReason: 'Wrong Number / Invalid Lead',
+          deadReasonCategory: 'contact_junk',
+          deadReasonCode: 'invalid_wrong_number',
+          deadNote: cleanNote,
+          markedDeadAt: nowIso,
+          nextFollowupAt: null,
+          callAttempts: (target.callAttempts || 0) + 1,
+          lastCallDisposition: outcomeLabel,
+          updatedAt: nowIso,
+        };
+        const act: LeadActivity = {
+          id: `demo-la-inv-${Date.now()}`,
+          leadId: target.id,
+          activityType: 'Call',
+          outcome: outcomeLabel,
+          notes: cleanNote,
+          performedBy: actorName,
+          durationSeconds: Math.max(0, Math.round(params.durationSeconds || 0)),
+          isConnected: false,
+          isDemo: true,
+          createdAt: nowIso,
+        };
+        setLeads((prev) => prev.map((l) => (l.id === target.id ? updated : l)));
+        setLeadActivities((prev) => [act, ...prev]);
+        return updated;
+      }
+
+      const updated = await leadsApi.updateLeadInDb(target.id, {
+        firstContactedAt,
+        stage: 'Lost',
+        lostReason: 'Wrong Number / Invalid Lead',
+        deadReasonCategory: 'contact_junk',
+        deadReasonCode: 'invalid_wrong_number',
+        deadNote: cleanNote,
+        markedDeadAt: nowIso,
+        nextFollowupAt: null,
+        callAttempts: (target.callAttempts || 0) + 1,
+        lastCallDisposition: outcomeLabel,
+      });
+      const act = await leadsApi.logLeadActivityInDb({
+        leadId: target.id,
+        activityType: 'Call',
+        outcome: outcomeLabel,
+        notes: cleanNote,
+        performedBy: actorName,
+        durationSeconds: Math.max(0, Math.round(params.durationSeconds || 0)),
+        isConnected: false,
+        isDemo: false,
+      });
+      setLeads((prev) => prev.map((l) => (l.id === target.id ? updated : l)));
+      setLeadActivities((prev) => [act, ...prev]);
+      void logCrmActivity({
+        userName: actorName,
+        workspace: 'leads_acquisition',
+        actionType: 'lead_stage_changed',
+        entityType: 'lead',
+        entityId: target.id,
+        entityName: target.firmName,
+        summaryText: `Marked Dead → Contact Issue (Invalid / Wrong Number): ${cleanNote}`,
+      }).catch(() => {});
       return updated;
     },
     [leads, isDemoMode, actorName],
@@ -1564,6 +1708,10 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       nextStage?: LeadStage;
       durationSeconds?: number;
       isConnected?: boolean;
+      lostReason?: LeadLostReason | null;
+      deadReasonCategory?: DeadReasonCategory | null;
+      deadReasonCode?: DeadReasonCode | null;
+      deadNote?: string | null;
     }) => {
       const target = leads.find((l) => l.id === params.leadId);
       if (!target || target.stage === 'Converted') return;
@@ -1601,8 +1749,24 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       }
 
+      const resolvedDead =
+        resolvedStage === 'Lost'
+          ? resolveDeadReasonFromLegacy(
+              params.lostReason || target.lostReason,
+              params.deadReasonCategory,
+              params.deadReasonCode,
+            )
+          : null;
+      const deadSpec = resolvedDead ? getDeadReasonMeta(resolvedDead.code, resolvedDead.category) : null;
+      const resolvedLostReason =
+        resolvedStage === 'Lost'
+          ? ((params.lostReason || deadSpec?.legacyLostReason || 'Other') as LeadLostReason)
+          : target.lostReason ?? null;
+
       const resolvedFollowup =
-        params.nextFollowupAt !== undefined
+        resolvedStage === 'Lost'
+          ? null
+          : params.nextFollowupAt !== undefined
           ? params.nextFollowupAt
           : params.outcome.startsWith('Busy')
           ? new Date(Date.now() + 2 * 3_600_000).toISOString()
@@ -1635,6 +1799,11 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           slaBreached: target.firstContactedAt ? target.slaBreached : elapsedMins > 15,
           nextFollowupAt: resolvedFollowup,
           stage: resolvedStage,
+          lostReason: resolvedLostReason,
+          deadReasonCategory: resolvedStage === 'Lost' ? resolvedDead?.category || null : target.deadReasonCategory,
+          deadReasonCode: resolvedStage === 'Lost' ? resolvedDead?.code || null : target.deadReasonCode,
+          deadNote: resolvedStage === 'Lost' ? (params.deadNote ?? target.deadNote ?? null) : target.deadNote,
+          markedDeadAt: resolvedStage === 'Lost' ? nowIso : target.markedDeadAt,
           callAttempts: nextAttempts,
           callsConnected: nextConnected,
           lastCallDisposition: params.outcome,
@@ -1666,6 +1835,15 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         slaBreached: target.firstContactedAt ? target.slaBreached : elapsedMins > 15,
         nextFollowupAt: resolvedFollowup,
         stage: resolvedStage,
+        ...(resolvedStage === 'Lost'
+          ? {
+              lostReason: resolvedLostReason,
+              deadReasonCategory: resolvedDead?.category || 'legacy_uncategorized',
+              deadReasonCode: resolvedDead?.code || 'legacy_uncategorized',
+              deadNote: params.deadNote?.trim() || null,
+              markedDeadAt: nowIso,
+            }
+          : {}),
         callAttempts: nextAttempts,
         callsConnected: nextConnected,
         lastCallDisposition: params.outcome,
@@ -3670,6 +3848,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       mergeDuplicateLead,
       toggleLeadDndOptOut,
       updateLeadStage,
+      markLeadInvalidNumberDead,
       reassignLeads,
       addDemandedMolecule,
       removeDemandedMolecule,
@@ -3753,6 +3932,7 @@ export const LeadsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       mergeDuplicateLead,
       toggleLeadDndOptOut,
       updateLeadStage,
+      markLeadInvalidNumberDead,
       reassignLeads,
       addDemandedMolecule,
       removeDemandedMolecule,

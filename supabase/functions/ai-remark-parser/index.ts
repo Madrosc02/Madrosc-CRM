@@ -10,8 +10,15 @@ const corsHeaders = {
 }
 
 interface ParseRequest {
-  action?: 'extract' | 'polish_remark' | 'crm_chat' | 'activity_eod_brief' | 'gemini_generate'
+  action?: 'extract' | 'polish_remark' | 'crm_chat' | 'activity_eod_brief' | 'gemini_generate' | 'acquisition_funnel_brief'
   tier?: 'fast' | 'strategic'
+  dateRangeLabel?: string
+  funnelSummary?: Record<string, unknown>
+  byExecutive?: Array<Record<string, unknown>>
+  bySource?: Array<Record<string, unknown>>
+  deadAutopsy?: Record<string, unknown>
+  vacantHotspots?: Array<Record<string, unknown>>
+  criticalCounts?: Record<string, unknown>
   prompt?: string
   systemInstruction?: string
   responseMimeType?: 'application/json' | 'text/plain'
@@ -527,6 +534,86 @@ Deno.serve(async (req: Request) => {
 
     // Phase 10: AI Daily Audit Brief for /activity Command Center (Admin/Manager only)
     // Strictly grounded in passed sales KPIs — NEVER receives Purchase/Vendor data.
+    if (body?.action === 'acquisition_funnel_brief') {
+      const authHeader = req.headers.get('Authorization') || '';
+      const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
+      const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') || '';
+      if (!authHeader || !supabaseUrl || !supabaseAnonKey) {
+        return new Response(
+          JSON.stringify({ error: 'Authentication required for Super Admin Intelligence' }),
+          { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
+      const authRes = await fetch(`${supabaseUrl}/rest/v1/rpc/is_super_admin_user`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: supabaseAnonKey,
+          Authorization: authHeader,
+        },
+        body: '{}',
+      });
+      const isSuperAdminDb = authRes.ok ? await authRes.json() : false;
+      if (isSuperAdminDb !== true) {
+        return new Response(
+          JSON.stringify({ error: 'Forbidden: Super Admin owner only' }),
+          { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
+      const geminiKey = Deno.env.get('GEMINI_API_KEY') || '';
+      const cleanPayload = {
+        dateRangeLabel: body.dateRangeLabel || 'Active Window',
+        summary: body.funnelSummary || {},
+        byExecutive: (Array.isArray(body.byExecutive) ? body.byExecutive : []).slice(0, 12),
+        bySource: (Array.isArray(body.bySource) ? body.bySource : []).slice(0, 12),
+        deadAutopsy: body.deadAutopsy || {},
+        vacantHotspots: (Array.isArray(body.vacantHotspots) ? body.vacantHotspots : []).slice(0, 10),
+        criticalCounts: body.criticalCounts || {},
+      };
+
+      if (!geminiKey) {
+        return new Response(
+          JSON.stringify({ brief: '', source: 'fallback' }),
+          { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
+      const promptText = `You are the Chief Strategy Officer advising the Founder of Madrosc Pharma (PCD Pharma Franchise CRM, India).
+Analyze these strictly aggregated Acquisition Funnel metrics for "${cleanPayload.dateRangeLabel}" and write an ultra-crisp 5-bullet CEO Action Memo (NO intro, strictly numbered bullets 1 to 5):
+1. Top Ad-Spend Move (compare source First-Bill ROAS, Junk %, Qualified Conv %, and Vacant district demand)
+2. Executive Coaching Priority (compare Connected %, Med Speed-to-Lead, First-Bill ₹, and Dead-Rate outliers)
+3. Dead-Reason Root Cause (check if Price/Rate Mismatch >50% of Commercial Losses vs Eligibility vs 7x Unresponsive)
+4. Immediate Cash / LPI Closing Priority (highlight Stalled Negotiations and Expiring LPIs)
+5. Junk & Breakup Cleanup Action (mention Invalid Numbers & 7x Unresponsive Breakup WhatsApp queue)
+
+IMPORTANT RULES:
+- Never mention PTS, PTR, internal purchase cost, net margin, or manufacturer. Focus on Rate, MRP, First-Bill Revenue, and Monopoly District allotment.
+- Keep total length <= 170 words. Cite exact ₹ figures and percentages from the payload.
+
+AGGREGATE TELEMETRY:
+${JSON.stringify(cleanPayload)}`;
+
+      const aiRes = await callGeminiGenerateContent(
+        geminiKey,
+        {
+          contents: [{ parts: [{ text: promptText }] }],
+          generationConfig: { temperature: 0.25, maxOutputTokens: 450 },
+        },
+        'strategic',
+      );
+
+      return new Response(
+        JSON.stringify({
+          brief: aiRes.text || '',
+          source: aiRes.text ? 'ai' : 'fallback',
+          modelUsed: aiRes.modelUsed || undefined,
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
     if (body?.action === 'activity_eod_brief') {
       // Server-side authorization gate: only active approved Admin/Manager or owner
       const { data: isAllowedAdmin, error: roleCheckErr } = await supabase.rpc(
