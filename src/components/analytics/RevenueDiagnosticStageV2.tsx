@@ -24,12 +24,13 @@ import {
   detectBulkSpike,
   type FourPillarHealth,
 } from '../../lib/analyticsV2Helpers';
-import type { Customer, Invoice, Sale } from '../../types';
+import type { Customer, Invoice, Payment, Sale } from '../../types';
 
 interface RevenueDiagnosticStageV2Props {
   customers: Customer[];
   sales: Sale[];
   invoices: Invoice[];
+  payments?: Payment[];
   monthlyTarget: number;
   mtdBilledRevenue: number;
   health: FourPillarHealth;
@@ -58,6 +59,7 @@ export const RevenueDiagnosticStageV2: React.FC<RevenueDiagnosticStageV2Props> =
   customers,
   sales,
   invoices,
+  payments = [],
   monthlyTarget,
   mtdBilledRevenue,
   health,
@@ -66,6 +68,7 @@ export const RevenueDiagnosticStageV2: React.FC<RevenueDiagnosticStageV2Props> =
   onLaunchReactivation,
 }) => {
   const allowedIds = useMemo(() => new Set(customers.map((c) => c.id)), [customers]);
+  const [showCollections, setShowCollections] = useState(true);
 
   // FULL historical reconciled orders (NOT sliced to selected MTD dateRange!)
   const allScopedOrders = useMemo(
@@ -73,13 +76,21 @@ export const RevenueDiagnosticStageV2: React.FC<RevenueDiagnosticStageV2Props> =
     [sales, invoices, allowedIds],
   );
 
-  // Build true rolling 12-month series from full dataset
+  // Build true rolling 12-month series (Sales vs. Collections) from full dataset
   const monthly12Series = useMemo(() => {
     const now = new Date();
     const byKey = new Map<string, number>();
+    const colByKey = new Map<string, number>();
     for (const o of allScopedOrders) {
       const k = `${o.dateObj.getFullYear()}-${String(o.dateObj.getMonth() + 1).padStart(2, '0')}`;
       byKey.set(k, (byKey.get(k) ?? 0) + o.amount);
+    }
+    for (const pay of payments) {
+      if (pay.isSuperseded || !allowedIds.has(pay.customerId)) continue;
+      const dt = parseLocalDate(pay.date);
+      if (Number.isNaN(dt.getTime())) continue;
+      const k = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+      colByKey.set(k, (colByKey.get(k) ?? 0) + (Number(pay.amount) || 0));
     }
     const curKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     const custMtd = customers.reduce((s, c) => s + (Number(c.salesThisMonth) || 0), 0);
@@ -87,7 +98,7 @@ export const RevenueDiagnosticStageV2: React.FC<RevenueDiagnosticStageV2Props> =
       byKey.set(curKey, custMtd);
     }
 
-    const pts: { label: string; actual: number; target: number; daily: number }[] = [];
+    const pts: { label: string; actual: number; collections: number; target: number; daily: number }[] = [];
     for (let i = 11; i >= 0; i--) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
       const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -95,12 +106,13 @@ export const RevenueDiagnosticStageV2: React.FC<RevenueDiagnosticStageV2Props> =
       pts.push({
         label: d.toLocaleDateString('en-US', { month: 'short', year: '2-digit' }),
         actual,
+        collections: Math.round(colByKey.get(k) ?? 0),
         target: monthlyTarget,
         daily: actual,
       });
     }
     return pts;
-  }, [allScopedOrders, customers, monthlyTarget]);
+  }, [allScopedOrders, payments, allowedIds, customers, monthlyTarget]);
 
   const populatedHistoricalMonths = useMemo(
     () => monthly12Series.filter((p) => p.actual > 0).length,
@@ -128,10 +140,18 @@ export const RevenueDiagnosticStageV2: React.FC<RevenueDiagnosticStageV2Props> =
     });
 
     const rawDaily = new Map<number, number>();
+    const rawDailyCol = new Map<number, number>();
     for (const o of allScopedOrders) {
       const d = o.dateObj;
       if (d.getFullYear() === year && d.getMonth() === month && d.getDate() <= curDay) {
         rawDaily.set(d.getDate(), (rawDaily.get(d.getDate()) ?? 0) + o.amount);
+      }
+    }
+    for (const pay of payments) {
+      if (pay.isSuperseded || !allowedIds.has(pay.customerId)) continue;
+      const d = parseLocalDate(pay.date);
+      if (!Number.isNaN(d.getTime()) && d.getFullYear() === year && d.getMonth() === month && d.getDate() <= curDay) {
+        rawDailyCol.set(d.getDate(), (rawDailyCol.get(d.getDate()) ?? 0) + (Number(pay.amount) || 0));
       }
     }
 
@@ -147,20 +167,25 @@ export const RevenueDiagnosticStageV2: React.FC<RevenueDiagnosticStageV2Props> =
       }
     }
 
+    let cumCol = 0;
     const pts = pacing.points
       .filter((p) => p.dayNum <= pacing.currentDay)
-      .map((p) => ({
-        label: `D${p.dayNum}`,
-        actual: p.actual ?? 0,
-        daily: rawDaily.get(p.dayNum) ?? 0,
-        target: p.target,
-      }));
+      .map((p) => {
+        cumCol += rawDailyCol.get(p.dayNum) ?? 0;
+        return {
+          label: `D${p.dayNum}`,
+          actual: p.actual ?? 0,
+          collections: Math.round(cumCol),
+          daily: rawDaily.get(p.dayNum) ?? 0,
+          target: p.target,
+        };
+      });
 
     return {
       dailySeries: pts,
       bulkSpike: detectBulkSpike(dailyForSpike),
     };
-  }, [customers, sales, invoices, monthlyTarget, mtdBilledRevenue, allScopedOrders]);
+  }, [customers, sales, invoices, payments, allowedIds, monthlyTarget, mtdBilledRevenue, allScopedOrders]);
 
   const activeSeries = mode === 'monthly12' ? monthly12Series : dailySeries;
 
@@ -243,17 +268,39 @@ export const RevenueDiagnosticStageV2: React.FC<RevenueDiagnosticStageV2Props> =
           </div>
         </div>
 
-        {/* Legend Strip */}
-        <div className="shrink-0 flex items-center gap-4 px-4 pt-2.5 text-[11px] text-slate-600 dark:text-slate-400">
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <span className="size-2.5 rounded-sm bg-[#1E3A8A] dark:bg-blue-500" />
-            {mode === 'daily_bars' ? 'Daily Billed' : mode === 'daily_cum' ? 'Cumulative MTD' : 'Monthly Billed'}
-          </span>
-          {mode !== 'daily_bars' && (
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-3.5 border-t-2 border-dashed border-slate-400" />
-              {mode === 'daily_cum' ? 'Seasonal Target Pacing' : 'Monthly Target'}
+        {/* Legend Strip + Collections Toggle */}
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 pt-2.5 text-[11px] text-slate-600 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <span className="size-2.5 rounded-sm bg-[#1E3A8A] dark:bg-blue-500" />
+              {mode === 'daily_bars' ? 'Daily Billed' : mode === 'daily_cum' ? 'Cumulative MTD' : 'Monthly Billed'}
             </span>
+            {mode !== 'daily_bars' && showCollections && (
+              <span className="inline-flex items-center gap-1.5 font-medium text-teal-700 dark:text-teal-400">
+                <span className="size-2.5 rounded-full bg-[#0D9488]" />
+                Collections
+              </span>
+            )}
+            {mode !== 'daily_bars' && (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3.5 border-t-2 border-dashed border-slate-400" />
+                {mode === 'daily_cum' ? 'Seasonal Target Pacing' : 'Monthly Target'}
+              </span>
+            )}
+          </div>
+          {mode !== 'daily_bars' && (
+            <button
+              type="button"
+              onClick={() => setShowCollections((v) => !v)}
+              className={cn(
+                'rounded-full border px-2 py-0.5 text-[10px] font-bold cursor-pointer transition-colors',
+                showCollections
+                  ? 'border-teal-300 bg-teal-50 text-teal-800 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-300'
+                  : 'border-slate-200 bg-white text-slate-500 dark:border-slate-700 dark:bg-slate-800',
+              )}
+            >
+              {showCollections ? 'Collections: ON' : 'Collections: OFF'}
+            </button>
           )}
         </div>
 
@@ -339,9 +386,11 @@ export const RevenueDiagnosticStageV2: React.FC<RevenueDiagnosticStageV2Props> =
                       formatINR(Number(value) || 0),
                       name === 'actual'
                         ? mode === 'daily_cum' ? 'Cumulative MTD' : 'Monthly Billed'
-                        : name === 'target'
-                          ? 'Target'
-                          : 'Daily Billed',
+                        : name === 'collections'
+                          ? 'Collections'
+                          : name === 'target'
+                            ? 'Target'
+                            : 'Daily Billed',
                     ]}
                   />
                   <Area
@@ -352,6 +401,16 @@ export const RevenueDiagnosticStageV2: React.FC<RevenueDiagnosticStageV2Props> =
                     fill="url(#an-rev-area)"
                     activeDot={{ r: 5 }}
                   />
+                  {showCollections && (
+                    <Line
+                      type="monotone"
+                      dataKey="collections"
+                      stroke="#0D9488"
+                      strokeWidth={2.25}
+                      dot={{ r: 2.5, fill: '#0D9488' }}
+                      activeDot={{ r: 4.5 }}
+                    />
+                  )}
                   <Line
                     type="monotone"
                     dataKey="target"

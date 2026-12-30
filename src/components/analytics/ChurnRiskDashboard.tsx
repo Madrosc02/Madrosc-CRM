@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AlertTriangle, PhoneCall, ShieldCheck } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
 import { Customer, Sale } from '../../types';
 import {
@@ -8,6 +9,7 @@ import {
     buildReconciledOrders,
 } from '../../lib/analyticsHubEngine';
 import { computeTrueLastBilled } from '../../lib/analyticsV2Helpers';
+import { smartCleanFirmName } from '../../lib/executiveDeskEngine';
 import { formatINR, formatLakhs } from '../../lib/currencyFormat';
 
 interface ChurnRiskDashboardProps {
@@ -79,28 +81,40 @@ const ChurnRiskDashboard: React.FC<ChurnRiskDashboardProps> = ({ sales, filtered
     const displayList = showAll ? highRiskCustomers : highRiskCustomers.slice(0, 5);
 
     if (highRiskCustomers.length === 0) {
+        const openReceivables = activeCustomers.reduce((s, c) => s + Math.max(0, Number(c.outstandingBalance) || 0), 0);
+        const zeroOrderMtd = activeCustomers.filter(c => (Number(c.salesThisMonth) || 0) === 0).length;
         return (
-            <div className="card-base p-8 bg-gradient-to-r from-emerald-50 via-teal-50 to-green-50 dark:from-emerald-900/20 dark:via-teal-900/20 dark:to-green-900/20 border-l-4 border-l-emerald-500 overflow-hidden relative group">
-                <div className="absolute top-0 right-0 -mt-8 -mr-8 w-32 h-32 bg-emerald-500/10 rounded-full blur-2xl group-hover:bg-emerald-500/20 transition-all duration-500"></div>
-                <div className="absolute bottom-0 left-0 -mb-8 -ml-8 w-24 h-24 bg-teal-500/10 rounded-full blur-xl group-hover:bg-teal-500/20 transition-all duration-500"></div>
-
-                <div className="relative flex flex-col items-center text-center">
-                    <div className="w-16 h-16 rounded-full bg-white dark:bg-gray-800 shadow-md flex items-center justify-center text-emerald-500 mb-4 border border-emerald-100 dark:border-emerald-800/50">
-                        <i className="fas fa-shield-check text-3xl"></i>
-                    </div>
-                    <h3 className="text-xl font-black text-emerald-900 dark:text-emerald-100 tracking-tight">Optimal Retention Health</h3>
-                    <p className="text-emerald-700 dark:text-emerald-300 mt-2 max-w-md mx-auto text-sm">
-                        Zero high-risk churn or 31d+ overdue escalation indicators detected in this cohort. Engagement and reorder cycles are healthy.
-                    </p>
-
-                    <div className="mt-6 flex gap-4">
-                        <div className="px-4 py-2 bg-white/60 dark:bg-gray-900/40 rounded-lg border border-emerald-200/50 dark:border-emerald-700/30">
-                            <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider mb-1">Active Partners</div>
-                            <div className="text-lg font-bold text-gray-900 dark:text-white">{activeCustomers.filter(c => c.tier !== 'Dead').length}</div>
+            <div className="rounded-xl p-6 bg-gradient-to-r from-emerald-50 via-teal-50/70 to-sky-50/50 dark:from-emerald-950/30 dark:via-teal-950/20 dark:to-slate-900 border border-emerald-200/80 dark:border-emerald-900/60 border-l-4 border-l-emerald-600">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="flex items-start gap-3.5">
+                        <div className="size-12 shrink-0 rounded-xl bg-white dark:bg-emerald-950/60 shadow-xs flex items-center justify-center text-emerald-600 dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-800/60">
+                            <ShieldCheck className="size-6" />
                         </div>
-                        <div className="px-4 py-2 bg-white/60 dark:bg-gray-900/40 rounded-lg border border-emerald-200/50 dark:border-emerald-700/30">
-                            <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider mb-1">Risk Status</div>
-                            <div className="text-lg font-bold text-gray-900 dark:text-white">Secure</div>
+                        <div>
+                            <h3 className="text-base font-bold text-emerald-950 dark:text-emerald-100 tracking-tight">
+                                No Critical Churn Escalations Detected
+                            </h3>
+                            <p className="text-xs text-emerald-800/85 dark:text-emerald-300/90 mt-1 max-w-xl leading-relaxed">
+                                Zero accounts currently breach the high-risk 31d+ overdue &amp; silence score threshold.
+                                {zeroOrderMtd > 0 || openReceivables > 0
+                                    ? ` Still monitor ${zeroOrderMtd} zero-order MTD partners and ${formatLakhs(openReceivables)} in open current receivables below.`
+                                    : ' Engagement and reorder cycles are healthy.'}
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2.5 shrink-0 tabular-nums">
+                        <div className="px-3.5 py-2 bg-white/85 dark:bg-slate-900/60 rounded-lg border border-emerald-200/70 dark:border-emerald-800/40 text-center min-w-[92px]">
+                            <div className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">Active Base</div>
+                            <div className="text-lg font-bold text-slate-900 dark:text-white">{activeCustomers.filter(c => c.tier !== 'Dead').length}</div>
+                        </div>
+                        <div className="px-3.5 py-2 bg-white/85 dark:bg-slate-900/60 rounded-lg border border-amber-200/70 dark:border-amber-800/40 text-center min-w-[92px]">
+                            <div className="text-[10px] font-bold text-amber-700 dark:text-amber-400 uppercase tracking-wider">Zero MTD</div>
+                            <div className="text-lg font-bold text-slate-900 dark:text-white">{zeroOrderMtd}</div>
+                        </div>
+                        <div className="px-3.5 py-2 bg-white/85 dark:bg-slate-900/60 rounded-lg border border-blue-200/70 dark:border-blue-800/40 text-center min-w-[100px]">
+                            <div className="text-[10px] font-bold text-[#1E3A8A] dark:text-blue-400 uppercase tracking-wider">Open AR</div>
+                            <div className="text-lg font-bold text-slate-900 dark:text-white">{formatLakhs(openReceivables)}</div>
                         </div>
                     </div>
                 </div>
@@ -113,7 +127,7 @@ const ChurnRiskDashboard: React.FC<ChurnRiskDashboardProps> = ({ sales, filtered
             <div className="flex flex-col md:flex-row md:items-center justify-between mb-6 gap-4">
                 <div>
                     <h3 className="text-xl font-bold text-[var(--text-primary-light)] dark:text-[var(--text-primary-dark)] flex items-center gap-2">
-                        <i className="fas fa-exclamation-triangle text-red-500"></i>
+                        <AlertTriangle className="size-5 text-red-500" />
                         Churn Risk Alert
                     </h3>
                     <p className="text-sm text-[var(--text-secondary-light)] dark:text-[var(--text-secondary-dark)] mt-1">
@@ -142,7 +156,7 @@ const ChurnRiskDashboard: React.FC<ChurnRiskDashboardProps> = ({ sales, filtered
                                         onClick={() => openDetailModal(risk.customer, 'actions')}
                                         className="font-semibold text-slate-900 dark:text-slate-100 hover:text-blue-600 text-left cursor-pointer"
                                     >
-                                        {risk.customerName}
+                                        {smartCleanFirmName(risk.customerName)}
                                     </button>
                                     <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300">
                                         Risk: {risk.riskScore}%
@@ -155,8 +169,8 @@ const ChurnRiskDashboard: React.FC<ChurnRiskDashboardProps> = ({ sales, filtered
                                 </div>
                                 <div className="text-xs text-rose-700 dark:text-rose-300 mt-1 flex flex-wrap gap-2">
                                     {risk.factors.map((factor, i) => (
-                                        <span key={i} className="flex items-center gap-1">
-                                            <i className="fas fa-circle text-[5px]"></i> {factor}
+                                        <span key={i} className="flex items-center gap-1.5">
+                                            <span className="size-1.5 rounded-full bg-rose-500" /> {factor}
                                         </span>
                                     ))}
                                 </div>
@@ -181,7 +195,7 @@ const ChurnRiskDashboard: React.FC<ChurnRiskDashboardProps> = ({ sales, filtered
                                     className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition-colors shadow-xs cursor-pointer inline-flex items-center gap-1.5"
                                     title={callCtx?.bannerText}
                                 >
-                                    <i className="fas fa-headset"></i>
+                                    <PhoneCall className="size-3.5" />
                                     <span>Recover in Call Mode</span>
                                 </button>
                             </div>

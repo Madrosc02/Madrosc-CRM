@@ -8,6 +8,8 @@ import {
   computeGranularPartnerAging,
 } from '../../lib/analyticsHubEngine';
 import { formatINR } from '../../lib/currencyFormat';
+import { formatCleanLocation } from '../../lib/analyticsV2Helpers';
+import { smartCleanFirmName } from '../../lib/executiveDeskEngine';
 import type { Customer } from '../../types';
 import { useAnalyticsDrilldown } from './AnalyticsDrilldownContext';
 
@@ -112,10 +114,10 @@ const PharmaRiskAndSkuTables: React.FC<PharmaRiskAndSkuTablesProps> = ({ custome
                             className="text-left group cursor-pointer"
                           >
                             <div className="font-semibold text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400">
-                              {row.customerName}
+                              {smartCleanFirmName(row.customerName)}
                             </div>
                             <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                              {row.district}, {row.state}
+                              {formatCleanLocation(row.district, row.state)}
                             </div>
                           </button>
                         </td>

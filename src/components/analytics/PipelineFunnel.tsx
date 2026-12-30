@@ -64,7 +64,7 @@ const PipelineFunnel: React.FC<PipelineFunnelProps> = ({ filteredCustomers }) =>
             Repeat Partner Orders (Period)
           </span>
           <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-            {pipeline.openQuotesCount} active PTR quote{pipeline.openQuotesCount === 1 ? '' : 's'}
+            {pipeline.openQuotesCount} active Rate quote{pipeline.openQuotesCount === 1 ? '' : 's'}
           </span>
         </div>
         <div className="grid grid-cols-3 gap-3 text-xs">

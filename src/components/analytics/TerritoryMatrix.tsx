@@ -2,8 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Customer } from '../../types';
 import { useApp } from '../../contexts/AppContext';
 import { computeStateDivisionMatrix } from '../../lib/analyticsHubEngine';
-import { normalizeTerritoryName } from '../../lib/commercialCockpitHelpers';
-import { formatINR } from '../../lib/currencyFormat';
+import { formatINR, formatLakhs } from '../../lib/currencyFormat';
 import { useAnalyticsDrilldown } from './AnalyticsDrilldownContext';
 
 interface TerritoryMatrixProps {
@@ -11,30 +10,38 @@ interface TerritoryMatrixProps {
 }
 
 const TrendSparkline: React.FC<{ data: number[] }> = ({ data }) => {
-    if (!data || data.length === 0) return <span>-</span>;
+    if (!data || data.length === 0 || data.every((v) => v <= 0)) {
+        return <span className="text-slate-300 dark:text-slate-600">—</span>;
+    }
     const max = Math.max(...data) || 1;
     const min = Math.min(...data);
     const range = max - min || 1;
 
     const points = data.map((val, i) => {
-        const x = (i / (data.length - 1)) * 40;
-        const y = 20 - ((val - min) / range) * 20;
+        const x = data.length === 1 ? 24 : (i / (data.length - 1)) * 48;
+        const y = max === min ? 10 : 18 - ((val - min) / range) * 16;
         return `${x},${y}`;
     }).join(' ');
 
     const isPositive = data[data.length - 1] >= data[0];
+    const stroke = isPositive ? '#10B981' : '#EF4444';
+    const lastX = 48;
+    const lastY = max === min ? 10 : 18 - ((data[data.length - 1] - min) / range) * 16;
 
     return (
-        <svg width="40" height="20" className="inline-block overflow-visible">
-            <polyline
-                points={points}
-                fill="none"
-                stroke={isPositive ? '#10B981' : '#EF4444'}
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-            />
-        </svg>
+        <span title={`6M billing trend: ${data.map((v) => formatLakhs(v)).join(' → ')}`}>
+            <svg width="52" height="22" className="inline-block overflow-visible">
+                <polyline
+                    points={points}
+                    fill="none"
+                    stroke={stroke}
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                />
+                <circle cx={lastX} cy={lastY} r="2.2" fill={stroke} />
+            </svg>
+        </span>
     );
 };
 
@@ -55,7 +62,7 @@ const TerritoryMatrix: React.FC<TerritoryMatrixProps> = ({ customers }) => {
         });
         const list = result.states.map(s => ({
             ...s,
-            displayState: normalizeTerritoryName(s.state),
+            displayState: s.state,
         }));
         if (!hideInactive) return { visible: list, hiddenCount: 0 };
         const visible = list.filter(s => s.revenue > 0 || s.customersCount > 0);

@@ -50,48 +50,59 @@ const WinLossAnalysis: React.FC<WinLossAnalysisProps> = ({ filteredCustomers }) 
         </div>
       </div>
 
-      <div className="flex-1 min-h-[250px] relative">
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={lossDrivers} layout="vertical" margin={{ top: 0, right: 30, left: 10, bottom: 0 }}>
-            <XAxis type="number" hide allowDecimals={false} />
-            <YAxis
-              dataKey="reason"
-              type="category"
-              axisLine={false}
-              tickLine={false}
-              tick={{ fontSize: 12, fill: '#64748B' }}
-              width={165}
-            />
-            <Tooltip
-              cursor={{ fill: 'transparent' }}
-              contentStyle={{
-                borderRadius: '12px',
-                border: '1px solid #e2e8f0',
-                boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.1)',
-              }}
-              formatter={(value: any) => [`${value} Signals`, 'Partners / Remarks']}
-            />
-            <Bar
-              dataKey="count"
-              radius={[0, 4, 4, 0]}
-              barSize={24}
-              label={{ position: 'right', fill: '#64748B', fontSize: 12, fontWeight: 'bold' }}
-            >
-              {lossDrivers.map((entry, index) => (
-                <Cell key={`cell-${index}`} fill={entry.color} />
-              ))}
-            </Bar>
-          </BarChart>
-        </ResponsiveContainer>
+      <div className="h-[260px] w-full relative">
+        {lossDrivers.length === 0 ? (
+          <div className="flex h-full items-center justify-center rounded-xl border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-500">
+            No order-drop signals logged yet.
+          </div>
+        ) : (
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={lossDrivers} layout="vertical" margin={{ top: 4, right: 36, left: 10, bottom: 4 }}>
+              <XAxis type="number" hide allowDecimals={false} domain={[0, Math.max(1, ...lossDrivers.map((d) => d.count))]} />
+              <YAxis
+                dataKey="reason"
+                type="category"
+                axisLine={false}
+                tickLine={false}
+                tick={{ fontSize: 12, fill: '#64748B', fontWeight: 500 }}
+                width={175}
+              />
+              <Tooltip
+                cursor={{ fill: 'rgba(148, 163, 184, 0.08)' }}
+                contentStyle={{
+                  borderRadius: '10px',
+                  border: '1px solid #e2e8f0',
+                  boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.1)',
+                  fontSize: '12px',
+                }}
+                formatter={(value: any) => [`${value} Signal${Number(value) === 1 ? '' : 's'}`, 'Partners / Remarks']}
+              />
+              <Bar
+                dataKey="count"
+                radius={[0, 6, 6, 0]}
+                barSize={24}
+                background={{ fill: 'rgba(148, 163, 184, 0.14)', radius: 6 }}
+                label={{ position: 'right', fill: '#475569', fontSize: 12, fontWeight: 700 }}
+              >
+                {lossDrivers.map((entry, index) => (
+                  <Cell key={`cell-${index}`} fill={entry.count > 0 ? entry.color : '#CBD5E1'} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        )}
       </div>
 
-      <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex justify-between items-center text-sm">
-        <span className="text-slate-500 dark:text-slate-400 font-medium">
-          Total Tracked Drop Signals:
+      <div className="mt-4 pt-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap justify-between items-center gap-2 text-xs">
+        <span className="text-slate-500 dark:text-slate-400">
+          {totalDropSignals === 0
+            ? 'Clean pipeline — zero active order blockers flagged.'
+            : 'Signals aggregated from Credit Hold flags, GapReason tags & call remarks.'}
         </span>
-        <span className="font-bold text-rose-600 dark:text-rose-400 text-lg tabular-nums">
-          {totalDropSignals}
-        </span>
+        <div className="inline-flex items-center gap-2 tabular-nums">
+          <span className="text-slate-500 dark:text-slate-400 font-medium">Total Signals:</span>
+          <span className="font-bold text-rose-600 dark:text-rose-400 text-base">{totalDropSignals}</span>
+        </div>
       </div>
     </div>
   );

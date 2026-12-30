@@ -7,7 +7,8 @@ import {
   computeExecutiveLeaderboard,
   computeUnifiedPeriodMetrics,
 } from '../../lib/analyticsHubEngine';
-import { formatINR } from '../../lib/currencyFormat';
+import { friendlyExecName } from '../../lib/executiveDeskEngine';
+import { formatINR, formatLakhs } from '../../lib/currencyFormat';
 import type { Customer } from '../../types';
 import { useAnalyticsDrilldown } from '../analytics/AnalyticsDrilldownContext';
 
@@ -28,7 +29,7 @@ export default function SalesRepLeaderboard({ filteredCustomers }: SalesRepLeade
   } = useApp();
   const scopedCustomers = filteredCustomers ?? allCustomers;
 
-  const repData = useMemo(() => {
+  const { repData, unifiedPeriodRevenue, repSumRevenue, repSumQuota } = useMemo(() => {
     const unified = computeUnifiedPeriodMetrics({
       allCustomers,
       scopedCustomers,
@@ -37,7 +38,7 @@ export default function SalesRepLeaderboard({ filteredCustomers }: SalesRepLeade
       userSettings,
       dateRange: analyticsFilters.dateRange,
     });
-    return computeExecutiveLeaderboard({
+    const rows = computeExecutiveLeaderboard({
       customers: scopedCustomers,
       sales,
       invoices,
@@ -45,6 +46,12 @@ export default function SalesRepLeaderboard({ filteredCustomers }: SalesRepLeade
       quotes,
       monthlyTarget: unified.monthlyTarget,
     });
+    return {
+      repData: rows,
+      unifiedPeriodRevenue: unified.periodRevenue,
+      repSumRevenue: rows.reduce((s, r) => s + r.revenue, 0),
+      repSumQuota: rows.reduce((s, r) => s + r.quota, 0),
+    };
   }, [allCustomers, scopedCustomers, sales, invoices, remarks, quotes, userSettings, analyticsFilters.dateRange]);
 
   const handleExport = () => {
@@ -107,73 +114,80 @@ export default function SalesRepLeaderboard({ filteredCustomers }: SalesRepLeade
         </button>
       </div>
 
-      <div className="flex-1 min-w-0">
-        <table className="w-full text-xs">
-          <thead>
-            <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              <th className="text-left py-2.5 px-2 font-semibold">#</th>
-              <th className="text-left py-2.5 px-2 font-semibold">Executive</th>
-              <th className="text-right py-2.5 px-2 font-semibold">Connected Calls</th>
-              <th className="text-right py-2.5 px-2 font-semibold">WA Catalogs</th>
-              <th className="text-right py-2.5 px-2 font-semibold">Quotes → Orders</th>
-              <th className="text-left py-2.5 px-3 font-semibold min-w-[170px]">Visual Quota Bar</th>
-              <th className="text-right py-2.5 px-2 font-semibold">MTD Revenue</th>
+      <div className="flex-1 min-w-0 overflow-x-auto">
+        <table className="w-full min-w-[780px] text-xs">
+          <thead className="border-y border-[#C7D9F2] bg-[#EBF2FC] text-[10.5px] font-semibold uppercase tracking-wider text-[#1E3A5F] dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200">
+            <tr>
+              <th className="text-left py-2.5 px-2.5 font-semibold">#</th>
+              <th className="text-left py-2.5 px-2.5 font-semibold">Executive</th>
+              <th className="text-right py-2.5 px-2.5 font-semibold">Connected</th>
+              <th className="text-right py-2.5 px-2.5 font-semibold">WA</th>
+              <th className="text-right py-2.5 px-2.5 font-semibold">Quotes → Orders</th>
+              <th className="text-right py-2.5 px-2.5 font-semibold">Monthly Quota</th>
+              <th className="text-left py-2.5 px-3 font-semibold min-w-[155px]">Attainment</th>
+              <th className="text-right py-2.5 px-2.5 font-semibold">Gap / Surplus</th>
+              <th className="text-right py-2.5 px-2.5 font-semibold">MTD Revenue</th>
             </tr>
           </thead>
           <tbody>
             {repData.length === 0 ? (
               <tr>
-                <td colSpan={7} className="py-8 text-center text-slate-400 text-xs">
+                <td colSpan={9} className="py-8 text-center text-slate-400 text-xs">
                   No inside-sales executive assignments found for current filters.
                 </td>
               </tr>
             ) : (
-              repData.map((rep) => (
+              repData.map((rep) => {
+                const gap = rep.quota - rep.revenue;
+                return (
                 <tr
                   key={rep.name}
                   onClick={() => drilldown?.openDrilldown({ kind: 'executive', executive: rep })}
                   className="border-b border-slate-100 dark:border-slate-800/70 hover:bg-blue-50/40 dark:hover:bg-[#141e33] transition-colors cursor-pointer group"
                 >
-                  <td className="py-3 px-2">
+                  <td className="py-3 px-2.5">
                     <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70 dark:bg-amber-900/30 dark:text-amber-300 font-semibold text-[11px] tabular-nums">
                       {rep.rank}
                     </span>
                   </td>
-                  <td className="py-3 px-2">
+                  <td className="py-3 px-2.5">
                     <div className="flex items-center gap-2.5">
                       <span className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-blue-50 text-blue-700 border border-blue-200/70 dark:bg-[#1b2845] dark:text-blue-300 font-semibold text-xs shrink-0">
                         {rep.initials}
                       </span>
                       <div>
                         <span className="font-semibold text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 block whitespace-nowrap">
-                          {rep.name}
+                          {friendlyExecName(rep.name)}
                         </span>
                         <span className="text-[11px] text-slate-500 dark:text-slate-400 block whitespace-nowrap">
-                          {rep.role} · {rep.territoryDesk} · {rep.activeAccounts}/{rep.totalAccounts} active
+                          {rep.role} · {rep.activeAccounts}/{rep.totalAccounts} active
                         </span>
                       </div>
                     </div>
                   </td>
-                  <td className="py-3 px-2 text-right tabular-nums">
+                  <td className="py-3 px-2.5 text-right tabular-nums">
                     <span className="inline-flex items-center gap-1 font-semibold text-slate-800 dark:text-slate-200">
                       <PhoneCall className="w-3 h-3 text-blue-500" />
                       {rep.connectedCalls30d}
                     </span>
                   </td>
-                  <td className="py-3 px-2 text-right tabular-nums">
+                  <td className="py-3 px-2.5 text-right tabular-nums">
                     <span className="inline-flex items-center gap-1 font-semibold text-slate-800 dark:text-slate-200">
                       <MessageCircle className="w-3 h-3 text-emerald-500" />
                       {rep.whatsappCatalogs30d}
                     </span>
                   </td>
-                  <td className="py-3 px-2 text-right tabular-nums">
+                  <td className="py-3 px-2.5 text-right tabular-nums">
                     <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/70 dark:bg-[#1b2845] dark:text-indigo-300 dark:border-indigo-500/30">
                       {rep.quoteToOrderPct}%
                     </span>
                   </td>
+                  <td className="py-3 px-2.5 text-right font-semibold text-slate-700 dark:text-slate-300 tabular-nums font-mono whitespace-nowrap">
+                    {rep.quota > 0 ? formatLakhs(rep.quota) : '—'}
+                  </td>
                   <td className="py-3 px-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="flex-1 h-2 bg-slate-100 dark:bg-[#1b2845] rounded-full overflow-hidden min-w-[90px]">
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1 h-2 bg-slate-100 dark:bg-[#1b2845] rounded-full overflow-hidden min-w-[78px]">
                         <div
                           className={`h-full rounded-full transition-all ${
                             rep.quotaPct >= 100
@@ -186,18 +200,41 @@ export default function SalesRepLeaderboard({ filteredCustomers }: SalesRepLeade
                         />
                       </div>
                       <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 tabular-nums w-11 text-right">
-                        {rep.quotaPct}%
+                        {rep.quota > 0 ? `${rep.quotaPct}%` : '—'}
                       </span>
                     </div>
                   </td>
-                  <td className="py-3 px-2 text-right font-semibold text-slate-900 dark:text-slate-100 tabular-nums font-mono whitespace-nowrap">
+                  <td className="py-3 px-2.5 text-right font-bold tabular-nums font-mono whitespace-nowrap">
+                    {rep.quota <= 0 ? (
+                      <span className="text-slate-400">—</span>
+                    ) : gap <= 0 ? (
+                      <span className="text-emerald-600 dark:text-emerald-400">+{formatLakhs(Math.abs(gap))}</span>
+                    ) : (
+                      <span className="text-rose-600 dark:text-rose-400">−{formatLakhs(gap)}</span>
+                    )}
+                  </td>
+                  <td className="py-3 px-2.5 text-right font-semibold text-slate-900 dark:text-slate-100 tabular-nums font-mono whitespace-nowrap">
                     {formatINR(rep.revenue)}
                   </td>
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>
+      </div>
+
+      {/* Honest Reconciliation Footer */}
+      <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+        <span>
+          Customer MTD Sum: <strong className="text-slate-800 dark:text-slate-200">{formatINR(repSumRevenue)}</strong> · Quotas Assigned:{' '}
+          <strong className="text-slate-800 dark:text-slate-200">{formatLakhs(repSumQuota)}</strong>
+        </span>
+        {Math.abs(unifiedPeriodRevenue - repSumRevenue) >= 1000 && (
+          <span className="rounded-full border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/40 px-2.5 py-0.5 font-semibold text-amber-800 dark:text-amber-300">
+            Invoice Ledger Period Total: {formatINR(unifiedPeriodRevenue)} (Δ {formatINR(unifiedPeriodRevenue - repSumRevenue)} timing/ledger sync)
+          </span>
+        )}
       </div>
     </div>
   );

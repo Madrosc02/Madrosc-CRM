@@ -4,6 +4,7 @@ import { BarChart3, DollarSign, Users, MapPin } from 'lucide-react';
 export interface AnalyticsTabsProps {
   activeTab: string;
   setActiveTab: (tabId: string) => void;
+  variant?: 'default' | 'hero';
 }
 
 const tabs = [
@@ -45,7 +46,33 @@ const tabs = [
   },
 ];
 
-export function AnalyticsTabs({ activeTab, setActiveTab }: AnalyticsTabsProps) {
+export function AnalyticsTabs({ activeTab, setActiveTab, variant = 'default' }: AnalyticsTabsProps) {
+  if (variant === 'hero') {
+    return (
+      <div className="flex flex-wrap items-center p-1 bg-black/25 border border-white/15 rounded-xl w-fit gap-1 backdrop-blur-xs">
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all duration-150 cursor-pointer whitespace-nowrap ${
+                isActive
+                  ? 'bg-white text-[#0F1E3D] shadow-sm'
+                  : 'text-sky-100/85 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-wrap items-center p-1.5 bg-slate-100/85 dark:bg-[#0b1120]/90 backdrop-blur-sm border border-slate-200/80 dark:border-slate-800 rounded-xl w-fit mb-5 gap-1.5 shadow-xs">
       {tabs.map((tab) => {

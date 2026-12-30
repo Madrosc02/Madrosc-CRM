@@ -36,6 +36,7 @@ import {
 import { computeReceivablesAgingBuckets } from '../../lib/commercialOverviewMetrics';
 import { computeSeasonalPacingTarget } from '../../lib/pacingAndRouting';
 import { formatLakhs } from '../../lib/currencyFormat';
+import { getIndianFyInfo, smartCleanFirmName } from '../../lib/executiveDeskEngine';
 
 // Lazy load heavy chart components
 const CustomerPerformanceDetail = lazy(() => import('./CustomerPerformanceDetail'));
@@ -139,7 +140,7 @@ const AnalyticsPage: React.FC = () => {
         return customers.filter(c => {
             if (globalTier !== 'all' && c.tier !== globalTier) return false;
             if (globalState !== 'all') {
-                const canonical = resolveMasterStateName(c.state);
+                const canonical = resolveMasterStateName(c.state, c.district);
                 if (canonical !== globalState) return false;
             }
             if (districtFilter !== 'all') {
@@ -296,7 +297,7 @@ const AnalyticsPage: React.FC = () => {
     const inspectedStateSummary = useMemo(() => {
         const masterDistricts = indianStatesAndDistricts[territoryInspectorState] || [];
         const matchedPartners = customers.filter(
-            c => resolveMasterStateName(c.state) === territoryInspectorState
+            c => resolveMasterStateName(c.state, c.district) === territoryInspectorState
         );
         const occupiedSet = new Set(
             matchedPartners.map(c => (c.district || '').trim().toLowerCase()).filter(Boolean)
@@ -356,6 +357,8 @@ const AnalyticsPage: React.FC = () => {
         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
 
+    const fyInfo = useMemo(() => getIndianFyInfo(new Date()), []);
+
     if (loading) {
         return <DashboardSkeleton />;
     }
@@ -364,32 +367,53 @@ const AnalyticsPage: React.FC = () => {
         <div className="w-full min-w-0 max-w-full rounded-2xl bg-[#F3F6FA] dark:bg-[#070D19] p-1 md:p-2 -mx-1 md:-mx-2 space-y-3.5">
             {/* Main Content Area */}
             <div className="w-full max-w-full space-y-3.5 min-w-0">
-                {/* ZONE 1 Row 1: Compact Header + 4-Tab Switcher */}
-                <div className="flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="min-w-0">
-                        <h1 className="text-[17px] font-bold text-slate-900 dark:text-slate-100 tracking-tight leading-tight whitespace-nowrap">
-                            Analytics Hub
-                        </h1>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                            Reconciled inside-sales &amp; franchise intelligence · {activeScopeLabel}
-                        </p>
+                {/* ZONE 1 Row 1: Deep Midnight Sapphire Executive Hero + 4-Tab Switcher */}
+                <header className="rounded-2xl border border-[#264785] bg-gradient-to-r from-[#0F1E3D] via-[#162C56] to-[#1B3A6B] px-4 py-3.5 sm:px-5 text-white shadow-md">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <span className="rounded-full bg-white/15 border border-white/20 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-sky-100">
+                                    Analytics Hub
+                                </span>
+                                <span className="rounded-full bg-blue-400/20 border border-blue-300/30 px-2 py-0.5 text-[10px] font-semibold text-sky-100 tabular-nums">
+                                    {fyInfo.fyLabel} · Q{fyInfo.quarter}
+                                </span>
+                                <span className="text-[11px] text-sky-200/85 tabular-nums">
+                                    {v2Metrics.unified.activeAccountCount}/{v2Metrics.unified.totalAccountCount} active · {formatLakhs(v2Metrics.unified.periodRevenue)} billed
+                                </span>
+                            </div>
+                            <h1 className="mt-1 text-lg sm:text-xl font-bold tracking-tight truncate">
+                                Commercial &amp; Franchise Intelligence
+                            </h1>
+                            <p className="text-[11.5px] text-sky-100/80 mt-0.5 truncate">
+                                Reconciled inside-sales, receivables, risk &amp; pan-India territory analytics · {activeScopeLabel}
+                            </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            {selectedCustomerData ? (
+                                <button
+                                    type="button"
+                                    onClick={() => setAnalyticsFilters(prev => ({ ...prev, selectedCustomer: 'all' }))}
+                                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white text-[#0F1E3D] text-xs font-bold hover:bg-sky-50 cursor-pointer"
+                                >
+                                    <span>Viewing: {smartCleanFirmName(selectedCustomerData.firmName || selectedCustomerData.name)}</span>
+                                    <span>×</span>
+                                </button>
+                            ) : (
+                                <>
+                                    <button
+                                        type="button"
+                                        onClick={() => navigate('/dashboard')}
+                                        className="hidden sm:inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 px-2.5 py-1.5 text-[11px] font-semibold text-sky-100 cursor-pointer whitespace-nowrap"
+                                    >
+                                        Targets Command →
+                                    </button>
+                                    <AnalyticsTabs variant="hero" activeTab={activeTab} setActiveTab={setActiveTab} />
+                                </>
+                            )}
+                        </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                        {selectedCustomerData && (
-                            <button
-                                type="button"
-                                onClick={() => setAnalyticsFilters(prev => ({ ...prev, selectedCustomer: 'all' }))}
-                                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-xs font-semibold hover:bg-blue-100 cursor-pointer"
-                            >
-                                <span>Viewing: {selectedCustomerData.firmName || selectedCustomerData.name}</span>
-                                <i className="fas fa-times"></i>
-                            </button>
-                        )}
-                        {!selectedCustomerData && (
-                            <AnalyticsTabs activeTab={activeTab} setActiveTab={setActiveTab} />
-                        )}
-                    </div>
-                </div>
+                </header>
 
                 {/* ZONE 1 Row 2: Single Crisp Filter Strip */}
                 <AnalyticsControlBar
@@ -454,6 +478,7 @@ const AnalyticsPage: React.FC = () => {
                                         customers={filteredAnalyticsCustomers}
                                         sales={sales}
                                         invoices={invoices}
+                                        payments={allPayments}
                                         monthlyTarget={v2Metrics.unified.monthlyTarget}
                                         mtdBilledRevenue={v2Metrics.unified.mtdBilledRevenue}
                                         health={v2Metrics.health}
@@ -521,7 +546,7 @@ const AnalyticsPage: React.FC = () => {
                                                             <div key={row.customerId} className="space-y-0.5 text-xs tabular-nums">
                                                                 <div className="flex items-center justify-between gap-2">
                                                                     <span className="truncate font-medium text-slate-800 dark:text-slate-200">
-                                                                        {idx + 1}. {row.name}
+                                                                        {idx + 1}. {smartCleanFirmName(row.name)}
                                                                     </span>
                                                                     <span className="shrink-0 text-slate-600 dark:text-slate-400">
                                                                         <strong className="text-slate-900 dark:text-white">{formatLakhs(row.revenue)}</strong> · {row.sharePct}%

@@ -230,13 +230,231 @@ export const indianStates: string[] = Object.keys(indianStatesAndDistricts).sort
 
 export const ALL_INDIAN_STATES_AND_UTS = indianStates;
 
-export function resolveMasterStateName(raw?: string | null): string | null {
+const STATE_ABBR_TO_MASTER: Record<string, string> = {
+  up: 'Uttar Pradesh',
+  mp: 'Madhya Pradesh',
+  wb: 'West Bengal',
+  hp: 'Himachal Pradesh',
+  jk: 'Jammu and Kashmir',
+  'j&k': 'Jammu and Kashmir',
+  rj: 'Rajasthan',
+  mh: 'Maharashtra',
+  gj: 'Gujarat',
+  pb: 'Punjab',
+  hr: 'Haryana',
+  br: 'Bihar',
+  jh: 'Jharkhand',
+  od: 'Odisha',
+  or: 'Odisha',
+  ts: 'Telangana',
+  tg: 'Telangana',
+  ap: 'Andhra Pradesh',
+  tn: 'Tamil Nadu',
+  ka: 'Karnataka',
+  kl: 'Kerala',
+  uk: 'Uttarakhand',
+  ua: 'Uttarakhand',
+  cg: 'Chhattisgarh',
+  dl: 'Delhi',
+  as: 'Assam',
+  ga: 'Goa',
+  sk: 'Sikkim',
+  tr: 'Tripura',
+  mn: 'Manipur',
+  mz: 'Mizoram',
+  nl: 'Nagaland',
+  ml: 'Meghalaya',
+  ar: 'Arunachal Pradesh',
+  ch: 'Chandigarh',
+  py: 'Puducherry',
+};
+
+const CITY_ALIAS_TO_STATE: Record<string, string> = {
+  kolkata: 'West Bengal',
+  calcutta: 'West Bengal',
+  baripura: 'West Bengal',
+  purliya: 'West Bengal',
+  purulia: 'West Bengal',
+  howrah: 'West Bengal',
+  siliguri: 'West Bengal',
+  asansol: 'West Bengal',
+  durgapur: 'West Bengal',
+  silchar: 'Assam',
+  guwahati: 'Assam',
+  dibrugarh: 'Assam',
+  jorhat: 'Assam',
+  mau: 'Uttar Pradesh',
+  kanuj: 'Uttar Pradesh',
+  kannauj: 'Uttar Pradesh',
+  deoria: 'Uttar Pradesh',
+  gorakhpur: 'Uttar Pradesh',
+  shravasti: 'Uttar Pradesh',
+  bahraich: 'Uttar Pradesh',
+  sitapur: 'Uttar Pradesh',
+  allahabad: 'Uttar Pradesh',
+  prayagraj: 'Uttar Pradesh',
+  lucknow: 'Uttar Pradesh',
+  kanpur: 'Uttar Pradesh',
+  varanasi: 'Uttar Pradesh',
+  banaras: 'Uttar Pradesh',
+  agra: 'Uttar Pradesh',
+  noida: 'Uttar Pradesh',
+  ghaziabad: 'Uttar Pradesh',
+  meerut: 'Uttar Pradesh',
+  bareilly: 'Uttar Pradesh',
+  aligarh: 'Uttar Pradesh',
+  patna: 'Bihar',
+  bhagalpur: 'Bihar',
+  gaya: 'Bihar',
+  muzaffarpur: 'Bihar',
+  darbhanga: 'Bihar',
+  purnia: 'Bihar',
+  deoghar: 'Jharkhand',
+  deoghari: 'Jharkhand',
+  jhumri: 'Jharkhand',
+  telaiya: 'Jharkhand',
+  ranchi: 'Jharkhand',
+  dhanbad: 'Jharkhand',
+  jamshedpur: 'Jharkhand',
+  bokaro: 'Jharkhand',
+  gunna: 'Madhya Pradesh',
+  guna: 'Madhya Pradesh',
+  indore: 'Madhya Pradesh',
+  bhopal: 'Madhya Pradesh',
+  jabalpur: 'Madhya Pradesh',
+  gwalior: 'Madhya Pradesh',
+  ujjain: 'Madhya Pradesh',
+  kota: 'Rajasthan',
+  jhalawar: 'Rajasthan',
+  bikaner: 'Rajasthan',
+  jaipur: 'Rajasthan',
+  churu: 'Rajasthan',
+  jodhpur: 'Rajasthan',
+  udaipur: 'Rajasthan',
+  ajmer: 'Rajasthan',
+  alwar: 'Rajasthan',
+  cuttak: 'Odisha',
+  cuttack: 'Odisha',
+  bhubaneswar: 'Odisha',
+  rourkela: 'Odisha',
+  nasik: 'Maharashtra',
+  nashik: 'Maharashtra',
+  mumbai: 'Maharashtra',
+  pune: 'Maharashtra',
+  nagpur: 'Maharashtra',
+  thane: 'Maharashtra',
+  aurangabad: 'Maharashtra',
+  kolhapur: 'Maharashtra',
+  solapur: 'Maharashtra',
+  hyderabad: 'Telangana',
+  secunderabad: 'Telangana',
+  warangal: 'Telangana',
+  nizamabad: 'Telangana',
+  ahmedabad: 'Gujarat',
+  surat: 'Gujarat',
+  vadodara: 'Gujarat',
+  rajkot: 'Gujarat',
+  srinagar: 'Jammu and Kashmir',
+  shopian: 'Jammu and Kashmir',
+  baramulla: 'Jammu and Kashmir',
+  jammu: 'Jammu and Kashmir',
+  anantnag: 'Jammu and Kashmir',
+  ludhiana: 'Punjab',
+  amritsar: 'Punjab',
+  jalandhar: 'Punjab',
+  patiala: 'Punjab',
+  bathinda: 'Punjab',
+  mohali: 'Punjab',
+  gurugram: 'Haryana',
+  gurgaon: 'Haryana',
+  faridabad: 'Haryana',
+  panipat: 'Haryana',
+  ambala: 'Haryana',
+  bengaluru: 'Karnataka',
+  bangalore: 'Karnataka',
+  mysuru: 'Karnataka',
+  chennai: 'Tamil Nadu',
+  coimbatore: 'Tamil Nadu',
+  madurai: 'Tamil Nadu',
+  kochi: 'Kerala',
+  thiruvananthapuram: 'Kerala',
+  visakhapatnam: 'Andhra Pradesh',
+  vijayawada: 'Andhra Pradesh',
+  dehradun: 'Uttarakhand',
+  haridwar: 'Uttarakhand',
+  shimla: 'Himachal Pradesh',
+  baddi: 'Himachal Pradesh',
+  raipur: 'Chhattisgarh',
+  bilaspur: 'Chhattisgarh',
+};
+
+// Build reverse District -> State lookup map once at module load
+const DISTRICT_TO_MASTER_STATE = new Map<string, string>();
+for (const [stateName, districts] of Object.entries(indianStatesAndDistricts)) {
+  for (const dist of districts) {
+    const clean = dist.toLowerCase().replace(/\([^)]*\)/g, '').trim();
+    if (clean && !DISTRICT_TO_MASTER_STATE.has(clean)) {
+      DISTRICT_TO_MASTER_STATE.set(clean, stateName);
+    }
+  }
+}
+
+function resolveSingleStateToken(raw?: string | null): string | null {
   if (!raw) return null;
-  const trimmed = raw.trim();
-  if (!trimmed || /^unknown$/i.test(trimmed)) return null;
-  return (
-    indianStates.find((s) => s.toLowerCase() === trimmed.toLowerCase()) || trimmed
-  );
+  const cleaned = raw
+    .replace(/[.,;]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || /^(unknown|unassigned|n\/a|na|none|-+)$/i.test(cleaned)) return null;
+
+  const lower = cleaned.toLowerCase().replace(/\band\b/g, 'and').replace(/&/g, 'and').replace(/\s+/g, ' ').trim();
+
+  // 1. Exact state name match
+  const exact = indianStates.find((s) => s.toLowerCase() === lower);
+  if (exact) return exact;
+
+  // 2. Direct abbreviation match
+  if (STATE_ABBR_TO_MASTER[lower]) return STATE_ABBR_TO_MASTER[lower];
+
+  // 3. Embedded full state name (e.g. "Bhagalpur Bihar", "North Bengal West Bengal")
+  const embeddedState = indianStates.find((s) => {
+    const sl = s.toLowerCase();
+    return sl.length >= 4 && lower.includes(sl);
+  });
+  if (embeddedState) return embeddedState;
+
+  // 4. Split by /, -, comma, whitespace and inspect tokens for state abbreviations, aliases, or master districts
+  const segments = cleaned.split(/[/,\-]+/).map((s) => s.trim()).filter(Boolean);
+  for (const seg of segments) {
+    const sl = seg.toLowerCase();
+    if (STATE_ABBR_TO_MASTER[sl]) return STATE_ABBR_TO_MASTER[sl];
+    if (CITY_ALIAS_TO_STATE[sl]) return CITY_ALIAS_TO_STATE[sl];
+    if (DISTRICT_TO_MASTER_STATE.has(sl)) return DISTRICT_TO_MASTER_STATE.get(sl)!;
+  }
+
+  // 5. Word-level scan (e.g. "kanuj up", "baripura kolkata", "Purliya WB")
+  const words = lower.split(/\s+/).filter(Boolean);
+  for (let i = words.length - 1; i >= 0; i--) {
+    const w = words[i];
+    if (STATE_ABBR_TO_MASTER[w]) return STATE_ABBR_TO_MASTER[w];
+    if (CITY_ALIAS_TO_STATE[w]) return CITY_ALIAS_TO_STATE[w];
+    if (DISTRICT_TO_MASTER_STATE.has(w)) return DISTRICT_TO_MASTER_STATE.get(w)!;
+  }
+
+  return null;
+}
+
+export function resolveMasterStateName(raw?: string | null, districtHint?: string | null): string | null {
+  const fromState = resolveSingleStateToken(raw);
+  if (fromState) return fromState;
+
+  const fromDistrict = resolveSingleStateToken(districtHint);
+  if (fromDistrict) return fromDistrict;
+
+  if (!raw) return null;
+  const trimmed = raw.replace(/[.,;]+$/g, '').trim();
+  if (!trimmed || /^(unknown|unassigned|n\/a|na|none|-+)$/i.test(trimmed)) return null;
+  return trimmed;
 }
 
 export interface StateFilterOption {

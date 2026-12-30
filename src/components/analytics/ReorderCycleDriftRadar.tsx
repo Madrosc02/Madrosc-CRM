@@ -7,6 +7,8 @@ import {
   computeReorderCycleDrift,
 } from '../../lib/analyticsHubEngine';
 import { formatINR } from '../../lib/currencyFormat';
+import { formatCleanLocation } from '../../lib/analyticsV2Helpers';
+import { smartCleanFirmName } from '../../lib/executiveDeskEngine';
 import type { Customer } from '../../types';
 import { useAnalyticsDrilldown } from './AnalyticsDrilldownContext';
 
@@ -95,10 +97,10 @@ const ReorderCycleDriftRadar: React.FC<ReorderCycleDriftRadarProps> = ({ custome
                           className="text-left group cursor-pointer"
                         >
                           <span className="font-semibold text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 block">
-                            {row.customerName}
+                            {smartCleanFirmName(row.customerName)}
                           </span>
                           <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {row.district}, {row.state} · {row.tier}
+                            {formatCleanLocation(row.district, row.state)} · {row.tier}
                           </span>
                         </button>
                       </td>
@@ -109,7 +111,7 @@ const ReorderCycleDriftRadar: React.FC<ReorderCycleDriftRadarProps> = ({ custome
                         </span>
                       </td>
                       <td className="py-3 px-2.5 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                        {row.daysSinceLastOrder}d ago
+                        {row.daysSinceLastOrder === 0 ? 'Today' : `${row.daysSinceLastOrder}d ago`}
                       </td>
                       <td className="py-3 px-2.5 font-mono tabular-nums text-slate-600 dark:text-slate-300">
                         {row.expectedReorderDateIso || '—'}

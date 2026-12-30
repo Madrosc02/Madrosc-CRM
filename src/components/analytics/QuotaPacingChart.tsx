@@ -15,13 +15,12 @@ import {
   computeUnifiedPeriodMetrics,
 } from '../../lib/analyticsHubEngine';
 import { formatINR, formatLakhs, formatLakhsAxis } from '../../lib/currencyFormat';
+import { computeDynamicYAxis } from '../../lib/analyticsV2Helpers';
 import type { Customer } from '../../types';
 
 interface QuotaPacingChartProps {
   filteredCustomers?: Customer[];
 }
-
-const QUOTA_FIXED_TICKS = [0, 2_000_000, 4_000_000, 6_000_000, 8_000_000];
 
 const QuotaPacingChart: React.FC<QuotaPacingChartProps> = ({ filteredCustomers }) => {
   const { customers: allCustomers, sales, invoices, userSettings, analyticsFilters } = useApp();
@@ -46,18 +45,15 @@ const QuotaPacingChart: React.FC<QuotaPacingChartProps> = ({ filteredCustomers }
   }, [allCustomers, scopedCustomers, sales, invoices, userSettings, analyticsFilters.dateRange]);
 
   const { yAxisMax, yAxisTicks } = useMemo(() => {
-    const maxPoint = pacing.points.reduce(
-      (m, p) => Math.max(m, p.actual ?? 0, p.projected ?? 0, p.target ?? 0),
+    const maxActual = pacing.points.reduce(
+      (m, p) => Math.max(m, p.actual ?? 0, p.projected ?? 0),
+      0,
+    );
+    const maxTarget = pacing.points.reduce(
+      (m, p) => Math.max(m, p.target ?? 0),
       pacing.monthlyTarget || 0,
     );
-    if (maxPoint <= 8_000_000) {
-      return { yAxisMax: 8_000_000, yAxisTicks: QUOTA_FIXED_TICKS };
-    }
-    const step = Math.ceil(maxPoint / 4 / 2_000_000) * 2_000_000;
-    return {
-      yAxisMax: step * 4,
-      yAxisTicks: [0, step, step * 2, step * 3, step * 4],
-    };
+    return computeDynamicYAxis(maxActual, maxTarget);
   }, [pacing]);
 
   return (

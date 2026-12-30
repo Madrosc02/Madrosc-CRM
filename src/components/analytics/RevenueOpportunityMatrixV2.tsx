@@ -13,6 +13,7 @@ import {
   computeTrueLastBilled,
   formatCleanLocation,
 } from '../../lib/analyticsV2Helpers';
+import { smartCleanFirmName } from '../../lib/executiveDeskEngine';
 import type { Customer } from '../../types';
 
 export type OpportunityTab = 'engagement' | 'zero-order' | 'churn';
@@ -208,10 +209,10 @@ export const RevenueOpportunityMatrixV2: React.FC<RevenueOpportunityMatrixV2Prop
                         <button
                           type="button"
                           onClick={() => openDetailModal(c)}
-                          title={c.firmName || c.name}
+                          title={smartCleanFirmName(c.firmName || c.name)}
                           className="truncate font-semibold text-slate-900 dark:text-white hover:text-[#1E3A8A] dark:hover:text-blue-400 text-left cursor-pointer"
                         >
-                          {c.firmName || c.name}
+                          {smartCleanFirmName(c.firmName || c.name)}
                         </button>
                         {c.tier && (
                           <span className={cn('shrink-0 rounded px-1 py-0 text-[9.5px] font-semibold leading-4', TIER_CLS[c.tier] || 'bg-muted text-muted-foreground')}>

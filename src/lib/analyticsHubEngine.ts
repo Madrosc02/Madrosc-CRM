@@ -8,7 +8,7 @@ import type {
   Sale,
   UserSettings,
 } from '@/types';
-import { indianStates, indianStatesAndDistricts } from '../data/indianStatesAndDistricts';
+import { indianStates, indianStatesAndDistricts, resolveMasterStateName } from '../data/indianStatesAndDistricts';
 import { parseActivityRemark } from './activityTelemetry';
 import { computeReceivablesAgingBuckets } from './commercialOverviewMetrics';
 import { formatINR } from './currencyFormat';
@@ -647,8 +647,19 @@ export function computeStateDivisionMatrix(params: {
 
   const activeDivisionsSet = new Set<string>();
 
+  // Real 6-month bucket keys (oldest -> current month) for accurate state sparklines
+  const sixMonthKeys: string[] = [];
+  const sixMonthIndex = new Map<string, number>();
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    sixMonthIndex.set(key, 5 - i);
+    sixMonthKeys.push(key);
+  }
+  const curMonthKey = sixMonthKeys[5];
+
   for (const cust of customers) {
-    const state = normalizeTerritoryPart(cust.state) || 'Unassigned';
+    const state = resolveMasterStateName(cust.state, cust.district) || 'Unassigned';
     if (!stateMap.has(state)) {
       stateMap.set(state, {
         revenue: 0,
@@ -679,15 +690,27 @@ export function computeStateDivisionMatrix(params: {
     if (dist) entry.districts.add(dist);
     entry.customers.push(cust);
 
-    for (let i = 0; i < 6; i++) {
-      const t = i / 5;
-      entry.history[i] += Math.max(0, prevRev * (1 - t) + custRev * t);
+    // Real 6-month billing history from customer invoices (no synthetic straight line!)
+    const custInvoices = invByCustomer.get(cust.id) || [];
+    let hasInvIn6m = false;
+    for (const inv of custInvoices) {
+      if (inv.isSuperseded) continue;
+      const dt = parseLocalDate(inv.date);
+      if (Number.isNaN(dt.getTime())) continue;
+      const mKey = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+      const idx = sixMonthIndex.get(mKey);
+      if (idx !== undefined) {
+        entry.history[idx] += Math.max(0, Number(inv.totalAmount) || 0);
+        hasInvIn6m = true;
+      }
+    }
+    if (!hasInvIn6m && custRev > 0) {
+      entry.history[sixMonthIndex.get(curMonthKey) ?? 5] += custRev;
     }
 
     if (custRev <= 0) continue;
 
     // Distribute custRev across therapeutic divisions with exact integer reconciliation
-    const custInvoices = invByCustomer.get(cust.id) || [];
     const itemMix = new Map<string, number>();
     let itemSum = 0;
 
@@ -1366,13 +1389,30 @@ export function buildPartnerCallContext(params: {
     topDivisions = ['General PCD'];
   }
 
-  const daysSinceLastOrder = Math.max(0, Number(customer.daysSinceLastOrder) || 0);
+  let latestInvMs = -Infinity;
+  for (const inv of custInvoices) {
+    if (inv.isSuperseded || (Number(inv.totalAmount) || 0) <= 0) continue;
+    const dt = parseLocalDate(inv.date);
+    if (!Number.isNaN(dt.getTime())) {
+      const mid = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
+      if (mid > latestInvMs) latestInvMs = mid;
+    }
+  }
+  const todayMidnight = new Date().setHours(0, 0, 0, 0);
+  const derivedDays =
+    latestInvMs > -Infinity
+      ? Math.max(0, Math.round((todayMidnight - latestInvMs) / DAY_MS))
+      : typeof customer.daysSinceLastOrder === 'number' && Number.isFinite(customer.daysSinceLastOrder)
+        ? Math.max(0, customer.daysSinceLastOrder)
+        : null;
+  const daysSinceLastOrder = derivedDays ?? 0;
+  const recencyText = derivedDays !== null ? `${derivedDays}d since last order` : 'No billed orders';
   const overdueBalance = Math.max(0, aging.overdue31Plus);
   const outstandingBalance = Math.max(0, Number(customer.outstandingBalance) || 0);
   const overdueDisplay = overdueBalance > 0 ? overdueBalance : outstandingBalance;
   const overdueLabel = overdueBalance > 0 ? 'Overdue (31d+)' : 'Open Bal';
 
-  const bannerText = `${daysSinceLastOrder}d since last order · ${overdueLabel}: ${formatINR(overdueDisplay)} · Top Divisions: ${topDivisions.join(', ')}`;
+  const bannerText = `${recencyText} · ${overdueLabel}: ${formatINR(overdueDisplay)} · Top Divisions: ${topDivisions.join(', ')}`;
 
   const query = new URLSearchParams({
     customerId: customer.id,
@@ -2114,11 +2154,20 @@ export function computeReorderCycleDrift(params: {
       }
     }
 
-    const daysSinceLastOrder = Math.max(0, Number(c.daysSinceLastOrder) || 0);
+    const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    let daysSinceLastOrder =
+      typeof c.daysSinceLastOrder === 'number' && Number.isFinite(c.daysSinceLastOrder)
+        ? Math.max(0, c.daysSinceLastOrder)
+        : 0;
+    if (timestamps.length > 0) {
+      const latestDt = new Date(timestamps[timestamps.length - 1]);
+      const latestMid = new Date(latestDt.getFullYear(), latestDt.getMonth(), latestDt.getDate()).getTime();
+      daysSinceLastOrder = Math.max(0, Math.round((todayMid - latestMid) / DAY_MS));
+    }
     const daysPastExpected = daysSinceLastOrder - avgInterval;
     const isSilentAttrition = daysPastExpected > 0;
 
-    // Derive Last Order Date from daysSinceLastOrder so Expected Date strictly equals
+    // Derive Last Order Date from true latest billed order date so Expected Date strictly equals
     // (Last Order Date + Avg Interval Days) and matches the drift badge on every row.
     const lastOrderDate = new Date(
       now.getFullYear(),
@@ -2137,7 +2186,7 @@ export function computeReorderCycleDrift(params: {
     rows.push({
       customerId: c.id,
       customerName: c.firmName || c.name,
-      state: normalizeTerritoryPart(c.state) || 'Unassigned',
+      state: resolveMasterStateName(c.state, c.district) || 'Unassigned',
       district: normalizeTerritoryPart(c.district) || '—',
       tier: c.tier,
       avgReorderIntervalDays: avgInterval,

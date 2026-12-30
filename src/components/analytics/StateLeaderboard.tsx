@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Phone, Trophy, Users, MapPin, UserCheck, ArrowRight } from 'lucide-react';
+import { Phone, Trophy, Users, MapPin, UserCheck, ArrowRight, Inbox } from 'lucide-react';
 import { Customer } from '../../types';
 import { useApp } from '../../contexts/AppContext';
 import {
@@ -8,6 +8,8 @@ import {
   computeStateDivisionMatrix,
 } from '../../lib/analyticsHubEngine';
 import { resolveMasterStateName } from '../../data/indianStatesAndDistricts';
+import { friendlyExecName, smartCleanFirmName } from '../../lib/executiveDeskEngine';
+import { formatCleanLocation } from '../../lib/analyticsV2Helpers';
 import { formatINR } from '../../lib/currencyFormat';
 import { useAnalyticsDrilldown } from './AnalyticsDrilldownContext';
 import RankingsDrawer, {
@@ -56,12 +58,11 @@ const StateLeaderboard: React.FC<StateLeaderboardProps> = ({ customers }) => {
     );
     const maxRev = sorted.length > 0 && (sorted[0].salesThisMonth || 0) > 0 ? sorted[0].salesThisMonth : 1;
     return sorted.map((c) => {
-      const stateLabel = resolveMasterStateName(c.state) || c.state || 'Unknown State';
-      const distLabel = c.district ? `${c.district}, ` : '';
+      const stateLabel = resolveMasterStateName(c.state, c.district) || c.state || 'Unknown State';
       return {
         customer: c,
-        firmName: c.firmName || c.name || 'Unnamed Partner',
-        locationLabel: `${distLabel}${stateLabel}`,
+        firmName: smartCleanFirmName(c.firmName || c.name || 'Unnamed Partner'),
+        locationLabel: formatCleanLocation(c.district, stateLabel),
         revenue: c.salesThisMonth || 0,
         outstanding: c.outstandingBalance || 0,
         percentOfMax: Math.min(100, ((c.salesThisMonth || 0) / maxRev) * 100),
@@ -279,7 +280,7 @@ const StateLeaderboard: React.FC<StateLeaderboardProps> = ({ customers }) => {
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-slate-800 dark:text-slate-100 truncate">
-                      {data.executive.name}
+                      {friendlyExecName(data.executive.name)}
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 truncate flex items-center gap-1 mt-0.5">
                       <UserCheck className="w-3 h-3 shrink-0" />
@@ -308,7 +309,7 @@ const StateLeaderboard: React.FC<StateLeaderboardProps> = ({ customers }) => {
 
           {activeTotalCount === 0 && (
             <div className="text-center py-12 flex flex-col items-center justify-center text-slate-400">
-              <i className="fas fa-inbox text-3xl mb-3 opacity-50"></i>
+              <Inbox className="size-8 mb-3 opacity-50" />
               <span className="text-sm font-medium">No ranking data available for current filter</span>
             </div>
           )}
