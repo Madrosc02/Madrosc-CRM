@@ -15,7 +15,12 @@ import { useLeads } from '../../contexts/LeadsContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { createSmartTask, updateSmartTask } from '../../services/smartTasksApi';
-import { emitScheduleUpdated } from '../common/FollowUpDateTimePicker';
+import {
+  buildFutureLocalDateTime,
+  emitScheduleUpdated,
+  FollowUpDateTimePicker,
+  localDateTimeToIso,
+} from '../common/FollowUpDateTimePicker';
 import {
   AIRemarkPolishButton,
   AIRemarkSuggestionCard,
@@ -72,6 +77,13 @@ function toLocalDateTimeInput(date: Date): string {
     date.getHours(),
   )}:${pad(date.getMinutes())}`;
 }
+
+const QUICK_TASK_TEMPLATES: { label: string; title: string; category: SmartTaskCategory; priority: SmartTaskPriority }[] = [
+  { label: 'Confirm UTR', title: 'Confirm promised NEFT / UPI UTR payment', category: 'Payment Follow-Up', priority: 'High' },
+  { label: 'Rate & MRP List', title: 'Send updated Rate & MRP price list on WhatsApp', category: 'Proforma / Sample', priority: 'Medium' },
+  { label: 'Sample AWB', title: 'Track dispatched sample kit AWB & confirm delivery', category: 'Order / Dispatch', priority: 'Medium' },
+  { label: 'DL 20B/21B', title: 'Collect & verify Form 20B/21B Drug License & GSTIN', category: 'License / GSTIN', priority: 'High' },
+];
 
 export const SmartTaskModal: React.FC<SmartTaskModalProps> = ({
   isOpen,
@@ -242,20 +254,6 @@ export const SmartTaskModal: React.FC<SmartTaskModalProps> = ({
 
   if (!isOpen) return null;
 
-  const applyDuePreset = (mode: '15m' | '1h' | 'today5' | 'tmr10') => {
-    const now = new Date();
-    if (mode === '15m') now.setMinutes(now.getMinutes() + 15);
-    else if (mode === '1h') now.setHours(now.getHours() + 1);
-    else if (mode === 'today5') {
-      now.setHours(17, 0, 0, 0);
-      if (now.getTime() < Date.now()) now.setDate(now.getDate() + 1);
-    } else if (mode === 'tmr10') {
-      now.setDate(now.getDate() + 1);
-      now.setHours(10, 0, 0, 0);
-    }
-    setDueLocal(toLocalDateTimeInput(now));
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() && !description.trim()) {
@@ -281,7 +279,7 @@ export const SmartTaskModal: React.FC<SmartTaskModalProps> = ({
       priority,
       category,
       workspace: resolvedWorkspace,
-      dueDateIso: new Date(dueLocal).toISOString(),
+      dueDateIso: localDateTimeToIso(dueLocal) || new Date(dueLocal).toISOString(),
       assignedToUserId: chosenAssignee?.userId || currentUserId,
       assignedToName: chosenAssignee?.displayName || currentUserName,
       assignedToRole: chosenAssignee?.isManagement ? 'Admin / Management' : 'Executive',
@@ -621,8 +619,29 @@ export const SmartTaskModal: React.FC<SmartTaskModalProps> = ({
             )}
           </div>
 
-          {/* 4. Task Title & Description */}
+          {/* 4. Task Title & Description (+ 1-Click Pharma Templates) */}
           <div className="space-y-2">
+            {!editing && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Templates:
+                </span>
+                {QUICK_TASK_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.label}
+                    type="button"
+                    onClick={() => {
+                      setTitle(tpl.title);
+                      setCategory(tpl.category);
+                      setPriority(tpl.priority);
+                    }}
+                    className="rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300 hover:border-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 cursor-pointer"
+                  >
+                    {tpl.label}
+                  </button>
+                ))}
+              </div>
+            )}
             <div>
               <label className="font-semibold text-slate-700 dark:text-slate-200 block mb-1">
                 Task Title <span className="text-rose-500">*</span>
@@ -670,34 +689,16 @@ export const SmartTaskModal: React.FC<SmartTaskModalProps> = ({
             </div>
           </div>
 
-          {/* 5. Due Date & Time + 1-Click Presets */}
+          {/* 5. Due Date & Time (IST-Safe Smart Picker + Presets + Past-Time Guard) */}
           <div className="space-y-1.5">
             <label className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
               <Clock className="size-3.5 text-slate-400" />
               Due Date &amp; Time <span className="text-rose-500">*</span>
             </label>
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                { id: '15m', label: '+15 min' },
-                { id: '1h', label: '+1 hr' },
-                { id: 'today5', label: 'Today 5 PM' },
-                { id: 'tmr10', label: 'Tomorrow 10 AM' },
-              ].map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => applyDuePreset(preset.id as '15m' | '1h' | 'today5' | 'tmr10')}
-                  className="rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-indigo-50 hover:border-indigo-300 hover:text-indigo-700 cursor-pointer"
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-            <input
-              type="datetime-local"
-              value={dueLocal}
-              onChange={(e) => setDueLocal(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-foreground focus:border-indigo-500 focus:outline-none"
+            <FollowUpDateTimePicker
+              value={dueLocal || buildFutureLocalDateTime({ addMinutes: 60, respectBusinessHours: true })}
+              onChange={setDueLocal}
+              variant={linkType === 'lead' ? 'growth' : 'partner'}
             />
           </div>
 

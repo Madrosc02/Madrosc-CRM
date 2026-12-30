@@ -142,6 +142,7 @@ interface NotificationContextValue {
   clearAllNotifications: () => Promise<void>;
   snoozeNotificationCall: (notif: CrmNotification, minutes: number) => Promise<void>;
   openQuickCallbackForNotification: (notif: CrmNotification) => void;
+  openQuickCallbackForTask: (task: SmartTask, phone?: string) => void;
   openNotificationWithDetour: (actionUrl: string, targetType?: 'lead' | 'customer', targetId?: string, targetName?: string) => void;
   openSmartTaskModal: (prefill?: SmartTaskModalPrefill) => void;
   closeSmartTaskModal: () => void;
@@ -1041,6 +1042,34 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
     [allUnifiedCallbacks, leads, customers, markAsRead],
   );
 
+  const openQuickCallbackForTask = useCallback(
+    (t: SmartTask, phone?: string) => {
+      const entityType: 'lead' | 'customer' | 'task' = t.customerId
+        ? 'customer'
+        : t.leadId
+          ? 'lead'
+          : 'task';
+      const entityId = t.customerId || t.leadId || t.id;
+      const isGrowth = t.workspace === 'leads_acquisition' || Boolean(t.leadId);
+      const lead = t.leadId ? leads.find((l) => l.id === t.leadId) : null;
+      const cust = t.customerId ? customers.find((c) => c.id === t.customerId) : null;
+      const dedupeKey = computeCallbackDedupeKey(entityType, entityId, t.dueDate);
+      setQuickHandlerTarget({
+        dedupeKey,
+        entityType,
+        entityId,
+        workspace: isGrowth ? 'Madrosc Growth' : 'Partner CRM',
+        name: t.entityName || lead?.firmName || cust?.firmName || cust?.name || t.title || 'Task',
+        phone: phone || lead?.phoneNormalized || cust?.contact || cust?.phone || '',
+        subtitle: t.title || t.task || 'Scheduled callback',
+        scheduledAtIso: t.dueDate,
+        actionUrl: buildTaskActionUrl(t.workspace, t.id, t.customerId, t.leadId),
+        taskIds: [t.id],
+      });
+    },
+    [leads, customers],
+  );
+
   const toggleSound = useCallback(() => {
     setSoundEnabled((prev) => {
       const next = !prev;
@@ -1191,6 +1220,7 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
       clearAllNotifications,
       snoozeNotificationCall,
       openQuickCallbackForNotification,
+      openQuickCallbackForTask,
       openNotificationWithDetour,
       openSmartTaskModal,
       closeSmartTaskModal,
@@ -1217,6 +1247,7 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
       clearAllNotifications,
       snoozeNotificationCall,
       openQuickCallbackForNotification,
+      openQuickCallbackForTask,
       openNotificationWithDetour,
       openSmartTaskModal,
       closeSmartTaskModal,

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../../contexts/AppContext';
+import { useNotifications } from '../notifications/GlobalNotificationCenter';
 import { Customer } from '../../types';
 import { interpretNaturalLanguageSearch } from '../../services/geminiService';
 import { fetchGlobalCrmSearch, type GlobalSearchResultsPayload } from '../../services/workingCapitalApi';
@@ -19,8 +20,8 @@ const CommandPalette: React.FC = () => {
         closeCommandPalette,
         openDetailModal,
         openAddCustomerModal,
-        openAddTaskModal,
     } = useApp();
+    const { openSmartTaskModal } = useNotifications();
     const [searchTerm, setSearchTerm] = useState('');
     const [selectedIndex, setSelectedIndex] = useState(0);
 
@@ -41,14 +42,14 @@ const CommandPalette: React.FC = () => {
         },
         {
             id: 'action-add-task',
-            name: 'Add New Task',
+            name: 'Add New Smart Task',
             icon: 'fa-tasks',
             action: () => {
                 closeCommandPalette();
-                openAddTaskModal();
+                openSmartTaskModal();
             }
         },
-    ], [closeCommandPalette, openAddCustomerModal, openAddTaskModal]);
+    ], [closeCommandPalette, openAddCustomerModal, openSmartTaskModal]);
 
     const runAiSearch = useMemo(
         () =>

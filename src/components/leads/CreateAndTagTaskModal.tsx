@@ -9,7 +9,11 @@ import {
   X,
 } from 'lucide-react';
 import { useLeads } from '../../contexts/LeadsContext';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import { useNotifications } from '../notifications/GlobalNotificationCenter';
+import { createSmartTask } from '../../services/smartTasksApi';
+import { emitScheduleUpdated } from '../common/FollowUpDateTimePicker';
 import { LEAD_EXECUTIVES } from '../../lib/leadsEngine';
 import type { AcquisitionTaskPriority, UnifiedSearchPartyResult } from '../../types';
 import Spinner from '../ui/Spinner';
@@ -40,8 +44,28 @@ export const CreateAndTagTaskModal: React.FC<CreateAndTagTaskModalProps> = ({
   defaultCreator,
   initialAssignee = 'Management',
 }) => {
-  const { searchLeadsAndClients, createAcquisitionTask } = useLeads();
+  const { searchLeadsAndClients } = useLeads();
+  const { user, userDisplayName } = useAuth();
+  const { teamMembers, refreshSmartTasks } = useNotifications();
   const { addToast } = useToast();
+
+  const liveAssigneeOptions = React.useMemo(() => {
+    const dynamic = teamMembers.map((m) => ({
+      value: m.userId,
+      label: `${m.displayName} (${m.isManagement ? 'Admin / Management' : 'Executive'})`,
+      name: m.displayName,
+      userId: m.userId,
+      isManagement: m.isManagement,
+    }));
+    if (dynamic.length > 0) return dynamic;
+    return ASSIGNEE_OPTIONS.map((o) => ({
+      value: o.value,
+      label: o.label,
+      name: o.value,
+      userId: null as string | null,
+      isManagement: o.value === 'Management',
+    }));
+  }, [teamMembers]);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -60,7 +84,12 @@ export const CreateAndTagTaskModal: React.FC<CreateAndTagTaskModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    setAssignedTo(initialAssignee);
+    if (liveAssigneeOptions.length > 0) {
+      const mgmt = liveAssigneeOptions.find((o) => o.isManagement);
+      setAssignedTo(mgmt?.value || liveAssigneeOptions[0].value);
+    } else {
+      setAssignedTo(initialAssignee);
+    }
     let cancelled = false;
     setIsSearching(true);
     const timer = window.setTimeout(() => {
@@ -88,19 +117,34 @@ export const CreateAndTagTaskModal: React.FC<CreateAndTagTaskModalProps> = ({
     if (!title.trim() || isSubmitting) return;
     setIsSubmitting(true);
     try {
-      await createAcquisitionTask({
+      const picked =
+        liveAssigneeOptions.find((o) => o.value === assignedTo) ||
+        liveAssigneeOptions.find((o) => o.name.toLowerCase() === assignedTo.toLowerCase());
+      const dueDateIso = dueAt
+        ? new Date(dueAt).toISOString()
+        : new Date(Date.now() + 3 * 3_600_000).toISOString();
+      const creatorName = userDisplayName || user?.email?.split('@')[0] || defaultCreator || 'Executive';
+      const isPartner = selectedParty?.entityType === 'CLIENT';
+      await createSmartTask({
         title: title.trim(),
-        description: description.trim(),
+        description: description.trim() || title.trim(),
         priority,
-        dueAt: dueAt ? new Date(dueAt).toISOString() : new Date(Date.now() + 3 * 3_600_000).toISOString(),
-        assignedTo,
-        createdBy: defaultCreator,
-        entityType: selectedParty?.entityType ?? null,
-        entityId: selectedParty?.id ?? null,
-        entityName: selectedParty?.firmName ?? null,
-        entityPhone: selectedParty?.phone ?? null,
+        category: priority === 'High' ? 'Order / Dispatch' : 'Follow-Up',
+        workspace: isPartner ? 'partner_crm' : 'leads_acquisition',
+        dueDateIso,
+        assignedToUserId: picked?.userId || null,
+        assignedToName: picked?.name || assignedTo,
+        assignedToRole: picked?.isManagement ? 'Admin / Management' : 'Executive',
+        createdByUserId: user?.id || null,
+        createdByName: creatorName,
+        customerId: isPartner ? selectedParty?.id || null : null,
+        customerName: isPartner ? selectedParty?.firmName || null : null,
+        leadId: selectedParty?.entityType === 'LEAD' ? selectedParty.id : null,
+        entityName: selectedParty?.firmName || null,
       });
-      addToast(`Task delegated & tagged to ${assignedTo}.`, 'success');
+      emitScheduleUpdated();
+      await refreshSmartTasks();
+      addToast(`Task assigned to ${picked?.name || assignedTo} & live alert sent!`, 'success');
       setTitle('');
       setDescription('');
       setSelectedParty(null);
@@ -273,7 +317,7 @@ export const CreateAndTagTaskModal: React.FC<CreateAndTagTaskModalProps> = ({
                 onChange={(e) => setAssignedTo(e.target.value)}
                 className="w-full rounded-lg border border-input bg-background px-2.5 py-2 text-xs font-semibold text-foreground"
               >
-                {ASSIGNEE_OPTIONS.map((opt) => (
+                {liveAssigneeOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>
