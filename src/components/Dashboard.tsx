@@ -511,6 +511,7 @@ const Dashboard: React.FC = () => {
     enterpriseRole,
     userDisplayName,
     userAuthorities,
+    workspaceAccess,
     authError,
     session,
     signOut,
@@ -2659,6 +2660,11 @@ const Dashboard: React.FC = () => {
       founderSnapshot.teamPulseToday.byExec[currentUserName.toLowerCase()] ||
       { dials: 0, connected: 0, whatsapp: 0 };
 
+    const execSalesList = sales.filter((s) => execPartnerIds.has(s.customerId));
+    const execPaymentsList = allPayments.filter((pay) => execPartnerIds.has(pay.customerId));
+    const execInvoicesList = invoices.filter((inv) => execPartnerIds.has(inv.customerId));
+    const canSeeLeadsOnDesk = workspaceAccess === 'both' || workspaceAccess === 'leads_acquisition';
+
     return (
       <>
         <ExecutiveMyDayDesk
@@ -2676,13 +2682,18 @@ const Dashboard: React.FC = () => {
             ) : undefined
           }
           partners={execPartners}
+          execSales={execSalesList}
+          execPayments={execPaymentsList}
+          execInvoices={execInvoicesList}
           allocatedLeads={execLeads}
+          showLeadsSection={canSeeLeadsOnDesk && !previewExecName}
           incentiveSlabs={founderSnapshot.incentiveSlabs}
           myRateDecisions={execRateDecisions}
           personalQuota={execRow?.quota ?? execQuotas[effectiveExecName] ?? 0}
           collectedMtd={execCollectedMtd}
           callsToday={pulseEntry.dials}
           connectedToday={pulseEntry.connected}
+          whatsappToday={pulseEntry.whatsapp || 0}
           dlAlertCount={execDlCount}
           resumeSessionName={callModeSession?.lastEntityName || null}
           lastRefreshedAt={lastSyncedAt || undefined}
