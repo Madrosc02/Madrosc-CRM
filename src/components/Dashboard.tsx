@@ -2663,6 +2663,7 @@ const Dashboard: React.FC = () => {
     const execSalesList = sales.filter((s) => execPartnerIds.has(s.customerId));
     const execPaymentsList = allPayments.filter((pay) => execPartnerIds.has(pay.customerId));
     const execInvoicesList = invoices.filter((inv) => execPartnerIds.has(inv.customerId));
+    const execCommitmentsList = (paymentCommitments || []).filter((pc) => execPartnerIds.has(pc.customerId));
     const canSeeLeadsOnDesk = workspaceAccess === 'both' || workspaceAccess === 'leads_acquisition';
 
     return (
@@ -2685,6 +2686,7 @@ const Dashboard: React.FC = () => {
           execSales={execSalesList}
           execPayments={execPaymentsList}
           execInvoices={execInvoicesList}
+          execCommitments={execCommitmentsList}
           allocatedLeads={execLeads}
           showLeadsSection={canSeeLeadsOnDesk && !previewExecName}
           incentiveSlabs={founderSnapshot.incentiveSlabs}
