@@ -1,22 +1,28 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowUpDown,
   BarChart3,
   ChevronLeft,
   ChevronRight,
   Clock,
   DollarSign,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   Filter,
   FlaskConical,
   MapPin,
   Package,
+  Phone,
   Sparkles,
   TrendingUp,
   UserCheck,
+  Users,
+  X,
 } from 'lucide-react';
 import {
   Area,
@@ -26,6 +32,8 @@ import {
   CartesianGrid,
   Cell,
   Legend,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -113,6 +121,9 @@ export const AcquisitionAnalyticsPage: React.FC = () => {
     new Date().toISOString().slice(0, 7),
   );
   const [spendDrafts, setSpendDrafts] = useState<Record<string, string>>({});
+  const [coachSortKey, setCoachSortKey] = useState<'won' | 'connect' | 'sla' | 'leads' | 'stale'>('won');
+  const [selectedRepName, setSelectedRepName] = useState<string | null>(null);
+  const [selectedLostCode, setSelectedLostCode] = useState<string | null>(null);
 
   const execOptions = useMemo(
     () => deriveExecutiveNames({ leads, leadActivities, targets: acquisitionTargets }),
@@ -212,9 +223,47 @@ export const AcquisitionAnalyticsPage: React.FC = () => {
     [filteredLeads, leadActivities, acquisitionProformas, sampleDispatches, acquisitionTargets],
   );
 
+  const sortedCoachingRows = useMemo(() => {
+    const list = [...coachingRows];
+    list.sort((a, b) => {
+      if (coachSortKey === 'connect') return b.connectRate - a.connectRate || b.attempts - a.attempts;
+      if (coachSortKey === 'sla') return b.slaPct - a.slaPct || b.assigned - a.assigned;
+      if (coachSortKey === 'leads') return b.assigned - a.assigned;
+      if (coachSortKey === 'stale') return b.staleCount - a.staleCount;
+      return b.convertedCount - a.convertedCount || b.assigned - a.assigned;
+    });
+    return list;
+  }, [coachingRows, coachSortKey]);
+
+  const coachingSummary = useMemo(() => {
+    const totalAttempts = coachingRows.reduce((s, r) => s + r.attempts, 0);
+    const totalConnected = coachingRows.reduce((s, r) => s + r.connected, 0);
+    const totalStale = coachingRows.reduce((s, r) => s + r.staleCount, 0);
+    const totalCallsToday = coachingRows.reduce((s, r) => s + r.callsToday, 0);
+    const activeReps = coachingRows.filter((r) => r.exec.toLowerCase() !== 'unassigned').length;
+    return {
+      activeReps,
+      totalCallsToday,
+      teamConnectPct: totalAttempts > 0 ? Math.round((totalConnected / totalAttempts) * 100) : 0,
+      totalConnected,
+      totalAttempts,
+      totalStale,
+    };
+  }, [coachingRows]);
+
+  const selectedRep = useMemo(
+    () => (selectedRepName ? coachingRows.find((r) => r.exec === selectedRepName) || null : null),
+    [selectedRepName, coachingRows],
+  );
+
   const lostAutopsy = useMemo(
     () => computeStructuredLostReasons(filteredLeads),
     [filteredLeads],
+  );
+
+  const selectedLostGroup = useMemo(
+    () => (selectedLostCode ? lostAutopsy.rows.find((r) => r.code === selectedLostCode) || null : null),
+    [selectedLostCode, lostAutopsy.rows],
   );
 
   const territoryIntel = useMemo(
@@ -1144,138 +1193,517 @@ export const AcquisitionAnalyticsPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 5: TEAM COACHING & LOST VAULT (FIXED Empty Scorecard + Structured Dead Reasons!) */}
+      {/* TAB 5: TEAM COACHING & LOST VAULT — Top MNC-Grade Intelligence */}
       {activeTab === 'coaching' && (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-          <section className="xl:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] shadow-xs overflow-hidden">
-            <div className="border-b border-slate-200 dark:border-slate-800 px-5 py-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-bold text-foreground">
-                  Inside-Sales Executive Coaching Scorecard
-                </h2>
-                <p className="text-[11px] text-muted-foreground">
-                  Live rep performance derived dynamically from leads, calls, proformas &amp; sample kits
-                </p>
-              </div>
-              <span className="rounded-full bg-emerald-50 dark:bg-emerald-950/50 px-2 py-0.5 text-[10px] font-bold text-[#0F6B54] dark:text-emerald-300 tabular-nums">
-                {coachingRows.length} rep(s)
-              </span>
+        <div className="space-y-4">
+          {/* 5-Card Coaching & Dead Vault KPI Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-3.5 shadow-xs">
+              <div className="absolute inset-x-0 top-0 h-[2px] bg-[#0F6B54]" />
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                <Users className="size-3 text-[#0F6B54]" /> Active Reps
+              </p>
+              <p className="mt-1 text-2xl font-bold text-foreground tabular-nums">{coachingSummary.activeReps}</p>
+              <p className="text-[10.5px] text-slate-400 tabular-nums">{coachingSummary.totalCallsToday} call(s) today IST</p>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#EBF2FC] dark:bg-slate-800/95 text-[#1E3A5F] dark:text-slate-200 border-b border-[#C7D9F2] dark:border-slate-700 text-[10.5px] uppercase tracking-wider">
-                  <tr>
-                    <th className="px-4 py-2.5">Executive</th>
-                    <th className="px-2.5 py-2.5 text-right">Leads</th>
-                    <th className="px-2.5 py-2.5 text-right">Connect %</th>
-                    <th className="px-2.5 py-2.5 text-right">SLA ≤15m</th>
-                    <th className="px-2.5 py-2.5 text-right">Speed</th>
-                    <th className="px-2.5 py-2.5 text-right">PI / Kit</th>
-                    <th className="px-2.5 py-2.5 text-right">Stale 7d+</th>
-                    <th className="px-2.5 py-2.5 text-right">Won</th>
-                    <th className="px-4 py-2.5">Signal</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {coachingRows.length === 0 ? (
+
+            <div className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-3.5 shadow-xs">
+              <div className="absolute inset-x-0 top-0 h-[2px] bg-sky-600" />
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Team Connect %</p>
+              <p className="mt-1 text-2xl font-bold text-foreground tabular-nums">{coachingSummary.teamConnectPct}%</p>
+              <p className="text-[10.5px] text-slate-400 tabular-nums">
+                {coachingSummary.totalConnected}/{coachingSummary.totalAttempts} calls connected
+              </p>
+            </div>
+
+            <div className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-3.5 shadow-xs">
+              <div className="absolute inset-x-0 top-0 h-[2px] bg-indigo-600" />
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Team SLA ≤15m</p>
+              <p className={`mt-1 text-2xl font-bold tabular-nums ${velocityStats.slaCompliancePct >= 60 ? 'text-emerald-600' : velocityStats.slaCompliancePct >= 30 ? 'text-amber-600' : 'text-rose-600'}`}>
+                {velocityStats.slaCompliancePct}%
+              </p>
+              <p className="text-[10.5px] text-slate-400 tabular-nums">
+                Inbound: {velocityStats.inboundSlaPct}%
+              </p>
+            </div>
+
+            <div className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-3.5 shadow-xs">
+              <div className="absolute inset-x-0 top-0 h-[2px] bg-amber-500" />
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Stale Leads 7d+</p>
+              <p className={`mt-1 text-2xl font-bold tabular-nums ${coachingSummary.totalStale > 0 ? 'text-amber-600' : 'text-foreground'}`}>
+                {coachingSummary.totalStale}
+              </p>
+              <p className="text-[10.5px] text-slate-400">Untouched active accounts</p>
+            </div>
+
+            <div className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-3.5 shadow-xs col-span-2 lg:col-span-1">
+              <div className="absolute inset-x-0 top-0 h-[2px] bg-rose-600" />
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Lost Value (Dead)</p>
+              <p className="mt-1 text-2xl font-bold text-rose-700 dark:text-rose-400 tabular-nums">
+                {formatLakhs(lostAutopsy.totalLostValue)}
+              </p>
+              <p className="text-[10.5px] text-slate-400 tabular-nums">
+                {lostAutopsy.recoverableCount} recoverable ({formatLakhs(lostAutopsy.recoverableValue)})
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+            {/* Executive Coaching Scorecard */}
+            <section className="xl:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] shadow-xs overflow-hidden">
+              <div className="border-b border-slate-200 dark:border-slate-800 px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-foreground">
+                    Inside-Sales Executive Coaching Scorecard
+                  </h2>
+                  <p className="text-[11px] text-muted-foreground">
+                    Click any rep row to inspect coaching plan, stale leads &amp; top lost reasons
+                  </p>
+                </div>
+                <div className="inline-flex items-center gap-1 text-[10.5px]">
+                  <ArrowUpDown className="size-3 text-slate-400" />
+                  {(
+                    [
+                      { id: 'won', label: 'Won' },
+                      { id: 'connect', label: 'Connect%' },
+                      { id: 'sla', label: 'SLA%' },
+                      { id: 'leads', label: 'Leads' },
+                      { id: 'stale', label: 'Stale' },
+                    ] as const
+                  ).map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setCoachSortKey(s.id)}
+                      className={`rounded-md px-2 py-0.5 font-semibold cursor-pointer ${
+                        coachSortKey === s.id
+                          ? 'bg-[#0F6B54] text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#EBF2FC] dark:bg-slate-800/95 text-[#1E3A5F] dark:text-slate-200 border-b border-[#C7D9F2] dark:border-slate-700 text-[10px] uppercase tracking-wider">
                     <tr>
-                      <td colSpan={9} className="px-4 py-10 text-center text-muted-foreground">
-                        No executive lead activity found in this filter range.
-                      </td>
+                      <th className="px-4 py-2.5">Executive</th>
+                      <th className="px-2 py-2.5 text-right">Leads</th>
+                      <th className="px-2 py-2.5 text-right">Dials/Ld</th>
+                      <th className="px-2.5 py-2.5">Connect %</th>
+                      <th className="px-2.5 py-2.5">SLA ≤15m</th>
+                      <th className="px-2 py-2.5 text-right">PI / Kit</th>
+                      <th className="px-2 py-2.5 text-right">Stale</th>
+                      <th className="px-2 py-2.5 text-right">Won</th>
+                      <th className="px-3 py-2.5">Signal</th>
                     </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {sortedCoachingRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="px-4 py-10 text-center text-muted-foreground">
+                          No executive lead activity found in this filter range.
+                        </td>
+                      </tr>
+                    ) : (
+                      sortedCoachingRows.map((r) => {
+                        const connBar = r.connectRate >= 50 ? 'bg-emerald-500' : r.connectRate >= 25 ? 'bg-amber-500' : 'bg-rose-500';
+                        const slaBar = r.slaPct >= 60 ? 'bg-emerald-500' : r.slaPct >= 30 ? 'bg-amber-500' : 'bg-rose-500';
+                        return (
+                          <tr
+                            key={r.exec}
+                            onClick={() => setSelectedRepName(r.exec)}
+                            className="hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20 cursor-pointer transition-colors"
+                          >
+                            <td className="px-4 py-2.5">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#0F6B54]/12 text-[10.5px] font-bold text-[#0F6B54] dark:text-emerald-300">
+                                  {r.exec.slice(0, 2).toUpperCase()}
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="font-bold text-foreground truncate">{r.exec}</p>
+                                  <p className="text-[10px] text-slate-400 tabular-nums">
+                                    {r.callsToday} today · Speed {formatMinutesHuman(r.medianSpeedMins)}
+                                  </p>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-2 py-2.5 text-right tabular-nums">
+                              <span className="font-semibold text-foreground">{r.assigned}</span>
+                              <p className="text-[9.5px] text-slate-400">{r.qualPlusPct}% Q+</p>
+                            </td>
+                            <td className="px-2 py-2.5 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                              {r.avgAttemptsPerLead}x
+                            </td>
+                            <td className="px-2.5 py-2.5 min-w-[92px]">
+                              <div className="flex items-center justify-between text-[10.5px] font-mono tabular-nums">
+                                <span className="font-bold text-foreground">{r.connectRate}%</span>
+                                <span className="text-slate-400">{r.connected}/{r.attempts}</span>
+                              </div>
+                              <div className="mt-1 h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                <div className={`h-full rounded-full ${connBar}`} style={{ width: `${Math.min(100, r.connectRate)}%` }} />
+                              </div>
+                            </td>
+                            <td className="px-2.5 py-2.5 min-w-[82px]">
+                              <div className="flex items-center justify-between text-[10.5px] font-mono tabular-nums">
+                                <span className="font-bold text-foreground">{r.slaPct}%</span>
+                              </div>
+                              <div className="mt-1 h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                <div className={`h-full rounded-full ${slaBar}`} style={{ width: `${Math.min(100, r.slaPct)}%` }} />
+                              </div>
+                            </td>
+                            <td className="px-2 py-2.5 text-right font-mono tabular-nums">
+                              {r.proformaCount} / {r.samplesSent}
+                            </td>
+                            <td className="px-2 py-2.5 text-right tabular-nums">
+                              {r.staleCount > 0 ? (
+                                <span className="font-bold text-amber-600">{r.staleCount}</span>
+                              ) : (
+                                <span className="text-slate-400">0</span>
+                              )}
+                            </td>
+                            <td className="px-2 py-2.5 text-right font-bold text-emerald-600 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                              {r.convertedCount}
+                              {r.convertedVal > 0 && <p className="text-[9.5px] font-mono font-semibold">{formatLakhs(r.convertedVal)}</p>}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <span className={`inline-block rounded-full border px-2 py-0.5 text-[9.5px] font-bold whitespace-nowrap ${SIGNAL_BADGE_CLS[r.signal] || SIGNAL_BADGE_CLS.Active}`}>
+                                {r.signal}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {/* Lost & Dead Deal Autopsy + Donut Chart */}
+            <section className="xl:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] shadow-xs overflow-hidden">
+              <div className="border-b border-slate-200 dark:border-slate-800 px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="size-4 text-rose-500" />
+                  <div>
+                    <h2 className="text-sm font-bold text-foreground">Lost &amp; Dead Deal Autopsy</h2>
+                    <p className="text-[11px] text-muted-foreground tabular-nums">
+                      Click any reason bar to inspect or recover lost leads
+                    </p>
+                  </div>
+                </div>
+                {lostAutopsy.contactWastePct > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 dark:bg-rose-950/60 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300 tabular-nums">
+                    <AlertTriangle className="size-3" />
+                    {lostAutopsy.contactWastePct}% bad #
+                  </span>
+                )}
+              </div>
+
+              <div className="p-4 space-y-4">
+                {lostAutopsy.legacyCount > 0 && (
+                  <div className="rounded-lg border border-amber-300/70 dark:border-amber-800 bg-[#FEF3C7] dark:bg-amber-950/40 px-3 py-2 text-[11px] text-[#78350F] dark:text-amber-200 flex items-center justify-between gap-2">
+                    <span>
+                      <strong>{lostAutopsy.legacyCount}</strong> legacy lost lead(s) lack a structured Dead Reason (&ldquo;Other&rdquo;).
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => navigate(isSuperAdmin ? '/leads/intelligence' : '/leads/pipeline')}
+                      className="shrink-0 font-bold underline cursor-pointer"
+                    >
+                      Classify →
+                    </button>
+                  </div>
+                )}
+
+                {lostAutopsy.byCategory.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-[150px_1fr] items-center gap-3">
+                    <div className="h-[140px] w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie
+                            data={lostAutopsy.byCategory}
+                            dataKey="count"
+                            nameKey="name"
+                            innerRadius={38}
+                            outerRadius={60}
+                            paddingAngle={2}
+                          >
+                            {lostAutopsy.byCategory.map((cat, idx) => {
+                              const palette = ['#e11d48', '#f59e0b', '#0F6B54', '#6366f1', '#64748b'];
+                              return <Cell key={cat.name} fill={cat.isWaste ? '#e11d48' : palette[idx % palette.length]} />;
+                            })}
+                          </Pie>
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: 'var(--popover)',
+                              borderColor: 'var(--border)',
+                              borderRadius: '0.5rem',
+                              fontSize: '11px',
+                            }}
+                          />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </div>
+                    <div className="space-y-1.5 text-[11px]">
+                      {lostAutopsy.byCategory.map((cat, idx) => {
+                        const palette = ['#e11d48', '#f59e0b', '#0F6B54', '#6366f1', '#64748b'];
+                        const color = cat.isWaste ? '#e11d48' : palette[idx % palette.length];
+                        return (
+                          <div key={cat.name} className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 truncate text-slate-700 dark:text-slate-200 font-medium">
+                              <span className="size-2.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                              {cat.name}
+                            </span>
+                            <span className="tabular-nums font-bold text-foreground shrink-0">
+                              {cat.count} <span className="font-mono font-normal text-slate-400">({formatLakhs(cat.value)})</span>
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+                  {lostAutopsy.rows.length === 0 ? (
+                    <p className="py-8 text-center text-xs text-muted-foreground">
+                      No lost leads in this filter range.
+                    </p>
                   ) : (
-                    coachingRows.map((r) => (
-                      <tr key={r.exec} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/35">
-                        <td className="px-4 py-2.5 font-bold text-foreground whitespace-nowrap">{r.exec}</td>
-                        <td className="px-2.5 py-2.5 text-right tabular-nums">{r.assigned}</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                          {r.connectRate}% <span className="text-[10px] text-slate-400">({r.connected}/{r.attempts})</span>
-                        </td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">{r.slaPct}%</td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">
-                          {formatMinutesHuman(r.medianSpeedMins)}
-                        </td>
-                        <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">
-                          {r.proformaCount} / {r.samplesSent}
-                        </td>
-                        <td className="px-2.5 py-2.5 text-right tabular-nums">
-                          {r.staleCount > 0 ? (
-                            <span className="font-bold text-amber-600">{r.staleCount}</span>
+                    lostAutopsy.rows.map((r) => (
+                      <button
+                        key={r.code}
+                        type="button"
+                        onClick={() => setSelectedLostCode(r.code)}
+                        className="w-full text-left space-y-1 text-xs group cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="font-semibold text-foreground group-hover:text-[#0F6B54] transition-colors">
+                              {r.label}
+                            </span>
+                            <span className="ml-1.5 text-[10px] text-slate-400">({r.category})</span>
+                          </div>
+                          <div className="shrink-0 text-right tabular-nums">
+                            <strong className="text-foreground">{r.count}</strong>
+                            <span className="ml-1 text-[10.5px] text-slate-500">({r.sharePct}%)</span>
+                            <span className="ml-1.5 font-mono text-[10.5px] text-slate-400">
+                              {formatLakhs(r.lostValue)}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full rounded-full transition-all"
+                            style={{
+                              width: `${Math.max(4, r.sharePct)}%`,
+                              backgroundColor: r.isContactWaste ? '#e11d48' : '#64748b',
+                            }}
+                          />
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            </section>
+          </div>
+
+          {/* Source Quality & Lead Waste Breakdown */}
+          {lostAutopsy.bySourceWaste.length > 0 && (
+            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] shadow-xs overflow-hidden">
+              <div className="border-b border-slate-200 dark:border-slate-800 px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-foreground">Source Quality &amp; Dead-Lead Waste Audit</h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Spot which ad/import channels burn executive calling hours on invalid numbers vs. real buyers
+                  </p>
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#EBF2FC] dark:bg-slate-800/95 text-[#1E3A5F] dark:text-slate-200 border-b border-[#C7D9F2] dark:border-slate-700 text-[10.5px] uppercase tracking-wider">
+                    <tr>
+                      <th className="px-4 py-2.5">Source Channel</th>
+                      <th className="px-3 py-2.5 text-right">Total Leads</th>
+                      <th className="px-3 py-2.5 text-right">Won</th>
+                      <th className="px-3 py-2.5 text-right">Win %</th>
+                      <th className="px-3 py-2.5 text-right">Lost</th>
+                      <th className="px-3 py-2.5 text-right">Lost %</th>
+                      <th className="px-3 py-2.5 text-right">Bad / Wrong #</th>
+                      <th className="px-4 py-2.5 text-right">Commercial Loss</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {lostAutopsy.bySourceWaste.map((s) => (
+                      <tr key={s.source} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/35">
+                        <td className="px-4 py-2.5 font-bold text-foreground">{s.source}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{s.total}</td>
+                        <td className="px-3 py-2.5 text-right font-bold text-emerald-600 tabular-nums">{s.won}</td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums">{s.winPct}%</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{s.lost}</td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums">{s.lostPct}%</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">
+                          {s.badNumbers > 0 ? (
+                            <span className="rounded bg-rose-100 dark:bg-rose-950/60 px-1.5 py-0.5 text-[10.5px] font-bold text-rose-700 dark:text-rose-300">
+                              {s.badNumbers} ({s.badNumberPct}%)
+                            </span>
                           ) : (
                             <span className="text-slate-400">0</span>
                           )}
                         </td>
-                        <td className="px-2.5 py-2.5 text-right font-bold text-emerald-600 dark:text-emerald-400 tabular-nums whitespace-nowrap">
-                          {r.convertedCount} {r.convertedVal > 0 ? `(${formatLakhs(r.convertedVal)})` : ''}
-                        </td>
-                        <td className="px-4 py-2.5">
-                          <span className={`inline-block rounded-full border px-2 py-0.5 text-[9.5px] font-bold whitespace-nowrap ${SIGNAL_BADGE_CLS[r.signal] || SIGNAL_BADGE_CLS.Active}`}>
-                            {r.signal}
-                          </span>
-                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-slate-600 dark:text-slate-300">{s.commercialLoss}</td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+        </div>
+      )}
 
-          <section className="xl:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] shadow-xs overflow-hidden">
-            <div className="border-b border-slate-200 dark:border-slate-800 px-5 py-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <AlertCircle className="size-4 text-rose-500" />
-                <div>
-                  <h2 className="text-sm font-bold text-foreground">Lost &amp; Dead Deal Autopsy</h2>
-                  <p className="text-[11px] text-muted-foreground tabular-nums">
-                    {lostAutopsy.totalLostCount} lost · {formatLakhs(lostAutopsy.totalLostValue)} total value
-                  </p>
+      {/* Executive Coaching Dossier Drawer */}
+      {selectedRep && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-[130] flex justify-end">
+          <div className="fixed inset-0 bg-slate-950/30 backdrop-blur-[1px]" onClick={() => setSelectedRepName(null)} />
+          <aside className="relative z-10 h-full w-full max-w-[420px] bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col">
+            <div className="bg-gradient-to-r from-[#0B2829] to-[#134B4E] text-white p-4 flex items-start justify-between gap-2">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-200">
+                  Executive Coaching Dossier
+                </p>
+                <h3 className="text-base font-bold mt-0.5">{selectedRep.exec}</h3>
+                <p className="text-[11px] text-emerald-100/80 mt-0.5">
+                  Top Source: <strong>{selectedRep.topSource}</strong> · Top Lost: <strong>{selectedRep.topLostReason}</strong>
+                </p>
+              </div>
+              <button type="button" onClick={() => setSelectedRepName(null)} className="rounded p-1 hover:bg-white/15 cursor-pointer">
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+              <div className="rounded-lg border border-amber-300/70 dark:border-amber-700 bg-[#FEF3C7] dark:bg-amber-950/40 p-3 text-[#78350F] dark:text-amber-200">
+                <p className="text-[10px] font-bold uppercase tracking-wider mb-0.5">Recommended Coaching Action</p>
+                <p className="font-medium leading-snug">{selectedRep.coachingTip}</p>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 tabular-nums">
+                <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-2.5 text-center">
+                  <p className="text-[10px] text-slate-400 uppercase font-bold">Connect</p>
+                  <p className="text-lg font-bold text-foreground">{selectedRep.connectRate}%</p>
+                </div>
+                <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-2.5 text-center">
+                  <p className="text-[10px] text-slate-400 uppercase font-bold">SLA ≤15m</p>
+                  <p className="text-lg font-bold text-foreground">{selectedRep.slaPct}%</p>
+                </div>
+                <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-2.5 text-center">
+                  <p className="text-[10px] text-slate-400 uppercase font-bold">Dials/Lead</p>
+                  <p className="text-lg font-bold text-foreground">{selectedRep.avgAttemptsPerLead}x</p>
                 </div>
               </div>
-              {lostAutopsy.contactWastePct > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 dark:bg-rose-950/60 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300 tabular-nums">
-                  <AlertTriangle className="size-3" />
-                  {lostAutopsy.contactWastePct}% bad numbers
-                </span>
-              )}
-            </div>
 
-            <div className="p-4 space-y-3">
-              {lostAutopsy.rows.length === 0 ? (
-                <p className="py-10 text-center text-xs text-muted-foreground">
-                  No lost leads in this filter range.
-                </p>
-              ) : (
-                lostAutopsy.rows.map((r) => (
-                  <div key={r.code} className="space-y-1 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <span className="font-semibold text-foreground">{r.label}</span>
-                        <span className="ml-1.5 text-[10px] text-slate-400">({r.category})</span>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-bold text-foreground">Top Stale Leads (7d+ Untouched)</h4>
+                  <span className="text-[10.5px] font-semibold text-amber-600 tabular-nums">{selectedRep.staleCount} total</span>
+                </div>
+                {selectedRep.staleLeads.length === 0 ? (
+                  <p className="rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/30 p-3 text-emerald-700 dark:text-emerald-300">
+                    Zero stale leads — great follow-up discipline!
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
+                    {selectedRep.staleLeads.map((sl) => (
+                      <div key={sl.id} className="p-2.5 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-foreground truncate">{sl.firmName}</p>
+                          <p className="text-[10.5px] text-slate-400 tabular-nums">
+                            {sl.stage} · Ready {sl.readinessScore} · {formatLakhs(sl.value)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedRepName(null);
+                            navigate(`/leads/call-mode?leadId=${sl.id}`);
+                          }}
+                          className="shrink-0 inline-flex items-center gap-1 rounded-md bg-[#0F6B54] hover:bg-[#0D5B47] px-2 py-1 text-[10.5px] font-bold text-white cursor-pointer"
+                        >
+                          <Phone className="size-2.5" /> Dial
+                        </button>
                       </div>
-                      <div className="shrink-0 text-right tabular-nums">
-                        <strong className="text-foreground">{r.count}</strong>
-                        <span className="ml-1 text-[10.5px] text-slate-500">({r.sharePct}%)</span>
-                        <span className="ml-1.5 font-mono text-[10.5px] text-slate-400">
-                          {formatLakhs(r.lostValue)}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                      <div
-                        className="h-full rounded-full"
-                        style={{
-                          width: `${Math.max(4, r.sharePct)}%`,
-                          backgroundColor: r.isContactWaste ? '#e11d48' : '#64748b',
-                        }}
-                      />
-                    </div>
+                    ))}
                   </div>
-                ))
-              )}
+                )}
+              </div>
             </div>
-          </section>
-        </div>
+            <div className="border-t border-slate-200 dark:border-slate-800 p-3 flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedRepName(null);
+                  navigate('/leads/activity');
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0F6B54] hover:bg-[#0D5B47] py-2 text-xs font-bold text-white cursor-pointer"
+              >
+                <ExternalLink className="size-3.5" /> Open Activity Monitor
+              </button>
+            </div>
+          </aside>
+        </div>,
+        document.body,
+      )}
+
+      {/* Lost Reason Leads Inspector Drawer */}
+      {selectedLostGroup && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-[130] flex justify-end">
+          <div className="fixed inset-0 bg-slate-950/30 backdrop-blur-[1px]" onClick={() => setSelectedLostCode(null)} />
+          <aside className="relative z-10 h-full w-full max-w-[420px] bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col">
+            <div className="border-b border-slate-200 dark:border-slate-800 p-4 flex items-start justify-between gap-2">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-rose-600">
+                  {selectedLostGroup.category} · {selectedLostGroup.sharePct}% of Lost
+                </p>
+                <h3 className="text-sm font-bold text-foreground mt-0.5">{selectedLostGroup.label}</h3>
+                <p className="text-[11px] text-muted-foreground tabular-nums">
+                  {selectedLostGroup.count} lead(s) · {formatINR(selectedLostGroup.lostValue)} lost value
+                </p>
+              </div>
+              <button type="button" onClick={() => setSelectedLostCode(null)} className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 p-2 text-xs">
+              {selectedLostGroup.leads.map((ll) => (
+                <div key={ll.id} className="p-2.5 flex items-start justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/40 rounded-lg">
+                  <div className="min-w-0">
+                    <p className="font-bold text-foreground truncate">{ll.firmName}</p>
+                    <p className="text-[10.5px] text-slate-500 tabular-nums">
+                      {ll.phone || '—'} · {ll.source} · {ll.assignedTo}
+                    </p>
+                    {ll.note && <p className="text-[10.5px] text-slate-400 mt-0.5 line-clamp-2">{ll.note}</p>}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedLostCode(null);
+                      navigate(`/leads/call-mode?leadId=${ll.id}`);
+                    }}
+                    className="shrink-0 rounded-md border border-slate-200 dark:border-slate-700 px-2 py-1 text-[10.5px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    Inspect
+                  </button>
+                </div>
+              ))}
+            </div>
+          </aside>
+        </div>,
+        document.body,
       )}
     </div>
   );

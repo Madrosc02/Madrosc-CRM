@@ -423,7 +423,10 @@ export function computeExecutiveCoachingRows(params: {
   proformas: LeadProforma[];
   sampleDispatches: LeadSampleDispatch[];
   targets?: AcquisitionTarget[];
+  nowMs?: number;
 }) {
+  const nowMs = params.nowMs ?? Date.now();
+  const todayIst = new Date(nowMs).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
   const execNames = deriveExecutiveNames({
     leads: params.leads,
     leadActivities: params.leadActivities,
@@ -444,11 +447,28 @@ export function computeExecutiveCoachingRows(params: {
       const mine = params.leads.filter((l) => ((l.assignedTo || '').trim() || 'Unassigned').toLowerCase() === execLower);
       const mineIds = new Set(mine.map((l) => l.id));
 
+      // Scope activity calls strictly to leads in current filter so Connect % matches Leads count!
       const actsCalls = params.leadActivities.filter(
         (a) =>
           a.activityType === 'Call' &&
-          (a.performedBy || '').trim().toLowerCase() === execLower,
+          mineIds.has(a.leadId) &&
+          ((a.performedBy || '').trim().toLowerCase() === execLower || !a.performedBy),
       );
+      const callsToday = params.leadActivities.filter((a) => {
+        if (a.activityType !== 'Call') return false;
+        if ((a.performedBy || '').trim().toLowerCase() !== execLower) return false;
+        const dt = new Date(a.createdAt);
+        if (Number.isNaN(dt.getTime())) return false;
+        return dt.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) === todayIst;
+      }).length;
+
+      const lastActiveMs = params.leadActivities
+        .filter((a) => (a.performedBy || '').trim().toLowerCase() === execLower)
+        .reduce((max, a) => {
+          const ts = new Date(a.createdAt).getTime();
+          return !Number.isNaN(ts) && ts > max ? ts : max;
+        }, 0);
+
       const attempts = Math.max(
         actsCalls.length,
         mine.reduce((s, l) => s + (l.callAttempts || 0), 0),
@@ -457,42 +477,108 @@ export function computeExecutiveCoachingRows(params: {
         actsCalls.filter((a) => a.isConnected).length,
         mine.reduce((s, l) => s + (l.callsConnected || 0), 0),
       );
+      const avgAttemptsPerLead = mine.length > 0 ? Math.round((attempts / mine.length) * 10) / 10 : 0;
 
       const speeds = mine.map((l) => getSpeedToLeadMinutes(l)).filter((m): m is number => m !== null);
       const under15 = speeds.filter((m) => m <= 15).length;
       const medianSpeedMins = computeMedian(speeds);
 
-      const converted = mine.filter((l) => l.stage === 'Converted' || (l.convertedBy || '').toLowerCase() === execLower);
+      const converted = params.leads.filter((l) => {
+        if (l.stage !== 'Converted') return false;
+        const closer = (l.convertedBy || l.assignedTo || '').trim().toLowerCase();
+        return closer === execLower;
+      });
+      const lostMine = mine.filter((l) => l.stage === 'Lost');
+      const badNumberCount = lostMine.filter((l) =>
+        /invalid|wrong|contact_issue|fake|duplicate/i.test(`${l.deadReasonCode || ''} ${l.lostReason || ''}`),
+      ).length;
+      const qualPlus = mine.filter((l) => l.stage !== 'New' && l.stage !== 'Lost').length;
+      const qualPlusPct = mine.length > 0 ? Math.round((qualPlus / mine.length) * 100) : 0;
+
+      const reasonMap = new Map<string, number>();
+      for (const ll of lostMine) {
+        const resolved = resolveDeadReasonFromLegacy(ll.lostReason || null, ll.deadReasonCategory, ll.deadReasonCode);
+        const spec = getDeadReasonMeta(resolved.code, resolved.category);
+        const lbl =
+          spec.code === 'legacy_uncategorized' && ll.lostReason && ll.lostReason !== 'Other'
+            ? ll.lostReason
+            : spec.label;
+        reasonMap.set(lbl, (reasonMap.get(lbl) || 0) + 1);
+      }
+      const topLostReason = Array.from(reasonMap.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || '—';
+
+      const srcMap = new Map<string, number>();
+      for (const l of mine) {
+        srcMap.set(l.source, (srcMap.get(l.source) || 0) + 1);
+      }
+      const topSource = Array.from(srcMap.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || '—';
+
       const avgReadiness =
         mine.length > 0
           ? Math.round(mine.reduce((s, l) => s + (l.readinessScore || 0), 0) / mine.length)
           : 0;
-      const staleCount = mine.filter((l) => isLeadStale(l, latestActivityMap, 7)).length;
+      const staleLeadsList = mine
+        .filter((l) => isLeadStale(l, latestActivityMap, 7, nowMs))
+        .sort((a, b) => (b.readinessScore || 0) - (a.readinessScore || 0));
+      const staleCount = staleLeadsList.length;
       const proformaCount = Array.from(mineIds).reduce((s, id) => s + (proformaLeadIds.get(id) || 0), 0);
       const samplesSent = Array.from(mineIds).filter((id) => sampleLeadIds.has(id)).length;
       const connectRate = attempts > 0 ? Math.round((connected / attempts) * 100) : 0;
       const slaPct = speeds.length > 0 ? Math.round((under15 / speeds.length) * 100) : 0;
 
       let signal: 'Top Closer' | 'High Connect' | 'Slow SLA' | 'Follow-Up Gap' | 'Active' | 'Idle' = 'Active';
-      if (exec.toLowerCase() === 'unassigned') signal = 'Follow-Up Gap';
-      else if (converted.length >= 2) signal = 'Top Closer';
-      else if (mine.length > 0 && attempts === 0) signal = 'Idle';
-      else if (staleCount >= 3 && staleCount / Math.max(1, mine.length) >= 0.4) signal = 'Follow-Up Gap';
-      else if (speeds.length >= 3 && slaPct < 30) signal = 'Slow SLA';
-      else if (attempts >= 5 && connectRate >= 50) signal = 'High Connect';
+      let coachingTip = 'Maintain daily cadence & advance high-readiness Negotiation leads.';
+      if (exec.toLowerCase() === 'unassigned') {
+        signal = 'Follow-Up Gap';
+        coachingTip = `${mine.length} lead(s) have no assigned executive — allocate immediately to prevent SLA breach.`;
+      } else if (converted.length >= 2) {
+        signal = 'Top Closer';
+        coachingTip = `Strong closer (${converted.length} won). Replicate winning pitch & follow-up cadence with team.`;
+      } else if (mine.length > 0 && attempts === 0) {
+        signal = 'Idle';
+        coachingTip = `${mine.length} lead(s) assigned with 0 logged calls — audit attendance & trigger Call Mode queue.`;
+      } else if (staleCount >= 3 && staleCount / Math.max(1, mine.length) >= 0.4) {
+        signal = 'Follow-Up Gap';
+        coachingTip = `${staleCount} active lead(s) untouched for 7+ days — run a focused callback sprint today.`;
+      } else if (speeds.length >= 3 && slaPct < 30) {
+        signal = 'Slow SLA';
+        coachingTip = `Only ${slaPct}% dialed within 15 mins (median ${formatMinutesHuman(medianSpeedMins)}). Prioritize New Uncalled queue.`;
+      } else if (avgAttemptsPerLead < 1.8 && mine.length >= 5) {
+        coachingTip = `Low persistence (${avgAttemptsPerLead} dials/lead) — push 7-touch Smart Sequences before marking Lost.`;
+      } else if (attempts >= 5 && connectRate >= 50) {
+        signal = 'High Connect';
+        coachingTip = `Great ${connectRate}% connect rate — focus on moving Qualified leads to Proforma / Sample Kit.`;
+      }
 
       return {
         exec,
         assigned: mine.length,
         attempts,
         connected,
+        callsToday,
+        avgAttemptsPerLead,
         connectRate,
         slaPct,
         medianSpeedMins,
+        qualPlusPct,
         proformaCount,
         samplesSent,
         avgReadiness,
         staleCount,
+        staleLeads: staleLeadsList.slice(0, 8).map((l) => ({
+          id: l.id,
+          firmName: l.firmName,
+          stage: l.stage,
+          phone: l.phoneNormalized || '',
+          readinessScore: l.readinessScore || 0,
+          value: l.expectedFirstOrderValue || 0,
+        })),
+        lostCount: lostMine.length,
+        badNumberCount,
+        topLostReason,
+        topSource,
+        lastActiveAt: lastActiveMs > 0 ? new Date(lastActiveMs).toISOString() : null,
+        coachingTip,
         convertedCount: converted.length,
         convertedVal: converted.reduce((s, l) => s + (l.expectedFirstOrderValue || 0), 0),
         signal,
@@ -507,32 +593,69 @@ export function computeExecutiveCoachingRows(params: {
  */
 export function computeStructuredLostReasons(leads: Lead[]) {
   const lostLeads = leads.filter((l) => l.stage === 'Lost');
-  const map = new Map<string, { label: string; category: string; count: number; lostValue: number; isContactWaste: boolean }>();
+  const map = new Map<
+    string,
+    {
+      label: string;
+      category: string;
+      count: number;
+      lostValue: number;
+      isContactWaste: boolean;
+      leads: { id: string; firmName: string; phone: string; source: string; assignedTo: string; note: string; value: number }[];
+    }
+  >();
+  const categoryMap = new Map<string, { name: string; count: number; value: number; isWaste: boolean }>();
+
+  let recoverableCount = 0;
+  let recoverableValue = 0;
+  let legacyCount = 0;
 
   for (const l of lostLeads) {
-    const spec =
-      l.deadReasonCode && l.deadReasonCode !== 'legacy_uncategorized'
-        ? getDeadReasonMeta(l.deadReasonCode, l.deadReasonCategory)
-        : resolveDeadReasonFromLegacy(l.lostReason || null, l.deadNote || null);
+    const resolved = resolveDeadReasonFromLegacy(l.lostReason || null, l.deadReasonCategory, l.deadReasonCode);
+    const spec = getDeadReasonMeta(resolved.code, resolved.category);
 
     const key = spec.code || 'legacy_uncategorized';
+    const isLegacy = key === 'legacy_uncategorized' && (!l.lostReason || l.lostReason === 'Other');
+    if (isLegacy) legacyCount += 1;
+
     const label =
       key === 'legacy_uncategorized' && l.lostReason && l.lostReason !== 'Other'
         ? l.lostReason
         : spec.label;
+    const catName = spec.categoryLabel || 'Uncategorized';
     const isContactWaste =
       spec.category === 'contact_issue' || /wrong|invalid|duplicate|not\s*reachable/i.test(label);
 
+    if (!isContactWaste) {
+      recoverableCount += 1;
+      recoverableValue += l.expectedFirstOrderValue || 0;
+    }
+
     const prev = map.get(key) || {
       label,
-      category: spec.categoryLabel || 'Uncategorized',
+      category: catName,
       count: 0,
       lostValue: 0,
       isContactWaste,
+      leads: [],
     };
     prev.count += 1;
     prev.lostValue += l.expectedFirstOrderValue || 0;
+    prev.leads.push({
+      id: l.id,
+      firmName: l.firmName,
+      phone: l.phoneNormalized || '',
+      source: l.source,
+      assignedTo: l.assignedTo || 'Unassigned',
+      note: l.deadNote || l.lostReason || '',
+      value: l.expectedFirstOrderValue || 0,
+    });
     map.set(key, prev);
+
+    const prevCat = categoryMap.get(catName) || { name: catName, count: 0, value: 0, isWaste: isContactWaste };
+    prevCat.count += 1;
+    prevCat.value += l.expectedFirstOrderValue || 0;
+    categoryMap.set(catName, prevCat);
   }
 
   const totalLost = Math.max(1, lostLeads.length);
@@ -544,6 +667,33 @@ export function computeStructuredLostReasons(leads: Lead[]) {
     }))
     .sort((a, b) => b.count - a.count || b.lostValue - a.lostValue);
 
+  const byCategory = Array.from(categoryMap.values()).sort((a, b) => b.count - a.count);
+
+  // Per-source quality / waste comparison
+  const srcMap = new Map<string, { source: string; total: number; lost: number; badNumbers: number; commercialLoss: number; won: number }>();
+  for (const l of leads) {
+    const src = l.source || 'Unknown';
+    const cur = srcMap.get(src) || { source: src, total: 0, lost: 0, badNumbers: 0, commercialLoss: 0, won: 0 };
+    cur.total += 1;
+    if (l.stage === 'Converted') cur.won += 1;
+    if (l.stage === 'Lost') {
+      cur.lost += 1;
+      const txt = `${l.deadReasonCode || ''} ${l.lostReason || ''}`.toLowerCase();
+      if (/invalid|wrong|contact_issue|fake|duplicate/.test(txt)) cur.badNumbers += 1;
+      else cur.commercialLoss += 1;
+    }
+    srcMap.set(src, cur);
+  }
+  const bySourceWaste = Array.from(srcMap.values())
+    .filter((s) => s.total > 0)
+    .map((s) => ({
+      ...s,
+      lostPct: Math.round((s.lost / s.total) * 100),
+      badNumberPct: Math.round((s.badNumbers / s.total) * 100),
+      winPct: Math.round((s.won / s.total) * 100),
+    }))
+    .sort((a, b) => b.lost - a.lost || b.total - a.total);
+
   const wasteCount = lostLeads.filter((l) => {
     const txt = `${l.deadReasonCode || ''} ${l.lostReason || ''}`.toLowerCase();
     return /invalid|wrong|contact_issue|fake|duplicate/.test(txt);
@@ -554,7 +704,12 @@ export function computeStructuredLostReasons(leads: Lead[]) {
     totalLostValue: lostLeads.reduce((s, l) => s + (l.expectedFirstOrderValue || 0), 0),
     contactWasteCount: wasteCount,
     contactWastePct: lostLeads.length > 0 ? Math.round((wasteCount / lostLeads.length) * 100) : 0,
+    recoverableCount,
+    recoverableValue,
+    legacyCount,
     rows,
+    byCategory,
+    bySourceWaste,
   };
 }
 
