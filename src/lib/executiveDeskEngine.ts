@@ -526,6 +526,179 @@ export function computeTargetAchievement(params: {
 /**
  * Extract top selling brand/SKU revenue across the executive's invoices (NO Cost/Margin/PTS/PTR!).
  */
+export interface ExecutiveTargetInput {
+  owner: string
+  isUnassigned?: boolean
+  accountCount: number
+  monthlyQuota: number
+  quotaSource: 'custom' | 'baseline-share' | 'none'
+  customerIds: string[]
+}
+
+export interface ExecutiveTargetComparisonRow {
+  owner: string
+  isUnassigned: boolean
+  accountCount: number
+  monthlyQuota: number
+  quotaSource: 'custom' | 'baseline-share' | 'none'
+  periodLabel: string
+  target: number
+  achieved: number
+  collections: number
+  gap: number
+  surplus: number
+  attainmentPct: number
+  collectionPct: number
+  projectedFinish: number
+  requiredPerDay: number
+  elapsedDays: number
+  totalDays: number
+  remainingDays: number
+  periodState: 'past' | 'current' | 'future'
+  status: 'achieved' | 'ahead' | 'on_track' | 'behind' | 'no_target' | 'upcoming'
+}
+
+export interface TeamTargetsComparisonResult {
+  company: ReturnType<typeof computeTargetAchievement>
+  rows: ExecutiveTargetComparisonRow[]
+  unassignedRow: ExecutiveTargetComparisonRow | null
+  assignedCustomQuotaSum: number
+  assignedTotalQuotaSum: number
+  unallocatedVsCompany: number
+  assignedMonthlyCount: number
+  customQuotaExecCount: number
+}
+
+/**
+ * Compute Company + All-Executives Target vs. Achievement side-by-side for the exact same period
+ * (Monthly, Quarterly Q1–Q4 Indian FY Apr–Mar, Yearly FY, or Custom date range).
+ */
+export function buildTeamTargetsComparison(params: {
+  sales: Sale[]
+  payments: Payment[]
+  companyCustomerIds?: Set<string>
+  companyMonthlyTarget: number
+  executives: ExecutiveTargetInput[]
+  mode: TargetViewPeriod
+  selectedMonthKey: string
+  selectedFyStartYear: number
+  selectedQuarter: 1 | 2 | 3 | 4
+  customStart?: string
+  customEnd?: string
+  now?: Date
+}): TeamTargetsComparisonResult {
+  const companySales = params.companyCustomerIds
+    ? params.sales.filter((s) => params.companyCustomerIds!.has(s.customerId))
+    : params.sales
+  const companyPayments = params.companyCustomerIds
+    ? params.payments.filter((p) => params.companyCustomerIds!.has(p.customerId))
+    : params.payments
+
+  const company = computeTargetAchievement({
+    sales: companySales,
+    payments: companyPayments,
+    monthlyQuota: params.companyMonthlyTarget,
+    mode: params.mode,
+    selectedMonthKey: params.selectedMonthKey,
+    selectedFyStartYear: params.selectedFyStartYear,
+    selectedQuarter: params.selectedQuarter,
+    customStart: params.customStart,
+    customEnd: params.customEnd,
+    now: params.now,
+  })
+
+  // Pre-bucket sales & payments by customerId once for O(E + N) speed even with 50k rows
+  const salesByCustomer = new Map<string, Sale[]>()
+  for (const s of companySales) {
+    if (s.isSuperseded) continue
+    const arr = salesByCustomer.get(s.customerId)
+    if (arr) arr.push(s)
+    else salesByCustomer.set(s.customerId, [s])
+  }
+  const paymentsByCustomer = new Map<string, Payment[]>()
+  for (const p of companyPayments) {
+    if (p.isSuperseded) continue
+    const arr = paymentsByCustomer.get(p.customerId)
+    if (arr) arr.push(p)
+    else paymentsByCustomer.set(p.customerId, [p])
+  }
+
+  const rows: ExecutiveTargetComparisonRow[] = []
+  let unassignedRow: ExecutiveTargetComparisonRow | null = null
+  let assignedCustomQuotaSum = 0
+  let assignedTotalQuotaSum = 0
+  let customQuotaExecCount = 0
+
+  for (const ex of params.executives) {
+    const exSales: Sale[] = []
+    const exPayments: Payment[] = []
+    for (const cid of ex.customerIds) {
+      const sList = salesByCustomer.get(cid)
+      if (sList) exSales.push(...sList)
+      const pList = paymentsByCustomer.get(cid)
+      if (pList) exPayments.push(...pList)
+    }
+
+    const stats = computeTargetAchievement({
+      sales: exSales,
+      payments: exPayments,
+      monthlyQuota: ex.isUnassigned ? 0 : ex.monthlyQuota,
+      mode: params.mode,
+      selectedMonthKey: params.selectedMonthKey,
+      selectedFyStartYear: params.selectedFyStartYear,
+      selectedQuarter: params.selectedQuarter,
+      customStart: params.customStart,
+      customEnd: params.customEnd,
+      now: params.now,
+    })
+
+    const built: ExecutiveTargetComparisonRow = {
+      owner: ex.owner,
+      isUnassigned: Boolean(ex.isUnassigned),
+      accountCount: ex.accountCount,
+      monthlyQuota: ex.isUnassigned ? 0 : Math.max(0, Math.round(ex.monthlyQuota || 0)),
+      quotaSource: ex.isUnassigned ? 'none' : ex.quotaSource,
+      periodLabel: stats.periodLabel,
+      target: stats.target,
+      achieved: stats.achieved,
+      collections: stats.collections,
+      gap: stats.gap,
+      surplus: Math.max(0, stats.achieved - stats.target),
+      attainmentPct: stats.attainmentPct,
+      collectionPct: stats.collectionPct,
+      projectedFinish: stats.projectedFinish,
+      requiredPerDay: stats.requiredPerDay,
+      elapsedDays: stats.elapsedDays,
+      totalDays: stats.totalDays,
+      remainingDays: stats.remainingDays,
+      periodState: stats.periodState,
+      status: stats.status,
+    }
+
+    if (ex.isUnassigned) {
+      unassignedRow = built
+    } else {
+      rows.push(built)
+      assignedTotalQuotaSum += built.monthlyQuota
+      if (built.quotaSource === 'custom') {
+        assignedCustomQuotaSum += built.monthlyQuota
+        customQuotaExecCount += 1
+      }
+    }
+  }
+
+  return {
+    company,
+    rows,
+    unassignedRow,
+    assignedCustomQuotaSum: Math.round(assignedCustomQuotaSum),
+    assignedTotalQuotaSum: Math.round(assignedTotalQuotaSum),
+    unallocatedVsCompany: Math.round(params.companyMonthlyTarget - assignedTotalQuotaSum),
+    assignedMonthlyCount: rows.length,
+    customQuotaExecCount,
+  }
+}
+
 export function computeTopBrandsFromInvoices(invoices: Invoice[], limit = 5): { brand: string; revenue: number; qty: number }[] {
   const map = new Map<string, { brand: string; revenue: number; qty: number }>()
   for (const inv of invoices) {

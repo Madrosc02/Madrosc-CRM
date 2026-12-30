@@ -24,6 +24,7 @@ import type { Customer, Invoice, Payment, Sale, Task } from '../types';
 import { ActionQueueDrawer } from './crm-dashboard/action-queue-drawer';
 import { AddClientDialog } from './crm-dashboard/add-client-dialog';
 import { useCallModeSession } from '../hooks/useCallModeSession';
+import { CompanyTargetsCommandCard } from './crm-dashboard/company-targets-command-card';
 import { DashboardSkeleton } from './crm-dashboard/dashboard-skeleton';
 import { DivisionTerritoryMixTab } from './crm-dashboard/division-territory-mix-tab';
 import { EntityRecordDrawer, type FullRecordTarget } from './crm-dashboard/entity-record-drawer';
@@ -487,6 +488,7 @@ const Dashboard: React.FC = () => {
     remarks,
     tasks,
     userSettings,
+    updateSettings,
     loading,
     lastSyncedAt,
     crmError,
@@ -2427,6 +2429,33 @@ const Dashboard: React.FC = () => {
     );
   };
 
+  const handleUpdateCompanyTarget = async (nextTarget: number) => {
+    try {
+      const existingEnt = userSettings?.enterpriseSettings;
+      const nextEnt = existingEnt
+        ? {
+            ...existingEnt,
+            targets: {
+              ...existingEnt.targets,
+              monthlyRevenueTarget: nextTarget,
+            },
+          }
+        : undefined;
+      await updateSettings(nextTarget, nextEnt);
+      addToast(`Updated company monthly target to ${formatLakh(nextTarget)}`, 'success');
+    } catch (err: any) {
+      addToast(err?.message || 'Failed to update company monthly target', 'error');
+    }
+  };
+
+  const isTerritoryOrDivisionFiltered =
+    filters.territory !== 'all' || filters.district !== 'all' || filters.division !== 'all';
+  const companyScopeTarget = useMemo(() => {
+    if (!isTerritoryOrDivisionFiltered) return monthlyTarget;
+    const baselineInScope = territoryDivisionCustomers.reduce((sum, c) => sum + (Number(c.avg6MoSales) || 0), 0);
+    return fullPortfolioBaseline > 0 ? Math.round(monthlyTarget * (baselineInScope / fullPortfolioBaseline)) : monthlyTarget;
+  }, [isTerritoryOrDivisionFiltered, monthlyTarget, territoryDivisionCustomers, fullPortfolioBaseline]);
+
   const applySavedViewPreset = (preset: string) => {
     setActivePreset(preset);
     const resetBase: DashboardFilters = {
@@ -3290,6 +3319,29 @@ const Dashboard: React.FC = () => {
               setLedgerTab('queue');
               setWorklistTab('zero-billed');
               scrollToLedger();
+            }}
+          />
+
+          {/* ZONE 2B: Company & All-Executives Target vs. Achievement Command (+ Sales vs. Collections Combo/Bar/Line) */}
+          <CompanyTargetsCommandCard
+            customers={territoryDivisionCustomers}
+            sales={sales}
+            payments={allPayments}
+            executives={executives}
+            companyMonthlyTarget={companyScopeTarget}
+            isScopeFiltered={isTerritoryOrDivisionFiltered}
+            scopeLabel={isTerritoryOrDivisionFiltered ? scopeLabel : 'Whole Company'}
+            canEditCompanyTarget={isOwnerSuperAdmin && !isTerritoryOrDivisionFiltered}
+            onUpdateCompanyTarget={handleUpdateCompanyTarget}
+            onUpdateExecutiveQuota={handleUpdateExecutiveQuota}
+            onPreviewExecutive={isOwnerSuperAdmin ? (owner) => setPreviewExecName(owner) : undefined}
+            onFilterOwner={(owner) => {
+              setFilters((prev) => ({ ...prev, owner }));
+              if (owner === 'unassigned') {
+                setLedgerTab('queue');
+                setWorklistTab('unassigned');
+                scrollToLedger();
+              }
             }}
           />
 
