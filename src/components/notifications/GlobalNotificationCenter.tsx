@@ -8,14 +8,16 @@ import React, {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
+  ArrowRight,
   Bell,
   BellOff,
   CheckCheck,
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  Layers,
   Phone,
   PhoneCall,
   Trash2,
@@ -37,12 +39,35 @@ import {
   insertCrmNotification,
   mapCrmNotification,
   markAllNotificationsReadInDb,
+  markEntityCallNotificationsHandledInDb,
   markNotificationReadInDb,
-  updateSmartTask,
+  stampTasksReminderNotified,
+  syncAllOpenCallbackTasksDueDate,
 } from '../../services/smartTasksApi';
 import { isAutoSlaFollowup } from '../../lib/leadQueueRules';
+import { extractOwnerTag } from '../../lib/pacingAndRouting';
 import { updateCustomerNextFollowUp } from '../../services/api';
 import { updateLeadFollowupMeta } from '../../services/leadsApi';
+import {
+  ACTIVE_ENTITY_EVENT,
+  buildTaskActionUrl,
+  CALL_ACTIVE_STATE_EVENT,
+  computeCallbackDedupeKey,
+  computeEntityClusterKey,
+  countNearbyScheduledCallbacks,
+  formatDetourReturnLabel,
+  getActiveWorkspaceFromPath,
+  getOtherWorkspace,
+  getWorkspaceLabel,
+  isCallbackOwnedByUser,
+  markAlarmAcked,
+  matchesActiveWorkspace,
+  readAckedAlarms,
+  saveCallDetourContext,
+  shouldFireSingleCallbackAlarm,
+  tryClaimAlarmLeaderLock,
+  type ActiveAppWorkspace,
+} from '../../lib/smartNotificationEngine';
 import {
   emitScheduleUpdated,
   formatCallbackIst,
@@ -57,9 +82,14 @@ import type {
   TeamMember,
 } from '../../types/notifications';
 import { SmartTaskModal } from '../tasks/SmartTaskModal';
+import {
+  QuickCallbackHandlerModal,
+  type QuickCallbackTarget,
+} from './QuickCallbackHandlerModal';
 
 interface ScheduledCallAlert {
   alertKey: string;
+  dedupeKey: string;
   entityType: 'lead' | 'customer' | 'task';
   entityId: string;
   workspace: 'Partner CRM' | 'Madrosc Growth';
@@ -67,26 +97,38 @@ interface ScheduledCallAlert {
   phone: string;
   subtitle: string;
   scheduledAtIso: string;
-  stage: 'soon' | 'due';
   actionUrl: string;
-  taskId?: string;
+  taskIds: string[];
+  reminderNotifiedAt: string | null;
 }
 
 interface LiveCustomerFollowUp {
   id: string;
   firmName: string;
   contact: string;
+  tags: string[];
   nextFollowUpAt: string;
   ownerId: string | null;
   note: string | null;
 }
 
+interface ActiveEntityInfo {
+  entityType: 'lead' | 'customer' | null;
+  entityId: string | null;
+  entityName?: string | null;
+  queueKey?: string | null;
+  index?: number | null;
+}
+
 interface NotificationContextValue {
+  activeWorkspace: ActiveAppWorkspace;
   smartTasks: SmartTask[];
   teamMembers: TeamMember[];
   notifications: CrmNotification[];
   upcomingCallbacks: ScheduledCallAlert[];
   unreadCount: number;
+  otherWorkspaceUnreadCount: number;
+  otherWorkspaceLabel: string;
   myPendingBadgeCount: number;
   soundEnabled: boolean;
   toggleSound: () => void;
@@ -99,6 +141,8 @@ interface NotificationContextValue {
   deleteNotification: (id: string) => Promise<void>;
   clearAllNotifications: () => Promise<void>;
   snoozeNotificationCall: (notif: CrmNotification, minutes: number) => Promise<void>;
+  openQuickCallbackForNotification: (notif: CrmNotification) => void;
+  openNotificationWithDetour: (actionUrl: string, targetType?: 'lead' | 'customer', targetId?: string, targetName?: string) => void;
   openSmartTaskModal: (prefill?: SmartTaskModalPrefill) => void;
   closeSmartTaskModal: () => void;
 }
@@ -106,25 +150,6 @@ interface NotificationContextValue {
 const NotificationContext = createContext<NotificationContextValue | undefined>(undefined);
 
 const SOUND_KEY = 'madrosc_notif_sound_enabled';
-const ALARM_STORAGE_KEY = 'madrosc_fired_call_alarms_v1';
-
-function readFiredAlarms(): Set<string> {
-  try {
-    const raw = sessionStorage.getItem(ALARM_STORAGE_KEY);
-    return raw ? new Set(JSON.parse(raw)) : new Set();
-  } catch {
-    return new Set();
-  }
-}
-
-function saveFiredAlarms(set: Set<string>) {
-  try {
-    const arr = Array.from(set).slice(-200);
-    sessionStorage.setItem(ALARM_STORAGE_KEY, JSON.stringify(arr));
-  } catch {
-    // Ignore storage errors
-  }
-}
 
 let sharedAudioCtx: AudioContext | null = null;
 
@@ -145,7 +170,7 @@ function playGentleChime(urgent = false) {
     osc.frequency.setValueAtTime(urgent ? 880 : 660, ctx.currentTime);
     osc.frequency.exponentialRampToValueAtTime(urgent ? 1046 : 784, ctx.currentTime + 0.14);
     gain.gain.setValueAtTime(0.001, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.08, ctx.currentTime + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.075, ctx.currentTime + 0.03);
     gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -177,14 +202,19 @@ const PRIORITY_ACCENT: Record<SmartTaskPriority, string> = {
 export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  const location = useLocation();
   const navigate = useNavigate();
-  const { user, userDisplayName, userRole, enterpriseRole } = useAuth();
+  const { user, userDisplayName, userRole, enterpriseRole, selectWorkspace } = useAuth();
   const { customers } = useApp();
   const { leads, rescheduleLeadFollowup } = useLeads();
   const { addToast } = useToast();
 
+  const activeWorkspace = getActiveWorkspaceFromPath(location.pathname);
+  const otherWorkspace = getOtherWorkspace(activeWorkspace);
+  const otherWorkspaceLabel = getWorkspaceLabel(otherWorkspace);
+
   const userId = user?.id || null;
-  const userName = (userDisplayName || user?.email?.split('@')[0] || '').trim().toLowerCase();
+  const userName = (userDisplayName || user?.email?.split('@')[0] || '').trim();
   const isAdminOrManager =
     user?.email?.toLowerCase() === 'mirmehrajahmad31@gmail.com' ||
     userRole === 'admin' ||
@@ -195,9 +225,11 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
   const [smartTasks, setSmartTasks] = useState<SmartTask[]>([]);
   const [liveCustomerFollowUps, setLiveCustomerFollowUps] = useState<LiveCustomerFollowUp[]>([]);
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
-  const [notifications, setNotifications] = useState<CrmNotification[]>([]);
+  const [allNotifications, setAllNotifications] = useState<CrmNotification[]>([]);
   const [livePushes, setLivePushes] = useState<CrmNotification[]>([]);
   const [callAlerts, setCallAlerts] = useState<ScheduledCallAlert[]>([]);
+  const [quickHandlerTarget, setQuickHandlerTarget] = useState<QuickCallbackTarget | null>(null);
+  const [batchDrawerOpen, setBatchDrawerOpen] = useState(false);
   const [scheduleVersion, setScheduleVersion] = useState(0);
   const [modalPrefill, setModalPrefill] = useState<SmartTaskModalPrefill | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -213,12 +245,46 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported',
   );
 
-  const firedAlarmsRef = useRef<Set<string>>(readFiredAlarms());
+  const tabIdRef = useRef<string>(`tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
-  const notificationsRef = useRef<CrmNotification[]>(notifications);
-  notificationsRef.current = notifications;
+  const inFlightDedupeRef = useRef<Set<string>>(new Set());
+  const lastChimeAtRef = useRef<number>(0);
+  const activeEntityRef = useRef<ActiveEntityInfo>({ entityType: null, entityId: null });
+  const isLiveCallRef = useRef<boolean>(false);
+  const notificationsRef = useRef<CrmNotification[]>(allNotifications);
+  notificationsRef.current = allNotifications;
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
+  const activeWorkspaceRef = useRef(activeWorkspace);
+  activeWorkspaceRef.current = activeWorkspace;
+  const locationRef = useRef(location);
+  locationRef.current = location;
+
+  const playChimeThrottled = useCallback((urgent = false) => {
+    if (!soundEnabledRef.current) return;
+    const now = Date.now();
+    if (now - lastChimeAtRef.current < 8_000) return;
+    lastChimeAtRef.current = now;
+    playGentleChime(urgent);
+  }, []);
+
+  // Track active entity & live call state from Call Modes
+  useEffect(() => {
+    const onActiveEntity = (e: Event) => {
+      const detail = (e as CustomEvent<ActiveEntityInfo>).detail;
+      activeEntityRef.current = detail || { entityType: null, entityId: null };
+    };
+    const onCallActive = (e: Event) => {
+      const detail = (e as CustomEvent<{ isLiveCall?: boolean }>).detail;
+      isLiveCallRef.current = Boolean(detail?.isLiveCall);
+    };
+    window.addEventListener(ACTIVE_ENTITY_EVENT, onActiveEntity);
+    window.addEventListener(CALL_ACTIVE_STATE_EVENT, onCallActive);
+    return () => {
+      window.removeEventListener(ACTIVE_ENTITY_EVENT, onActiveEntity);
+      window.removeEventListener(CALL_ACTIVE_STATE_EVENT, onCallActive);
+    };
+  }, []);
 
   const refreshSmartTasks = useCallback(async () => {
     if (!userId) return;
@@ -234,7 +300,7 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
     if (!userId) return;
     try {
       const list = await fetchMyCrmNotifications(userId);
-      setNotifications(list);
+      setAllNotifications(list);
       list.forEach((n) => seenNotifIdsRef.current.add(n.id));
     } catch {
       // Non-blocking
@@ -246,7 +312,7 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
     try {
       const { data, error } = await supabase
         .from('customers')
-        .select('id, firm_name, name, contact, next_follow_up_at, next_follow_up_owner_id, next_follow_up_note')
+        .select('id, firm_name, name, contact, tags, next_follow_up_at, next_follow_up_owner_id, next_follow_up_note')
         .not('next_follow_up_at', 'is', null)
         .limit(500);
       if (error || !Array.isArray(data)) {
@@ -259,6 +325,7 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
             id: r.id,
             firmName: r.firm_name || r.name || 'Partner',
             contact: r.contact || '',
+            tags: Array.isArray(r.tags) ? r.tags : [],
             nextFollowUpAt: r.next_follow_up_at,
             ownerId: r.next_follow_up_owner_id || null,
             note: r.next_follow_up_note || null,
@@ -269,12 +336,13 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
     }
   }, [userId]);
 
-  // Initial load of tasks, team directory, customer callbacks & notifications
   useEffect(() => {
     if (!userId) {
       setSmartTasks([]);
       setLiveCustomerFollowUps([]);
-      setNotifications([]);
+      setAllNotifications([]);
+      setCallAlerts([]);
+      setLivePushes([]);
       setTeamMembers([]);
       return;
     }
@@ -284,51 +352,104 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
     void fetchActiveTeamMembersForTasks().then(setTeamMembers);
   }, [userId, refreshSmartTasks, refreshCustomerFollowUps, refreshNotifications]);
 
-  // Instant re-arm when any Call Mode screen schedules or snoozes a callback
+  // Instant re-arm when any Call Mode / Task Modal / Quick Handler schedules or snoozes a callback
   useEffect(() => {
     const onScheduleUpdated = () => {
       void refreshSmartTasks();
       void refreshCustomerFollowUps();
+      void refreshNotifications();
       setScheduleVersion((v) => v + 1);
     };
     window.addEventListener(SCHEDULE_UPDATED_EVENT, onScheduleUpdated);
     return () => window.removeEventListener(SCHEDULE_UPDATED_EVENT, onScheduleUpdated);
-  }, [refreshSmartTasks, refreshCustomerFollowUps]);
+  }, [refreshSmartTasks, refreshCustomerFollowUps, refreshNotifications]);
 
-  // Trigger desktop + sound + live card alert on new incoming notification
-  const triggerIncomingAlert = useCallback((notif: CrmNotification) => {
-    if (seenNotifIdsRef.current.has(notif.id)) return;
-    seenNotifIdsRef.current.add(notif.id);
-    setNotifications((prev) => [notif, ...prev.filter((x) => x.id !== notif.id)].slice(0, 50));
-    setLivePushes((prev) => [notif, ...prev].slice(0, 3));
-
-    if (soundEnabledRef.current) {
-      playGentleChime(notif.priority === 'Urgent');
-    }
-
-    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-      try {
-        const n = new Notification(notif.title, {
-          body: notif.message || 'Open Madrosc CRM to view details.',
-          tag: `crm-${notif.id}`,
-        });
-        n.onclick = () => {
-          window.focus();
-          if (notif.actionUrl) navigate(notif.actionUrl);
-          n.close();
-        };
-      } catch {
-        // Ignore browser restriction
+  const openNotificationWithDetour = useCallback(
+    (actionUrl: string, targetType?: 'lead' | 'customer', targetId?: string, targetName?: string) => {
+      if (!actionUrl) return;
+      const curLoc = locationRef.current;
+      const curEntity = activeEntityRef.current;
+      const isCallRoute = actionUrl.startsWith('/call-mode') || actionUrl.startsWith('/leads/call-mode');
+      if (isCallRoute && targetType && targetId) {
+        const currentUrl = `${curLoc.pathname}${curLoc.search}`;
+        if (currentUrl !== actionUrl) {
+          saveCallDetourContext({
+            targetEntityType: targetType,
+            targetEntityId: targetId,
+            targetEntityName: targetName,
+            returnUrl: currentUrl,
+            returnWorkspace: activeWorkspaceRef.current,
+            returnLabel: formatDetourReturnLabel({
+              pathname: curLoc.pathname,
+              activeEntityName: curEntity.entityName,
+              activeIndex: curEntity.index,
+            }),
+            returnQueueKey: curEntity.queueKey || undefined,
+            returnEntityId: curEntity.entityId || undefined,
+            returnIndex: curEntity.index ?? undefined,
+          });
+        }
       }
-    }
+      if (actionUrl.startsWith('/leads')) {
+        selectWorkspace('leads_acquisition');
+      } else if (actionUrl.startsWith('/call-mode') || actionUrl.startsWith('/dashboard') || actionUrl.startsWith('/tasks')) {
+        selectWorkspace('partner_crm');
+      }
+      navigate(actionUrl);
+    },
+    [navigate, selectWorkspace],
+  );
 
-    // Refresh tasks list immediately when a task notification lands
-    if (notif.type === 'task_assigned' || notif.type === 'task_completed') {
-      void refreshSmartTasks();
-    }
-  }, [navigate, refreshSmartTasks]);
+  // Trigger incoming Realtime notification (NEVER duplicates scheduled_call_due popups!)
+  const triggerIncomingAlert = useCallback(
+    (notif: CrmNotification) => {
+      if (seenNotifIdsRef.current.has(notif.id)) return;
+      seenNotifIdsRef.current.add(notif.id);
+      setAllNotifications((prev) => [notif, ...prev.filter((x) => x.id !== notif.id)].slice(0, 80));
 
-  // Supabase Realtime push subscription + 45s fallback poll
+      // scheduled_call_due is strictly owned by the single-fire callAlerts engine —
+      // NEVER double-pop via Realtime echo!
+      if (notif.type === 'scheduled_call_due') {
+        return;
+      }
+
+      // Workspace isolation: only float popups & chime for the currently open workspace
+      if (!matchesActiveWorkspace(notif.workspace, activeWorkspaceRef.current)) {
+        return;
+      }
+
+      // In-Call Focus Mode: keep non-urgent task nudges quietly in the Bell Drawer mid-call
+      if (isLiveCallRef.current && notif.priority !== 'Urgent') {
+        return;
+      }
+
+      setLivePushes((prev) => [notif, ...prev.filter((x) => x.id !== notif.id)].slice(0, 2));
+      playChimeThrottled(notif.priority === 'Urgent');
+
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+        try {
+          const n = new Notification(notif.title, {
+            body: notif.message || 'Open Madrosc CRM to view details.',
+            tag: notif.dedupeKey || `crm-${notif.id}`,
+          });
+          n.onclick = () => {
+            window.focus();
+            if (notif.actionUrl) navigate(notif.actionUrl);
+            n.close();
+          };
+        } catch {
+          // Ignore browser restriction
+        }
+      }
+
+      if (notif.type === 'task_assigned' || notif.type === 'task_completed') {
+        void refreshSmartTasks();
+      }
+    },
+    [navigate, refreshSmartTasks, playChimeThrottled],
+  );
+
+  // Supabase Realtime push subscription + 60s fallback sync
   useEffect(() => {
     if (!userId || !isSupabaseConfigured) return undefined;
 
@@ -371,11 +492,11 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
             triggerIncomingAlert(item);
           }
         }
-        setNotifications(fresh);
+        setAllNotifications(fresh);
       } catch {
         // Ignore transient network errors
       }
-    }, 45_000);
+    }, 60_000);
 
     return () => {
       cancelled = true;
@@ -384,25 +505,33 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
     };
   }, [userId, triggerIncomingAlert, refreshSmartTasks]);
 
-  // Unified deduplicated upcoming scheduled callbacks (used by Alarm Engine + Bell tab)
-  const unifiedCallbacks = useMemo<ScheduledCallAlert[]>(() => {
+  // Unified entity-clustered upcoming scheduled callbacks (ALL owned callbacks across both workspaces)
+  const allUnifiedCallbacks = useMemo<ScheduledCallAlert[]>(() => {
     if (!userId) return [];
-    const byKey = new Map<string, ScheduledCallAlert>();
+    const byCluster = new Map<string, ScheduledCallAlert>();
 
     const upsert = (item: ScheduledCallAlert) => {
       const targetMs = new Date(item.scheduledAtIso).getTime();
       if (Number.isNaN(targetMs)) return;
-      const minuteBucket = Math.floor(targetMs / 60_000);
-      const dedupeKey = `${item.entityType}:${item.entityId}:${minuteBucket}`;
-      const existing = byKey.get(dedupeKey);
+      const clusterKey = computeEntityClusterKey(item.entityType, item.entityId);
+      const existing = byCluster.get(clusterKey);
       if (!existing) {
-        byKey.set(dedupeKey, item);
+        byCluster.set(clusterKey, item);
       } else {
-        // Keep the richest record (preserve taskId & phone if present)
-        byKey.set(dedupeKey, {
+        // Keep the richest entity metadata + merge ALL open taskIds so snooze/complete syncs every row
+        const mergedTaskIds = Array.from(new Set([...existing.taskIds, ...item.taskIds]));
+        const existingMs = new Date(existing.scheduledAtIso).getTime();
+        const useNewTime = Number.isNaN(existingMs) || targetMs < existingMs;
+        const chosenIso = useNewTime ? item.scheduledAtIso : existing.scheduledAtIso;
+        const dedupeKey = computeCallbackDedupeKey(item.entityType, item.entityId, chosenIso);
+        byCluster.set(clusterKey, {
           ...existing,
+          scheduledAtIso: chosenIso,
+          alertKey: dedupeKey,
+          dedupeKey,
           phone: existing.phone || item.phone,
-          taskId: existing.taskId || item.taskId,
+          taskIds: mergedTaskIds,
+          reminderNotifiedAt: existing.reminderNotifiedAt || item.reminderNotifiedAt,
           subtitle:
             existing.subtitle && existing.subtitle !== 'Scheduled callback'
               ? existing.subtitle
@@ -411,11 +540,23 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
       }
     };
 
-    // 1. Partner CRM customers with next_follow_up_at
+    // 1. Partner CRM customers with next_follow_up_at (STRICT owner check!)
     for (const c of liveCustomerFollowUps) {
-      if (c.ownerId && c.ownerId !== userId) continue;
+      const ownerTag = extractOwnerTag(c.tags);
+      if (
+        !isCallbackOwnedByUser({
+          ownerUserId: c.ownerId,
+          ownerName: ownerTag,
+          currentUserId: userId,
+          currentUserName: userName,
+        })
+      ) {
+        continue;
+      }
+      const dedupeKey = computeCallbackDedupeKey('customer', c.id, c.nextFollowUpAt);
       upsert({
-        alertKey: `cust:${c.id}:${c.nextFollowUpAt}`,
+        alertKey: dedupeKey,
+        dedupeKey,
         entityType: 'customer',
         entityId: c.id,
         workspace: 'Partner CRM',
@@ -423,22 +564,30 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
         phone: c.contact,
         subtitle: c.note || 'Scheduled partner callback',
         scheduledAtIso: c.nextFollowUpAt,
-        stage: 'due',
         actionUrl: `/call-mode?customerId=${c.id}`,
+        taskIds: [],
+        reminderNotifiedAt: null,
       });
     }
 
-    // 2. Madrosc Growth leads with next_followup_at
+    // 2. Madrosc Growth leads with next_followup_at (STRICT owner check!)
     for (const lead of leads) {
       if (lead.stage === 'Converted' || lead.stage === 'Lost') continue;
       if (!lead.nextFollowupAt || isAutoSlaFollowup(lead)) continue;
-      const ownerIdMatch = !lead.nextFollowupOwnerId || lead.nextFollowupOwnerId === userId;
-      const owner = (lead.assignedTo || '').trim().toLowerCase();
-      const ownerNameMatch = !owner || !userName || owner.includes(userName) || userName.includes(owner);
-      if (!ownerIdMatch && !ownerNameMatch) continue;
-
+      if (
+        !isCallbackOwnedByUser({
+          ownerUserId: lead.nextFollowupOwnerId,
+          ownerName: lead.assignedTo,
+          currentUserId: userId,
+          currentUserName: userName,
+        })
+      ) {
+        continue;
+      }
+      const dedupeKey = computeCallbackDedupeKey('lead', lead.id, lead.nextFollowupAt);
       upsert({
-        alertKey: `lead:${lead.id}:${lead.nextFollowupAt}`,
+        alertKey: dedupeKey,
+        dedupeKey,
         entityType: 'lead',
         entityId: lead.id,
         workspace: 'Madrosc Growth',
@@ -450,18 +599,27 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
           `${lead.district || ''} ${lead.state || ''}`.trim() ||
           'Scheduled lead callback',
         scheduledAtIso: lead.nextFollowupAt,
-        stage: 'due',
-        actionUrl: `/leads/call-mode?queue=scheduled&leadId=${lead.id}`,
+        actionUrl: `/leads/call-mode?leadId=${lead.id}`,
+        taskIds: [],
+        reminderNotifiedAt: null,
       });
     }
 
-    // 3. Pending Scheduled Callback tasks (and any due assigned task)
+    // 3. Pending Scheduled Callback tasks (STRICT owner check — zero NULL broadcast!)
     for (const t of smartTasks) {
       if (t.completed) continue;
-      if (t.assignedToUserId && t.assignedToUserId !== userId) continue;
+      if (
+        !isCallbackOwnedByUser({
+          ownerUserId: t.assignedToUserId,
+          ownerName: t.assignedToName,
+          currentUserId: userId,
+          currentUserName: userName,
+        })
+      ) {
+        continue;
+      }
       const linkedCust = t.customerId ? customers.find((c) => c.id === t.customerId) : undefined;
       const linkedLead = t.leadId ? leads.find((l) => l.id === t.leadId) : undefined;
-      // Dead / Lost and Converted leads must NEVER resurface in live calling alarms
       if (linkedLead && (linkedLead.stage === 'Lost' || linkedLead.stage === 'Converted')) {
         continue;
       }
@@ -471,14 +629,12 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
           ? 'lead'
           : 'task';
       const entityId = t.customerId || t.leadId || t.id;
-      const actionUrl = t.customerId
-        ? `/call-mode?customerId=${t.customerId}`
-        : t.leadId
-          ? `/leads/call-mode?leadId=${t.leadId}`
-          : `/tasks?taskId=${t.id}`;
+      const actionUrl = buildTaskActionUrl(t.workspace, t.id, t.customerId, t.leadId);
+      const dedupeKey = computeCallbackDedupeKey(entityType, entityId, t.dueDate);
 
       upsert({
-        alertKey: `task:${t.id}:${t.dueDate}`,
+        alertKey: dedupeKey,
+        dedupeKey,
         entityType,
         entityId,
         workspace:
@@ -487,134 +643,179 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
         phone: linkedCust?.contact || linkedCust?.phone || linkedLead?.phoneNormalized || '',
         subtitle: t.title || t.task.slice(0, 90),
         scheduledAtIso: t.dueDate,
-        stage: 'due',
         actionUrl,
-        taskId: t.id,
+        taskIds: [t.id],
+        reminderNotifiedAt: t.reminderNotifiedAt || null,
       });
     }
 
-    return Array.from(byKey.values()).sort(
+    return Array.from(byCluster.values()).sort(
       (a, b) => new Date(a.scheduledAtIso).getTime() - new Date(b.scheduledAtIso).getTime(),
     );
   }, [userId, userName, liveCustomerFollowUps, leads, customers, smartTasks]);
 
+  // Workspace-scoped notifications, callbacks, and badges
+  const workspaceNotifications = useMemo(
+    () => allNotifications.filter((n) => matchesActiveWorkspace(n.workspace, activeWorkspace)),
+    [allNotifications, activeWorkspace],
+  );
+
   const upcomingCallbacks = useMemo(() => {
     const minTs = Date.now() - 24 * 60 * 60_000;
-    return unifiedCallbacks
+    return allUnifiedCallbacks
+      .filter((c) => matchesActiveWorkspace(c.workspace, activeWorkspace))
       .filter((c) => new Date(c.scheduledAtIso).getTime() >= minTs)
       .slice(0, 25);
-  }, [unifiedCallbacks]);
+  }, [allUnifiedCallbacks, activeWorkspace]);
 
-  // Exact-time Scheduled Call Alarm Engine (every 20s + immediate refresh on schedule events)
+  const unreadCount = useMemo(
+    () => workspaceNotifications.filter((n) => !n.isRead).length,
+    [workspaceNotifications],
+  );
+
+  const otherWorkspaceUnreadCount = useMemo(
+    () =>
+      allNotifications.filter(
+        (n) => !n.isRead && n.workspace !== 'general' && !matchesActiveWorkspace(n.workspace, activeWorkspace),
+      ).length,
+    [allNotifications, activeWorkspace],
+  );
+
+  const myPendingBadgeCount = useMemo(() => {
+    if (!userId) return 0;
+    return smartTasks.filter((t) => {
+      if (t.completed) return false;
+      if (!matchesActiveWorkspace(t.workspace, activeWorkspace)) return false;
+      return isCallbackOwnedByUser({
+        ownerUserId: t.assignedToUserId,
+        ownerName: t.assignedToName,
+        currentUserId: userId,
+        currentUserName: userName,
+      });
+    }).length;
+  }, [smartTasks, userId, userName, activeWorkspace]);
+
+  // SINGLE Exact-Time Scheduled Call Alarm Engine (zero T-5m duplicate, multi-tab locked, localStorage + DB idempotent)
   useEffect(() => {
     if (!userId) return undefined;
 
     const checkAlarms = () => {
+      const ackedMap = readAckedAlarms();
       const nowMs = Date.now();
-      const soonWindowMs = 5 * 60_000;
-      const staleLimitMs = 15 * 60_000;
       const nextAlerts: ScheduledCallAlert[] = [];
 
-      for (const item of unifiedCallbacks) {
-        const targetMs = new Date(item.scheduledAtIso).getTime();
-        if (Number.isNaN(targetMs)) continue;
-        const diffMs = targetMs - nowMs;
+      for (const item of allUnifiedCallbacks) {
+        if (inFlightDedupeRef.current.has(item.dedupeKey)) continue;
 
-        let stage: 'soon' | 'due' | null = null;
-        if (diffMs <= 0 && diffMs >= -staleLimitMs) stage = 'due';
-        else if (diffMs > 0 && diffMs <= soonWindowMs) stage = 'soon';
-        if (!stage) continue;
-
-        const minuteBucket = Math.floor(targetMs / 60_000);
-        const alertKey = `${item.entityType}:${item.entityId}:${minuteBucket}:${stage}`;
-        if (firedAlarmsRef.current.has(alertKey)) continue;
-        firedAlarmsRef.current.add(alertKey);
-        nextAlerts.push({ ...item, alertKey, stage });
-      }
-
-      if (nextAlerts.length > 0) {
-        saveFiredAlarms(firedAlarmsRef.current);
-        setCallAlerts((prev) => [...nextAlerts, ...prev].slice(0, 3));
-        if (soundEnabledRef.current) playGentleChime(nextAlerts.some((a) => a.stage === 'due'));
-
-        // Phase 9E: Persist every scheduled call alert into public.crm_notifications
-        // with strict deduplication across memory & existing recent notifications (no duplicates across tabs!)
-        for (const a of nextAlerts) {
-          const title =
-            a.stage === 'due'
-              ? `Scheduled Call Due · ${a.name}`
-              : `Upcoming Call in 5 min · ${a.name}`;
-          const timeLabel = formatCallbackTimeOnly(a.scheduledAtIso);
-          const message = `${timeLabel}${a.phone ? ` · ${a.phone}` : ''} — ${a.subtitle}`;
-          const alreadySaved = notificationsRef.current.some(
-            (n) =>
-              n.type === 'scheduled_call_due' &&
-              n.entityId === a.entityId &&
-              n.title === title &&
-              (n.message || '').startsWith(timeLabel),
-          );
-          if (!alreadySaved) {
-            const tempId = `local-call-${a.alertKey}`;
-            const optimistic: CrmNotification = {
-              id: tempId,
-              recipientUserId: userId,
-              senderUserId: null,
-              senderName: 'Call Alarm',
-              type: 'scheduled_call_due',
-              priority: a.stage === 'due' ? 'High' : 'Medium',
-              title,
-              message,
-              workspace: a.workspace === 'Madrosc Growth' ? 'leads_acquisition' : 'partner_crm',
-              entityType: a.entityType,
-              entityId: a.entityId,
-              actionUrl: a.actionUrl,
-              isRead: false,
-              readAt: null,
-              createdAt: new Date().toISOString(),
-            };
-            seenNotifIdsRef.current.add(tempId);
-            setNotifications((prev) => [optimistic, ...prev].slice(0, 60));
-
-            void insertCrmNotification({
-              recipientUserId: userId,
-              senderUserId: null,
-              senderName: 'Call Alarm',
-              type: 'scheduled_call_due',
-              priority: a.stage === 'due' ? 'High' : 'Medium',
-              title,
-              message,
-              workspace: a.workspace === 'Madrosc Growth' ? 'leads_acquisition' : 'partner_crm',
-              entityType: a.entityType,
-              entityId: a.entityId,
-              actionUrl: a.actionUrl,
-            }).then((saved) => {
-              if (saved) {
-                seenNotifIdsRef.current.add(saved.id);
-                setNotifications((prev) =>
-                  prev.map((x) => (x.id === tempId ? saved : x)),
-                );
-              }
-            });
-          }
+        // Suppress popup if the executive is ALREADY looking at that exact lead/partner right now!
+        const cur = activeEntityRef.current;
+        if (cur.entityType === item.entityType && cur.entityId === item.entityId) {
+          continue;
         }
 
-        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-          for (const a of nextAlerts) {
-            try {
-              const n = new Notification(
-                a.stage === 'due'
-                  ? `Scheduled call due: ${a.name} (${formatCallbackTimeOnly(a.scheduledAtIso)})`
-                  : `Upcoming call in 5 min: ${a.name} (${formatCallbackTimeOnly(a.scheduledAtIso)})`,
-                { body: `${a.workspace} · ${a.phone ? `${a.phone} · ` : ''}${a.subtitle}` },
-              );
-              n.onclick = () => {
-                window.focus();
-                navigate(a.actionUrl);
-                n.close();
-              };
-            } catch {
-              // Ignore
-            }
+        // Check if an existing DB notification already captured & handled/snoozed this dedupeKey
+        const existingDbNotif = notificationsRef.current.find(
+          (n) => n.dedupeKey && n.dedupeKey === item.dedupeKey,
+        );
+        if (existingDbNotif && (existingDbNotif.isRead || existingDbNotif.acknowledgedAt)) {
+          markAlarmAcked(item.dedupeKey);
+          continue;
+        }
+
+        const shouldFire = shouldFireSingleCallbackAlarm({
+          scheduledAtIso: item.scheduledAtIso,
+          nowMs,
+          staleWindowMs: 15 * 60_000,
+          dedupeKey: item.dedupeKey,
+          ackedMap,
+          reminderNotifiedAt: item.reminderNotifiedAt,
+          snoozedUntil: existingDbNotif?.snoozedUntil || null,
+        });
+        if (!shouldFire) continue;
+
+        // Only fire into this tab if leader OR if the item belongs to this active workspace
+        inFlightDedupeRef.current.add(item.dedupeKey);
+        markAlarmAcked(item.dedupeKey);
+        nextAlerts.push(item);
+      }
+
+      if (nextAlerts.length === 0) return;
+
+      // Only add floating cards for active workspace
+      const wsAlerts = nextAlerts.filter((a) => matchesActiveWorkspace(a.workspace, activeWorkspaceRef.current));
+      if (wsAlerts.length > 0) {
+        setCallAlerts((prev) => {
+          const existingKeys = new Set(prev.map((x) => x.dedupeKey));
+          const fresh = wsAlerts.filter((x) => !existingKeys.has(x.dedupeKey));
+          return [...fresh, ...prev].slice(0, 12);
+        });
+        playChimeThrottled(true);
+      }
+
+      // Leader-tab election: only 1 open tab persists into DB & fires OS desktop notification!
+      const isLeader = tryClaimAlarmLeaderLock(tabIdRef.current);
+      if (!isLeader) return;
+
+      for (const a of nextAlerts) {
+        const title = `Scheduled Call Due · ${a.name}`;
+        const timeLabel = formatCallbackTimeOnly(a.scheduledAtIso);
+        const message = `${timeLabel}${a.phone ? ` · ${a.phone}` : ''} — ${a.subtitle}`;
+        const targetWs = a.workspace === 'Madrosc Growth' ? 'leads_acquisition' : 'partner_crm';
+
+        // Stamp reminder_notified_at in DB so no other device/refresh re-fires
+        void stampTasksReminderNotified(a.taskIds);
+
+        // Insert idempotently into crm_notifications with unique dedupe_key
+        void insertCrmNotification({
+          recipientUserId: userId,
+          senderUserId: null,
+          senderName: 'Call Alarm',
+          type: 'scheduled_call_due',
+          priority: 'High',
+          title,
+          message,
+          workspace: targetWs,
+          entityType: a.entityType,
+          entityId: a.entityId,
+          actionUrl: a.actionUrl,
+          dedupeKey: a.dedupeKey,
+        }).then((saved) => {
+          if (saved) {
+            seenNotifIdsRef.current.add(saved.id);
+            setAllNotifications((prev) => [saved, ...prev.filter((x) => x.id !== saved.id)].slice(0, 80));
+          }
+        });
+
+        // Desktop notification with deterministic collapse tag (only for active workspace!)
+        if (
+          matchesActiveWorkspace(a.workspace, activeWorkspaceRef.current) &&
+          typeof window !== 'undefined' &&
+          'Notification' in window &&
+          Notification.permission === 'granted'
+        ) {
+          try {
+            const n = new Notification(`${a.name} (${timeLabel})`, {
+              body: `${a.workspace} · ${a.phone ? `${a.phone} · ` : ''}${a.subtitle}`,
+              tag: a.dedupeKey,
+            });
+            n.onclick = () => {
+              window.focus();
+              setQuickHandlerTarget({
+                dedupeKey: a.dedupeKey,
+                entityType: a.entityType,
+                entityId: a.entityId,
+                workspace: a.workspace,
+                name: a.name,
+                phone: a.phone,
+                subtitle: a.subtitle,
+                scheduledAtIso: a.scheduledAtIso,
+                actionUrl: a.actionUrl,
+                taskIds: a.taskIds,
+              });
+              n.close();
+            };
+          } catch {
+            // Ignore browser block
           }
         }
       }
@@ -623,9 +824,9 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
     checkAlarms();
     const timer = window.setInterval(checkAlarms, 20_000);
     return () => window.clearInterval(timer);
-  }, [userId, unifiedCallbacks, scheduleVersion, navigate]);
+  }, [userId, allUnifiedCallbacks, scheduleVersion, playChimeThrottled]);
 
-  // Phase 10B: Founder/Admin-only non-spamming daily alerts (10:00 AM IST check-in & 6:15 PM IST EOD Brief)
+  // Founder/Admin daily check-ins (strict dedupeKey + Partner CRM scoped)
   useEffect(() => {
     if (!userId || !isAdminOrManager || !isSupabaseConfigured) return undefined;
 
@@ -650,39 +851,30 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
             : null;
       if (!slot) return;
 
-      const dedupeKey =
+      const dedupeKey = `admin_ping:${istDate}:${slot}`;
+      if (readAckedAlarms()[dedupeKey]) return;
+      const targetTitle =
         slot === 'morning'
-          ? `madrosc_admin_ping_${istDate}_1000`
-          : `madrosc_admin_ping_${istDate}_1815`;
+          ? '10:00 AM Activity Check-In'
+          : 'EOD AI Daily Audit Brief Ready';
+
       try {
-        if (localStorage.getItem(dedupeKey) === '1') return;
-        const targetTitle =
-          slot === 'morning'
-            ? '10:00 AM Activity Check-In'
-            : 'EOD AI Daily Audit Brief Ready';
         if (
           notificationsRef.current.some(
             (n) =>
-              n.title === targetTitle &&
-              new Date(n.createdAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) === istDate,
+              n.dedupeKey === dedupeKey ||
+              (n.title === targetTitle &&
+                new Date(n.createdAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) === istDate),
           )
         ) {
-          localStorage.setItem(dedupeKey, '1');
+          markAlarmAcked(dedupeKey);
           return;
         }
-        localStorage.setItem(dedupeKey, '1');
+        if (!tryClaimAlarmLeaderLock(tabIdRef.current)) return;
+        markAlarmAcked(dedupeKey);
 
         const startIso = new Date(`${istDate}T00:00:00.000+05:30`).toISOString();
         const endIso = new Date(`${istDate}T23:59:59.999+05:30`).toISOString();
-        const { count: existingCount } = await supabase
-          .from('crm_notifications')
-          .select('id', { count: 'exact', head: true })
-          .eq('recipient_user_id', userId)
-          .eq('title', targetTitle)
-          .gte('created_at', startIso)
-          .lte('created_at', endIso);
-        if ((existingCount || 0) > 0) return;
-
         const [remRes, leadRes] = await Promise.allSettled([
           supabase.from('remarks').select('id', { count: 'exact', head: true }).gte('timestamp', startIso).lte('timestamp', endIso),
           supabase.from('lead_activities').select('id', { count: 'exact', head: true }).gte('created_at', startIso).lte('created_at', endIso),
@@ -710,6 +902,7 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
           entityType: 'task',
           entityId: null,
           actionUrl: '/activity',
+          dedupeKey,
         });
         if (saved) triggerIncomingAlert(saved);
       } catch {
@@ -723,7 +916,7 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
   }, [userId, isAdminOrManager, triggerIncomingAlert]);
 
   const markAsRead = useCallback(async (id: string) => {
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
+    setAllNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
     setLivePushes((prev) => prev.filter((n) => n.id !== id));
     if (!id.startsWith('local-call-')) {
       await markNotificationReadInDb(id);
@@ -732,13 +925,15 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
 
   const markAllAsRead = useCallback(async () => {
     if (!userId) return;
-    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-    setLivePushes([]);
-    await markAllNotificationsReadInDb(userId);
-  }, [userId]);
+    setAllNotifications((prev) =>
+      prev.map((n) => (matchesActiveWorkspace(n.workspace, activeWorkspace) ? { ...n, isRead: true } : n)),
+    );
+    setLivePushes((prev) => prev.filter((n) => !matchesActiveWorkspace(n.workspace, activeWorkspace)));
+    await markAllNotificationsReadInDb(userId, activeWorkspace);
+  }, [userId, activeWorkspace]);
 
   const deleteNotification = useCallback(async (id: string) => {
-    setNotifications((prev) => prev.filter((n) => n.id !== id));
+    setAllNotifications((prev) => prev.filter((n) => n.id !== id));
     setLivePushes((prev) => prev.filter((n) => n.id !== id));
     if (!id.startsWith('local-call-')) {
       await deleteNotificationInDb(id);
@@ -747,38 +942,103 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
 
   const clearAllNotifications = useCallback(async () => {
     if (!userId) return;
-    setNotifications([]);
-    setLivePushes([]);
-    await clearAllNotificationsInDb(userId);
-    addToast('All notifications cleared.', 'info');
-  }, [userId, addToast]);
+    setAllNotifications((prev) => prev.filter((n) => !matchesActiveWorkspace(n.workspace, activeWorkspace)));
+    setLivePushes((prev) => prev.filter((n) => !matchesActiveWorkspace(n.workspace, activeWorkspace)));
+    await clearAllNotificationsInDb(userId, activeWorkspace);
+    addToast(`Cleared ${getWorkspaceLabel(activeWorkspace)} notifications.`, 'info');
+  }, [userId, activeWorkspace, addToast]);
 
   const snoozeNotificationCall = useCallback(
     async (notif: CrmNotification, minutes: number) => {
       const newIso = new Date(Date.now() + minutes * 60_000).toISOString();
       try {
-        if (notif.entityType === 'lead' && notif.entityId) {
-          await rescheduleLeadFollowup(notif.entityId, newIso);
-          void updateLeadFollowupMeta(notif.entityId, {
+        const entityType = notif.entityType || 'task';
+        const entityId = notif.entityId || '';
+        const matched = allUnifiedCallbacks.find(
+          (c) => c.entityType === entityType && c.entityId === entityId,
+        );
+        if (entityType === 'lead' && entityId) {
+          await rescheduleLeadFollowup(entityId, newIso);
+          void updateLeadFollowupMeta(entityId, {
             nextFollowupAt: newIso,
             ownerId: userId,
             note: notif.message || notif.title,
           });
-        } else if (notif.entityType === 'customer' && notif.entityId) {
-          await updateCustomerNextFollowUp(notif.entityId, {
+        } else if (entityType === 'customer' && entityId) {
+          await updateCustomerNextFollowUp(entityId, {
             nextFollowUpAt: newIso,
             ownerId: userId,
             note: notif.message || notif.title,
           });
         }
+        // Sync ALL linked open Scheduled Callback tasks so tasks & entity never drift apart!
+        await syncAllOpenCallbackTasksDueDate({
+          entityType,
+          entityId,
+          taskIds: matched?.taskIds,
+          newDueDateIso: newIso,
+          ownerId: userId,
+        });
+        if (matched?.dedupeKey) markAlarmAcked(matched.dedupeKey);
+        if (notif.dedupeKey) markAlarmAcked(notif.dedupeKey);
+        if (userId && entityId) {
+          await markEntityCallNotificationsHandledInDb({
+            recipientUserId: userId,
+            entityType,
+            entityId,
+            snoozedUntilIso: newIso,
+          });
+        }
         await markAsRead(notif.id);
+        setCallAlerts((prev) => prev.filter((a) => !(a.entityType === entityType && a.entityId === entityId)));
         emitScheduleUpdated();
         addToast(`Snoozed call by ${minutes}m (alarm at ${formatCallbackTimeOnly(newIso)}).`, 'info');
       } catch {
         addToast('Could not snooze call.', 'error');
       }
     },
-    [userId, rescheduleLeadFollowup, markAsRead, addToast],
+    [userId, allUnifiedCallbacks, rescheduleLeadFollowup, markAsRead, addToast],
+  );
+
+  const openQuickCallbackForNotification = useCallback(
+    (notif: CrmNotification) => {
+      const entityType = notif.entityType || 'task';
+      const entityId = notif.entityId || notif.id;
+      const matched = allUnifiedCallbacks.find(
+        (c) => c.entityType === entityType && c.entityId === entityId,
+      );
+      const isGrowth = notif.workspace === 'leads_acquisition';
+      const lead = entityType === 'lead' ? leads.find((l) => l.id === entityId) : null;
+      const cust = entityType === 'customer' ? customers.find((c) => c.id === entityId) : null;
+      const dedupeKey =
+        matched?.dedupeKey ||
+        notif.dedupeKey ||
+        computeCallbackDedupeKey(entityType, entityId, matched?.scheduledAtIso || notif.createdAt);
+
+      void markAsRead(notif.id);
+      setQuickHandlerTarget({
+        dedupeKey,
+        entityType,
+        entityId,
+        workspace: isGrowth ? 'Madrosc Growth' : 'Partner CRM',
+        name:
+          matched?.name ||
+          lead?.firmName ||
+          cust?.firmName ||
+          cust?.name ||
+          notif.title.replace(/^Scheduled Call Due\s*·\s*/i, ''),
+        phone: matched?.phone || lead?.phoneNormalized || cust?.contact || cust?.phone || '',
+        subtitle: matched?.subtitle || notif.message || 'Scheduled callback',
+        scheduledAtIso: matched?.scheduledAtIso || notif.createdAt,
+        actionUrl:
+          notif.actionUrl ||
+          matched?.actionUrl ||
+          (entityType === 'lead' ? `/leads/call-mode?leadId=${entityId}` : `/call-mode?customerId=${entityId}`),
+        taskIds: matched?.taskIds || [],
+        notificationId: notif.id,
+      });
+    },
+    [allUnifiedCallbacks, leads, customers, markAsRead],
   );
 
   const toggleSound = useCallback(() => {
@@ -803,47 +1063,100 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
     );
   }, [addToast]);
 
-  const handleSnoozeAlert = async (alert: ScheduledCallAlert, minutes: number) => {
-    const newIso = new Date(Date.now() + minutes * 60_000).toISOString();
-    setCallAlerts((prev) => prev.filter((a) => a.alertKey !== alert.alertKey));
-    try {
-      if (alert.entityType === 'lead') {
-        await rescheduleLeadFollowup(alert.entityId, newIso);
-        void updateLeadFollowupMeta(alert.entityId, {
-          nextFollowupAt: newIso,
-          ownerId: userId,
-          note: alert.subtitle,
-        });
-      } else if (alert.entityType === 'customer') {
-        await updateCustomerNextFollowUp(alert.entityId, {
-          nextFollowUpAt: newIso,
-          ownerId: userId,
-          note: alert.subtitle,
-        });
-      }
-      if (alert.taskId) {
-        await updateSmartTask(alert.taskId, { dueDateIso: newIso });
-      }
-      emitScheduleUpdated();
-      addToast(`Snoozed ${alert.name} by ${minutes}m (alarm at ${formatCallbackTimeOnly(newIso)}).`, 'info');
-    } catch {
-      addToast('Could not snooze reminder.', 'error');
-    }
-  };
-
-  const unreadCount = useMemo(
-    () => notifications.filter((n) => !n.isRead).length,
-    [notifications],
+  const handleDismissAlert = useCallback(
+    async (alert: ScheduledCallAlert) => {
+      markAlarmAcked(alert.dedupeKey);
+      setCallAlerts((prev) => prev.filter((a) => a.dedupeKey !== alert.dedupeKey));
+      await Promise.allSettled([
+        stampTasksReminderNotified(alert.taskIds),
+        userId
+          ? markEntityCallNotificationsHandledInDb({
+              recipientUserId: userId,
+              entityType: alert.entityType,
+              entityId: alert.entityId,
+            })
+          : Promise.resolve(),
+      ]);
+      setAllNotifications((prev) =>
+        prev.map((n) =>
+          n.entityType === alert.entityType && n.entityId === alert.entityId
+            ? { ...n, isRead: true }
+            : n,
+        ),
+      );
+    },
+    [userId],
   );
 
-  const myPendingBadgeCount = useMemo(() => {
-    if (!userId) return 0;
-    return smartTasks.filter((t) => {
-      if (t.completed) return false;
-      if (t.assignedToUserId) return t.assignedToUserId === userId;
-      return true;
-    }).length;
-  }, [smartTasks, userId]);
+  const handleSnoozeAlert = useCallback(
+    async (alert: ScheduledCallAlert, minutes: number) => {
+      const newIso = new Date(Date.now() + minutes * 60_000).toISOString();
+      markAlarmAcked(alert.dedupeKey);
+      setCallAlerts((prev) => prev.filter((a) => a.dedupeKey !== alert.dedupeKey));
+      try {
+        if (alert.entityType === 'lead') {
+          await rescheduleLeadFollowup(alert.entityId, newIso);
+          void updateLeadFollowupMeta(alert.entityId, {
+            nextFollowupAt: newIso,
+            ownerId: userId,
+            note: alert.subtitle,
+          });
+        } else if (alert.entityType === 'customer') {
+          await updateCustomerNextFollowUp(alert.entityId, {
+            nextFollowUpAt: newIso,
+            ownerId: userId,
+            note: alert.subtitle,
+          });
+        }
+        await syncAllOpenCallbackTasksDueDate({
+          entityType: alert.entityType,
+          entityId: alert.entityId,
+          taskIds: alert.taskIds,
+          newDueDateIso: newIso,
+          ownerId: userId,
+        });
+        if (userId) {
+          await markEntityCallNotificationsHandledInDb({
+            recipientUserId: userId,
+            entityType: alert.entityType,
+            entityId: alert.entityId,
+            snoozedUntilIso: newIso,
+          });
+        }
+        emitScheduleUpdated();
+        addToast(`Snoozed ${alert.name} by ${minutes}m (alarm at ${formatCallbackTimeOnly(newIso)}).`, 'info');
+      } catch {
+        addToast('Could not snooze reminder.', 'error');
+      }
+    },
+    [userId, rescheduleLeadFollowup, addToast],
+  );
+
+  const openQuickFromAlert = useCallback((alert: ScheduledCallAlert) => {
+    setBatchDrawerOpen(false);
+    setQuickHandlerTarget({
+      dedupeKey: alert.dedupeKey,
+      entityType: alert.entityType,
+      entityId: alert.entityId,
+      workspace: alert.workspace,
+      name: alert.name,
+      phone: alert.phone,
+      subtitle: alert.subtitle,
+      scheduledAtIso: alert.scheduledAtIso,
+      actionUrl: alert.actionUrl,
+      taskIds: alert.taskIds,
+    });
+  }, []);
+
+  const visibleCallAlerts = useMemo(
+    () => callAlerts.filter((a) => matchesActiveWorkspace(a.workspace, activeWorkspace)),
+    [callAlerts, activeWorkspace],
+  );
+
+  const visibleLivePushes = useMemo(
+    () => livePushes.filter((n) => matchesActiveWorkspace(n.workspace, activeWorkspace)),
+    [livePushes, activeWorkspace],
+  );
 
   const openSmartTaskModal = useCallback((prefill?: SmartTaskModalPrefill) => {
     setModalPrefill(prefill || null);
@@ -857,11 +1170,14 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
 
   const value = useMemo<NotificationContextValue>(
     () => ({
+      activeWorkspace,
       smartTasks,
       teamMembers,
-      notifications,
+      notifications: workspaceNotifications,
       upcomingCallbacks,
       unreadCount,
+      otherWorkspaceUnreadCount,
+      otherWorkspaceLabel,
       myPendingBadgeCount,
       soundEnabled,
       toggleSound,
@@ -874,15 +1190,20 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
       deleteNotification,
       clearAllNotifications,
       snoozeNotificationCall,
+      openQuickCallbackForNotification,
+      openNotificationWithDetour,
       openSmartTaskModal,
       closeSmartTaskModal,
     }),
     [
+      activeWorkspace,
       smartTasks,
       teamMembers,
-      notifications,
+      workspaceNotifications,
       upcomingCallbacks,
       unreadCount,
+      otherWorkspaceUnreadCount,
+      otherWorkspaceLabel,
       myPendingBadgeCount,
       soundEnabled,
       toggleSound,
@@ -895,112 +1216,175 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
       deleteNotification,
       clearAllNotifications,
       snoozeNotificationCall,
+      openQuickCallbackForNotification,
+      openNotificationWithDetour,
       openSmartTaskModal,
       closeSmartTaskModal,
     ],
   );
 
+  const useBatchCard = visibleCallAlerts.length >= 3;
+
   return (
     <NotificationContext.Provider value={value}>
       {children}
 
-      {/* Global Live On-Screen Alert Stack (z-[100] top-right, never steals focus) */}
-      {(livePushes.length > 0 || callAlerts.length > 0) && (
+      {/* Workspace-Scoped Floating Alert Stack (Single popup per call, Batch-collapsed at 3+) */}
+      {(visibleLivePushes.length > 0 || visibleCallAlerts.length > 0) && (
         <div className="fixed right-4 top-16 z-[100] flex w-[360px] max-w-[92vw] flex-col gap-2.5 pointer-events-none">
-          {callAlerts.map((alert) => (
-            <div
-              key={alert.alertKey}
-              className={`pointer-events-auto rounded-xl border border-l-4 bg-white dark:bg-slate-900 p-3.5 shadow-2xl text-xs space-y-2 ${
-                alert.stage === 'due'
-                  ? 'border-emerald-200 border-l-emerald-600 dark:border-emerald-800'
-                  : 'border-amber-200 border-l-amber-500 dark:border-amber-800'
-              }`}
-            >
+          {useBatchCard ? (
+            <div className="pointer-events-auto rounded-xl border border-emerald-300 dark:border-emerald-700 border-l-4 border-l-emerald-600 bg-white dark:bg-slate-900 p-3.5 shadow-2xl text-xs space-y-2">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider ${
-                        alert.stage === 'due'
-                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                          : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                      }`}
-                    >
-                      <PhoneCall className="size-2.5" />
-                      {alert.stage === 'due' ? 'Scheduled Call Due Now' : 'Upcoming Call in 5 min'}
-                    </span>
-                    <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-600 dark:text-slate-300">
-                      {alert.workspace}
-                    </span>
-                  </div>
-                  <p className="mt-1 font-bold text-slate-900 dark:text-white text-[13px] truncate">
-                    {alert.name}
+                  <span className="inline-flex items-center gap-1 rounded bg-emerald-100 dark:bg-emerald-950/60 px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+                    <Layers className="size-2.5" />
+                    {visibleCallAlerts.length} Scheduled Callbacks Due
+                  </span>
+                  <p className="mt-1 font-bold text-slate-900 dark:text-white text-[13px]">
+                    Handle calls right here without leaving your screen
                   </p>
-                  <p className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 tabular-nums">
-                    Scheduled: {formatCallbackTimeOnly(alert.scheduledAtIso)}
-                    {alert.phone ? (
-                      <span className="font-mono text-slate-700 dark:text-slate-200"> · {alert.phone}</span>
-                    ) : null}
-                  </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
-                    {alert.subtitle}
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    Next: {visibleCallAlerts[0]?.name} ({formatCallbackTimeOnly(visibleCallAlerts[0]?.scheduledAtIso)})
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setCallAlerts((prev) => prev.filter((a) => a.alertKey !== alert.alertKey))}
-                  title="Dismiss"
+                  title="Dismiss batch"
+                  onClick={() => {
+                    visibleCallAlerts.forEach((a) => void handleDismissAlert(a));
+                    setBatchDrawerOpen(false);
+                  }}
                   className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   <X className="size-3.5" />
                 </button>
               </div>
-
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    setCallAlerts((prev) => prev.filter((a) => a.alertKey !== alert.alertKey));
-                    navigate(alert.actionUrl);
-                  }}
-                  className="rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+                  onClick={() => openQuickFromAlert(visibleCallAlerts[0])}
+                  className="rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1.5 text-[11px] font-bold text-white cursor-pointer"
                 >
-                  Open in Call Mode →
-                </button>
-                {alert.phone && (
-                  <a
-                    href={`tel:${alert.phone}`}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50"
-                  >
-                    <Phone className="size-3" /> Call Now
-                  </a>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void handleSnoozeAlert(alert, 10)}
-                  className="rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 cursor-pointer"
-                >
-                  Snooze +10m
+                  Handle Next Call →
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleSnoozeAlert(alert, 30)}
-                  className="rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 cursor-pointer"
+                  onClick={() => setBatchDrawerOpen((v) => !v)}
+                  className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                 >
-                  Snooze +30m
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCallAlerts((prev) => prev.filter((a) => a.alertKey !== alert.alertKey))}
-                  className="rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1 text-[10.5px] font-semibold text-slate-500 hover:bg-slate-50 cursor-pointer"
-                >
-                  Dismiss
+                  {batchDrawerOpen ? 'Hide list' : `View all (${visibleCallAlerts.length})`}
                 </button>
               </div>
+              {batchDrawerOpen && (
+                <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50">
+                  {visibleCallAlerts.map((a) => (
+                    <button
+                      key={a.dedupeKey}
+                      type="button"
+                      onClick={() => openQuickFromAlert(a)}
+                      className="w-full text-left px-2.5 py-2 hover:bg-white dark:hover:bg-slate-800 flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <span className="truncate font-semibold text-slate-800 dark:text-slate-100">
+                        {a.name}
+                      </span>
+                      <span className="shrink-0 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                        {formatCallbackTimeOnly(a.scheduledAtIso)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
-          ))}
+          ) : (
+            visibleCallAlerts.map((alert) => (
+              <div
+                key={alert.dedupeKey}
+                onClick={() => openQuickFromAlert(alert)}
+                className="pointer-events-auto rounded-xl border border-emerald-200 border-l-4 border-l-emerald-600 dark:border-emerald-800 bg-white dark:bg-slate-900 p-3.5 shadow-2xl text-xs space-y-2 cursor-pointer hover:border-emerald-400 transition-colors"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 rounded bg-emerald-100 dark:bg-emerald-950/60 px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+                        <PhoneCall className="size-2.5" />
+                        Scheduled Call Due
+                      </span>
+                      <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-600 dark:text-slate-300">
+                        {alert.workspace}
+                      </span>
+                    </div>
+                    <p className="mt-1 font-bold text-slate-900 dark:text-white text-[13px] truncate">
+                      {alert.name}
+                    </p>
+                    <p className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 tabular-nums">
+                      {formatCallbackTimeOnly(alert.scheduledAtIso)}
+                      {alert.phone ? (
+                        <span className="font-mono text-slate-700 dark:text-slate-200"> · {alert.phone}</span>
+                      ) : null}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
+                      {alert.subtitle}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleDismissAlert(alert);
+                    }}
+                    title="Dismiss permanently"
+                    className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </div>
 
-          {livePushes.map((notif) => (
+                <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                  <button
+                    type="button"
+                    onClick={() => openQuickFromAlert(alert)}
+                    className="rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+                  >
+                    Handle &amp; Save
+                  </button>
+                  {alert.phone && (
+                    <a
+                      href={`tel:${alert.phone}`}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      <Phone className="size-3" /> Call
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleSnoozeAlert(alert, 10)}
+                    className="rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    +10m
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSnoozeAlert(alert, 30)}
+                    className="rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    +30m
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDismissAlert(alert)}
+                    className="rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1 text-[10.5px] font-semibold text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+                <p className="text-[10px] text-slate-400">
+                  Opens right here — your current call stays untouched
+                </p>
+              </div>
+            ))
+          )}
+
+          {visibleLivePushes.map((notif) => (
             <div
               key={notif.id}
               className={`pointer-events-auto rounded-xl border border-slate-200 dark:border-slate-700 border-l-4 ${PRIORITY_ACCENT[notif.priority]} bg-white dark:bg-slate-900 p-3.5 shadow-2xl text-xs space-y-2`}
@@ -1030,7 +1414,12 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
                     type="button"
                     onClick={() => {
                       void markAsRead(notif.id);
-                      navigate(notif.actionUrl!);
+                      openNotificationWithDetour(
+                        notif.actionUrl!,
+                        notif.entityType === 'lead' || notif.entityType === 'customer' ? notif.entityType : undefined,
+                        notif.entityId || undefined,
+                        notif.title,
+                      );
                     }}
                     className="rounded-lg bg-indigo-600 hover:bg-indigo-700 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
                   >
@@ -1049,6 +1438,66 @@ export const GlobalNotificationProvider: React.FC<{ children: React.ReactNode }>
           ))}
         </div>
       )}
+
+      {/* Expanded In-Place Quick Callback Popup — Save & Done WITHOUT ever leaving your current screen! */}
+      <QuickCallbackHandlerModal
+        target={quickHandlerTarget}
+        nearbyCountForSlot={(iso, excludeId) =>
+          countNearbyScheduledCallbacks(allUnifiedCallbacks, iso, excludeId)
+        }
+        onClose={() => setQuickHandlerTarget(null)}
+        onCompleted={(doneTarget) => {
+          setCallAlerts((prev) =>
+            prev.filter((a) => !(a.entityType === doneTarget.entityType && a.entityId === doneTarget.entityId)),
+          );
+          setAllNotifications((prev) =>
+            prev.map((n) =>
+              n.entityType === doneTarget.entityType && n.entityId === doneTarget.entityId
+                ? { ...n, isRead: true }
+                : n,
+            ),
+          );
+          setQuickHandlerTarget(null);
+        }}
+        onSnoozed={(snoozedTarget) => {
+          setCallAlerts((prev) =>
+            prev.filter((a) => !(a.entityType === snoozedTarget.entityType && a.entityId === snoozedTarget.entityId)),
+          );
+          setQuickHandlerTarget(null);
+        }}
+        onDismissed={(dismissedTarget) => {
+          const matched = callAlerts.find(
+            (a) => a.entityType === dismissedTarget.entityType && a.entityId === dismissedTarget.entityId,
+          );
+          if (matched) {
+            void handleDismissAlert(matched);
+          } else {
+            markAlarmAcked(dismissedTarget.dedupeKey);
+            if (userId) {
+              void markEntityCallNotificationsHandledInDb({
+                recipientUserId: userId,
+                entityType: dismissedTarget.entityType,
+                entityId: dismissedTarget.entityId,
+              });
+            }
+          }
+          setQuickHandlerTarget(null);
+        }}
+        onOpenFullScreen={(fullTarget) => {
+          setCallAlerts((prev) =>
+            prev.filter((a) => !(a.entityType === fullTarget.entityType && a.entityId === fullTarget.entityId)),
+          );
+          setQuickHandlerTarget(null);
+          openNotificationWithDetour(
+            fullTarget.actionUrl,
+            fullTarget.entityType === 'lead' || fullTarget.entityType === 'customer'
+              ? fullTarget.entityType
+              : undefined,
+            fullTarget.entityId,
+            fullTarget.name,
+          );
+        }}
+      />
 
       {/* Unified Smart Add / Edit Task Modal (Available from ANY screen) */}
       <SmartTaskModal
@@ -1071,15 +1520,22 @@ export function useNotifications(): NotificationContextValue {
 }
 
 /**
- * Phase 9E: Laptop-Style Top-Right Notification Center Slide-Over Drawer
- * (Single unified Notification Center for BOTH Partner CRM & Madrosc Growth).
+ * Workspace-Scoped Top-Right Notification Center Slide-Over Drawer
+ * (Partner CRM notifications stay in Partner CRM; Leads & Call Mode stay in Leads & Call Mode).
  */
 export const NotificationBellDropdown: React.FC = () => {
   const navigate = useNavigate();
+  const { workspaceAccess, selectWorkspace, user } = useAuth();
+  const isSuperAdmin = (user?.email || '').toLowerCase() === 'mirmehrajahmad31@gmail.com';
+  const canSwitchWorkspace = workspaceAccess === 'both' || isSuperAdmin;
+
   const {
+    activeWorkspace,
     notifications,
     upcomingCallbacks,
     unreadCount,
+    otherWorkspaceUnreadCount,
+    otherWorkspaceLabel,
     soundEnabled,
     toggleSound,
     desktopPermission,
@@ -1089,6 +1545,8 @@ export const NotificationBellDropdown: React.FC = () => {
     deleteNotification,
     clearAllNotifications,
     snoozeNotificationCall,
+    openQuickCallbackForNotification,
+    openNotificationWithDetour,
   } = useNotifications();
 
   const [open, setOpen] = useState(false);
@@ -1124,6 +1582,8 @@ export const NotificationBellDropdown: React.FC = () => {
     return { today, earlier };
   }, [filtered]);
 
+  const currentWsLabel = getWorkspaceLabel(activeWorkspace);
+
   const renderNotifIcon = (n: CrmNotification) => {
     if (n.type === 'scheduled_call_due') {
       return (
@@ -1154,23 +1614,39 @@ export const NotificationBellDropdown: React.FC = () => {
 
   const renderCard = (n: CrmNotification) => {
     const isCall = n.type === 'scheduled_call_due';
-    const workspaceLabel = n.workspace === 'leads_acquisition' ? 'Madrosc Growth' : 'Partner CRM';
     return (
       <div
         key={n.id}
         role="button"
         tabIndex={0}
         onClick={() => {
-          void markAsRead(n.id);
           setOpen(false);
-          if (n.actionUrl) navigate(n.actionUrl);
+          if (isCall) {
+            openQuickCallbackForNotification(n);
+          } else {
+            void markAsRead(n.id);
+            if (n.actionUrl) {
+              openNotificationWithDetour(
+                n.actionUrl,
+                n.entityType === 'lead' || n.entityType === 'customer' ? n.entityType : undefined,
+                n.entityId || undefined,
+                n.title,
+              );
+            }
+          }
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            void markAsRead(n.id);
             setOpen(false);
-            if (n.actionUrl) navigate(n.actionUrl);
+            if (isCall) {
+              openQuickCallbackForNotification(n);
+            } else {
+              void markAsRead(n.id);
+              if (n.actionUrl) {
+                openNotificationWithDetour(n.actionUrl);
+              }
+            }
           }
         }}
         className={`group relative flex gap-3 px-4 py-3 text-left transition-colors cursor-pointer ${
@@ -1201,9 +1677,6 @@ export const NotificationBellDropdown: React.FC = () => {
             </p>
           )}
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px]">
-            <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-semibold text-slate-600 dark:text-slate-300">
-              {workspaceLabel}
-            </span>
             <span className="inline-flex items-center gap-1 font-mono text-slate-400">
               <Clock className="size-2.5" />
               {formatRelativeTime(n.createdAt)}
@@ -1212,25 +1685,22 @@ export const NotificationBellDropdown: React.FC = () => {
 
           {isCall && (
             <div className="flex items-center gap-1.5 pt-1" onClick={(e) => e.stopPropagation()}>
-              {n.actionUrl && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void markAsRead(n.id);
-                    setOpen(false);
-                    navigate(n.actionUrl!);
-                  }}
-                  className="rounded-md bg-emerald-600 hover:bg-emerald-700 px-2 py-0.5 text-[10.5px] font-bold text-white cursor-pointer"
-                >
-                  Open Call
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  openQuickCallbackForNotification(n);
+                }}
+                className="rounded-md bg-emerald-600 hover:bg-emerald-700 px-2 py-0.5 text-[10.5px] font-bold text-white cursor-pointer"
+              >
+                Handle &amp; Save
+              </button>
               <button
                 type="button"
                 onClick={() => void snoozeNotificationCall(n, 10)}
                 className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 cursor-pointer"
               >
-                Snooze +10m
+                +10m
               </button>
             </div>
           )}
@@ -1258,8 +1728,8 @@ export const NotificationBellDropdown: React.FC = () => {
         type="button"
         onClick={() => setOpen((v) => !v)}
         className="relative inline-flex items-center justify-center rounded-md border border-border bg-card p-2 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer transition-colors"
-        title={`Notifications (${unreadCount} unread)`}
-        aria-label={`Notifications (${unreadCount} unread)`}
+        title={`${currentWsLabel} notifications (${unreadCount} unread)`}
+        aria-label={`${currentWsLabel} notifications (${unreadCount} unread)`}
       >
         <Bell className="size-4" />
         {unreadCount > 0 && (
@@ -1272,33 +1742,30 @@ export const NotificationBellDropdown: React.FC = () => {
       {open &&
         typeof document !== 'undefined' &&
         createPortal(
-          <div className="fixed inset-0 z-[95] flex justify-end">
-            {/* Click-outside backdrop */}
+          <div className="fixed inset-0 z-[120] flex justify-end">
             <div
               className="fixed inset-0 bg-slate-950/25 backdrop-blur-[1px]"
               onClick={() => setOpen(false)}
             />
 
-            {/* Right-Side Action Center Drawer */}
             <aside
               role="dialog"
-              aria-label="Notifications Center"
+              aria-label={`${currentWsLabel} Notifications Center`}
               className="relative z-10 h-full w-full max-w-[400px] bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col"
             >
-              {/* Sticky Header */}
               <div className="shrink-0 border-b border-slate-200 dark:border-slate-800 px-4 py-3 space-y-2.5 bg-white dark:bg-slate-900">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                      Notifications
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                      {currentWsLabel}
                     </h2>
                     {unreadCount > 0 && (
-                      <span className="rounded-full bg-rose-100 dark:bg-rose-950/60 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300 tabular-nums">
+                      <span className="shrink-0 rounded-full bg-rose-100 dark:bg-rose-950/60 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300 tabular-nums">
                         {unreadCount} unread
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 shrink-0">
                     {unreadCount > 0 && (
                       <button
                         type="button"
@@ -1306,7 +1773,7 @@ export const NotificationBellDropdown: React.FC = () => {
                         className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer"
                       >
                         <CheckCheck className="size-3.5" />
-                        Mark all read
+                        Read all
                       </button>
                     )}
                     {notifications.length > 0 && (
@@ -1316,7 +1783,7 @@ export const NotificationBellDropdown: React.FC = () => {
                         className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
                       >
                         <Trash2 className="size-3" />
-                        Clear all
+                        Clear
                       </button>
                     )}
                     <button
@@ -1330,7 +1797,7 @@ export const NotificationBellDropdown: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Compact 1-Line Preference Strip */}
+                {/* Preference Strip */}
                 <div className="flex items-center justify-between gap-2 text-[11px] bg-slate-50 dark:bg-slate-800/60 rounded-lg px-2.5 py-1.5 border border-slate-200/70 dark:border-slate-700/70">
                   <button
                     type="button"
@@ -1388,7 +1855,7 @@ export const NotificationBellDropdown: React.FC = () => {
                 </div>
               </div>
 
-              {/* Scrollable Feed Grouped by Today & Earlier */}
+              {/* Scrollable Feed */}
               <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 custom-scrollbar">
                 {tab === 'calls' && upcomingCallbacks.length > 0 && (
                   <div className="bg-emerald-50/40 dark:bg-emerald-950/15 divide-y divide-slate-100 dark:divide-slate-800">
@@ -1397,11 +1864,28 @@ export const NotificationBellDropdown: React.FC = () => {
                     </div>
                     {upcomingCallbacks.map((cb) => (
                       <button
-                        key={cb.alertKey}
+                        key={cb.dedupeKey}
                         type="button"
                         onClick={() => {
                           setOpen(false);
-                          navigate(cb.actionUrl);
+                          openQuickCallbackForNotification({
+                            id: `cb-${cb.dedupeKey}`,
+                            recipientUserId: user?.id || '',
+                            senderUserId: null,
+                            senderName: 'Call Alarm',
+                            type: 'scheduled_call_due',
+                            priority: 'High',
+                            title: cb.name,
+                            message: cb.subtitle,
+                            workspace: cb.workspace === 'Madrosc Growth' ? 'leads_acquisition' : 'partner_crm',
+                            entityType: cb.entityType,
+                            entityId: cb.entityId,
+                            actionUrl: cb.actionUrl,
+                            dedupeKey: cb.dedupeKey,
+                            isRead: true,
+                            readAt: null,
+                            createdAt: cb.scheduledAtIso,
+                          });
                         }}
                         className="w-full text-left px-4 py-2.5 hover:bg-white dark:hover:bg-slate-800/70 transition-colors cursor-pointer"
                       >
@@ -1414,8 +1898,8 @@ export const NotificationBellDropdown: React.FC = () => {
                           </span>
                         </div>
                         <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {cb.workspace}
-                          {cb.phone ? ` · ${cb.phone}` : ''} · {cb.subtitle}
+                          {cb.phone ? `${cb.phone} · ` : ''}
+                          {cb.subtitle}
                         </p>
                       </button>
                     ))}
@@ -1428,10 +1912,10 @@ export const NotificationBellDropdown: React.FC = () => {
                       <BellOff className="size-6" />
                     </span>
                     <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-                      All caught up — no notifications
+                      All caught up in {currentWsLabel}
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 max-w-[240px]">
-                      Task alerts, nudges, and scheduled call alarms will appear here automatically.
+                      Alerts from other workspaces stay cleanly separated so you stay focused.
                     </p>
                   </div>
                 ) : (
@@ -1455,6 +1939,27 @@ export const NotificationBellDropdown: React.FC = () => {
                   </>
                 )}
               </div>
+
+              {/* Quiet Cross-Workspace Link (Dual-Access Users Only — Zero Intrusive Popups!) */}
+              {canSwitchWorkspace && otherWorkspaceUnreadCount > 0 && (
+                <div className="shrink-0 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 px-4 py-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetWs = getOtherWorkspace(activeWorkspace);
+                      setOpen(false);
+                      selectWorkspace(targetWs);
+                      navigate(targetWs === 'leads_acquisition' ? '/leads/dashboard' : '/dashboard');
+                    }}
+                    className="w-full flex items-center justify-between text-[11.5px] font-semibold text-indigo-700 dark:text-indigo-300 hover:underline cursor-pointer"
+                  >
+                    <span>
+                      {otherWorkspaceUnreadCount} unread in {otherWorkspaceLabel}
+                    </span>
+                    <ArrowRight className="size-3.5" />
+                  </button>
+                </div>
+              )}
             </aside>
           </div>,
           document.body,

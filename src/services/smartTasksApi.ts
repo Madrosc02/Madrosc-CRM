@@ -62,6 +62,9 @@ export function mapCrmNotification(row: any): CrmNotification {
     entityType: row.entity_type || null,
     entityId: row.entity_id || null,
     actionUrl: row.action_url || null,
+    dedupeKey: row.dedupe_key || null,
+    acknowledgedAt: row.acknowledged_at || null,
+    snoozedUntil: row.snoozed_until || null,
     isRead: Boolean(row.is_read),
     readAt: row.read_at || null,
     createdAt: row.created_at || new Date().toISOString(),
@@ -159,29 +162,47 @@ export async function insertCrmNotification(input: {
   entityType?: 'task' | 'customer' | 'lead' | null;
   entityId?: string | null;
   actionUrl?: string | null;
+  dedupeKey?: string | null;
 }): Promise<CrmNotification | null> {
   if (!isSupabaseConfigured || !input.recipientUserId) return null;
   try {
-    const { data, error } = await supabase
+    const baseRow: Record<string, any> = {
+      recipient_user_id: input.recipientUserId,
+      sender_user_id: input.senderUserId || null,
+      sender_name: input.senderName || null,
+      type: input.type,
+      priority: input.priority || 'Medium',
+      title: input.title,
+      message: input.message || null,
+      workspace: input.workspace || 'partner_crm',
+      entity_type: input.entityType || null,
+      entity_id: input.entityId || null,
+      action_url: input.actionUrl || null,
+      is_read: false,
+    };
+    const rowWithDedupe = input.dedupeKey ? { ...baseRow, dedupe_key: input.dedupeKey } : baseRow;
+
+    let { data, error } = await supabase
       .from('crm_notifications')
-      .insert([
-        {
-          recipient_user_id: input.recipientUserId,
-          sender_user_id: input.senderUserId || null,
-          sender_name: input.senderName || null,
-          type: input.type,
-          priority: input.priority || 'Medium',
-          title: input.title,
-          message: input.message || null,
-          workspace: input.workspace || 'partner_crm',
-          entity_type: input.entityType || null,
-          entity_id: input.entityId || null,
-          action_url: input.actionUrl || null,
-          is_read: false,
-        },
-      ])
+      .insert([rowWithDedupe])
       .select()
       .single();
+
+    if (error && (error as any)?.code === '23505') {
+      // Idempotent duplicate across tabs/devices — silently ignore!
+      return null;
+    }
+
+    if (error && input.dedupeKey && isMissingSchemaError(error)) {
+      const retry = await supabase
+        .from('crm_notifications')
+        .insert([baseRow])
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
+
     if (error) return null;
     return mapCrmNotification(data);
   } catch {
@@ -285,6 +306,7 @@ export async function createSmartTask(input: CreateSmartTaskInput): Promise<Smar
       entityType: saved.customerId ? 'customer' : saved.leadId ? 'lead' : 'task',
       entityId: saved.customerId || saved.leadId || saved.id,
       actionUrl,
+      dedupeKey: `task_assigned:${saved.id}:${input.assignedToUserId}`,
     });
   }
 
@@ -340,9 +362,16 @@ export async function updateSmartTask(
       title: `Task assigned to you: ${saved.title || saved.task.slice(0, 60)}`,
       message: `${saved.entityName ? `${saved.entityName} · ` : ''}${saved.task.slice(0, 140)}`,
       workspace: saved.workspace,
-      entityType: 'task',
-      entityId: saved.id,
-      actionUrl: `/tasks?taskId=${saved.id}`,
+      entityType: saved.customerId ? 'customer' : saved.leadId ? 'lead' : 'task',
+      entityId: saved.customerId || saved.leadId || saved.id,
+      actionUrl: saved.customerId
+        ? `/call-mode?customerId=${saved.customerId}`
+        : saved.leadId
+          ? `/leads/call-mode?leadId=${saved.leadId}`
+          : saved.workspace === 'leads_acquisition'
+            ? `/leads/tasks?taskId=${saved.id}`
+            : `/tasks?taskId=${saved.id}`,
+      dedupeKey: `task_reassign:${saved.id}:${patch.assignedToUserId}`,
     });
   }
 
@@ -409,7 +438,11 @@ export async function completeSmartTask(params: {
       workspace: params.task.workspace,
       entityType: 'task',
       entityId: params.task.id,
-      actionUrl: `/tasks?tab=allocated&taskId=${params.task.id}`,
+      actionUrl:
+        params.task.workspace === 'leads_acquisition'
+          ? `/leads/tasks?tab=allocated&taskId=${params.task.id}`
+          : `/tasks?tab=allocated&taskId=${params.task.id}`,
+      dedupeKey: `task_completed:${params.task.id}:${params.task.createdByUserId}`,
     });
   }
 
@@ -471,7 +504,10 @@ export async function sendTaskNudgeNotification(params: {
       ? `/call-mode?customerId=${params.task.customerId}`
       : params.task.leadId
         ? `/leads/call-mode?leadId=${params.task.leadId}`
-        : `/tasks?taskId=${params.task.id}`,
+        : params.task.workspace === 'leads_acquisition'
+          ? `/leads/tasks?taskId=${params.task.id}`
+          : `/tasks?taskId=${params.task.id}`,
+    dedupeKey: `task_nudge:${params.task.id}:${Math.floor(Date.now() / 60_000)}`,
   });
   return Boolean(inserted);
 }
@@ -492,24 +528,223 @@ export async function fetchMyCrmNotifications(userId: string): Promise<CrmNotifi
 }
 
 export async function markNotificationReadInDb(notificationId: string): Promise<void> {
+  if (!notificationId) return;
   try {
-    await supabase
+    const nowIso = new Date().toISOString();
+    const { error } = await supabase
       .from('crm_notifications')
-      .update({ is_read: true, read_at: new Date().toISOString() })
+      .update({ is_read: true, read_at: nowIso, acknowledged_at: nowIso })
       .eq('id', notificationId);
+    if (error && isMissingSchemaError(error)) {
+      await supabase
+        .from('crm_notifications')
+        .update({ is_read: true, read_at: nowIso })
+        .eq('id', notificationId);
+    }
   } catch {
     // Non-blocking
   }
 }
 
-export async function markAllNotificationsReadInDb(userId: string): Promise<void> {
+export async function markEntityCallNotificationsHandledInDb(params: {
+  recipientUserId: string;
+  entityType: 'lead' | 'customer' | 'task';
+  entityId: string;
+  snoozedUntilIso?: string | null;
+}): Promise<void> {
+  if (!isSupabaseConfigured || !params.recipientUserId || !params.entityId) return;
+  try {
+    const nowIso = new Date().toISOString();
+    const patch: Record<string, any> = {
+      is_read: true,
+      read_at: nowIso,
+      acknowledged_at: nowIso,
+    };
+    if (params.snoozedUntilIso !== undefined) {
+      patch.snoozed_until = params.snoozedUntilIso;
+    }
+    const { error } = await supabase
+      .from('crm_notifications')
+      .update(patch)
+      .eq('recipient_user_id', params.recipientUserId)
+      .eq('type', 'scheduled_call_due')
+      .eq('entity_type', params.entityType)
+      .eq('entity_id', params.entityId)
+      .eq('is_read', false);
+    if (error && isMissingSchemaError(error)) {
+      await supabase
+        .from('crm_notifications')
+        .update({ is_read: true, read_at: nowIso })
+        .eq('recipient_user_id', params.recipientUserId)
+        .eq('type', 'scheduled_call_due')
+        .eq('entity_type', params.entityType)
+        .eq('entity_id', params.entityId)
+        .eq('is_read', false);
+    }
+  } catch {
+    // Non-blocking
+  }
+}
+
+export async function stampTasksReminderNotified(taskIds: string[]): Promise<void> {
+  const valid = Array.from(new Set(taskIds.filter(Boolean)));
+  if (!isSupabaseConfigured || valid.length === 0) return;
+  try {
+    const nowIso = new Date().toISOString();
+    await supabase
+      .from('tasks')
+      .update({ reminder_notified_at: nowIso })
+      .in('id', valid);
+  } catch {
+    // Non-blocking
+  }
+}
+
+/**
+ * Atomically close all prior open Scheduled Callback tasks for a lead or customer
+ * so saving a call or rescheduling never leaves zombie duplicate reminders alive.
+ */
+export async function closeSupersededCallbackTasks(params: {
+  entityType: 'lead' | 'customer';
+  entityId: string;
+  excludeTaskId?: string | null;
+  completedByUserId: string | null;
+  completedByName: string;
+  reason?: string;
+}): Promise<number> {
+  if (!isSupabaseConfigured || !params.entityId) return 0;
+  try {
+    const fkCol = params.entityType === 'lead' ? 'lead_id' : 'customer_id';
+    const { data: openRows, error } = await supabase
+      .from('tasks')
+      .select('id, category, title, task')
+      .eq(fkCol, params.entityId)
+      .eq('completed', false);
+    if (error || !Array.isArray(openRows) || openRows.length === 0) return 0;
+
+    const toClose = openRows
+      .filter((r: any) => r.id !== params.excludeTaskId)
+      .filter((r: any) => {
+        const cat = String(r.category || '').toLowerCase();
+        const title = String(r.title || r.task || '').toLowerCase();
+        return (
+          cat === 'scheduled callback' ||
+          title.startsWith('scheduled callback') ||
+          title.startsWith('retry call') ||
+          title.startsWith('callback busy') ||
+          title.startsWith('re-attempt call') ||
+          title.startsWith('follow-up call')
+        );
+      })
+      .map((r: any) => r.id as string);
+
+    if (toClose.length === 0) return 0;
+    const nowIso = new Date().toISOString();
+    const note = params.reason || `Completed / superseded by call logged by ${params.completedByName}`;
+    let upd = await supabase
+      .from('tasks')
+      .update({
+        completed: true,
+        completed_at: nowIso,
+        completed_by_user_id: params.completedByUserId,
+        completion_note: note,
+        reminder_notified_at: nowIso,
+      })
+      .in('id', toClose);
+
+    if (upd.error && isMissingSchemaError(upd.error)) {
+      upd = await supabase
+        .from('tasks')
+        .update({ completed: true })
+        .in('id', toClose);
+    }
+    return upd.error ? 0 : toClose.length;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Keep ALL open callback tasks for a lead/customer synced when snoozing so tasks
+ * and entity next_followup_at never drift apart and fire duplicate alarms.
+ */
+export async function syncAllOpenCallbackTasksDueDate(params: {
+  entityType: 'lead' | 'customer' | 'task';
+  entityId: string;
+  taskIds?: string[];
+  newDueDateIso: string;
+  ownerId?: string | null;
+}): Promise<void> {
+  if (!isSupabaseConfigured || !params.newDueDateIso) return;
+  try {
+    const ids = new Set<string>((params.taskIds || []).filter(Boolean));
+    if (params.entityType === 'task' && params.entityId) {
+      ids.add(params.entityId);
+    } else if (params.entityType === 'lead' || params.entityType === 'customer') {
+      const fkCol = params.entityType === 'lead' ? 'lead_id' : 'customer_id';
+      const { data } = await supabase
+        .from('tasks')
+        .select('id, category, title, task')
+        .eq(fkCol, params.entityId)
+        .eq('completed', false);
+      if (Array.isArray(data)) {
+        for (const r of data) {
+          const cat = String((r as any).category || '').toLowerCase();
+          const title = String((r as any).title || (r as any).task || '').toLowerCase();
+          if (
+            cat === 'scheduled callback' ||
+            title.startsWith('scheduled callback') ||
+            title.startsWith('retry call') ||
+            title.startsWith('callback busy') ||
+            title.startsWith('re-attempt call') ||
+            ids.has((r as any).id)
+          ) {
+            ids.add((r as any).id);
+          }
+        }
+      }
+    }
+    const targetIds = Array.from(ids);
+    if (targetIds.length === 0) return;
+    const patch: Record<string, any> = {
+      due_date: params.newDueDateIso,
+      reminder_notified_at: null,
+    };
+    if (params.ownerId) patch.assigned_to_user_id = params.ownerId;
+    const { error } = await supabase.from('tasks').update(patch).in('id', targetIds);
+    if (error && isMissingSchemaError(error)) {
+      await supabase.from('tasks').update({ due_date: params.newDueDateIso }).in('id', targetIds);
+    }
+  } catch {
+    // Non-blocking
+  }
+}
+
+export async function markAllNotificationsReadInDb(
+  userId: string,
+  workspace?: SmartTaskWorkspace,
+): Promise<void> {
   if (!userId) return;
   try {
-    await supabase
+    const nowIso = new Date().toISOString();
+    let q = supabase
       .from('crm_notifications')
-      .update({ is_read: true, read_at: new Date().toISOString() })
+      .update({ is_read: true, read_at: nowIso, acknowledged_at: nowIso })
       .eq('recipient_user_id', userId)
       .eq('is_read', false);
+    if (workspace) {
+      q = q.in('workspace', [workspace, 'general']);
+    }
+    const { error } = await q;
+    if (error && isMissingSchemaError(error)) {
+      let fallback = supabase
+        .from('crm_notifications')
+        .update({ is_read: true, read_at: nowIso })
+        .eq('recipient_user_id', userId)
+        .eq('is_read', false);
+      if (workspace) fallback = fallback.in('workspace', [workspace, 'general']);
+      await fallback;
+    }
   } catch {
     // Non-blocking
   }
@@ -524,10 +759,20 @@ export async function deleteNotificationInDb(notificationId: string): Promise<vo
   }
 }
 
-export async function clearAllNotificationsInDb(userId: string): Promise<void> {
+export async function clearAllNotificationsInDb(
+  userId: string,
+  workspace?: SmartTaskWorkspace,
+): Promise<void> {
   if (!userId) return;
   try {
-    await supabase.from('crm_notifications').delete().eq('recipient_user_id', userId);
+    let q = supabase
+      .from('crm_notifications')
+      .delete()
+      .eq('recipient_user_id', userId);
+    if (workspace) {
+      q = q.in('workspace', [workspace, 'general']);
+    }
+    await q;
   } catch {
     // Non-blocking
   }

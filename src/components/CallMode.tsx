@@ -6,6 +6,12 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useNotifications } from './notifications/GlobalNotificationCenter';
 import { resolveResumeQueueIndex, useCallModeSession } from '../hooks/useCallModeSession';
+import {
+    clearCallDetourContext,
+    emitActiveCallEntity,
+    emitCallActiveState,
+    readCallDetourContext,
+} from '../lib/smartNotificationEngine';
 import { AI_ASSISTANT_TOGGLE_EVENT } from './ai/AIChatAssistant';
 import { CallModeHeader, type CallTimerState } from './call-mode/CallModeHeader';
 import { CallModeHeroBanner } from './call-mode/CallModeHeroBanner';
@@ -197,21 +203,25 @@ const CallMode: React.FC = () => {
 
     // Hydrate ?customerId= only ONCE per distinct deep-link parameter so saving remarks,
     // changing owner, or background re-fetches never snap the user back to the initial partner.
+    // Also supports opening a detoured partner hidden by active Tier/State/District filters.
     useEffect(() => {
         if (!requestedCustomerId) {
             hydratedCustomerParamRef.current = null;
             return;
         }
         if (hydratedCustomerParamRef.current === requestedCustomerId) return;
-        if (filteredCustomers.length === 0) return;
+        if (customers.length === 0) return;
+
+        const existsInAll = customers.some((c) => c.id === requestedCustomerId);
+        if (!existsInAll) return;
+        hydratedCustomerParamRef.current = requestedCustomerId;
+        setActiveCustomerId(requestedCustomerId);
 
         const idx = filteredCustomers.findIndex((c) => c.id === requestedCustomerId);
         if (idx >= 0) {
-            hydratedCustomerParamRef.current = requestedCustomerId;
-            setActiveCustomerId(requestedCustomerId);
             setCurrentIndex(idx);
         }
-    }, [requestedCustomerId, filteredCustomers]);
+    }, [requestedCustomerId, customers, filteredCustomers]);
 
     useEffect(() => {
         if (!requestedPitchSkus || products.length === 0) return;
@@ -303,15 +313,50 @@ const CallMode: React.FC = () => {
         isFromPreviousDay,
     ]);
 
-    const currentCustomer = filteredCustomers[resolvedIndex];
+    const directDetourCustomer = useMemo(() => {
+        if (!activeCustomerId) return null;
+        if (filteredCustomers.some((c) => c.id === activeCustomerId)) return null;
+        return customers.find((c) => c.id === activeCustomerId) || null;
+    }, [activeCustomerId, filteredCustomers, customers]);
+
+    const currentCustomer = directDetourCustomer || filteredCustomers[resolvedIndex];
+    const activeDetour = useMemo(() => {
+        const ctx = readCallDetourContext();
+        if (!ctx || ctx.targetEntityType !== 'customer') return null;
+        if (!currentCustomer || ctx.targetEntityId !== currentCustomer.id) return null;
+        return ctx;
+    }, [currentCustomer?.id, requestedCustomerId]);
+
     const partnerMeta = useMemo(
         () => (currentCustomer ? extractPartnerMeta(currentCustomer) : null),
         [currentCustomer],
     );
 
+    // Broadcast active partner & live timer state to GlobalNotificationCenter
+    useEffect(() => {
+        emitActiveCallEntity({
+            entityType: currentCustomer ? 'customer' : null,
+            entityId: currentCustomer?.id || null,
+            entityName: currentCustomer?.firmName || currentCustomer?.name || null,
+            index: resolvedIndex,
+        });
+        return () => {
+            emitActiveCallEntity({ entityType: null, entityId: null });
+        };
+    }, [currentCustomer?.id, currentCustomer?.firmName, currentCustomer?.name, resolvedIndex]);
+
+    useEffect(() => {
+        emitCallActiveState(callState === 'live');
+        return () => {
+            emitCallActiveState(false);
+        };
+    }, [callState]);
+
     // Record current position checkpoint whenever active partner or filters change
+    // NEVER overwrite saved checkpoint while on a reminder detour!
     useEffect(() => {
         if (!currentCustomer || !sessionHydratedRef.current) return;
+        if (activeDetour || directDetourCustomer) return;
         recordPosition({
             entityId: currentCustomer.id,
             entityName: currentCustomer.firmName || currentCustomer.name,
@@ -322,7 +367,7 @@ const CallMode: React.FC = () => {
                 district: selectedDistrict,
             },
         });
-    }, [currentCustomer?.id, resolvedIndex, selectedTier, selectedState, selectedDistrict, recordPosition]);
+    }, [currentCustomer?.id, resolvedIndex, selectedTier, selectedState, selectedDistrict, recordPosition, activeDetour, directDetourCustomer]);
 
     // Reset timer, live quote tray & independent scroll panes when active partner switches
     useEffect(() => {
@@ -631,9 +676,25 @@ const CallMode: React.FC = () => {
         }
     };
 
+    const handleReturnFromDetour = useCallback(() => {
+        const ctx = readCallDetourContext();
+        clearCallDetourContext();
+        if (ctx?.returnUrl) {
+            navigate(ctx.returnUrl);
+        }
+    }, [navigate]);
+
     const handleNoteSaved = () => {
         setCallState('ready');
         setCallDuration(0);
+        if (activeDetour) {
+            const returnLabel = activeDetour.returnLabel;
+            const returnUrl = activeDetour.returnUrl;
+            clearCallDetourContext();
+            addToast(`Callback saved · Back to ${returnLabel}`, 'success');
+            navigate(returnUrl);
+            return;
+        }
         if (currentCustomer) {
             markCalled({
                 entityId: currentCustomer.id,
@@ -857,7 +918,23 @@ const CallMode: React.FC = () => {
                 onScroll={(e) => handlePaneScroll('main', e.currentTarget.scrollTop)}
                 className="flex-1 flex flex-col gap-2.5 overflow-y-auto px-3.5 py-2.5 md:px-5"
             >
-                {resumeBanner && !resumeBanner.dismissed && (
+                {activeDetour && (
+                    <div className="mx-auto flex w-full max-w-[1680px] shrink-0 items-center justify-between gap-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-[#FEF3C7] dark:bg-amber-950/45 px-3 py-1.5 text-[11.5px] font-medium text-[#78350F] dark:text-amber-200 shadow-xs">
+                        <span className="truncate">
+                            <strong>Callback Detour:</strong> Saving this remark will automatically return you to{' '}
+                            <strong>{activeDetour.returnLabel}</strong> (your previous position is protected).
+                        </span>
+                        <button
+                            type="button"
+                            onClick={handleReturnFromDetour}
+                            className="shrink-0 rounded-md border border-amber-400/80 dark:border-amber-600 bg-white dark:bg-slate-900 px-2.5 py-0.5 text-[11px] font-bold text-[#78350F] dark:text-amber-200 hover:bg-amber-50 cursor-pointer whitespace-nowrap"
+                        >
+                            ← Return Now
+                        </button>
+                    </div>
+                )}
+
+                {resumeBanner && !resumeBanner.dismissed && !activeDetour && (
                     <div className="mx-auto flex w-full max-w-[1680px] shrink-0 items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-border bg-white/95 dark:bg-card px-3 py-1 text-[11px] text-slate-700 dark:text-slate-200 shadow-xs">
                         <span className="truncate font-medium">
                             <span className="mr-1.5 inline-block size-1.5 rounded-full bg-emerald-500 align-middle" />

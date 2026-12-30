@@ -1,11 +1,11 @@
 import React, { useRef } from 'react';
 import {
-    Bell,
     Bot,
     ChevronDown,
     ChevronLeft,
     ChevronRight,
     ListPlus,
+    ListTodo,
     Phone,
     Play,
     RotateCcw,
@@ -13,6 +13,7 @@ import {
     Square,
     UserCheck,
 } from 'lucide-react';
+import { NotificationBellDropdown } from '../notifications/GlobalNotificationCenter';
 import { Customer } from '../../types';
 import { extractPartnerMeta } from '../../lib/partnerMetadata';
 
@@ -332,11 +333,13 @@ export const CallModeHeader: React.FC<CallModeHeaderProps> = ({
                         <button
                             type="button"
                             onClick={onOpenTasks}
-                            title="View Customer Tasks"
+                            title="View Partner Tasks"
+                            aria-label="View Partner Tasks"
                             className="rounded-lg border border-border bg-muted/60 p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
                         >
-                            <Bell className="h-3.5 w-3.5" />
+                            <ListTodo className="h-3.5 w-3.5" />
                         </button>
+                        <NotificationBellDropdown />
                         {onToggleAiAssistant && (
                             <button
                                 type="button"

@@ -2448,6 +2448,9 @@ export const invokeAiRemarkParser = async (payload: {
     remarkId?: string | null;
     remarkText: string;
     execName?: string | null;
+    skipTaskIfAlreadyScheduled?: boolean;
+    assignedToUserId?: string | null;
+    assignedToName?: string | null;
 }): Promise<{
     extracted: any;
     createdTask: any | null;

@@ -55,6 +55,9 @@ interface ParseRequest {
   style?: 'standard' | 'concise'
   execName?: string | null
   referenceDateIso?: string
+  skipTaskIfAlreadyScheduled?: boolean
+  assignedToUserId?: string | null
+  assignedToName?: string | null
 }
 
 type PolishOutcomeHint =
@@ -380,7 +383,8 @@ function deterministicExtract(remarkText: string, customerName: string, now: Dat
     followUpTask: {
       shouldCreate: shouldCreateTask,
       title: taskTitle,
-      dueDateIso: `${followDate}T10:00:00.000Z`,
+      // 11:00 AM IST (05:30 UTC) — prime Indian pharma calling hour
+      dueDateIso: `${followDate}T05:30:00.000Z`,
     },
     paymentCommitment: {
       hasCommitment,
@@ -407,7 +411,7 @@ Extract structured JSON with:
 2. followUpTask:
    - shouldCreate (boolean): true if remark implies any callback, payment check, quote follow-up, or next action
    - title (string): short imperative task title mentioning partner name
-   - dueDateIso (string): ISO-8601 timestamp (e.g. "2026-12-14T10:00:00.000Z")
+   - dueDateIso (string): ISO-8601 timestamp using 11:00 AM IST (+05:30) as default calling hour (e.g. "2026-12-14T05:30:00.000Z")
 3. paymentCommitment:
    - hasCommitment (boolean): true ONLY if the partner promised/committed a payment or settlement date/amount
    - promisedAmount (number or null): INR numeric value (e.g., 1.5L -> 150000)
@@ -886,20 +890,45 @@ ${ctx.leadHighlights && ctx.leadHighlights.length > 0 ? `- Lead Highlights (top 
     let createdTask: unknown = null
     let createdCommitment: unknown = null
 
-    if (extracted.followUpTask.shouldCreate && extracted.followUpTask.title) {
-      const { data: taskRow } = await supabase
+    if (!body.skipTaskIfAlreadyScheduled && extracted.followUpTask.shouldCreate && extracted.followUpTask.title) {
+      const ownerId = body.assignedToUserId || user.id || null
+      const ownerName = body.assignedToName || body.execName || user.email?.split('@')[0] || 'Sales Team'
+      const fullRow = {
+        customer_id: body.customerId,
+        customer_name: cleanName,
+        task: extracted.followUpTask.title,
+        title: extracted.followUpTask.title.slice(0, 120),
+        due_date: extracted.followUpTask.dueDateIso || `${addDaysIsoDate(now, 3)}T05:30:00.000Z`,
+        completed: false,
+        workspace: 'partner_crm',
+        category: 'Follow-Up',
+        assigned_to_user_id: ownerId,
+        assigned_to_name: ownerName,
+        created_by_user_id: user.id || null,
+        created_by_name: ownerName,
+        entity_name: cleanName,
+      }
+      let { data: taskRow, error: taskErr } = await supabase
         .from('tasks')
-        .insert([
-          {
-            customer_id: body.customerId,
-            customer_name: cleanName,
-            task: extracted.followUpTask.title,
-            due_date: extracted.followUpTask.dueDateIso || `${addDaysIsoDate(now, 3)}T10:00:00.000Z`,
-            completed: false,
-          },
-        ])
+        .insert([fullRow])
         .select()
         .single()
+      if (taskErr) {
+        const legacy = await supabase
+          .from('tasks')
+          .insert([
+            {
+              customer_id: body.customerId,
+              customer_name: cleanName,
+              task: extracted.followUpTask.title,
+              due_date: fullRow.due_date,
+              completed: false,
+            },
+          ])
+          .select()
+          .single()
+        taskRow = legacy.data
+      }
       createdTask = taskRow ?? null
     }
 

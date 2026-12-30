@@ -65,6 +65,9 @@ export interface CrmNotification {
   entityType: 'task' | 'customer' | 'lead' | null;
   entityId: string | null;
   actionUrl: string | null;
+  dedupeKey?: string | null;
+  acknowledgedAt?: string | null;
+  snoozedUntil?: string | null;
   isRead: boolean;
   readAt: string | null;
   createdAt: string;

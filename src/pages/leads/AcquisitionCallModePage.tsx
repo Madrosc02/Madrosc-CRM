@@ -131,7 +131,14 @@ import {
   smartDefaultTimeForDate,
 } from '../../components/common/FollowUpDateTimePicker';
 import { updateLeadFollowupMeta } from '../../services/leadsApi';
-import { createSmartTask } from '../../services/smartTasksApi';
+import { closeSupersededCallbackTasks, createSmartTask } from '../../services/smartTasksApi';
+import {
+  clearCallDetourContext,
+  countNearbyScheduledCallbacks,
+  emitActiveCallEntity,
+  emitCallActiveState,
+  readCallDetourContext,
+} from '../../lib/smartNotificationEngine';
 import {
   checkRemarkQuality,
   getIstDateKey,
@@ -260,7 +267,7 @@ export const AcquisitionCallModePage: React.FC = () => {
     refreshLeads,
   } = useLeads();
   const { addToast } = useToast();
-  const { openSmartTaskModal, refreshSmartTasks } = useNotifications();
+  const { openSmartTaskModal, refreshSmartTasks, upcomingCallbacks } = useNotifications();
 
   const execName = userDisplayName || user?.email?.split('@')[0] || 'Executive';
   const isSuperAdmin = enterpriseRole === 'super_admin';
@@ -336,6 +343,7 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [invalidNumberConfirmOpen, setInvalidNumberConfirmOpen] = useState(false);
   const [invalidNumberBusy, setInvalidNumberBusy] = useState(false);
   const [nextFollowup, setNextFollowup] = useState('');
+  const [scheduleCallback, setScheduleCallback] = useState(false);
   const [callNotes, setCallNotes] = useState('');
   const [notesQualityError, setNotesQualityError] = useState<string | null>(null);
   const [isLoggingCall, setIsLoggingCall] = useState(false);
@@ -582,6 +590,11 @@ export const AcquisitionCallModePage: React.FC = () => {
     () => (pinnedLeadId ? leads.find((l) => l.id === pinnedLeadId) || null : null),
     [pinnedLeadId, leads],
   );
+  const pinnedMissingFromQueue = Boolean(
+    pinnedLeadId &&
+      directPinnedLead &&
+      !activeQueue.some((l) => l.id === pinnedLeadId),
+  );
   const isDeadReadOnlyMode = Boolean(
     directPinnedLead &&
       directPinnedLead.stage === 'Lost' &&
@@ -595,7 +608,16 @@ export const AcquisitionCallModePage: React.FC = () => {
     return activeQueue.length > 0 ? Math.min(cursor, activeQueue.length - 1) : 0;
   }, [activeQueue, cursor, pinnedLeadId]);
 
-  const currentLead = isDeadReadOnlyMode ? directPinnedLead : activeQueue[safeIndex] || null;
+  // Never silently fall back to cursor (wrong lead!) when opened via direct leadId / detour
+  const currentLead = isDeadReadOnlyMode || pinnedMissingFromQueue
+    ? directPinnedLead
+    : activeQueue[safeIndex] || null;
+  const activeDetour = useMemo(() => {
+    const ctx = readCallDetourContext();
+    if (!ctx || ctx.targetEntityType !== 'lead') return null;
+    if (!currentLead || ctx.targetEntityId !== currentLead.id) return null;
+    return ctx;
+  }, [currentLead?.id, pinnedLeadId]);
   const currentTransferPerm = useMemo(
     () =>
       currentLead
@@ -626,6 +648,8 @@ export const AcquisitionCallModePage: React.FC = () => {
     const tomorrow = computeBusinessHoursFollowupDate(24);
     tomorrow.setHours(11, 0, 0, 0);
     setNextFollowup(toLocalDatetimeInputValue(tomorrow));
+    // Explicit opt-in so routine calls never silently flood Tomorrow 11:00 AM with 30+ alarms!
+    setScheduleCallback(false);
   }, [currentLead?.id]);
 
   // Strict Per-Queue Smart Resume — NEVER leaks a checkpoint from a different queue!
@@ -671,9 +695,32 @@ export const AcquisitionCallModePage: React.FC = () => {
     isFromPreviousDay,
   ]);
 
+  // Broadcast active lead & live call timer state to GlobalNotificationCenter
+  useEffect(() => {
+    emitActiveCallEntity({
+      entityType: currentLead ? 'lead' : null,
+      entityId: currentLead?.id || null,
+      entityName: currentLead?.firmName || null,
+      queueKey: queueFilter,
+      index: safeIndex,
+    });
+    return () => {
+      emitActiveCallEntity({ entityType: null, entityId: null });
+    };
+  }, [currentLead?.id, currentLead?.firmName, queueFilter, safeIndex]);
+
+  useEffect(() => {
+    emitCallActiveState(isTimerRunning);
+    return () => {
+      emitCallActiveState(false);
+    };
+  }, [isTimerRunning]);
+
   // Persist current lead checkpoint strictly under the active queueKey
+  // NEVER overwrite saved checkpoint while on a reminder detour!
   useEffect(() => {
     if (!currentLead || !sessionHydratedRef.current) return;
+    if (activeDetour || pinnedMissingFromQueue) return;
     recordPosition({
       entityId: currentLead.id,
       entityName: currentLead.firmName,
@@ -681,7 +728,7 @@ export const AcquisitionCallModePage: React.FC = () => {
       queueKey: queueFilter,
       activeFilters: { queueFilter },
     });
-  }, [currentLead?.id, safeIndex, queueFilter, recordPosition]);
+  }, [currentLead?.id, safeIndex, queueFilter, recordPosition, activeDetour, pinnedMissingFromQueue]);
 
   // Lead-scoped derived data
   const availability = useMemo(
@@ -851,7 +898,11 @@ export const AcquisitionCallModePage: React.FC = () => {
     lastSelfNavLeadIdRef.current = nextTarget.id;
     setPinnedLeadId(nextTarget.id);
     setCursor(bounded);
-    setSearchParams({ leadId: nextTarget.id }, { replace: true });
+    const nextParams: Record<string, string> = { queue: queueFilter, leadId: nextTarget.id };
+    if (queueFilter === 'new_uncalled' && newWindow !== 'all') {
+      nextParams.window = newWindow;
+    }
+    setSearchParams(nextParams, { replace: true });
   };
 
   const stepLead = (delta: number) => {
@@ -1097,6 +1148,9 @@ export const AcquisitionCallModePage: React.FC = () => {
     }
     if (opt.defaultFollowupHours !== null) {
       applyFollowupPresetHours(opt.defaultFollowupHours);
+      setScheduleCallback(true);
+    } else {
+      setScheduleCallback(false);
     }
     setNotesQualityError(null);
   };
@@ -1169,11 +1223,11 @@ export const AcquisitionCallModePage: React.FC = () => {
           : '';
       const composedSummary = `${callNotes.trim() || (effectiveNextStage === 'Lost' ? spec.label : selectedOutcome.outcome)}${lostSuffix}`;
       const followIso =
-        effectiveNextStage === 'Lost'
+        effectiveNextStage === 'Lost' || !scheduleCallback
           ? null
           : nextFollowup
-            ? localDateTimeToIso(nextFollowup) || undefined
-            : undefined;
+            ? localDateTimeToIso(nextFollowup) || null
+            : null;
 
       await logLeadCall({
         leadId: currentLead.id,
@@ -1193,8 +1247,17 @@ export const AcquisitionCallModePage: React.FC = () => {
           : {}),
       });
 
+      const senderName = userDisplayName || user?.email?.split('@')[0] || 'Team';
+      // Always close prior open Scheduled Callback tasks so saving never leaves zombie duplicate alarms
+      await closeSupersededCallbackTasks({
+        entityType: 'lead',
+        entityId: currentLead.id,
+        completedByUserId: user?.id || null,
+        completedByName: senderName,
+        reason: `Completed / superseded by call log (${selectedOutcome.shortLabel})`,
+      });
+
       if (followIso) {
-        const senderName = userDisplayName || user?.email?.split('@')[0] || 'Team';
         void updateLeadFollowupMeta(currentLead.id, {
           nextFollowupAt: followIso,
           ownerId: user?.id || null,
@@ -1219,6 +1282,13 @@ export const AcquisitionCallModePage: React.FC = () => {
           .catch(() => {
             // Non-blocking task sync
           });
+        emitScheduleUpdated();
+      } else if (effectiveNextStage !== 'Lost') {
+        void updateLeadFollowupMeta(currentLead.id, {
+          nextFollowupAt: null,
+          ownerId: null,
+          note: null,
+        });
         emitScheduleUpdated();
       }
 
@@ -1251,6 +1321,19 @@ export const AcquisitionCallModePage: React.FC = () => {
 
       setIsTimerRunning(false);
       setCallDurationSecs(0);
+      if (activeDetour && !postAction) {
+        const returnLabel = activeDetour.returnLabel;
+        const returnUrl = activeDetour.returnUrl;
+        clearCallDetourContext();
+        addToast(
+          followIso
+            ? `Saved "${selectedOutcome.shortLabel}" · Alarm ${formatCallbackIst(followIso)} · Back to ${returnLabel}`
+            : `Saved "${selectedOutcome.shortLabel}" · Back to ${returnLabel}`,
+          'success',
+        );
+        navigate(returnUrl);
+        return;
+      }
       markCalled({
         entityId: currentLead.id,
         entityName: currentLead.firmName,
@@ -1297,6 +1380,21 @@ export const AcquisitionCallModePage: React.FC = () => {
       setInvalidNumberConfirmOpen(false);
       setIsTimerRunning(false);
       setCallDurationSecs(0);
+      void closeSupersededCallbackTasks({
+        entityType: 'lead',
+        entityId: savedLead.id,
+        completedByUserId: user?.id || null,
+        completedByName: execName,
+        reason: 'Lead marked Dead (Invalid / Wrong Number)',
+      });
+      if (activeDetour) {
+        const returnLabel = activeDetour.returnLabel;
+        const returnUrl = activeDetour.returnUrl;
+        clearCallDetourContext();
+        addToast(`Marked ${savedLead.firmName} Dead · Back to ${returnLabel}`, 'success');
+        navigate(returnUrl);
+        return;
+      }
       markCalled({
         entityId: savedLead.id,
         entityName: savedLead.firmName,
@@ -1389,6 +1487,26 @@ export const AcquisitionCallModePage: React.FC = () => {
 
   return (
     <div className="space-y-3 pb-16">
+      {activeDetour && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-[#FEF3C7] dark:bg-amber-950/45 px-3.5 py-2 text-[11.5px] font-medium text-[#78350F] dark:text-amber-200 shadow-xs">
+          <span className="truncate">
+            <strong>Callback Detour:</strong> Saving this call log will automatically return you to{' '}
+            <strong>{activeDetour.returnLabel}</strong> (your queue position is protected).
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const ctx = readCallDetourContext();
+              clearCallDetourContext();
+              if (ctx?.returnUrl) navigate(ctx.returnUrl);
+            }}
+            className="shrink-0 rounded-md border border-amber-400/80 dark:border-amber-600 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-[#78350F] dark:text-amber-200 hover:bg-amber-50 cursor-pointer whitespace-nowrap"
+          >
+            ← Return Now
+          </button>
+        </div>
+      )}
+
       {/* 1. CLEAN SINGLE-ROW QUEUE & NAVIGATION BAR (Duplicate Top Stopwatch Removed) */}
       <div className="flex min-h-[42px] flex-wrap xl:flex-nowrap items-center justify-between gap-2.5 rounded-xl border border-[#E5E7EB] dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-1.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
         {/* Left: Restrained Queue Filter Tabs (xl+) or Dropdown (<xl) */}
@@ -2833,15 +2951,38 @@ export const AcquisitionCallModePage: React.FC = () => {
 
                 {/* Next Follow-Up (Exact Date + Time Scheduler & Screen Alarm) */}
                 {effectiveNextStage !== 'Lost' && (
-                  <div className="space-y-1.5">
-                    <label className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      Next follow-up &amp; alarm
+                  <div className="space-y-2 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/40 px-2.5 py-2">
+                    <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={scheduleCallback}
+                        onChange={(e) => setScheduleCallback(e.target.checked)}
+                        className="size-3.5 rounded border-slate-300 text-[#0F6B54]"
+                      />
+                      <span>Schedule callback &amp; screen alarm</span>
                     </label>
-                    <FollowUpDateTimePicker
-                      value={nextFollowup}
-                      onChange={setNextFollowup}
-                      variant="growth"
-                    />
+                    {scheduleCallback && (() => {
+                      const previewIso = localDateTimeToIso(nextFollowup);
+                      const nearby = countNearbyScheduledCallbacks(
+                        upcomingCallbacks,
+                        previewIso,
+                        currentLead?.id,
+                      );
+                      return (
+                        <div className="space-y-1">
+                          <FollowUpDateTimePicker
+                            value={nextFollowup}
+                            onChange={setNextFollowup}
+                            variant="growth"
+                          />
+                          {nearby >= 2 && (
+                            <p className="text-[10.5px] font-medium text-amber-700 dark:text-amber-300">
+                              {nearby} other callbacks are already booked near this time — consider staggering by +15m.
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -2934,6 +3075,7 @@ export const AcquisitionCallModePage: React.FC = () => {
                     currentOutcomeLabel={selectedOutcome?.outcome || ''}
                     onApplyFollowUpDate={(isoDate) => {
                       const smartTime = smartDefaultTimeForDate(isoDate);
+                      setScheduleCallback(true);
                       setNextFollowup(`${isoDate}T${smartTime}`);
                       addToast(`Follow-up set to ${formatCallbackIst(`${isoDate}T${smartTime}`)}`, 'info');
                     }}

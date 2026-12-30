@@ -15,6 +15,7 @@ import { useLeads } from '../../contexts/LeadsContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { createSmartTask, updateSmartTask } from '../../services/smartTasksApi';
+import { emitScheduleUpdated } from '../common/FollowUpDateTimePicker';
 import {
   AIRemarkPolishButton,
   AIRemarkSuggestionCard,
@@ -308,6 +309,7 @@ export const SmartTaskModal: React.FC<SmartTaskModalProps> = ({
           'success',
         );
       }
+      emitScheduleUpdated();
       onSaved();
       onClose();
     } catch (err) {

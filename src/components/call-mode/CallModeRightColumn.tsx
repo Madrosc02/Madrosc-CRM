@@ -24,7 +24,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { useNotifications } from '../notifications/GlobalNotificationCenter';
 import { updateCustomerNextFollowUp } from '../../services/api';
-import { createSmartTask } from '../../services/smartTasksApi';
+import { closeSupersededCallbackTasks, createSmartTask } from '../../services/smartTasksApi';
 import {
     buildFutureLocalDateTime,
     emitScheduleUpdated,
@@ -339,6 +339,13 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
 
             const firmName = customer.firmName || customer.name;
             const senderName = userDisplayName || user?.email?.split('@')[0] || owner || 'Team';
+            void closeSupersededCallbackTasks({
+                entityType: 'customer',
+                entityId: customer.id,
+                completedByUserId: user?.id || null,
+                completedByName: senderName,
+                reason: `Rescheduled via 1-click (${preset.label})`,
+            });
             try {
                 await createSmartTask({
                     title: preset.taskTitle,
@@ -437,6 +444,15 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
             const firmName = customer.firmName || customer.name;
             const senderName = userDisplayName || user?.email?.split('@')[0] || owner || 'Team';
 
+            // Close all prior open Scheduled Callback tasks so saving never leaves duplicate alarms
+            await closeSupersededCallbackTasks({
+                entityType: 'customer',
+                entityId: customer.id,
+                completedByUserId: user?.id || null,
+                completedByName: senderName,
+                reason: `Completed / superseded by call remark (${dispConfig.label})`,
+            });
+
             if (scheduleFollowUp && exactFollowUpIso) {
                 const taskTitle = `${dispConfig.label}: ${dispConfig.defaultTask(firmName)}`;
                 try {
@@ -516,6 +532,8 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                     remarkText: remarkText.trim(),
                     execName: owner,
                     skipTaskIfAlreadyScheduled: Boolean(scheduleFollowUp && exactFollowUpIso),
+                    assignedToUserId: user?.id || null,
+                    assignedToName: senderName,
                 });
                 const extras: string[] = [];
                 if (extracted.createdCommitment) {

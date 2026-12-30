@@ -1017,6 +1017,8 @@ export const useCrmData = () => {
     remarkText: string;
     execName?: string | null;
     skipTaskIfAlreadyScheduled?: boolean;
+    assignedToUserId?: string | null;
+    assignedToName?: string | null;
   }): Promise<{ createdTask: Task | null; createdCommitment: PaymentCommitment | null; source: 'edge' | 'fallback' }> => {
     if (!isDemoMode) {
       try {
@@ -1026,6 +1028,9 @@ export const useCrmData = () => {
           remarkId: params.remarkId,
           remarkText: params.remarkText,
           execName: params.execName,
+          skipTaskIfAlreadyScheduled: params.skipTaskIfAlreadyScheduled,
+          assignedToUserId: params.assignedToUserId,
+          assignedToName: params.assignedToName,
         });
         let createdTask: Task | null = null;
         let createdCommitment: PaymentCommitment | null = null;
