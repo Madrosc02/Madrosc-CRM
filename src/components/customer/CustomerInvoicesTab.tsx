@@ -79,12 +79,20 @@ export const CustomerInvoicesTab: React.FC<Props> = ({ customer }) => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [customer.id, contextInvoices.length, contextPayments.length]);
 
-    // Compute per-invoice FIFO settlement status
+    // Compute per-invoice FIFO settlement status (excluding superseded / voided rows)
+    const activeInvoices = useMemo(
+        () => invoices.filter((i) => !i.isSuperseded && i.reconciliationSource !== 'SUPERSEDED_BY_MARG'),
+        [invoices],
+    );
+    const activePayments = useMemo(
+        () => payments.filter((p) => !p.isSuperseded && p.reconciliationSource !== 'SUPERSEDED_BY_MARG'),
+        [payments],
+    );
     const invoiceSettlementMap = useMemo(() => {
-        const sortedInvAsc = [...invoices].sort(
+        const sortedInvAsc = [...activeInvoices].sort(
             (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
         );
-        const totalPaidPool = payments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+        const totalPaidPool = activePayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
         let remainingPay = totalPaidPool;
         const map = new Map<string, { paid: number; remaining: number; status: 'Settled' | 'Partial' | 'Unpaid' }>();
 
@@ -98,7 +106,7 @@ export const CustomerInvoicesTab: React.FC<Props> = ({ customer }) => {
             map.set(inv.id, { paid: Math.round(applied), remaining: Math.round(remaining), status });
         }
         return map;
-    }, [invoices, payments]);
+    }, [activeInvoices, activePayments]);
 
     const invoiceMetaMap = useMemo(() => loadAllInvoiceMetadata(), [invoices.length]);
 
@@ -181,10 +189,10 @@ export const CustomerInvoicesTab: React.FC<Props> = ({ customer }) => {
     const timelineItems = useMemo(
         () =>
             [
-                ...invoices.map((i) => ({ ...i, itemType: 'invoice' as const })),
-                ...payments.map((p) => ({ ...p, itemType: 'payment' as const })),
+                ...activeInvoices.map((i) => ({ ...i, itemType: 'invoice' as const })),
+                ...activePayments.map((p) => ({ ...p, itemType: 'payment' as const })),
             ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
-        [invoices, payments],
+        [activeInvoices, activePayments],
     );
 
     return (

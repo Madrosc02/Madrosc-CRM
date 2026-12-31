@@ -94,6 +94,7 @@ export function computeDivisionRevenueMix(params: {
 
   const invoicesByCustomer = new Map<string, Invoice[]>()
   invoices.forEach((inv) => {
+    if (inv.isSuperseded || inv.reconciliationSource === 'SUPERSEDED_BY_MARG') return
     const list = invoicesByCustomer.get(inv.customerId) || []
     list.push(inv)
     invoicesByCustomer.set(inv.customerId, list)
@@ -120,6 +121,19 @@ export function computeDivisionRevenueMix(params: {
     let itemSum = 0
 
     for (const inv of custInvoices) {
+      if (inv.lineItems && inv.lineItems.length > 0) {
+        for (const li of inv.lineItems) {
+          if (li.isSuperseded) continue
+          const prod = productByBrand.get((li.brandName || '').trim().toLowerCase())
+          const div = normalizeTherapeuticDivision(prod?.segment) ?? 'General'
+          const amt = Number(li.lineTotal) || (Number(li.qty) || 0) * (Number(li.rate) || 0)
+          if (amt > 0) {
+            itemMix.set(div, (itemMix.get(div) ?? 0) + amt)
+            itemSum += amt
+          }
+        }
+        continue
+      }
       for (const item of inv.items || []) {
         const prod = productByBrand.get((item.productName || '').trim().toLowerCase())
         const div = normalizeTherapeuticDivision(prod?.segment) ?? 'General'
@@ -223,6 +237,7 @@ export function computeReceivablesAgingBuckets(params: {
 
   const invByCustomer = new Map<string, Invoice[]>()
   invoices.forEach((inv) => {
+    if (inv.isSuperseded || inv.reconciliationSource === 'SUPERSEDED_BY_MARG') return
     const list = invByCustomer.get(inv.customerId) || []
     list.push(inv)
     invByCustomer.set(inv.customerId, list)
@@ -230,6 +245,7 @@ export function computeReceivablesAgingBuckets(params: {
 
   const payByCustomer = new Map<string, Payment[]>()
   payments.forEach((pay) => {
+    if (pay.isSuperseded || pay.reconciliationSource === 'SUPERSEDED_BY_MARG') return
     const list = payByCustomer.get(pay.customerId) || []
     list.push(pay)
     payByCustomer.set(pay.customerId, list)
@@ -562,19 +578,32 @@ export function computeTopSellingSkus(params: {
   let totalMatchedRevenue = 0
 
   for (const inv of invoices) {
+    if (inv.isSuperseded || inv.reconciliationSource === 'SUPERSEDED_BY_MARG') continue
     if (!scopedCustomerIds.has(inv.customerId)) continue
     const d = parseLocalDate(inv.date)
     if (Number.isNaN(d.getTime()) || d > cutoffEnd) continue
     if (cutoffStart && d < cutoffStart) continue
 
-    for (const item of inv.items || []) {
-      const rawName = (item.productName || '').trim()
-      if (!rawName) continue
+    const hasLineItems = Boolean(inv.lineItems && inv.lineItems.length > 0)
+    const normalizedItems = hasLineItems
+      ? (inv.lineItems || [])
+          .filter((li) => !li.isSuperseded)
+          .map((li) => ({
+            rawName: (li.brandName || '').trim(),
+            qty: Number(li.qty) || 0,
+            rate: Number(li.rate) || 0,
+            amt: Number(li.lineTotal) || (Number(li.qty) || 0) * (Number(li.rate) || 0),
+          }))
+      : (inv.items || []).map((item) => ({
+          rawName: (item.productName || '').trim(),
+          qty: Number(item.quantity) || 0,
+          rate: Number(item.rate) || 0,
+          amt: Number(item.amount) || (Number(item.quantity) || 0) * (Number(item.rate) || 0),
+        }))
+
+    for (const { rawName, qty, amt } of normalizedItems) {
+      if (!rawName || amt <= 0) continue
       const key = rawName.toLowerCase()
-      const qty = Number(item.quantity) || 0
-      const rate = Number(item.rate) || 0
-      const amt = Number(item.amount) || qty * rate
-      if (amt <= 0) continue
 
       const prod = productByBrand.get(key)
       const div = normalizeTherapeuticDivision(prod?.segment) || 'General / Nutra'

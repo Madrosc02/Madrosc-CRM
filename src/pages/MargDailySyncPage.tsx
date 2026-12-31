@@ -199,11 +199,12 @@ function mapBatchRow(r: any): MargSyncBatch {
 
 export const MargDailySyncPage: React.FC = () => {
   const { customers, products, sales, invoices, allPayments, isDemoMode, retryLoadData } = useApp();
-  const { user, userDisplayName } = useAuth();
+  const { user, userDisplayName, userRole, enterpriseRole } = useAuth();
   const { refreshLeads } = useLeads();
-  const { isSuperAdmin, isAdmin, hasAuthority } = useUserPermissions();
+  const { isSuperAdmin, hasAuthority } = useUserPermissions();
   const { addToast } = useToast();
 
+  const isAdmin = userRole === 'admin' || enterpriseRole === 'super_admin';
   const canAccess = isSuperAdmin || isAdmin || hasAuthority('can_upload_marg_ledger');
   const actor = userDisplayName || user?.email || 'Admin';
 

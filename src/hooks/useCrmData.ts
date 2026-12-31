@@ -1614,6 +1614,8 @@ export const useCrmData = () => {
         correctedCount++;
         if (row.crmInvoice) {
           const wasProvisional = Boolean(row.crmInvoice.isProvisionalCrmSale);
+          const oldDateIso = (row.crmInvoice.date || '').slice(0, 10);
+          const oldAmt = Number(row.crmInvoice.totalAmount) || 0;
           const idx = updatedInvoices.findIndex((i) => i.id === row.crmInvoice!.id);
           if (idx >= 0) {
             updatedInvoices[idx] = {
@@ -1631,6 +1633,19 @@ export const useCrmData = () => {
               margVoucherRef: row.voucherNo,
             };
           }
+          // Sync mirrored sale row in memory so Dashboard / Call Mode never drift
+          setSales((prevSales) =>
+            prevSales.map((s) =>
+              !s.isSuperseded &&
+              (s.linkedInvoiceId === row.crmInvoice!.id ||
+                (!s.linkedInvoiceId &&
+                  s.customerId === customer.id &&
+                  (s.date || '').slice(0, 10) === oldDateIso &&
+                  Math.abs((Number(s.amount) || 0) - oldAmt) < 1))
+                ? { ...s, date: row.margRow!.date, amount: row.margRow!.debit, linkedInvoiceId: row.crmInvoice!.id }
+                : s,
+            ),
+          );
           if (!isDemoMode) {
             await api.patchInvoicePhase3aFields(row.crmInvoice.id, {
               ...(wasProvisional
@@ -1736,13 +1751,25 @@ export const useCrmData = () => {
         supersededCount++;
         if (row.crmInvoice) {
           const idx = updatedInvoices.findIndex((i) => i.id === row.crmInvoice!.id);
-          if (idx >= 0) updatedInvoices[idx] = { ...updatedInvoices[idx], reconciliationSource: 'SUPERSEDED_BY_MARG' };
+          if (idx >= 0) {
+            updatedInvoices[idx] = {
+              ...updatedInvoices[idx],
+              isSuperseded: true,
+              reconciliationSource: 'SUPERSEDED_BY_MARG',
+            };
+          }
           if (!isDemoMode) {
             await api.patchInvoicePhase3aFields(row.crmInvoice.id, { reconciliationSource: 'SUPERSEDED_BY_MARG' });
           }
         } else if (row.crmPayment) {
           const idx = updatedPayments.findIndex((p) => p.id === row.crmPayment!.id);
-          if (idx >= 0) updatedPayments[idx] = { ...updatedPayments[idx], reconciliationSource: 'SUPERSEDED_BY_MARG' };
+          if (idx >= 0) {
+            updatedPayments[idx] = {
+              ...updatedPayments[idx],
+              isSuperseded: true,
+              reconciliationSource: 'SUPERSEDED_BY_MARG',
+            };
+          }
           if (!isDemoMode) {
             await api.patchPaymentPhase3aFields(row.crmPayment.id, { reconciliationSource: 'SUPERSEDED_BY_MARG' });
           }
@@ -2037,6 +2064,375 @@ export const useCrmData = () => {
     [isDemoMode],
   );
 
+  // --- PHASE 24: LEDGER TRANSACTION EDITING, VOID/RESTORE, OPENING BALANCE & SYNC ---
+  const editLedgerEntry = useCallback(
+    async (params: {
+      entityType: 'invoice' | 'payment' | 'sale';
+      entityId: string;
+      oldCustomerId: string;
+      newCustomerId?: string | null;
+      patch: Record<string, any>;
+      reason: string;
+      isAdmin: boolean;
+      isMargEntry: boolean;
+    }) => {
+      if (params.isMargEntry && !params.isAdmin) {
+        throw new Error('Only Admin can edit Marg-uploaded ledger entries.');
+      }
+      const actorEmail = user?.email || 'team@madrosc.in';
+      const actorName = actorEmail.split('@')[0];
+      const targetCustId = params.newCustomerId || params.oldCustomerId;
+      const nowIso = new Date().toISOString();
+
+      if (isDemoMode) {
+        if (params.entityType === 'invoice') {
+          const oldInv = invoices.find((i) => i.id === params.entityId);
+          if (!oldInv) throw new Error('Invoice not found');
+          const newAmt = Number(params.patch.totalAmount ?? oldInv.totalAmount) || oldInv.totalAmount;
+          const oldAmt = Number(oldInv.totalAmount) || 0;
+          setInvoices((prev) =>
+            prev.map((i) =>
+              i.id === params.entityId
+                ? {
+                    ...i,
+                    customerId: targetCustId,
+                    invoiceNo: params.patch.invoiceNo ?? i.invoiceNo,
+                    date: params.patch.date ?? i.date,
+                    totalAmount: newAmt,
+                    taxableAmount: params.patch.taxableAmount !== undefined ? Number(params.patch.taxableAmount) || undefined : i.taxableAmount,
+                    gstAmount: params.patch.gstAmount !== undefined ? Number(params.patch.gstAmount) || undefined : i.gstAmount,
+                    division: params.patch.division ?? i.division,
+                    creditDays: params.patch.creditDays !== undefined ? Number(params.patch.creditDays) || 30 : i.creditDays,
+                    dueDate: params.patch.dueDate ?? i.dueDate,
+                    transportLr: params.patch.transportLr ?? i.transportLr,
+                    biltyLrNumber: params.patch.transportLr ?? i.biltyLrNumber,
+                    notes: params.patch.notes ?? i.notes,
+                    editedAt: nowIso,
+                    editedBy: actorName,
+                    editReason: params.reason,
+                    editCount: (i.editCount || 0) + 1,
+                  }
+                : i,
+            ),
+          );
+          setSales((prev) =>
+            prev.map((s) =>
+              !s.isSuperseded &&
+              (s.linkedInvoiceId === params.entityId ||
+                (!s.linkedInvoiceId &&
+                  s.customerId === params.oldCustomerId &&
+                  (s.date || '').slice(0, 10) === (oldInv.date || '').slice(0, 10) &&
+                  Math.abs((Number(s.amount) || 0) - oldAmt) < 1))
+                ? {
+                    ...s,
+                    customerId: targetCustId,
+                    date: params.patch.date ?? s.date,
+                    amount: newAmt,
+                    linkedInvoiceId: params.entityId,
+                    editedAt: nowIso,
+                    editedBy: actorName,
+                    editReason: params.reason,
+                    editCount: (s.editCount || 0) + 1,
+                  }
+                : s,
+            ),
+          );
+          setCustomers((prev) =>
+            prev.map((c) => {
+              if (targetCustId === params.oldCustomerId && c.id === targetCustId) {
+                return { ...c, outstandingBalance: Math.max(0, (c.outstandingBalance || 0) + (newAmt - oldAmt)), lastUpdated: nowIso };
+              }
+              if (c.id === params.oldCustomerId) {
+                return { ...c, outstandingBalance: Math.max(0, (c.outstandingBalance || 0) - oldAmt), lastUpdated: nowIso };
+              }
+              if (c.id === targetCustId) {
+                return { ...c, outstandingBalance: Math.max(0, (c.outstandingBalance || 0) + newAmt), lastUpdated: nowIso };
+              }
+              return c;
+            }),
+          );
+        } else if (params.entityType === 'payment') {
+          const oldPay = allPayments.find((p) => p.id === params.entityId);
+          if (!oldPay) throw new Error('Payment not found');
+          const oldAmt = Number(oldPay.amount) || 0;
+          const newAmt = Number(params.patch.amount ?? oldAmt) || oldAmt;
+          setAllPayments((prev) =>
+            prev.map((p) =>
+              p.id === params.entityId
+                ? {
+                    ...p,
+                    customerId: targetCustId,
+                    date: params.patch.date ?? p.date,
+                    amount: newAmt,
+                    paymentMode: params.patch.paymentMode ?? p.paymentMode,
+                    utrReference: params.patch.utrReference ?? p.utrReference,
+                    referenceNo: params.patch.utrReference ?? p.referenceNo,
+                    bankName: params.patch.bankName ?? p.bankName,
+                    notes: params.patch.notes ?? p.notes,
+                    editedAt: nowIso,
+                    editedBy: actorName,
+                    editReason: params.reason,
+                    editCount: (p.editCount || 0) + 1,
+                  }
+                : p,
+            ),
+          );
+          setCustomers((prev) =>
+            prev.map((c) => {
+              if (targetCustId === params.oldCustomerId && c.id === targetCustId) {
+                return { ...c, outstandingBalance: Math.max(0, (c.outstandingBalance || 0) + (oldAmt - newAmt)), lastUpdated: nowIso };
+              }
+              if (c.id === params.oldCustomerId) {
+                return { ...c, outstandingBalance: Math.max(0, (c.outstandingBalance || 0) + oldAmt), lastUpdated: nowIso };
+              }
+              if (c.id === targetCustId) {
+                return { ...c, outstandingBalance: Math.max(0, (c.outstandingBalance || 0) - newAmt), lastUpdated: nowIso };
+              }
+              return c;
+            }),
+          );
+        } else {
+          const oldSale = sales.find((s) => s.id === params.entityId);
+          if (!oldSale) throw new Error('Sale entry not found');
+          const newAmt = Number(params.patch.amount ?? oldSale.amount) || oldSale.amount;
+          setSales((prev) =>
+            prev.map((s) =>
+              s.id === params.entityId
+                ? {
+                    ...s,
+                    customerId: targetCustId,
+                    date: params.patch.date ?? s.date,
+                    amount: newAmt,
+                    notes: params.patch.notes ?? s.notes,
+                    editedAt: nowIso,
+                    editedBy: actorName,
+                    editReason: params.reason,
+                    editCount: (s.editCount || 0) + 1,
+                  }
+                : s,
+            ),
+          );
+        }
+        return;
+      }
+
+      await api.editLedgerEntryInDb({
+        entityType: params.entityType,
+        entityId: params.entityId,
+        patch: params.patch,
+        reason: params.reason,
+        newCustomerId: params.newCustomerId,
+      });
+
+      void appendAuditLog({
+        actorEmail,
+        actorName,
+        category: 'Invoices',
+        actionTitle: params.isMargEntry
+          ? `Admin Edited Marg ${params.entityType.toUpperCase()}`
+          : `Edited Manual ${params.entityType.toUpperCase()}`,
+        targetRecord: targetCustId,
+        details: `${params.reason} · ${JSON.stringify(params.patch)}`,
+        severity: params.isMargEntry ? 'warning' : 'info',
+      });
+
+      await retryLoadData();
+    },
+    [isDemoMode, invoices, allPayments, sales, user, retryLoadData],
+  );
+
+  const voidLedgerEntry = useCallback(
+    async (params: {
+      entityType: 'invoice' | 'payment' | 'sale';
+      entityId: string;
+      customerId: string;
+      reason: string;
+      isAdmin: boolean;
+      isMargEntry: boolean;
+    }) => {
+      if (params.isMargEntry && !params.isAdmin) {
+        throw new Error('Only Admin can void Marg-uploaded ledger entries.');
+      }
+      const actorEmail = user?.email || 'team@madrosc.in';
+      const actorName = actorEmail.split('@')[0];
+      const nowIso = new Date().toISOString();
+
+      if (isDemoMode) {
+        if (params.entityType === 'invoice') {
+          const inv = invoices.find((i) => i.id === params.entityId);
+          setInvoices((prev) =>
+            prev.map((i) =>
+              i.id === params.entityId
+                ? { ...i, isSuperseded: true, voidReason: params.reason, editedAt: nowIso, editedBy: actorName }
+                : i,
+            ),
+          );
+          if (inv) {
+            setCustomers((prev) =>
+              prev.map((c) =>
+                c.id === params.customerId
+                  ? { ...c, outstandingBalance: Math.max(0, (c.outstandingBalance || 0) - (Number(inv.totalAmount) || 0)), lastUpdated: nowIso }
+                  : c,
+              ),
+            );
+          }
+        } else if (params.entityType === 'payment') {
+          const pay = allPayments.find((p) => p.id === params.entityId);
+          setAllPayments((prev) =>
+            prev.map((p) =>
+              p.id === params.entityId
+                ? { ...p, isSuperseded: true, voidReason: params.reason, editedAt: nowIso, editedBy: actorName }
+                : p,
+            ),
+          );
+          if (pay) {
+            setCustomers((prev) =>
+              prev.map((c) =>
+                c.id === params.customerId
+                  ? { ...c, outstandingBalance: Math.max(0, (c.outstandingBalance || 0) + (Number(pay.amount) || 0)), lastUpdated: nowIso }
+                  : c,
+              ),
+            );
+          }
+        } else {
+          setSales((prev) =>
+            prev.map((s) =>
+              s.id === params.entityId
+                ? { ...s, isSuperseded: true, voidReason: params.reason, editedAt: nowIso, editedBy: actorName }
+                : s,
+            ),
+          );
+        }
+        return;
+      }
+
+      await api.voidLedgerEntryInDb({
+        entityType: params.entityType,
+        entityId: params.entityId,
+        reason: params.reason,
+      });
+
+      void appendAuditLog({
+        actorEmail,
+        actorName,
+        category: 'Invoices',
+        actionTitle: params.isMargEntry
+          ? `Admin Voided Marg ${params.entityType.toUpperCase()}`
+          : `Voided Manual ${params.entityType.toUpperCase()}`,
+        targetRecord: params.customerId,
+        details: params.reason,
+        severity: 'warning',
+      });
+
+      await retryLoadData();
+    },
+    [isDemoMode, invoices, allPayments, user, retryLoadData],
+  );
+
+  const restoreLedgerEntry = useCallback(
+    async (params: {
+      entityType: 'invoice' | 'payment' | 'sale';
+      entityId: string;
+      customerId: string;
+      reason: string;
+      isAdmin: boolean;
+    }) => {
+      if (!params.isAdmin) throw new Error('Only Admin can restore voided entries.');
+      const actorName = (user?.email || 'admin').split('@')[0];
+      if (isDemoMode) {
+        if (params.entityType === 'invoice') {
+          const inv = invoices.find((i) => i.id === params.entityId);
+          setInvoices((prev) =>
+            prev.map((i) =>
+              i.id === params.entityId
+                ? { ...i, isSuperseded: false, voidReason: null, editedBy: actorName }
+                : i,
+            ),
+          );
+          if (inv) {
+            setCustomers((prev) =>
+              prev.map((c) =>
+                c.id === params.customerId
+                  ? { ...c, outstandingBalance: Math.max(0, (c.outstandingBalance || 0) + (Number(inv.totalAmount) || 0)) }
+                  : c,
+              ),
+            );
+          }
+        } else if (params.entityType === 'payment') {
+          const pay = allPayments.find((p) => p.id === params.entityId);
+          setAllPayments((prev) =>
+            prev.map((p) =>
+              p.id === params.entityId
+                ? { ...p, isSuperseded: false, voidReason: null, editedBy: actorName }
+                : p,
+            ),
+          );
+          if (pay) {
+            setCustomers((prev) =>
+              prev.map((c) =>
+                c.id === params.customerId
+                  ? { ...c, outstandingBalance: Math.max(0, (c.outstandingBalance || 0) - (Number(pay.amount) || 0)) }
+                  : c,
+              ),
+            );
+          }
+        } else {
+          setSales((prev) =>
+            prev.map((s) =>
+              s.id === params.entityId
+                ? { ...s, isSuperseded: false, voidReason: null, editedBy: actorName }
+                : s,
+            ),
+          );
+        }
+        return;
+      }
+      await api.restoreLedgerEntryInDb({
+        entityType: params.entityType,
+        entityId: params.entityId,
+        reason: params.reason,
+      });
+      await retryLoadData();
+    },
+    [isDemoMode, invoices, allPayments, user, retryLoadData],
+  );
+
+  const setCustomerOpeningBalance = useCallback(
+    async (params: { customerId: string; amount: number; date: string; reason: string }) => {
+      if (isDemoMode) {
+        setCustomers((prev) =>
+          prev.map((c) =>
+            c.id === params.customerId
+              ? { ...c, openingBalanceBf: params.amount, openingBalanceDate: params.date }
+              : c,
+          ),
+        );
+        return;
+      }
+      await api.setCustomerOpeningBalanceInDb(params);
+      await retryLoadData();
+    },
+    [isDemoMode, retryLoadData],
+  );
+
+  const syncCustomerBalanceToLedger = useCallback(
+    async (params: { customerId: string; targetBalance: number; reason: string }) => {
+      if (isDemoMode) {
+        setCustomers((prev) =>
+          prev.map((c) =>
+            c.id === params.customerId
+              ? { ...c, outstandingBalance: Math.max(0, Math.round(params.targetBalance)) }
+              : c,
+          ),
+        );
+        return;
+      }
+      await api.syncCustomerBalanceToLedgerInDb(params);
+      await retryLoadData();
+    },
+    [isDemoMode, retryLoadData],
+  );
+
   return useMemo(() => ({
     loading,
     isAnalyticsLoading,
@@ -2096,6 +2492,11 @@ export const useCrmData = () => {
     addFinancialPayment,
     attachBiltyToInvoice,
     commitMargReconciliation,
+    editLedgerEntry,
+    voidLedgerEntry,
+    restoreLedgerEntry,
+    setCustomerOpeningBalance,
+    syncCustomerBalanceToLedger,
     margReconciliations,
     sendTemplateMessage,
     saveQuote,
@@ -2126,7 +2527,7 @@ export const useCrmData = () => {
     bulkAddProducts, bulkUpsertProductSheet, addCustomer, updateCustomer, assignTerritoryToCustomer, deleteCustomer, deleteAllCustomers,
     bulkAddCustomers, addSale, addRemark, addPayment, addBill, addTask, addInvoice,
     toggleTaskComplete, updateSettings, saveMessageTemplates, createSnapshot, updateCustomerTags,
-    addPaymentRecord, addFinancialInvoice, addFinancialPayment, attachBiltyToInvoice, commitMargReconciliation, sendTemplateMessage, saveQuote, updateQuoteStatus, parseRemarkAndExtract,
+    addPaymentRecord, addFinancialInvoice, addFinancialPayment, attachBiltyToInvoice, commitMargReconciliation, editLedgerEntry, voidLedgerEntry, restoreLedgerEntry, setCustomerOpeningBalance, syncCustomerBalanceToLedger, sendTemplateMessage, saveQuote, updateQuoteStatus, parseRemarkAndExtract,
     getSalesForCustomer, getRemarksForCustomer, getTasksForCustomer,
     getInvoicesForCustomer, getPaymentsForCustomer, getAllSales, getGoalsForCustomer,
     addGoal, deleteGoal, addMilestone, toggleMilestoneComplete, updateCustomerFlag, addSpecialDemand, updateSpecialDemandStatus

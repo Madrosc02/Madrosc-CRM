@@ -1,4 +1,5 @@
 import type { Customer, Invoice, Payment, Product, Quote, Remark, Sale } from '../types'
+import { getIndianFyBounds, selectUnmatchedSalesForInvoices } from './ledgerEngine'
 import { extractPartnerMeta } from './partnerMetadata'
 import { computePartnerTrajectory } from './partnerTrajectory'
 
@@ -120,71 +121,72 @@ export function computePartnerLedger(params: {
     )
     .sort((a, b) => parseDateMs(a.date) - parseDateMs(b.date))
 
-  // 1. Last Order Date & Amount (authoritative match with Interaction History's latest Invoice)
+  // Build 1-to-1 reconciled order list (active invoices + unmatched Marg Sync / sales rows)
+  const unmatchedSales = selectUnmatchedSalesForInvoices(sortedInvoicesAsc, sortedSalesDesc)
+  const reconciledOrdersAsc = [
+    ...sortedInvoicesAsc.map((inv) => ({
+      id: inv.id,
+      refNo: inv.invoiceNo || 'Invoice',
+      date: inv.date.slice(0, 10),
+      ms: parseDateMs(inv.date),
+      amount: Number(inv.totalAmount) || 0,
+      isInvoice: true,
+    })),
+    ...unmatchedSales
+      .filter((s) => !Number.isNaN(parseDateMs(s.date)))
+      .map((s) => ({
+        id: s.id,
+        refNo: `SYN-${String(s.id).replace(/[^a-zA-Z0-9]/g, '').slice(-6).toUpperCase()}`,
+        date: s.date.slice(0, 10),
+        ms: parseDateMs(s.date),
+        amount: Number(s.amount) || 0,
+        isInvoice: false,
+      })),
+  ].sort((a, b) => a.ms - b.ms)
+  const reconciledOrdersDesc = [...reconciledOrdersAsc].reverse()
+
+  // 1. Last Order Date & Amount (authoritative match across invoices + Marg Sync sales)
   let lastOrderDateIso: string | null = null
   let lastOrderAmount = 0
   let lastOrderInvoiceNo: string | null = null
 
-  if (sortedInvoicesDesc[0]) {
-    lastOrderDateIso = sortedInvoicesDesc[0].date.slice(0, 10)
-    lastOrderAmount = Number(sortedInvoicesDesc[0].totalAmount) || 0
-    lastOrderInvoiceNo = sortedInvoicesDesc[0].invoiceNo || null
-  } else if (sortedSalesDesc[0]) {
-    lastOrderDateIso = sortedSalesDesc[0].date.slice(0, 10)
-    lastOrderAmount = Number(sortedSalesDesc[0].amount) || 0
+  if (reconciledOrdersDesc[0]) {
+    lastOrderDateIso = reconciledOrdersDesc[0].date
+    lastOrderAmount = reconciledOrdersDesc[0].amount
+    lastOrderInvoiceNo = reconciledOrdersDesc[0].refNo
   } else if (customer.lastOrderDate) {
     lastOrderDateIso = customer.lastOrderDate.slice(0, 10)
     lastOrderAmount = Number(customer.salesThisMonth) || 0
   }
 
-  // 2. YTD Sales reconciled across Sales + Invoices without double-counting
-  const ytdSalesRows = sortedSalesDesc.filter((s) => new Date(s.date).getFullYear() === curYear)
-  const ytdInvoicesRows = sortedInvoicesDesc.filter((i) => new Date(i.date).getFullYear() === curYear)
-
-  let ytdSales = ytdSalesRows.reduce((sum, s) => sum + (Number(s.amount) || 0), 0)
-  for (const inv of ytdInvoicesRows) {
-    const invDate = inv.date.slice(0, 10)
-    const invAmt = Number(inv.totalAmount) || 0
-    const alreadyInSales = ytdSalesRows.some(
-      (s) => s.date.slice(0, 10) === invDate && Math.abs((Number(s.amount) || 0) - invAmt) < 1,
-    )
-    if (!alreadyInSales) {
-      // Check close month/amount match
-      const invMonth = invDate.slice(0, 7)
-      const monthSameAmt = ytdSalesRows.some(
-        (s) => s.date.slice(0, 7) === invMonth && Math.abs((Number(s.amount) || 0) - invAmt) < 1,
-      )
-      if (!monthSameAmt) ytdSales += invAmt
-    }
-  }
+  // 2. FY-YTD Sales (Indian Financial Year Apr 1 – Mar 31, matching Party Ledger & Gift Slabs)
+  const fy = getIndianFyBounds(now)
+  let ytdSales = reconciledOrdersAsc
+    .filter((o) => o.date >= fy.from && o.date <= fy.to)
+    .reduce((sum, o) => sum + o.amount, 0)
   if (ytdSales === 0 && (customer.salesThisMonth || 0) > 0) {
     ytdSales = Number(customer.salesThisMonth) || 0
   }
 
-  // 3. AOV from authoritative order list (invoices if any missing from sales + sales)
-  const orderAmounts =
-    sortedInvoicesDesc.length >= sortedSalesDesc.length && sortedInvoicesDesc.length > 0
-      ? sortedInvoicesDesc.map((i) => Number(i.totalAmount) || 0)
-      : sortedSalesDesc.length > 0
-        ? sortedSalesDesc.map((s) => Number(s.amount) || 0)
-        : sortedInvoicesDesc.map((i) => Number(i.totalAmount) || 0)
+  // 3. AOV from reconciled order list (no double-counting, no dropped Marg Sync sales)
+  const orderAmounts = reconciledOrdersAsc.map((o) => o.amount)
 
   const avgOrderValue =
     orderAmounts.length > 0
       ? Math.round(orderAmounts.reduce((a, b) => a + b, 0) / orderAmounts.length)
       : Math.round(customer.avg6MoSales || customer.salesThisMonth || 0)
 
-  // 4. FIFO Invoice-to-Payment Matching for Avg Payment Days & Unpaid Aging
-  const totalInvoiced = sortedInvoicesAsc.reduce((s, i) => s + (Number(i.totalAmount) || 0), 0)
+  // 4. FIFO Order-to-Payment Matching for Avg Payment Days & Unpaid Aging (includes Marg Sync sales!)
+  const totalInvoiced = reconciledOrdersAsc.reduce((s, o) => s + o.amount, 0)
   const totalPaid = sortedPaymentsAsc.reduce((s, p) => s + (Number(p.amount) || 0), 0)
 
   let weightedClearedDays = 0
   let clearedAmount = 0
 
-  const invRemaining = sortedInvoicesAsc.map((inv) => ({
-    inv,
-    ms: parseDateMs(inv.date),
-    rem: Number(inv.totalAmount) || 0,
+  const invRemaining = reconciledOrdersAsc.map((ord) => ({
+    inv: { id: ord.id, invoiceNo: ord.refNo, date: ord.date, totalAmount: ord.amount },
+    ms: ord.ms,
+    rem: ord.amount,
   }))
 
   let payIdx = 0
@@ -317,6 +319,19 @@ export function computePartnerLedger(params: {
   const segTotals = new Map<string, number>()
   let totalSegAmount = 0
   for (const inv of sortedInvoicesDesc) {
+    if (inv.lineItems && inv.lineItems.length > 0) {
+      for (const li of inv.lineItems) {
+        if (li.isSuperseded) continue
+        const p = productLookup.get((li.brandName || '').trim().toLowerCase())
+        const seg = normalizeSegmentName(p?.segment)
+        const amt = Number(li.lineTotal) || (Number(li.qty) || 0) * (Number(li.rate) || 0)
+        if (amt > 0) {
+          segTotals.set(seg, (segTotals.get(seg) ?? 0) + amt)
+          totalSegAmount += amt
+        }
+      }
+      continue
+    }
     for (const item of inv.items || []) {
       const p = productLookup.get((item.productName || '').trim().toLowerCase())
       const seg = normalizeSegmentName(p?.segment)

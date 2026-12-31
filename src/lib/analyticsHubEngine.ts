@@ -103,7 +103,9 @@ export interface ReconciledOrderRecord {
 }
 
 /**
- * Reconciles sales rows + non-overlapping uploaded invoices into one canonical order dataset.
+ * Reconciles active uploaded invoices + non-overlapping sales rows into one canonical order dataset.
+ * Uses 1-to-1 consumed matching (plus explicit linkedInvoiceId) so two legitimate identical-amount
+ * invoices in the same month are never dropped, and a single mirrored bill is never double-counted.
  */
 export function buildReconciledOrders(
   sales: Sale[],
@@ -111,6 +113,43 @@ export function buildReconciledOrders(
   allowedCustomerIds?: Set<string>,
 ): ReconciledOrderRecord[] {
   const records: ReconciledOrderRecord[] = [];
+  const scopedInvoices = (allowedCustomerIds
+    ? invoices.filter((inv) => allowedCustomerIds.has(inv.customerId))
+    : invoices
+  ).filter((inv) => !inv.isSuperseded && inv.reconciliationSource !== 'SUPERSEDED_BY_MARG');
+
+  const invMatchers: Array<{
+    id: string;
+    customerId: string;
+    date: string;
+    month: string;
+    amount: number;
+    consumed: boolean;
+  }> = [];
+
+  for (const inv of scopedInvoices) {
+    const d = parseLocalDate(inv.date);
+    const amt = Number(inv.totalAmount) || 0;
+    if (Number.isNaN(d.getTime()) || amt <= 0) continue;
+    const invDate = inv.date.slice(0, 10);
+    records.push({
+      id: `inv-${inv.id}`,
+      customerId: inv.customerId,
+      amount: amt,
+      date: invDate,
+      dateObj: d,
+      source: 'invoice',
+    });
+    invMatchers.push({
+      id: inv.id,
+      customerId: inv.customerId,
+      date: invDate,
+      month: invDate.slice(0, 7),
+      amount: amt,
+      consumed: false,
+    });
+  }
+
   const scopedSales = (allowedCustomerIds
     ? sales.filter((s) => allowedCustomerIds.has(s.customerId))
     : sales
@@ -120,44 +159,55 @@ export function buildReconciledOrders(
     const d = parseLocalDate(s.date);
     const amt = Number(s.amount) || 0;
     if (Number.isNaN(d.getTime()) || amt <= 0) continue;
+    const sDate = s.date.slice(0, 10);
+    const sMonth = sDate.slice(0, 7);
+
+    // 1. Explicit linked invoice match
+    if (s.linkedInvoiceId) {
+      const linkedHit = invMatchers.find((m) => !m.consumed && m.id === s.linkedInvoiceId);
+      if (linkedHit) {
+        linkedHit.consumed = true;
+        continue;
+      }
+      if (invMatchers.some((m) => m.id === s.linkedInvoiceId)) {
+        continue;
+      }
+    }
+
+    // 2. Exact customer + date + amount (consume 1-to-1)
+    const exactHit = invMatchers.find(
+      (m) =>
+        !m.consumed &&
+        m.customerId === s.customerId &&
+        m.date === sDate &&
+        Math.abs(m.amount - amt) < 1,
+    );
+    if (exactHit) {
+      exactHit.consumed = true;
+      continue;
+    }
+
+    // 3. Same customer + month + amount (consume 1-to-1)
+    const monthHit = invMatchers.find(
+      (m) =>
+        !m.consumed &&
+        m.customerId === s.customerId &&
+        m.month === sMonth &&
+        Math.abs(m.amount - amt) < 1,
+    );
+    if (monthHit) {
+      monthHit.consumed = true;
+      continue;
+    }
+
     records.push({
       id: `sale-${s.id}`,
       customerId: s.customerId,
       amount: amt,
-      date: s.date.slice(0, 10),
+      date: sDate,
       dateObj: d,
       source: 'sale',
     });
-  }
-
-  const scopedInvoices = (allowedCustomerIds
-    ? invoices.filter((inv) => allowedCustomerIds.has(inv.customerId))
-    : invoices
-  ).filter((inv) => !inv.isSuperseded && inv.reconciliationSource !== 'SUPERSEDED_BY_MARG');
-
-  for (const inv of scopedInvoices) {
-    const d = parseLocalDate(inv.date);
-    const amt = Number(inv.totalAmount) || 0;
-    if (Number.isNaN(d.getTime()) || amt <= 0) continue;
-    const invDate = inv.date.slice(0, 10);
-    const invMonth = invDate.slice(0, 7);
-
-    const alreadyInSales = records.some(
-      (r) =>
-        r.customerId === inv.customerId &&
-        Math.abs(r.amount - amt) < 1 &&
-        (r.date === invDate || r.date.slice(0, 7) === invMonth),
-    );
-    if (!alreadyInSales) {
-      records.push({
-        id: `inv-${inv.id}`,
-        customerId: inv.customerId,
-        amount: amt,
-        date: invDate,
-        dateObj: d,
-        source: 'invoice',
-      });
-    }
   }
 
   return records;

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip, XAxis } from 'recharts';
 import { BarChart3, Calendar } from 'lucide-react';
+import { buildReconciledOrders } from '../../lib/analyticsHubEngine';
 import { formatINR, formatLakh } from '../crm-dashboard/format';
 import type { Invoice, Sale } from '../../types';
 
@@ -59,31 +60,13 @@ export const AverageSaleMiniChartCard: React.FC<AverageSaleMiniChartCardProps> =
       safety++;
     }
 
-    // Use invoices (excluding superseded) + sales fallback without double-counting
-    const activeInvoices = customerInvoices.filter(
-      (i) => !i.isSuperseded && i.reconciliationSource !== 'SUPERSEDED_BY_MARG',
-    );
-    const activeSales = customerSales.filter((s) => !s.isSuperseded);
-    const hasSalesInWindow = activeSales.some((s) => {
-      const ms = new Date(s.date).getTime();
-      return !Number.isNaN(ms) && ms >= start.getTime() && ms <= end.getTime();
+    // Reconcile invoices + non-overlapping sales rows (1-to-1) without dropping either source
+    const reconciled = buildReconciledOrders(customerSales, customerInvoices);
+    reconciled.forEach((o) => {
+      if (o.dateObj < start || o.dateObj > end) return;
+      const k = monthKeyFromDate(o.dateObj);
+      if (monthMap.has(k)) monthMap.set(k, (monthMap.get(k) || 0) + o.amount);
     });
-
-    if (hasSalesInWindow) {
-      activeSales.forEach((s) => {
-        const d = new Date(s.date);
-        if (Number.isNaN(d.getTime()) || d < start || d > end) return;
-        const k = monthKeyFromDate(d);
-        if (monthMap.has(k)) monthMap.set(k, (monthMap.get(k) || 0) + (Number(s.amount) || 0));
-      });
-    } else {
-      activeInvoices.forEach((inv) => {
-        const d = new Date(inv.date);
-        if (Number.isNaN(d.getTime()) || d < start || d > end) return;
-        const k = monthKeyFromDate(d);
-        if (monthMap.has(k)) monthMap.set(k, (monthMap.get(k) || 0) + (Number(inv.totalAmount) || 0));
-      });
-    }
 
     const points = Array.from(monthMap.entries()).map(([key, amount]) => ({
       key,

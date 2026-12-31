@@ -6,7 +6,7 @@ import {
     CustomerHealthSummary, MessageTemplate, Quote, QuoteItem, QuoteStatus, PaymentCommitment,
     ClientProductIntelligenceRow, CompanyTopSkuRow, SalesTimeseriesPoint,
     SpecialMoleculeDemand, SpecialMoleculeLaunchStatus, MargLedgerReconciliation, ReconciliationSource,
-    DataAuthoritySource,
+    DataAuthoritySource, LedgerEntryAuditLog,
 } from '../types';
 import {
     getDemoSpecialDemands,
@@ -56,6 +56,8 @@ const mapCustomer = (data: any): Customer => ({
     salesThisMonth: Number(data.sales_this_month) || 0,
     avg6MoSales: Number(data.avg_6_mo_sales) || 0,
     outstandingBalance: Number(data.outstanding_balance) || 0,
+    openingBalanceBf: data.opening_balance_bf !== null && data.opening_balance_bf !== undefined ? Number(data.opening_balance_bf) : 0,
+    openingBalanceDate: data.opening_balance_date || undefined,
     daysSinceLastOrder: data.last_order_date
         ? (computeDaysSinceOrderDate(data.last_order_date) ?? parseNullableDays(data.days_since_last_order))
         : (Number(data.sales_this_month) > 0 || Number(data.avg_6_mo_sales) > 0
@@ -109,6 +111,7 @@ const mapSale = (data: any): Sale => ({
     customerId: data.customer_id,
     amount: Number(data.amount),
     date: data.date,
+    linkedInvoiceId: data.linked_invoice_id ?? null,
     sourceProformaId: data.source_proforma_id ?? null,
     isProvisionalCrmSale: Boolean(data.is_provisional_crm_sale),
     dataSource: (data.data_source as DataAuthoritySource) || undefined,
@@ -117,6 +120,12 @@ const mapSale = (data: any): Sale => ({
     syncBatchId: data.sync_batch_id ?? null,
     supersededByBatchId: data.superseded_by_batch_id ?? null,
     supersededAt: data.superseded_at ?? null,
+    editedAt: data.edited_at ?? null,
+    editedBy: data.edited_by ?? null,
+    editReason: data.edit_reason ?? null,
+    editCount: data.edit_count !== undefined && data.edit_count !== null ? Number(data.edit_count) : 0,
+    voidReason: data.void_reason ?? null,
+    notes: data.notes ?? null,
 });
 
 const mapRemark = (data: any): Remark => ({
@@ -1189,6 +1198,12 @@ const mapInvoice = (dbData: any): Invoice => ({
     fulfillmentStatus: dbData.fulfillment_status || 'Marg Billed',
     deliveredAt: dbData.delivered_at ?? null,
     fulfillmentUpdatedBy: dbData.fulfillment_updated_by ?? null,
+    editedAt: dbData.edited_at ?? null,
+    editedBy: dbData.edited_by ?? null,
+    editReason: dbData.edit_reason ?? null,
+    editCount: dbData.edit_count !== undefined && dbData.edit_count !== null ? Number(dbData.edit_count) : 0,
+    voidReason: dbData.void_reason ?? null,
+    notes: dbData.notes ?? null,
     isDemo: Boolean(dbData.is_demo),
     items: [],
     lineItems: [],
@@ -1351,6 +1366,12 @@ const mapPaymentRecord = (dbData: any): Payment => ({
     fulfillmentStatus: dbData.fulfillment_status || 'Marg Billed',
     deliveredAt: dbData.delivered_at ?? null,
     fulfillmentUpdatedBy: dbData.fulfillment_updated_by ?? null,
+    editedAt: dbData.edited_at ?? null,
+    editedBy: dbData.edited_by ?? null,
+    editReason: dbData.edit_reason ?? null,
+    editCount: dbData.edit_count !== undefined && dbData.edit_count !== null ? Number(dbData.edit_count) : 0,
+    voidReason: dbData.void_reason ?? null,
+    notes: dbData.notes ?? null,
     isDemo: Boolean(dbData.is_demo),
     createdAt: dbData.created_at
 });
@@ -2651,5 +2672,206 @@ export const updateSpecialMoleculeDemandStatus = async (
             .eq('id', id);
     } catch {
         // non-blocking fallback already persisted locally
+    }
+};
+
+// --- PHASE 24: LEDGER TRANSACTION EDITING, VOID/RESTORE, OPENING BALANCE & AUDIT LOG ---
+
+const isPhase24MissingRpcError = (err: any): boolean => {
+    const msg = `${err?.code || ''} ${err?.message || ''}`;
+    return /PGRST202|PGRST205|42883|42P01|ledger_entry_audit_logs|edit_ledger_entry|void_ledger_entry|restore_ledger_entry|set_customer_opening_balance|sync_customer_balance_to_ledger/i.test(msg);
+};
+
+export const editLedgerEntryInDb = async (params: {
+    entityType: 'invoice' | 'payment' | 'sale';
+    entityId: string;
+    patch: Record<string, any>;
+    reason: string;
+    newCustomerId?: string | null;
+}): Promise<{ isMargEntry: boolean; record: any }> => {
+    await ensureAuthenticatedSession();
+    const { data, error } = await supabase.rpc('edit_ledger_entry', {
+        p_entity_type: params.entityType,
+        p_entity_id: params.entityId,
+        p_patch: params.patch,
+        p_reason: params.reason,
+        p_new_customer_id: params.newCustomerId || null,
+    });
+    if (error) {
+        if (isPhase24MissingRpcError(error)) {
+            throw new Error(
+                'Database migration required: run supabase/migrations/migration_phase24_ledger_edit_audit_and_recalc.sql in Supabase SQL Editor first.',
+            );
+        }
+        throw error;
+    }
+    return {
+        isMargEntry: Boolean(data?.is_marg_entry),
+        record: data?.record ?? null,
+    };
+};
+
+export const voidLedgerEntryInDb = async (params: {
+    entityType: 'invoice' | 'payment' | 'sale';
+    entityId: string;
+    reason: string;
+}): Promise<void> => {
+    await ensureAuthenticatedSession();
+    const { error } = await supabase.rpc('void_ledger_entry', {
+        p_entity_type: params.entityType,
+        p_entity_id: params.entityId,
+        p_reason: params.reason,
+    });
+    if (error) {
+        if (isPhase24MissingRpcError(error)) {
+            throw new Error(
+                'Database migration required: run supabase/migrations/migration_phase24_ledger_edit_audit_and_recalc.sql in Supabase SQL Editor first.',
+            );
+        }
+        throw error;
+    }
+};
+
+export const restoreLedgerEntryInDb = async (params: {
+    entityType: 'invoice' | 'payment' | 'sale';
+    entityId: string;
+    reason: string;
+}): Promise<void> => {
+    await ensureAuthenticatedSession();
+    const { error } = await supabase.rpc('restore_ledger_entry', {
+        p_entity_type: params.entityType,
+        p_entity_id: params.entityId,
+        p_reason: params.reason,
+    });
+    if (error) {
+        if (isPhase24MissingRpcError(error)) {
+            throw new Error(
+                'Database migration required: run supabase/migrations/migration_phase24_ledger_edit_audit_and_recalc.sql in Supabase SQL Editor first.',
+            );
+        }
+        throw error;
+    }
+};
+
+export const setCustomerOpeningBalanceInDb = async (params: {
+    customerId: string;
+    amount: number;
+    date: string;
+    reason: string;
+}): Promise<void> => {
+    await ensureAuthenticatedSession();
+    const { error } = await supabase.rpc('set_customer_opening_balance', {
+        p_customer_id: params.customerId,
+        p_amount: params.amount,
+        p_date: params.date || null,
+        p_reason: params.reason,
+    });
+    if (error) {
+        if (isPhase24MissingRpcError(error)) {
+            throw new Error(
+                'Database migration required: run supabase/migrations/migration_phase24_ledger_edit_audit_and_recalc.sql in Supabase SQL Editor first.',
+            );
+        }
+        throw error;
+    }
+};
+
+export const syncCustomerBalanceToLedgerInDb = async (params: {
+    customerId: string;
+    targetBalance: number;
+    reason: string;
+}): Promise<void> => {
+    await ensureAuthenticatedSession();
+    const { error } = await supabase.rpc('sync_customer_balance_to_ledger', {
+        p_customer_id: params.customerId,
+        p_target_balance: params.targetBalance,
+        p_reason: params.reason,
+    });
+    if (error) {
+        if (isPhase24MissingRpcError(error)) {
+            throw new Error(
+                'Database migration required: run supabase/migrations/migration_phase24_ledger_edit_audit_and_recalc.sql in Supabase SQL Editor first.',
+            );
+        }
+        throw error;
+    }
+};
+
+export const fetchLedgerAuditLogsForCustomer = async (
+    customerId: string,
+): Promise<LedgerEntryAuditLog[]> => {
+    try {
+        await ensureAuthenticatedSession();
+        const { data, error } = await supabase
+            .from('ledger_entry_audit_logs')
+            .select('*')
+            .or(`customer_id.eq.${customerId},secondary_customer_id.eq.${customerId}`)
+            .order('created_at', { ascending: false })
+            .limit(200);
+        if (error) {
+            if (isPhase24MissingRpcError(error)) return [];
+            throw error;
+        }
+        return (data || []).map((r: any): LedgerEntryAuditLog => ({
+            id: String(r.id),
+            customerId: String(r.customer_id),
+            secondaryCustomerId: r.secondary_customer_id ?? null,
+            entityType: r.entity_type,
+            entityId: r.entity_id ?? null,
+            action: r.action,
+            isMargEntry: Boolean(r.is_marg_entry),
+            voucherNo: r.voucher_no ?? null,
+            reason: String(r.reason || ''),
+            beforeJson: r.before_json ?? null,
+            afterJson: r.after_json ?? null,
+            changedBy: r.changed_by ?? null,
+            changedByName: String(r.changed_by_name || 'Team'),
+            changedByRole: String(r.changed_by_role || 'staff'),
+            createdAt: r.created_at,
+        }));
+    } catch {
+        return [];
+    }
+};
+
+export const fetchCustomerArchivedLedgerRows = async (
+    customerId: string,
+): Promise<{ invoices: Invoice[]; payments: Payment[]; sales: Sale[] }> => {
+    try {
+        await ensureAuthenticatedSession();
+        const [invRes, payRes, salRes] = await Promise.all([
+            supabase
+                .from('invoices')
+                .select('*, invoice_items(*)')
+                .eq('customer_id', customerId)
+                .eq('is_superseded', true)
+                .order('date', { ascending: false })
+                .limit(200),
+            supabase
+                .from('payments')
+                .select('*')
+                .eq('customer_id', customerId)
+                .eq('is_superseded', true)
+                .order('date', { ascending: false })
+                .limit(200),
+            supabase
+                .from('sales')
+                .select('*')
+                .eq('customer_id', customerId)
+                .eq('is_superseded', true)
+                .order('date', { ascending: false })
+                .limit(200),
+        ]);
+        return {
+            invoices: (invRes.data || []).map((inv: any) => {
+                const m = mapInvoice(inv);
+                m.items = (inv.invoice_items || []).map(mapInvoiceItem);
+                return m;
+            }),
+            payments: (payRes.data || []).map(mapPaymentRecord),
+            sales: (salRes.data || []).map(mapSale),
+        };
+    } catch {
+        return { invoices: [], payments: [], sales: [] };
     }
 };

@@ -62,6 +62,7 @@ import {
   aggregateNormalizedTerritories,
   computeEomRunRate,
 } from '../lib/commercialCockpitHelpers';
+import { buildReconciledOrders } from '../lib/analyticsHubEngine';
 import {
   computeTerritoryCommandData,
   exportVacantDistrictsMetaAdsCsv,
@@ -815,6 +816,25 @@ const Dashboard: React.FC = () => {
     [allPayments, scopedCustomerIds, dayOfMonth],
   );
 
+  const reconciledScopedOrders = useMemo(
+    () => buildReconciledOrders(scopedSales, invoices, scopedCustomerIds),
+    [scopedSales, invoices, scopedCustomerIds],
+  );
+
+  // Reconciled active sales dataset (invoices + non-overlapping sales rows, zero double-counting)
+  const reconciledScopedSales = useMemo<Sale[]>(
+    () =>
+      reconciledScopedOrders
+        .filter((o) => !Number.isNaN(o.dateObj.getTime()) && o.dateObj <= cutoffEnd)
+        .map((o) => ({
+          id: o.id,
+          customerId: o.customerId,
+          amount: o.amount,
+          date: o.date,
+        })),
+    [reconciledScopedOrders, dayOfMonth],
+  );
+
   const periodLedgerStats = useMemo(() => {
     let cutoffStart: Date | null = null;
     if (filters.period === 'this-month') {
@@ -825,7 +845,7 @@ const Dashboard: React.FC = () => {
       cutoffStart = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), cutoffEnd.getDate() - 89, 0, 0, 0, 0);
     }
 
-    const matchingSales = scopedSales.filter((s) => {
+    const matchingSales = reconciledScopedSales.filter((s) => {
       if (!cutoffStart) return true;
       const sd = parseLocalDate(s.date);
       return !Number.isNaN(sd.getTime()) && sd >= cutoffStart && sd <= cutoffEnd;
@@ -833,7 +853,7 @@ const Dashboard: React.FC = () => {
 
     const sum = matchingSales.reduce((acc, s) => acc + (Number(s.amount) || 0), 0);
     return { matchingSales, sum };
-  }, [scopedSales, filters.period, dayOfMonth]);
+  }, [reconciledScopedSales, filters.period, dayOfMonth]);
 
   const customerMtdTotal = useMemo(
     () => scopedCustomers.reduce((sum, c) => sum + (Number(c.salesThisMonth) || 0), 0),
@@ -899,8 +919,8 @@ const Dashboard: React.FC = () => {
 
   // Weighted seasonality pacing curve (PCD replenishment + closing waves blended with historical ledger)
   const seasonalPacing = useMemo(
-    () => computeSeasonalPacingTarget(scopedSales, scopedMonthlyTarget, cutoffEnd),
-    [scopedSales, scopedMonthlyTarget, dayOfMonth],
+    () => computeSeasonalPacingTarget(reconciledScopedSales, scopedMonthlyTarget, cutoffEnd),
+    [reconciledScopedSales, scopedMonthlyTarget, dayOfMonth],
   );
   const targetToDate = seasonalPacing.targetToDate;
   const currentMtdBilled = customerMtdTotal > 0 ? customerMtdTotal : periodLedgerStats.sum;
@@ -918,9 +938,18 @@ const Dashboard: React.FC = () => {
 
     const invoicesByCustomer = new Map<string, Invoice[]>();
     invoices.forEach((inv) => {
+      if (inv.isSuperseded || inv.reconciliationSource === 'SUPERSEDED_BY_MARG') return;
       const list = invoicesByCustomer.get(inv.customerId) || [];
       list.push(inv);
       invoicesByCustomer.set(inv.customerId, list);
+    });
+
+    const paymentsByCustomer = new Map<string, Payment[]>();
+    allPayments.forEach((pay) => {
+      if (pay.isSuperseded || pay.reconciliationSource === 'SUPERSEDED_BY_MARG') return;
+      const list = paymentsByCustomer.get(pay.customerId) || [];
+      list.push(pay);
+      paymentsByCustomer.set(pay.customerId, list);
     });
 
     const nextTaskByCustomer = new Map<string, { dueDate: string; hasPastDueTask: boolean }>();
@@ -958,12 +987,23 @@ const Dashboard: React.FC = () => {
         let oldestOverdueDays: number | undefined;
 
         if (outstanding > 0) {
+          // FIFO-deduct payments against oldest invoices before flagging overdue amounts
+          const custPaysPool = (paymentsByCustomer.get(c.id) || []).reduce(
+            (s, p) => s + Math.max(0, Number(p.amount) || 0),
+            0,
+          );
+          let remPay = custPaysPool;
           for (const inv of custInvoices) {
+            const invAmt = Math.max(0, Number(inv.totalAmount) || 0);
+            const applied = Math.min(invAmt, remPay);
+            remPay -= applied;
+            const unpaidInvAmt = Math.max(0, invAmt - applied);
+            if (unpaidInvAmt <= 1) continue;
             const invDate = parseLocalDate(inv.date);
             if (Number.isNaN(invDate.getTime())) continue;
             const ageDays = Math.floor((todayMs - invDate.getTime()) / (1000 * 60 * 60 * 24));
             if (ageDays >= 30) {
-              agedInvoiceSum += Number(inv.totalAmount) || 0;
+              agedInvoiceSum += unpaidInvAmt;
               if (!oldestOverdueInvoiceNo) {
                 oldestOverdueInvoiceNo = inv.invoiceNo;
                 oldestOverdueDays = ageDays;
@@ -1006,8 +1046,8 @@ const Dashboard: React.FC = () => {
           outstanding <= 0
             ? 0
             : agedInvoiceSum > 0
-              ? Math.min(outstanding, agedInvoiceSum)
-              : (computedRecencyDays !== null && computedRecencyDays >= 30) || c.flag === 'Red'
+              ? Math.min(outstanding, Math.round(agedInvoiceSum))
+              : custInvoices.length === 0 && ((computedRecencyDays !== null && computedRecencyDays >= 30) || c.flag === 'Red')
                 ? outstanding
                 : 0;
 
@@ -1080,7 +1120,7 @@ const Dashboard: React.FC = () => {
         };
       })
       .sort((a, b) => b.overdueAmount - a.overdueAmount || b.outstanding - a.outstanding);
-  }, [territoryDivisionCustomers, invoices, tasks, sales, dayOfMonth, tierThresholds]);
+  }, [territoryDivisionCustomers, invoices, allPayments, tasks, sales, dayOfMonth, tierThresholds]);
 
   const dlFlagByPartnerId = useMemo(() => {
     const todayStartMs = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), cutoffEnd.getDate()).getTime();
@@ -1224,12 +1264,12 @@ const Dashboard: React.FC = () => {
   const billedSparkline = useMemo(
     () =>
       computeBilledSalesSparkline({
-        scopedSales,
+        scopedSales: reconciledScopedSales,
         authoritativeCurrentMtd: currentMtdBilled,
         cutoffEnd,
         period: filters.period,
       }),
-    [scopedSales, currentMtdBilled, dayOfMonth, filters.period],
+    [reconciledScopedSales, currentMtdBilled, dayOfMonth, filters.period],
   );
 
   const cumulativeSparkline = useMemo(
@@ -1271,7 +1311,7 @@ const Dashboard: React.FC = () => {
 
     // 90-day revenue velocity for DSO & Active 90D count
     const d90Start = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), cutoffEnd.getDate() - 89, 0, 0, 0, 0);
-    const sales90d = scopedSales.filter((s) => {
+    const sales90d = reconciledScopedSales.filter((s) => {
       const sd = parseLocalDate(s.date);
       return !Number.isNaN(sd.getTime()) && sd >= d90Start && sd <= cutoffEnd;
     });
@@ -1327,7 +1367,7 @@ const Dashboard: React.FC = () => {
       customerMtdTotal > 0 &&
       Math.abs(periodLedgerStats.sum - customerMtdTotal) > 1
         ? `Customer MTD billing · Txn ledger: ${formatLakh(periodLedgerStats.sum)}`
-        : `${scopedSales.length} recorded sales through ${shortMonthName} ${dayOfMonth}`;
+        : `${reconciledScopedSales.length} reconciled bills through ${shortMonthName} ${dayOfMonth}`;
 
     return [
       {
@@ -2041,8 +2081,8 @@ const Dashboard: React.FC = () => {
   }, [opsPulse.growthBridge, territoryCommandSummary]);
 
   const mtdSameDayComp = useMemo(
-    () => buildMtdComparison(scopedSales, currentMtdBilled, cutoffEnd),
-    [scopedSales, currentMtdBilled, dayOfMonth],
+    () => buildMtdComparison(reconciledScopedSales, currentMtdBilled, cutoffEnd),
+    [reconciledScopedSales, currentMtdBilled, dayOfMonth],
   );
 
   const eomRunRate = useMemo(
@@ -2056,7 +2096,7 @@ const Dashboard: React.FC = () => {
   ): SalesTrendSeries => {
     if (!selection) {
       return buildTrendSeries(
-        scopedSales,
+        reconciledScopedSales,
         scopedPayments,
         currentMtdBilled,
         scopedMonthlyTarget,
@@ -2094,11 +2134,9 @@ const Dashboard: React.FC = () => {
     }
 
     const entityIds = new Set(entityCustomers.map((c) => c.id));
-    const entitySales = sales.filter((s) => {
-      if (!entityIds.has(s.customerId)) return false;
-      const sd = parseLocalDate(s.date);
-      return !Number.isNaN(sd.getTime()) && sd <= cutoffEnd;
-    });
+    const entitySales: Sale[] = buildReconciledOrders(sales, invoices, entityIds)
+      .filter((o) => !Number.isNaN(o.dateObj.getTime()) && o.dateObj <= cutoffEnd)
+      .map((o) => ({ id: o.id, customerId: o.customerId, amount: o.amount, date: o.date }));
     const entityPayments = allPayments.filter((p) => {
       if (!entityIds.has(p.customerId)) return false;
       const pd = parseLocalDate(p.date);
@@ -2124,7 +2162,7 @@ const Dashboard: React.FC = () => {
     [
       activeSelection,
       trendRange,
-      scopedSales,
+      reconciledScopedSales,
       scopedPayments,
       currentMtdBilled,
       scopedMonthlyTarget,

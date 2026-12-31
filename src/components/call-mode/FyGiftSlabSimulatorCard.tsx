@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Award, CheckCircle2, Gift, TrendingUp } from 'lucide-react';
 import { useLeads } from '../../contexts/LeadsContext';
+import { buildReconciledOrders } from '../../lib/analyticsHubEngine';
 import { formatINR, formatLakh } from '../crm-dashboard/format';
 import type { Customer, Invoice, Sale, YearlyIncentiveSlab } from '../../types';
 
@@ -46,25 +47,12 @@ export const FyGiftSlabSimulatorCard: React.FC<FyGiftSlabSimulatorCardProps> = (
   );
 
   const metrics = useMemo(() => {
-    const activeInvoices = customerInvoices.filter(
-      (i) => !i.isSuperseded && i.reconciliationSource !== 'SUPERSEDED_BY_MARG',
-    );
-    const salesYtd = customerSales
-      .filter((s) => {
-        if (s.isSuperseded) return false;
-        const d = new Date(s.date);
-        return !Number.isNaN(d.getTime()) && d >= fy.start && d <= fy.end;
-      })
-      .reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
+    const reconciled = buildReconciledOrders(customerSales, customerInvoices);
+    const fyYtdOrders = reconciled
+      .filter((o) => o.dateObj >= fy.start && o.dateObj <= fy.end)
+      .reduce((sum, o) => sum + o.amount, 0);
 
-    const invYtd = activeInvoices
-      .filter((inv) => {
-        const d = new Date(inv.date);
-        return !Number.isNaN(d.getTime()) && d >= fy.start && d <= fy.end;
-      })
-      .reduce((sum, inv) => sum + (Number(inv.totalAmount) || 0), 0);
-
-    const fyYtdSales = Math.max(salesYtd, invYtd, Number(customer.salesThisMonth) || 0);
+    const fyYtdSales = fyYtdOrders > 0 ? fyYtdOrders : Number(customer.salesThisMonth) || 0;
     const pastMonthlyAvg = Math.round(fyYtdSales / fy.monthsElapsed);
     return { fyYtdSales: Math.round(fyYtdSales), pastMonthlyAvg };
   }, [customer, customerSales, customerInvoices, fy]);

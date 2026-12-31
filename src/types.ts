@@ -53,6 +53,8 @@ export interface Customer {
   phone?: string; // Added for Call Mode
   segment?: string; // Added for Call Mode
   outstandingBalance: number;
+  openingBalanceBf?: number;
+  openingBalanceDate?: string;
   daysSinceLastOrder: number | null;
   lastUpdated: string; // ISO string
   nextFollowUpAt?: string | null;
@@ -175,6 +177,7 @@ export interface Sale {
   customerId: string;
   amount: number;
   date: string; // ISO string
+  linkedInvoiceId?: string | null;
   sourceProformaId?: string | null;
   isProvisionalCrmSale?: boolean;
   dataSource?: DataAuthoritySource;
@@ -183,6 +186,12 @@ export interface Sale {
   syncBatchId?: string | null;
   supersededByBatchId?: string | null;
   supersededAt?: string | null;
+  editedAt?: string | null;
+  editedBy?: string | null;
+  editReason?: string | null;
+  editCount?: number;
+  voidReason?: string | null;
+  notes?: string | null;
 }
 
 export interface Remark {
@@ -371,6 +380,12 @@ export interface Invoice {
   fulfillmentStatus?: 'Marg Billed' | 'Packed' | 'LR Dispatched' | 'Delivered' | 'Claim Raised';
   deliveredAt?: string | null;
   fulfillmentUpdatedBy?: string | null;
+  editedAt?: string | null;
+  editedBy?: string | null;
+  editReason?: string | null;
+  editCount?: number;
+  voidReason?: string | null;
+  notes?: string | null;
   isDemo?: boolean;
   items: InvoiceItem[];
   lineItems?: InvoiceLineItem[];
@@ -401,8 +416,32 @@ export interface Payment {
   fulfillmentStatus?: 'Marg Billed' | 'Packed' | 'LR Dispatched' | 'Delivered' | 'Claim Raised';
   deliveredAt?: string | null;
   fulfillmentUpdatedBy?: string | null;
+  editedAt?: string | null;
+  editedBy?: string | null;
+  editReason?: string | null;
+  editCount?: number;
+  voidReason?: string | null;
+  notes?: string | null;
   isDemo?: boolean;
   createdAt?: string;
+}
+
+export interface LedgerEntryAuditLog {
+  id: string;
+  customerId: string;
+  secondaryCustomerId?: string | null;
+  entityType: 'invoice' | 'payment' | 'sale' | 'opening_balance' | 'balance_sync';
+  entityId?: string | null;
+  action: 'edit' | 'void' | 'restore' | 'transfer_party' | 'opening_balance' | 'balance_sync';
+  isMargEntry: boolean;
+  voucherNo?: string | null;
+  reason: string;
+  beforeJson?: Record<string, any> | null;
+  afterJson?: Record<string, any> | null;
+  changedBy?: string | null;
+  changedByName: string;
+  changedByRole: string;
+  createdAt: string;
 }
 
 export interface MargLedgerReconciliation {
