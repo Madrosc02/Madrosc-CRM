@@ -13,6 +13,8 @@ import {
     MessageSquare,
     Pencil,
     Phone,
+    Pin,
+    PinOff,
     Send,
     ShieldCheck,
     Sparkles,
@@ -37,20 +39,33 @@ import { CustomerTasks } from './customer/CustomerTasks';
 import ManageTerritoriesModal from './ManageTerritoriesModal';
 import { ProductOmniSearchBar } from './products/ProductOmniSearchBar';
 import { SmartCrossSellPitchPanel } from './call-mode/SmartCrossSellPitchPanel';
+import { TransportDispatchCard } from './customer/TransportDispatchCard';
 import { indianStates, indianStatesAndDistricts } from '../data/indianStatesAndDistricts';
 import { formatINR } from '../lib/currencyFormat';
 import {
     AgreementStatus,
+    COMMON_PHARMA_TRANSPORTERS,
     extractPartnerMeta,
     getAvailableExecutives,
     getCustomerDlStatus,
     getCustomerVisibleTags,
     getSanctionedCreditLimit,
+    isStructuredPartnerTag,
     isValidGstin,
+    isValidIndianPincode,
     MADROSC_DIVISIONS,
+    MAX_PINNED_REMARKS,
+    MAX_TRANSPORT_REMARK_CHARS,
+    MAX_TRANSPORT_REMARK_LINES,
     PreferredPayMode,
+    replacePinnedRemarkTags,
+    resolvePinnedRemarkIds,
+    sanitizeTwoLineRemark,
+    togglePinnedRemarkId,
     upsertStructuredTag,
+    upsertTransportDispatchTags,
 } from '../lib/partnerMetadata';
+import { setRemarkPinnedStatus } from '../services/api';
 import { computePartnerLedger } from '../lib/partnerLedger';
 import {
     buildPartnerCallContext,
@@ -145,6 +160,10 @@ export const CustomerDetailDrawer: React.FC = () => {
     const [editCreditLimit, setEditCreditLimit] = useState('');
     const [editCreditDays, setEditCreditDays] = useState('30');
     const [editTransport, setEditTransport] = useState('');
+    const [editTransportRemark, setEditTransportRemark] = useState('');
+    const [editDelivDiff, setEditDelivDiff] = useState(false);
+    const [editDelivAddr, setEditDelivAddr] = useState('');
+    const [editDelivPin, setEditDelivPin] = useState('');
     const [editPayMode, setEditPayMode] = useState<PreferredPayMode>('NEFT');
     const [editVisibleTags, setEditVisibleTags] = useState('');
     const [isSavingProfile, setIsSavingProfile] = useState(false);
@@ -252,6 +271,10 @@ export const CustomerDetailDrawer: React.FC = () => {
         setEditCreditLimit(String(meta.creditLimitOverride ?? sanctionedCreditLimit));
         setEditCreditDays(String(meta.creditDays || 30));
         setEditTransport(meta.preferredTransport || '');
+        setEditTransportRemark(meta.transportRemark || '');
+        setEditDelivDiff(meta.deliveryDiffFromDl);
+        setEditDelivAddr(meta.deliveryAddress || '');
+        setEditDelivPin(meta.deliveryPincode || '');
         setEditPayMode(meta.preferredPayMode || 'NEFT');
         setEditVisibleTags(getCustomerVisibleTags(customer.tags).join(', '));
     }, [customer, meta, sanctionedCreditLimit, isEditMode]);
@@ -351,10 +374,8 @@ export const CustomerDetailDrawer: React.FC = () => {
 
         setIsSavingProfile(true);
         try {
-            // Preserve hidden structured tags while replacing edited structured + visible tags
-            const existingStructured = (customer.tags || []).filter(t =>
-                /^(monoexp|lockedpins|divs|potential|fieldmrs|promoytd|chqret|contact|gapreason):/i.test(t.trim()),
-            );
+            // Preserve hidden structured tags (including pinned remarks, buying committee, etc.)
+            const existingStructured = (customer.tags || []).filter(t => isStructuredPartnerTag(t));
             const customVisible = editVisibleTags
                 .split(',')
                 .map(t => t.trim())
@@ -383,7 +404,21 @@ export const CustomerDetailDrawer: React.FC = () => {
                 'CreditDays:',
                 parsedCreditDays > 0 ? String(parsedCreditDays) : null,
             );
-            nextTags = upsertStructuredTag(nextTags, 'Transport:', editTransport.trim() || null);
+            const cleanTransportRemark = sanitizeTwoLineRemark(editTransportRemark).trim();
+            const cleanDelivPin = editDelivDiff ? editDelivPin.replace(/\D/g, '').slice(0, 6) : '';
+            if (editDelivDiff && cleanDelivPin && !isValidIndianPincode(cleanDelivPin)) {
+                addToast('Delivery pincode must be a valid 6-digit Indian pincode.', 'error');
+                setIsSavingProfile(false);
+                return;
+            }
+            const cleanDelivAddr = editDelivDiff ? editDelivAddr.replace(/\s+/g, ' ').trim() : '';
+            nextTags = upsertTransportDispatchTags(nextTags, {
+                preferredTransport: editTransport.trim() || null,
+                transportRemark: cleanTransportRemark || null,
+                deliveryDiffFromDl: editDelivDiff,
+                deliveryAddress: cleanDelivAddr || null,
+                deliveryPincode: cleanDelivPin || null,
+            });
             nextTags = upsertStructuredTag(nextTags, 'PayMode:', editPayMode);
 
             const payload: Partial<CustomerFormData> = {
@@ -403,6 +438,11 @@ export const CustomerDetailDrawer: React.FC = () => {
                 agreementSigned: editAgreement === 'Signed',
                 agreementStatus: editAgreement,
                 preferredPaymentMode: editPayMode,
+                preferredTransport: editTransport.trim() || undefined,
+                transportRemark: cleanTransportRemark || undefined,
+                deliveryDiffFromDl: editDelivDiff,
+                deliveryAddress: cleanDelivAddr || undefined,
+                deliveryPincode: cleanDelivPin || undefined,
                 tier: editTier,
                 monopolyStatus: editMonopoly,
                 tags: nextTags,
@@ -505,6 +545,46 @@ export const CustomerDetailDrawer: React.FC = () => {
         () => [...remarks].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()),
         [remarks],
     );
+
+    const pinnedRemarkIds = useMemo(
+        () => (customer ? resolvePinnedRemarkIds(customer, sortedRemarks) : []),
+        [customer, sortedRemarks],
+    );
+
+    const pinnedRemarkIdSet = useMemo(() => new Set(pinnedRemarkIds), [pinnedRemarkIds]);
+
+    const pinnedRemarks = useMemo(() => {
+        if (pinnedRemarkIds.length === 0) return [];
+        const byId = new Map(sortedRemarks.map(r => [r.id, r]));
+        return pinnedRemarkIds
+            .map(id => byId.get(id))
+            .filter((r): r is Remark => Boolean(r));
+    }, [pinnedRemarkIds, sortedRemarks]);
+
+    const handleTogglePinRemark = async (remarkId: string) => {
+        if (!customer) return;
+        const { nextIds, action } = togglePinnedRemarkId(pinnedRemarkIds, remarkId, MAX_PINNED_REMARKS);
+        if (action === 'limit') {
+            addToast(`Maximum ${MAX_PINNED_REMARKS} remarks can be pinned per partner. Unpin one first.`, 'info');
+            return;
+        }
+        const nextTags = replacePinnedRemarkTags(customer.tags, nextIds);
+        try {
+            await updateCustomer(customer.id, {
+                pinnedRemarkIds: nextIds,
+                tags: nextTags,
+            });
+            void setRemarkPinnedStatus(remarkId, action === 'pinned');
+            addToast(
+                action === 'pinned'
+                    ? `Remark pinned to top (${nextIds.length}/${MAX_PINNED_REMARKS})`
+                    : 'Remark unpinned',
+                'success',
+            );
+        } catch (err: any) {
+            addToast(err?.message || 'Failed to update pinned remarks.', 'error');
+        }
+    };
 
     return (
         <Sheet open={!!detailModalCustomer} onOpenChange={open => !open && closeDetailModal()}>
@@ -949,11 +1029,17 @@ export const CustomerDetailDrawer: React.FC = () => {
                                                         </label>
                                                         <input
                                                             type="text"
+                                                            list="drawer-transport-presets"
                                                             value={editTransport}
                                                             onChange={e => setEditTransport(e.target.value)}
                                                             placeholder="e.g. VRL Logistics / TCI Freight"
                                                             className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                                                         />
+                                                        <datalist id="drawer-transport-presets">
+                                                            {COMMON_PHARMA_TRANSPORTERS.map(opt => (
+                                                                <option key={opt} value={opt} />
+                                                            ))}
+                                                        </datalist>
                                                     </div>
                                                     <div>
                                                         <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
@@ -969,6 +1055,75 @@ export const CustomerDetailDrawer: React.FC = () => {
                                                             <option value="UPI">UPI</option>
                                                             <option value="PDC">PDC</option>
                                                         </select>
+                                                    </div>
+                                                    <div className="sm:col-span-2">
+                                                        <div className="flex items-center justify-between mb-1">
+                                                            <label className="font-semibold text-slate-600 dark:text-slate-300">
+                                                                2-Line Dispatch Remark
+                                                            </label>
+                                                            <span className="text-[10px] text-slate-400 tabular-nums">
+                                                                {(editTransportRemark ? editTransportRemark.split('\n').length : 0)}/{MAX_TRANSPORT_REMARK_LINES} lines · {editTransportRemark.length}/{MAX_TRANSPORT_REMARK_CHARS}
+                                                            </span>
+                                                        </div>
+                                                        <textarea
+                                                            rows={2}
+                                                            value={editTransportRemark}
+                                                            onKeyDown={e => {
+                                                                if (e.key === 'Enter' && editTransportRemark.split('\n').length >= MAX_TRANSPORT_REMARK_LINES) {
+                                                                    e.preventDefault();
+                                                                }
+                                                            }}
+                                                            onChange={e => setEditTransportRemark(sanitizeTwoLineRemark(e.target.value))}
+                                                            placeholder="Max 2 short lines (e.g. booking station, to-pay/paid, contact before unloading)"
+                                                            className="w-full resize-none px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                                        />
+                                                    </div>
+                                                    <div className="sm:col-span-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3 space-y-2.5">
+                                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                                            <span className="font-semibold text-slate-700 dark:text-slate-200">
+                                                                Delivery Address vs DL Address
+                                                            </span>
+                                                            <div className="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5 text-[10.5px] font-semibold">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setEditDelivDiff(false)}
+                                                                    className={`px-2 py-0.5 rounded cursor-pointer ${!editDelivDiff ? 'bg-emerald-600 text-white' : 'text-slate-500'}`}
+                                                                >
+                                                                    Same as DL
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setEditDelivDiff(true)}
+                                                                    className={`px-2 py-0.5 rounded cursor-pointer ${editDelivDiff ? 'bg-amber-600 text-white' : 'text-slate-500'}`}
+                                                                >
+                                                                    Different
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                        {editDelivDiff && (
+                                                            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                                                                <div className="sm:col-span-3">
+                                                                    <input
+                                                                        type="text"
+                                                                        value={editDelivAddr}
+                                                                        onChange={e => setEditDelivAddr(e.target.value.slice(0, 220))}
+                                                                        placeholder="Delivery / godown street, locality & landmark"
+                                                                        className="w-full px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                                                                    />
+                                                                </div>
+                                                                <div>
+                                                                    <input
+                                                                        type="text"
+                                                                        inputMode="numeric"
+                                                                        maxLength={6}
+                                                                        value={editDelivPin}
+                                                                        onChange={e => setEditDelivPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                                                        placeholder="6-digit PIN"
+                                                                        className="w-full px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 font-mono text-slate-900 dark:text-slate-100 tabular-nums"
+                                                                    />
+                                                                </div>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                     <div className="sm:col-span-2">
                                                         <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
@@ -1125,33 +1280,33 @@ export const CustomerDetailDrawer: React.FC = () => {
                                                     </div>
                                                 </div>
 
-                                                {/* Credit & Transport Terms */}
-                                                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-                                                    <div className="p-3 rounded-xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200/70 dark:border-blue-900/40">
-                                                        <p className="text-[10px] uppercase tracking-wider font-semibold text-blue-700 dark:text-blue-400">
-                                                            Sanctioned Credit Limit
-                                                        </p>
-                                                        <p className="text-base font-bold font-mono text-slate-900 dark:text-slate-100 mt-0.5 tabular-nums">
-                                                            {formatINR(sanctionedCreditLimit)}
-                                                        </p>
+                                                {/* Credit Terms & Smart Transport / Delivery Dispatch */}
+                                                <div className="space-y-3 text-xs">
+                                                    <div className="grid grid-cols-2 gap-3">
+                                                        <div className="p-3 rounded-xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200/70 dark:border-blue-900/40">
+                                                            <p className="text-[10px] uppercase tracking-wider font-semibold text-blue-700 dark:text-blue-400">
+                                                                Sanctioned Credit Limit
+                                                            </p>
+                                                            <p className="text-base font-bold font-mono text-slate-900 dark:text-slate-100 mt-0.5 tabular-nums">
+                                                                {formatINR(sanctionedCreditLimit)}
+                                                            </p>
+                                                        </div>
+                                                        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-800">
+                                                            <p className="text-[10px] uppercase tracking-wider font-semibold text-slate-400">
+                                                                Credit Days &amp; Mode
+                                                            </p>
+                                                            <p className="text-base font-bold text-slate-900 dark:text-slate-100 mt-0.5 tabular-nums">
+                                                                {meta.creditDays} Days
+                                                            </p>
+                                                            <p className="text-[11px] text-slate-500">Mode: {meta.preferredPayMode || 'NEFT'}</p>
+                                                        </div>
                                                     </div>
-                                                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-800">
-                                                        <p className="text-[10px] uppercase tracking-wider font-semibold text-slate-400">
-                                                            Credit Days &amp; Mode
-                                                        </p>
-                                                        <p className="text-base font-bold text-slate-900 dark:text-slate-100 mt-0.5 tabular-nums">
-                                                            {meta.creditDays} Days
-                                                        </p>
-                                                        <p className="text-[11px] text-slate-500">Mode: {meta.preferredPayMode || 'NEFT'}</p>
-                                                    </div>
-                                                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-800 col-span-2 sm:col-span-1">
-                                                        <p className="text-[10px] uppercase tracking-wider font-semibold text-slate-400 flex items-center gap-1">
-                                                            <Truck className="w-3 h-3" /> Preferred Transport
-                                                        </p>
-                                                        <p className="font-bold text-slate-900 dark:text-slate-100 mt-0.5">
-                                                            {meta.preferredTransport || 'Not configured'}
-                                                        </p>
-                                                    </div>
+                                                    <TransportDispatchCard
+                                                        customer={customer}
+                                                        partnerMeta={meta}
+                                                        onSave={updateCustomer}
+                                                        variant="drawer"
+                                                    />
                                                 </div>
                                             </>
                                         )}
@@ -1361,6 +1516,51 @@ export const CustomerDetailDrawer: React.FC = () => {
                                             </div>
                                         </form>
 
+                                        {/* Pinned Remarks Banner (Always on Top) */}
+                                        {pinnedRemarks.length > 0 && (
+                                            <div className="p-3.5 rounded-xl border border-sky-200 dark:border-sky-800/70 bg-sky-50/75 dark:bg-sky-950/30 space-y-2">
+                                                <div className="flex items-center justify-between">
+                                                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-800 dark:text-sky-200 tabular-nums">
+                                                        <Pin className="w-3.5 h-3.5" />
+                                                        Pinned Remarks ({pinnedRemarks.length}/{MAX_PINNED_REMARKS})
+                                                    </span>
+                                                </div>
+                                                <div className="space-y-2">
+                                                    {pinnedRemarks.map(pr => {
+                                                        const parsed = parseActivityRemark(pr);
+                                                        return (
+                                                            <div
+                                                                key={`drawer-pin-${pr.id}`}
+                                                                className="p-2.5 rounded-lg border border-sky-200/90 dark:border-sky-800 bg-white dark:bg-slate-900 space-y-1"
+                                                            >
+                                                                <div className="flex items-center justify-between gap-2 text-[10px]">
+                                                                    <span className="font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+                                                                        {parsed.channel}{parsed.outcome ? ` · ${parsed.outcome}` : ''}
+                                                                    </span>
+                                                                    <div className="flex items-center gap-2">
+                                                                        <span className="text-slate-400 tabular-nums">
+                                                                            {new Date(pr.timestamp).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                                                                        </span>
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => void handleTogglePinRemark(pr.id)}
+                                                                            className="inline-flex items-center gap-0.5 rounded border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950 px-1.5 py-0.5 font-semibold text-sky-800 dark:text-sky-200 hover:text-rose-600 hover:border-rose-300 cursor-pointer"
+                                                                        >
+                                                                            <PinOff className="w-2.5 h-2.5" />
+                                                                            Unpin
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                                <p className="text-xs text-slate-800 dark:text-slate-100 whitespace-pre-wrap leading-relaxed">
+                                                                    {stripActivityPrefix(pr.remark)}
+                                                                </p>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        )}
+
                                         {/* Activity Timeline */}
                                         <div className="space-y-3">
                                             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
@@ -1373,6 +1573,7 @@ export const CustomerDetailDrawer: React.FC = () => {
                                             ) : (
                                                 <div className="space-y-2.5">
                                                     {sortedRemarks.map(r => {
+                                                        const isPinned = pinnedRemarkIdSet.has(r.id);
                                                         const parsed = parseActivityRemark(r);
                                                         const cleanBody = stripActivityPrefix(r.remark);
                                                         const badgeStyle =
@@ -1387,7 +1588,11 @@ export const CustomerDetailDrawer: React.FC = () => {
                                                         return (
                                                             <div
                                                                 key={r.id}
-                                                                className="p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-800/40 space-y-1.5"
+                                                                className={`p-3.5 rounded-xl border space-y-1.5 ${
+                                                                    isPinned
+                                                                        ? 'border-sky-300 dark:border-sky-700 bg-sky-50/45 dark:bg-sky-950/20'
+                                                                        : 'border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-800/40'
+                                                                }`}
                                                             >
                                                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                                                     <div className="flex items-center gap-2">
@@ -1402,19 +1607,40 @@ export const CustomerDetailDrawer: React.FC = () => {
                                                                                 {parsed.outcome}
                                                                             </span>
                                                                         )}
+                                                                        {isPinned && (
+                                                                            <span className="inline-flex items-center gap-0.5 rounded-full bg-sky-100 dark:bg-sky-900/60 px-1.5 py-0.2 text-[9.5px] font-bold text-sky-800 dark:text-sky-200">
+                                                                                <Pin className="w-2.5 h-2.5" />
+                                                                                Pinned
+                                                                            </span>
+                                                                        )}
                                                                         <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                                                                             {parsed.execName || r.user}
                                                                         </span>
                                                                     </div>
-                                                                    <span className="text-[11px] text-slate-400 tabular-nums">
-                                                                        {new Date(r.timestamp).toLocaleString('en-IN', {
-                                                                            day: '2-digit',
-                                                                            month: 'short',
-                                                                            year: 'numeric',
-                                                                            hour: '2-digit',
-                                                                            minute: '2-digit',
-                                                                        })}
-                                                                    </span>
+                                                                    <div className="flex items-center gap-2">
+                                                                        <span className="text-[11px] text-slate-400 tabular-nums">
+                                                                            {new Date(r.timestamp).toLocaleString('en-IN', {
+                                                                                day: '2-digit',
+                                                                                month: 'short',
+                                                                                year: 'numeric',
+                                                                                hour: '2-digit',
+                                                                                minute: '2-digit',
+                                                                            })}
+                                                                        </span>
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => void handleTogglePinRemark(r.id)}
+                                                                            title={isPinned ? 'Unpin remark' : `Pin remark to top (max ${MAX_PINNED_REMARKS})`}
+                                                                            className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer ${
+                                                                                isPinned
+                                                                                    ? 'border-sky-300 dark:border-sky-700 bg-sky-100 dark:bg-sky-900/60 text-sky-800 dark:text-sky-200 hover:text-rose-600'
+                                                                                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 hover:border-sky-300 hover:text-sky-700'
+                                                                            }`}
+                                                                        >
+                                                                            {isPinned ? <PinOff className="w-2.5 h-2.5" /> : <Pin className="w-2.5 h-2.5" />}
+                                                                            {isPinned ? 'Unpin' : 'Pin'}
+                                                                        </button>
+                                                                    </div>
                                                                 </div>
                                                                 <p className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
                                                                     {cleanBody}

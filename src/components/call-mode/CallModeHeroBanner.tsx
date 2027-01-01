@@ -13,8 +13,12 @@ import {
     MessageSquareText,
     MoreVertical,
     Phone,
+    Pin,
+    PinOff,
+    Truck,
     Unlock,
     User,
+    X,
 } from 'lucide-react';
 import { useToast } from '../../contexts/ToastContext';
 import { parseActivityRemark, stripActivityPrefix } from '../../lib/activityTelemetry';
@@ -31,6 +35,10 @@ interface CallModeHeroBannerProps {
     partnerMeta: ParsedPartnerMeta;
     partnerLedger: PartnerLedgerSnapshot;
     customerRemarks?: Remark[];
+    pinnedRemarks?: Remark[];
+    onUnpinRemark?: (remarkId: string) => void;
+    onJumpToActivity?: () => void;
+    onOpenTransportEditor?: () => void;
     cohort: PartnerCohort;
     hasCreditHold?: boolean;
     isCompact?: boolean;
@@ -63,6 +71,10 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
     partnerMeta,
     partnerLedger,
     customerRemarks = [],
+    pinnedRemarks = [],
+    onUnpinRemark,
+    onJumpToActivity,
+    onOpenTransportEditor,
     cohort,
     hasCreditHold = false,
     isCompact = false,
@@ -75,17 +87,33 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
     const { addToast } = useToast();
     const [copiedPhone, setCopiedPhone] = useState(false);
     const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+    const [pinnedPopoverId, setPinnedPopoverId] = useState<string | null>(null);
     const moreMenuRef = useRef<HTMLDivElement | null>(null);
+    const pinnedPopoverRef = useRef<HTMLDivElement | null>(null);
 
     useEffect(() => {
-        if (!moreMenuOpen) return;
+        setPinnedPopoverId(null);
+    }, [customer.id]);
+
+    useEffect(() => {
+        if (!moreMenuOpen && !pinnedPopoverId) return;
         const onDocClick = (e: MouseEvent) => {
-            if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+            if (moreMenuOpen && moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
                 setMoreMenuOpen(false);
+            }
+            if (
+                pinnedPopoverId &&
+                pinnedPopoverRef.current &&
+                !pinnedPopoverRef.current.contains(e.target as Node)
+            ) {
+                setPinnedPopoverId(null);
             }
         };
         const onEsc = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') setMoreMenuOpen(false);
+            if (e.key === 'Escape') {
+                setMoreMenuOpen(false);
+                setPinnedPopoverId(null);
+            }
         };
         document.addEventListener('mousedown', onDocClick);
         document.addEventListener('keydown', onEsc);
@@ -93,7 +121,7 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
             document.removeEventListener('mousedown', onDocClick);
             document.removeEventListener('keydown', onEsc);
         };
-    }, [moreMenuOpen]);
+    }, [moreMenuOpen, pinnedPopoverId]);
 
     const cleanCity = partnerMeta.city;
     const cleanDistrict = normalizeTerritoryPart(customer.district);
@@ -304,6 +332,56 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                             <span className="truncate">{locationLine}</span>
                         </span>
 
+                        {onOpenTransportEditor && (partnerMeta.preferredTransport || partnerMeta.deliveryDiffFromDl || !isCompact) && (
+                            <button
+                                type="button"
+                                onClick={onOpenTransportEditor}
+                                title={
+                                    partnerMeta.deliveryDiffFromDl
+                                        ? `Delivery ≠ DL: ${partnerMeta.deliveryAddress || ''} ${
+                                              partnerMeta.deliveryPincode ? `(PIN ${partnerMeta.deliveryPincode})` : ''
+                                          }${partnerMeta.preferredTransport ? ` · via ${partnerMeta.preferredTransport}` : ''}${
+                                              partnerMeta.transportRemark ? ` · ${partnerMeta.transportRemark.replace(/\n+/g, ' / ')}` : ''
+                                          }`.trim()
+                                        : partnerMeta.preferredTransport
+                                          ? `Preferred transport: ${partnerMeta.preferredTransport}${
+                                                partnerMeta.transportRemark ? ` · ${partnerMeta.transportRemark.replace(/\n+/g, ' / ')}` : ''
+                                            }`
+                                          : 'Add preferred transport, 2-line note & delivery address'
+                                }
+                                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                                    partnerMeta.deliveryDiffFromDl
+                                        ? 'border-amber-300/80 bg-amber-400/20 text-amber-100 hover:bg-amber-400/30'
+                                        : partnerMeta.preferredTransport
+                                          ? 'border-white/25 bg-white/10 text-slate-100 hover:bg-white/20'
+                                          : 'border-white/20 bg-transparent text-slate-300 hover:bg-white/10 hover:text-white'
+                                }`}
+                            >
+                                <Truck className="h-3 w-3 shrink-0" />
+                                {partnerMeta.deliveryDiffFromDl ? (
+                                    <span className="tabular-nums">
+                                        Ship ≠ DL{partnerMeta.deliveryPincode ? ` · ${partnerMeta.deliveryPincode}` : ''}
+                                    </span>
+                                ) : partnerMeta.preferredTransport ? (
+                                    <span className="max-w-[140px] truncate">{partnerMeta.preferredTransport}</span>
+                                ) : (
+                                    <span>+ Transport</span>
+                                )}
+                            </button>
+                        )}
+
+                        {isCompact && pinnedRemarks.length > 0 && (
+                            <button
+                                type="button"
+                                onClick={() => setPinnedPopoverId((prev) => (prev ? null : 'ALL'))}
+                                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-300/75 bg-amber-400/25 px-2 py-0.5 text-[10.5px] font-bold text-amber-100 hover:bg-amber-400/35 cursor-pointer tabular-nums"
+                                title="View pinned client remarks"
+                            >
+                                <Pin className="h-2.5 w-2.5" />
+                                {pinnedRemarks.length} pinned
+                            </button>
+                        )}
+
                         {isCompact && (
                             <>
                                 <span
@@ -323,14 +401,150 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                         )}
                     </div>
 
-                    {/* Highlighted Last Contact Summary */}
-                    <div
-                        className="mt-1 inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#F59E0B]/50 bg-[#FEF3C7] px-2.5 py-1 text-[11px] text-[#78350F] shadow-xs min-w-0"
-                        title={lastCallNoteText}
-                    >
-                        <MessageSquareText className="h-3.5 w-3.5 shrink-0 text-[#B45309]" />
-                        <span className="font-bold text-[#78350F] shrink-0">Last contact:</span>
-                        <span className="truncate font-medium text-[#78350F]">{lastCallNoteText}</span>
+                    {/* Highlighted Last Contact Summary + Pinned Remarks Strip */}
+                    <div ref={pinnedPopoverRef} className="relative mt-1 flex flex-wrap items-center gap-1.5 min-w-0">
+                        <div
+                            className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#F59E0B]/50 bg-[#FEF3C7] px-2.5 py-1 text-[11px] text-[#78350F] shadow-xs min-w-0"
+                            title={lastCallNoteText}
+                        >
+                            <MessageSquareText className="h-3.5 w-3.5 shrink-0 text-[#B45309]" />
+                            <span className="font-bold text-[#78350F] shrink-0">Last contact:</span>
+                            <span className="truncate font-medium text-[#78350F]">{lastCallNoteText}</span>
+                        </div>
+
+                        {!isCompact && pinnedRemarks.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
+                                {pinnedRemarks.slice(0, 3).map((pr) => {
+                                    const parsed = parseActivityRemark(pr);
+                                    const body = stripActivityPrefix(pr.remark).replace(/\s+/g, ' ').trim();
+                                    const dateShort = pr.timestamp ? formatDisplayDate(pr.timestamp.slice(0, 10)) : '';
+                                    const isActive = pinnedPopoverId === pr.id;
+                                    return (
+                                        <div
+                                            key={pr.id}
+                                            className={`inline-flex max-w-[320px] items-center gap-1 rounded-lg border px-2 py-1 text-[11px] shadow-xs transition-colors ${
+                                                isActive
+                                                    ? 'border-sky-300 bg-sky-100 text-slate-900'
+                                                    : 'border-sky-300/60 bg-sky-50/95 text-slate-900 hover:bg-sky-100'
+                                            }`}
+                                        >
+                                            <button
+                                                type="button"
+                                                onClick={() => setPinnedPopoverId((prev) => (prev === pr.id ? null : pr.id))}
+                                                title={body}
+                                                className="inline-flex min-w-0 items-center gap-1.5 text-left cursor-pointer"
+                                            >
+                                                <Pin className="h-3 w-3 shrink-0 text-sky-700" />
+                                                <span className="truncate font-semibold text-slate-900">{body}</span>
+                                                {dateShort && (
+                                                    <span className="shrink-0 text-[9.5px] font-medium text-slate-600 tabular-nums">
+                                                        {dateShort}
+                                                    </span>
+                                                )}
+                                            </button>
+                                            {onUnpinRemark && (
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        onUnpinRemark(pr.id);
+                                                        if (pinnedPopoverId === pr.id) setPinnedPopoverId(null);
+                                                    }}
+                                                    title={`Unpin ${parsed.channel} remark`}
+                                                    className="ml-0.5 shrink-0 rounded p-0.5 text-slate-500 hover:bg-slate-200/80 hover:text-slate-900 cursor-pointer"
+                                                >
+                                                    <X className="h-2.5 w-2.5" />
+                                                </button>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+
+                        {pinnedPopoverId && pinnedRemarks.length > 0 && (
+                            <div
+                                role="dialog"
+                                aria-label="Pinned client remarks"
+                                className="absolute left-0 top-full mt-1.5 z-50 w-[min(92vw,440px)] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 text-left text-xs text-slate-800 dark:text-slate-100 shadow-2xl space-y-2.5"
+                            >
+                                <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-1.5">
+                                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+                                        <Pin className="h-3.5 w-3.5" />
+                                        Pinned Conversations ({pinnedRemarks.length}/3)
+                                    </span>
+                                    <div className="flex items-center gap-2">
+                                        {onJumpToActivity && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setPinnedPopoverId(null);
+                                                    onJumpToActivity();
+                                                }}
+                                                className="text-[10.5px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                                            >
+                                                Activity log →
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => setPinnedPopoverId(null)}
+                                            className="rounded p-0.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                        >
+                                            <X className="h-3.5 w-3.5" />
+                                        </button>
+                                    </div>
+                                </div>
+                                <div className="space-y-2 max-h-[260px] overflow-y-auto pr-0.5">
+                                    {(pinnedPopoverId === 'ALL'
+                                        ? pinnedRemarks
+                                        : pinnedRemarks.filter((p) => p.id === pinnedPopoverId)
+                                    ).map((pr) => {
+                                        const parsed = parseActivityRemark(pr);
+                                        const cleanBody = stripActivityPrefix(pr.remark);
+                                        return (
+                                            <div
+                                                key={pr.id}
+                                                className="rounded-lg border border-sky-200 dark:border-sky-800/70 bg-sky-50/70 dark:bg-sky-950/30 p-2.5 space-y-1"
+                                            >
+                                                <div className="flex items-center justify-between gap-2 text-[10px]">
+                                                    <span className="font-bold uppercase tracking-wider text-sky-800 dark:text-sky-300">
+                                                        {parsed.channel}
+                                                        {parsed.outcome ? ` · ${parsed.outcome}` : ''}
+                                                    </span>
+                                                    <div className="flex items-center gap-1.5">
+                                                        <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+                                                            {pr.timestamp ? formatDisplayDate(pr.timestamp.slice(0, 10)) : '—'}
+                                                        </span>
+                                                        {onUnpinRemark && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    onUnpinRemark(pr.id);
+                                                                    if (pinnedRemarks.length <= 1 || pinnedPopoverId === pr.id) {
+                                                                        setPinnedPopoverId(null);
+                                                                    }
+                                                                }}
+                                                                className="inline-flex items-center gap-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-600 dark:text-slate-300 hover:text-rose-600 cursor-pointer"
+                                                            >
+                                                                <PinOff className="h-2.5 w-2.5" />
+                                                                Unpin
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                                <p className="whitespace-pre-line text-[11.5px] leading-relaxed text-slate-900 dark:text-slate-100">
+                                                    {cleanBody}
+                                                </p>
+                                                <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                                                    — {parsed.execName || pr.user || 'Sales Team'}
+                                                </p>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        )}
                     </div>
                 </div>
 

@@ -43,6 +43,12 @@ export interface Customer {
   promoSpendYtd?: number;
   preferredPaymentMode?: string;
   chequeReturnCount?: number;
+  preferredTransport?: string;
+  transportRemark?: string;
+  deliveryDiffFromDl?: boolean;
+  deliveryAddress?: string;
+  deliveryPincode?: string;
+  pinnedRemarkIds?: string[];
   latitude?: number;
   longitude?: number;
   territories?: CustomerTerritory[]; // All territories (loaded separately)
@@ -201,6 +207,9 @@ export interface Remark {
   timestamp: string; // ISO string
   user: string;
   sentiment?: 'Positive' | 'Neutral' | 'Negative' | 'Mixed';
+  isPinned?: boolean;
+  pinnedAt?: string | null;
+  pinnedBy?: string | null;
 }
 
 export type TaskType =
@@ -269,6 +278,12 @@ export interface CustomerFormData {
   promoSpendYtd?: number;
   preferredPaymentMode?: string;
   chequeReturnCount?: number;
+  preferredTransport?: string;
+  transportRemark?: string;
+  deliveryDiffFromDl?: boolean;
+  deliveryAddress?: string;
+  deliveryPincode?: string;
+  pinnedRemarkIds?: string[];
   tier: CustomerTier;
   monopolyStatus: MonopolyStatus;
   territories?: CustomerTerritory[]; // For multi-district support

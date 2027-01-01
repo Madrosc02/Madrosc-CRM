@@ -41,12 +41,17 @@ import { exportQuoteForMargErpCsv } from '../lib/templateEngine';
 import {
     extractPartnerMeta,
     getAvailableExecutives,
+    MAX_PINNED_REMARKS,
     normalizeTerritoryPart,
+    replacePinnedRemarkTags,
+    resolvePinnedRemarkIds,
+    togglePinnedRemarkId,
     upsertStructuredTag,
 } from '../lib/partnerMetadata';
+import { fetchRemarksByIds, setRemarkPinnedStatus } from '../services/api';
 import { buildWhatsAppUrl } from '../utils';
 import { formatDisplayDate, formatINR } from './crm-dashboard/format';
-import type { Product, Quote, QuoteItem } from '../types';
+import type { Product, Quote, QuoteItem, Remark } from '../types';
 import {
     buildStateFilterOptions,
     indianStatesAndDistricts,
@@ -131,6 +136,9 @@ const CallMode: React.FC = () => {
     const [isQuoteDrawerOpen, setIsQuoteDrawerOpen] = useState(false);
     const [isSavingQuote, setIsSavingQuote] = useState(false);
     const [isSendingQuoteWa, setIsSendingQuoteWa] = useState(false);
+    const [extraPinnedRemarks, setExtraPinnedRemarks] = useState<Record<string, Remark>>({});
+    const attemptedPinnedIdsRef = useRef<Set<string>>(new Set());
+    const [transportEditTrigger, setTransportEditTrigger] = useState(0);
 
     const availableOwners = useMemo(() => getAvailableExecutives(customers), [customers]);
     const stateOptions = useMemo(() => buildStateFilterOptions(customers), [customers]);
@@ -459,6 +467,100 @@ const CallMode: React.FC = () => {
             .filter((r) => r.customerId === currentCustomer.id)
             .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
     }, [remarks, currentCustomer]);
+
+    const pinnedRemarkIds = useMemo(
+        () => (currentCustomer ? resolvePinnedRemarkIds(currentCustomer, customerRemarks) : []),
+        [currentCustomer, customerRemarks],
+    );
+
+    // Fetch any older pinned remarks outside the global 500-remark context window
+    useEffect(() => {
+        if (!currentCustomer || pinnedRemarkIds.length === 0) return;
+        const present = new Set<string>([
+            ...customerRemarks.map((r) => r.id),
+            ...Object.keys(extraPinnedRemarks),
+        ]);
+        const missing = pinnedRemarkIds.filter(
+            (id) => !present.has(id) && !id.startsWith('demo-') && !attemptedPinnedIdsRef.current.has(id),
+        );
+        if (missing.length === 0) return;
+        for (const id of missing) attemptedPinnedIdsRef.current.add(id);
+        let cancelled = false;
+        void fetchRemarksByIds(missing)
+            .then((rows) => {
+                if (cancelled || rows.length === 0) return;
+                setExtraPinnedRemarks((prev) => {
+                    const next = { ...prev };
+                    for (const row of rows) next[row.id] = row;
+                    return next;
+                });
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, [currentCustomer?.id, pinnedRemarkIds, customerRemarks, extraPinnedRemarks]);
+
+    const pinnedRemarks = useMemo(() => {
+        if (pinnedRemarkIds.length === 0) return [];
+        const byId = new Map<string, Remark>();
+        for (const r of customerRemarks) byId.set(r.id, r);
+        for (const [id, r] of Object.entries(extraPinnedRemarks)) {
+            if (!byId.has(id)) byId.set(id, r);
+        }
+        return pinnedRemarkIds
+            .map((id) => byId.get(id))
+            .filter((r): r is Remark => Boolean(r));
+    }, [pinnedRemarkIds, customerRemarks, extraPinnedRemarks]);
+
+    const handleTogglePinRemark = useCallback(
+        async (remarkId: string) => {
+            if (!currentCustomer) return;
+            const { nextIds, action } = togglePinnedRemarkId(
+                pinnedRemarkIds,
+                remarkId,
+                MAX_PINNED_REMARKS,
+            );
+            if (action === 'limit') {
+                addToast(
+                    `Maximum ${MAX_PINNED_REMARKS} remarks can be pinned per partner. Unpin one first.`,
+                    'info',
+                );
+                return;
+            }
+            const nextTags = replacePinnedRemarkTags(currentCustomer.tags, nextIds);
+            try {
+                await updateCustomer(currentCustomer.id, {
+                    pinnedRemarkIds: nextIds,
+                    tags: nextTags,
+                });
+                void setRemarkPinnedStatus(
+                    remarkId,
+                    action === 'pinned',
+                    user?.email?.split('@')[0] || 'Sales Team',
+                );
+                addToast(
+                    action === 'pinned'
+                        ? `Remark pinned to top (${nextIds.length}/${MAX_PINNED_REMARKS})`
+                        : 'Remark unpinned',
+                    'success',
+                );
+            } catch (err: any) {
+                addToast(err?.message || 'Failed to update pinned remarks', 'error');
+            }
+        },
+        [currentCustomer, pinnedRemarkIds, updateCustomer, addToast, user?.email],
+    );
+
+    const handleOpenTransportEditor = useCallback(() => {
+        setActiveTab('overview');
+        setTransportEditTrigger((n) => n + 1);
+        setTimeout(() => {
+            document
+                .getElementById('call-mode-transport-card')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 120);
+    }, []);
 
     const customerTasks = useMemo(
         () => (currentCustomer ? tasks.filter((t) => t.customerId === currentCustomer.id) : []),
@@ -985,6 +1087,10 @@ const CallMode: React.FC = () => {
                             partnerMeta={partnerMeta}
                             partnerLedger={partnerLedger}
                             customerRemarks={customerRemarks}
+                            pinnedRemarks={pinnedRemarks}
+                            onUnpinRemark={(id) => void handleTogglePinRemark(id)}
+                            onJumpToActivity={() => setActiveTab('activity')}
+                            onOpenTransportEditor={handleOpenTransportEditor}
                             cohort={partnerTrajectory.cohort}
                             hasCreditHold={hasCreditHold}
                             isCompact={isHeroCompact}
@@ -1108,6 +1214,7 @@ const CallMode: React.FC = () => {
                                     jumpToCallLog(`Untapped Division Cross-Sell Pitch (${division}): `)
                                 }
                                 onRemindUnpaidBill={handleRemindUnpaidBill}
+                                transportEditTrigger={transportEditTrigger}
                             />
                         </div>
 
@@ -1148,6 +1255,9 @@ const CallMode: React.FC = () => {
                                 <CallModeRightColumn
                                     customer={currentCustomer}
                                     customerRemarks={customerRemarks}
+                                    pinnedRemarkIds={pinnedRemarkIds}
+                                    pinnedRemarks={pinnedRemarks}
+                                    onTogglePinRemark={(id) => void handleTogglePinRemark(id)}
                                     customerInvoices={customerInvoices}
                                     customerPayments={customerPayments}
                                     remarkText={remarkText}
@@ -1177,6 +1287,9 @@ const CallMode: React.FC = () => {
                         <CallModeRightColumn
                             customer={currentCustomer}
                             customerRemarks={customerRemarks}
+                            pinnedRemarkIds={pinnedRemarkIds}
+                            pinnedRemarks={pinnedRemarks}
+                            onTogglePinRemark={(id) => void handleTogglePinRemark(id)}
                             customerInvoices={customerInvoices}
                             customerPayments={customerPayments}
                             remarkText={remarkText}

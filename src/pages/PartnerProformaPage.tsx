@@ -54,7 +54,12 @@ import {
 } from '../lib/margProformaEngine';
 import { computeDefaultFreeQty, numberToIndianWords } from '../lib/leadsEngine';
 import { formatPartnerDisplayName } from '../lib/partnerDisplay';
-import { extractPartnerMeta, getSanctionedCreditLimit, isValidGstin } from '../lib/partnerMetadata';
+import {
+  extractPartnerMeta,
+  formatDispatchCopyText,
+  getSanctionedCreditLimit,
+  isValidGstin,
+} from '../lib/partnerMetadata';
 import { openProformaPrintWindow } from '../lib/proformaPrint';
 import {
   DEFAULT_CREDIT_GOV_SETTINGS,
@@ -912,6 +917,15 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
       setBillToDl20b(meta.dl20bExpiry ? `Valid till ${meta.dl20bExpiry}` : '');
       setBillToDl21b(meta.dl21bExpiry ? `Valid till ${meta.dl21bExpiry}` : '');
       setTaxType(detectTaxTypeForSupply(company, st, gst));
+      if (meta.preferredTransport || meta.transportRemark) {
+        const autoFreight = [
+          meta.preferredTransport,
+          meta.transportRemark ? meta.transportRemark.replace(/\n+/g, ' / ') : '',
+        ]
+          .filter(Boolean)
+          .join(' — ');
+        setFreightNote(autoFreight.slice(0, 160));
+      }
 
       // Check workspace-isolated local draft
       try {
@@ -1465,9 +1479,18 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
       setBillToDl20b(meta.dl20bExpiry ? `Valid till ${meta.dl20bExpiry}` : '');
       setBillToDl21b(meta.dl21bExpiry ? `Valid till ${meta.dl21bExpiry}` : '');
       setTaxType(detectTaxTypeForSupply(company, st, gst));
+      if (!freightNote.trim() && (meta.preferredTransport || meta.transportRemark)) {
+        const autoFreight = [
+          meta.preferredTransport,
+          meta.transportRemark ? meta.transportRemark.replace(/\n+/g, ' / ') : '',
+        ]
+          .filter(Boolean)
+          .join(' — ');
+        setFreightNote(autoFreight.slice(0, 160));
+      }
       setSearchParams({ customerId: cust.id }, { replace: true });
     },
-    [company, setSearchParams],
+    [company, freightNote, setSearchParams],
   );
 
   const applyProspectDetailsOnly = useCallback(
@@ -3136,6 +3159,106 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Smart Preferred Transport & Different Delivery Address Alert (GST Bill-To stays DL!) */}
+        {isPartnerCrm &&
+          selectedCustomer &&
+          partnerMeta &&
+          (partnerMeta.deliveryDiffFromDl ||
+            partnerMeta.preferredTransport ||
+            partnerMeta.transportRemark) && (
+            <div
+              className={`mx-3.5 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11.5px] ${
+                partnerMeta.deliveryDiffFromDl
+                  ? 'border-amber-300 dark:border-amber-700 bg-amber-50/90 dark:bg-amber-950/35 text-amber-950 dark:text-amber-100'
+                  : 'border-slate-200 dark:border-slate-700 bg-slate-50/75 dark:bg-slate-800/45 text-foreground'
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0 flex-1">
+                <span className="inline-flex items-center gap-1 font-bold shrink-0">
+                  {partnerMeta.deliveryDiffFromDl ? (
+                    <AlertTriangle className="size-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                  ) : (
+                    <Truck className="size-3.5 text-slate-500 shrink-0" />
+                  )}
+                  {partnerMeta.preferredTransport || 'Transport Dispatch'}
+                </span>
+                {partnerMeta.transportRemark && (
+                  <span className="text-muted-foreground truncate max-w-[380px]" title={partnerMeta.transportRemark}>
+                    {partnerMeta.transportRemark.replace(/\n+/g, ' / ')}
+                  </span>
+                )}
+                {partnerMeta.deliveryDiffFromDl && (
+                  <span className="inline-flex flex-wrap items-center gap-1.5 rounded-md border border-amber-400/70 bg-white/80 dark:bg-slate-900/70 px-2 py-0.5 font-semibold text-amber-900 dark:text-amber-200">
+                    <span>
+                      Ship To ≠ DL: {partnerMeta.deliveryAddress || 'See remark'}
+                    </span>
+                    {partnerMeta.deliveryPincode && (
+                      <span className="font-mono font-bold tabular-nums">
+                        PIN {partnerMeta.deliveryPincode}
+                      </span>
+                    )}
+                    {partnerMeta.pincode &&
+                      partnerMeta.deliveryPincode &&
+                      partnerMeta.pincode !== partnerMeta.deliveryPincode && (
+                        <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                          (DL {partnerMeta.pincode})
+                        </span>
+                      )}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const text = formatDispatchCopyText({
+                      firmName: selectedCustomer.firmName || selectedCustomer.name,
+                      dlPincode: partnerMeta.pincode,
+                      preferredTransport: partnerMeta.preferredTransport,
+                      transportRemark: partnerMeta.transportRemark,
+                      deliveryDiffFromDl: partnerMeta.deliveryDiffFromDl,
+                      deliveryAddress: partnerMeta.deliveryAddress,
+                      deliveryPincode: partnerMeta.deliveryPincode,
+                    });
+                    try {
+                      await navigator.clipboard.writeText(text);
+                      addToast('Dispatch & Ship-To block copied!', 'success');
+                    } catch {
+                      addToast('Failed to copy dispatch details', 'error');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[10.5px] font-semibold hover:bg-muted cursor-pointer"
+                >
+                  <Copy className="size-3" />
+                  Copy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const line = formatDispatchCopyText({
+                      firmName: selectedCustomer.firmName || selectedCustomer.name,
+                      dlPincode: partnerMeta.pincode,
+                      preferredTransport: partnerMeta.preferredTransport,
+                      transportRemark: partnerMeta.transportRemark,
+                      deliveryDiffFromDl: partnerMeta.deliveryDiffFromDl,
+                      deliveryAddress: partnerMeta.deliveryAddress,
+                      deliveryPincode: partnerMeta.deliveryPincode,
+                    })
+                      .split('\n')
+                      .slice(1)
+                      .join(' | ');
+                    if (!line) return;
+                    setNotes((prev) => (prev.includes(line) ? prev : `${prev.trim()}\n${line}`.trim()));
+                    addToast('Appended transport & Ship-To note to Dispatch Notes.', 'success');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-amber-400/80 bg-amber-100/90 dark:bg-amber-900/50 px-2 py-1 text-[10.5px] font-bold text-amber-900 dark:text-amber-100 hover:bg-amber-200/80 cursor-pointer"
+                >
+                  + Add to Dispatch Notes
+                </button>
+              </div>
+            </div>
+          )}
 
         {/* Expandable Billing Details */}
         {showBillingDetails && (

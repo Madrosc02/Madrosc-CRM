@@ -13,6 +13,8 @@ import {
     Mic,
     MicOff,
     Phone,
+    Pin,
+    PinOff,
     Send,
     ShoppingCart,
     StickyNote,
@@ -41,6 +43,7 @@ import {
     stripActivityPrefix,
     type ActivityOutcome,
 } from '../../lib/activityTelemetry';
+import { MAX_PINNED_REMARKS } from '../../lib/partnerMetadata';
 import { extractOwnerTag } from '../../lib/pacingAndRouting';
 import { formatDisplayDate, formatINR } from '../crm-dashboard/format';
 import { GstInvoiceUploadModal } from '../financial/GstInvoiceUploadModal';
@@ -59,6 +62,9 @@ import type { Customer, Invoice, Payment, Remark } from '../../types';
 interface CallModeRightColumnProps {
     customer: Customer;
     customerRemarks: Remark[];
+    pinnedRemarkIds?: string[];
+    pinnedRemarks?: Remark[];
+    onTogglePinRemark?: (remarkId: string) => void;
     customerInvoices: Invoice[];
     customerPayments: Payment[];
     remarkText: string;
@@ -121,6 +127,8 @@ function addDaysLocalIso(days: number): string {
 
 type UnifiedFeedItem = {
     id: string;
+    remarkId?: string;
+    isPinned?: boolean;
     timestampMs: number;
     dateIso: string;
     kind: 'Call' | 'WhatsApp' | 'Email' | 'Note' | 'Order' | 'Payment';
@@ -136,6 +144,9 @@ type UnifiedFeedItem = {
 export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
     customer,
     customerRemarks,
+    pinnedRemarkIds = [],
+    pinnedRemarks = [],
+    onTogglePinRemark,
     customerInvoices,
     customerPayments,
     remarkText,
@@ -569,6 +580,8 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
         }
     };
 
+    const pinnedIdSet = useMemo(() => new Set(pinnedRemarkIds), [pinnedRemarkIds]);
+
     const unifiedFeed: UnifiedFeedItem[] = useMemo(() => {
         const items: UnifiedFeedItem[] = [];
 
@@ -577,6 +590,8 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
             const t = new Date(r.timestamp).getTime();
             items.push({
                 id: `rem-${r.id}`,
+                remarkId: r.id,
+                isPinned: pinnedIdSet.has(r.id),
                 timestampMs: Number.isNaN(t) ? 0 : t,
                 dateIso: r.timestamp,
                 kind: parsed.channel,
@@ -637,7 +652,7 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
         });
 
         return items.sort((a, b) => b.timestampMs - a.timestampMs);
-    }, [customerRemarks, customerInvoices, customerPayments]);
+    }, [customerRemarks, customerInvoices, customerPayments, pinnedIdSet]);
 
     const filteredFeed = useMemo(() => {
         if (feedFilter === 'all') return unifiedFeed;
@@ -900,6 +915,63 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                 </div>
             )}
 
+            {/* Pinned Remarks Section (Always visible above scrollable feed — zero scrolling!) */}
+            {pinnedRemarks.length > 0 && (
+                <div className="border-b border-sky-200 dark:border-sky-800/70 bg-sky-50/75 dark:bg-sky-950/30 px-4 py-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-sky-800 dark:text-sky-200 tabular-nums">
+                            <Pin className="h-3 w-3 shrink-0" />
+                            Pinned Remarks ({pinnedRemarks.length}/{MAX_PINNED_REMARKS})
+                        </span>
+                        <span className="text-[10px] text-sky-700/80 dark:text-sky-300/80">
+                            Always shown on top
+                        </span>
+                    </div>
+                    <ul className="space-y-1.5">
+                        {pinnedRemarks.map((pr) => {
+                            const parsed = parseActivityRemark(pr);
+                            return (
+                                <li
+                                    key={`pinned-${pr.id}`}
+                                    className="rounded-lg border border-sky-200/90 dark:border-sky-800 bg-white dark:bg-slate-900/90 px-2.5 py-2 text-xs shadow-xs"
+                                >
+                                    <div className="flex items-start justify-between gap-2">
+                                        <div className="min-w-0 flex-1">
+                                            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                                                <span className="font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+                                                    {parsed.channel}
+                                                    {parsed.outcome ? ` · ${parsed.outcome}` : ''}
+                                                </span>
+                                                <span className="text-muted-foreground tabular-nums">
+                                                    {pr.timestamp ? formatCallbackIst(pr.timestamp) : '—'}
+                                                </span>
+                                            </div>
+                                            <p className="mt-0.5 text-foreground leading-snug whitespace-pre-line">
+                                                {stripActivityPrefix(pr.remark)}
+                                            </p>
+                                            <p className="mt-0.5 text-[10px] text-muted-foreground">
+                                                {parsed.execName || pr.user || 'Sales Team'}
+                                            </p>
+                                        </div>
+                                        {onTogglePinRemark && (
+                                            <button
+                                                type="button"
+                                                onClick={() => onTogglePinRemark(pr.id)}
+                                                title="Unpin remark"
+                                                className="shrink-0 inline-flex items-center gap-1 rounded-md border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/60 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800 dark:text-sky-200 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-700 dark:hover:bg-rose-950/40 dark:hover:text-rose-300 transition-colors cursor-pointer"
+                                            >
+                                                <PinOff className="h-2.5 w-2.5" />
+                                                Unpin
+                                            </button>
+                                        )}
+                                    </div>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                </div>
+            )}
+
             <div className="p-4 flex-1">
                 {filteredFeed.length === 0 ? (
                     <p className="py-6 text-center text-xs text-muted-foreground">
@@ -914,18 +986,56 @@ export const CallModeRightColumn: React.FC<CallModeRightColumnProps> = ({
                         {(variant === 'full' ? filteredFeed : filteredFeed.slice(0, 8)).map((item) => (
                             <li
                                 key={item.id}
-                                className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/35 p-2.5 text-xs"
+                                className={`flex items-start gap-2.5 rounded-lg border p-2.5 text-xs transition-colors ${
+                                    item.isPinned
+                                        ? 'border-sky-300/90 dark:border-sky-700 bg-sky-50/55 dark:bg-sky-950/25'
+                                        : 'border-border bg-muted/35'
+                                }`}
                             >
                                 <FeedIcon kind={item.kind} />
                                 <div className="min-w-0 flex-1">
                                     <div className="flex flex-wrap items-center justify-between gap-1.5">
-                                        <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                                            {item.kind}
-                                            {item.badge && item.badge !== item.kind ? ` · ${item.badge}` : ''}
-                                        </span>
-                                        <span className="text-[10px] text-muted-foreground tabular-nums">
-                                            {item.dateIso ? formatCallbackIst(item.dateIso) : '—'}
-                                        </span>
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                                                {item.kind}
+                                                {item.badge && item.badge !== item.kind ? ` · ${item.badge}` : ''}
+                                            </span>
+                                            {item.isPinned && (
+                                                <span className="inline-flex items-center gap-0.5 rounded-full bg-sky-100 dark:bg-sky-900/60 px-1.5 py-0.2 text-[9px] font-bold uppercase text-sky-800 dark:text-sky-200">
+                                                    <Pin className="h-2 w-2" />
+                                                    Pinned
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                            <span className="text-[10px] text-muted-foreground tabular-nums">
+                                                {item.dateIso ? formatCallbackIst(item.dateIso) : '—'}
+                                            </span>
+                                            {item.remarkId && onTogglePinRemark && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => onTogglePinRemark(item.remarkId!)}
+                                                    title={
+                                                        item.isPinned
+                                                            ? 'Unpin remark'
+                                                            : `Pin important remark to top (max ${MAX_PINNED_REMARKS})`
+                                                    }
+                                                    aria-label={item.isPinned ? 'Unpin remark' : 'Pin remark'}
+                                                    className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[9.5px] font-semibold transition-colors cursor-pointer ${
+                                                        item.isPinned
+                                                            ? 'border-sky-300 dark:border-sky-700 bg-sky-100 dark:bg-sky-900/60 text-sky-800 dark:text-sky-200 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-700'
+                                                            : 'border-border bg-card text-muted-foreground hover:border-sky-300 hover:text-sky-700 dark:hover:text-sky-300'
+                                                    }`}
+                                                >
+                                                    {item.isPinned ? (
+                                                        <PinOff className="h-2.5 w-2.5" />
+                                                    ) : (
+                                                        <Pin className="h-2.5 w-2.5" />
+                                                    )}
+                                                    <span>{item.isPinned ? 'Unpin' : 'Pin'}</span>
+                                                </button>
+                                            )}
+                                        </div>
                                     </div>
                                     <p className="mt-0.5 text-foreground leading-snug whitespace-pre-line">
                                         {item.title}

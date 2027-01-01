@@ -1,6 +1,23 @@
-import type { Customer, MonopolyStatus } from '../types'
+import type { Customer, MonopolyStatus, Remark } from '../types'
 
 const DEFAULT_EXECUTIVES: string[] = []
+
+export const MAX_PINNED_REMARKS = 3
+export const MAX_TRANSPORT_REMARK_CHARS = 140
+export const MAX_TRANSPORT_REMARK_LINES = 2
+
+export const COMMON_PHARMA_TRANSPORTERS = [
+  'VRL Logistics',
+  'TCI Freight',
+  'TCI Express',
+  'SafeExpress',
+  'Gati KWE',
+  'Delhivery',
+  'DTDC',
+  'Blue Dart',
+  'Local Tempo / Hand',
+  'Self Pickup',
+] as const
 
 export const MADROSC_DIVISIONS = [
   'Cardio-Diabetic',
@@ -46,6 +63,11 @@ export interface ParsedPartnerMeta {
   creditLimitOverride: number | null
   creditDays: number
   preferredTransport: string
+  transportRemark: string
+  deliveryDiffFromDl: boolean
+  deliveryAddress: string
+  deliveryPincode: string
+  pinnedRemarkIds: string[]
   buyingCommittee: BuyingContact[]
   owner: string | null
   monopolyStatus: MonopolyStatus
@@ -84,6 +106,165 @@ export function normalizeTerritoryPart(raw?: string | null): string {
 export function isValidGstin(gstin: string): boolean {
   if (!gstin) return false
   return /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin.trim().toUpperCase())
+}
+
+export function isValidIndianPincode(pin: string): boolean {
+  if (!pin) return false
+  return /^[1-9]\d{5}$/.test(pin.trim())
+}
+
+/**
+ * Strictly clamp dispatch/transport remark to at most 2 lines and 140 chars.
+ * Preserves intentional single line break; merges 3rd+ lines onto line 2 cleanly.
+ */
+export function sanitizeTwoLineRemark(
+  raw: string,
+  maxChars: number = MAX_TRANSPORT_REMARK_CHARS,
+  maxLines: number = MAX_TRANSPORT_REMARK_LINES,
+): string {
+  if (!raw) return ''
+  const normalized = raw.replace(/\r\n?/g, '\n')
+  const parts = normalized.split('\n')
+  let clamped: string
+  if (parts.length <= maxLines) {
+    clamped = parts.join('\n')
+  } else {
+    const head = parts.slice(0, maxLines - 1)
+    const tail = parts
+      .slice(maxLines - 1)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join(' ')
+    clamped = [...head, tail].join('\n')
+  }
+  return clamped.slice(0, maxChars)
+}
+
+export function encodeTagMultiline(value: string): string {
+  return value
+    .replace(/\r\n?/g, '\n')
+    .replace(/\\/g, '\\\\')
+    .replace(/\n/g, '\\n')
+}
+
+export function decodeTagMultiline(value: string): string {
+  if (!value) return ''
+  return value.replace(/\\(n|\\)/g, (_, ch) => (ch === 'n' ? '\n' : '\\'))
+}
+
+export function formatDispatchCopyText(params: {
+  firmName: string
+  dlPincode?: string
+  preferredTransport?: string
+  transportRemark?: string
+  deliveryDiffFromDl?: boolean
+  deliveryAddress?: string
+  deliveryPincode?: string
+}): string {
+  const lines: string[] = []
+  const transportPart = params.preferredTransport?.trim() || 'Not specified'
+  lines.push(`${params.firmName || 'Partner'} | Transport: ${transportPart}`)
+  if (params.transportRemark?.trim()) {
+    lines.push(`Note: ${params.transportRemark.trim().replace(/\n+/g, ' / ')}`)
+  }
+  if (params.deliveryDiffFromDl) {
+    const addr = params.deliveryAddress?.trim() || 'Different address (see remark)'
+    const shipPin = params.deliveryPincode?.trim()
+    lines.push(`Ship To (≠ DL): ${addr}${shipPin ? ` - ${shipPin}` : ''}`)
+    if (params.dlPincode?.trim() && params.dlPincode.trim() !== shipPin) {
+      lines.push(`(Registered DL Pin: ${params.dlPincode.trim()})`)
+    }
+  } else if (params.dlPincode?.trim()) {
+    lines.push(`Delivery: Same as DL Address (PIN ${params.dlPincode.trim()})`)
+  }
+  return lines.join('\n')
+}
+
+export function togglePinnedRemarkId(
+  currentIds: string[],
+  remarkId: string,
+  maxPins: number = MAX_PINNED_REMARKS,
+): { nextIds: string[]; action: 'pinned' | 'unpinned' | 'limit' } {
+  const id = (remarkId || '').trim()
+  if (!id) return { nextIds: currentIds, action: 'limit' }
+  const deduped = Array.from(new Set(currentIds.map((x) => x.trim()).filter(Boolean)))
+  if (deduped.includes(id)) {
+    return {
+      nextIds: deduped.filter((x) => x !== id),
+      action: 'unpinned',
+    }
+  }
+  if (deduped.length >= maxPins) {
+    return { nextIds: deduped, action: 'limit' }
+  }
+  return {
+    nextIds: [id, ...deduped],
+    action: 'pinned',
+  }
+}
+
+export function resolvePinnedRemarkIds(customer: Customer, remarks?: Remark[]): string[] {
+  const ordered: string[] = []
+  const seen = new Set<string>()
+  const push = (id?: string | null) => {
+    const trimmed = (id || '').trim()
+    if (!trimmed || seen.has(trimmed) || ordered.length >= MAX_PINNED_REMARKS) return
+    seen.add(trimmed)
+    ordered.push(trimmed)
+  }
+
+  for (const id of customer.pinnedRemarkIds || []) push(id)
+  for (const id of findAllTagValues(customer.tags, 'PinnedRemark:')) push(id)
+
+  // Only fall back to remarks.is_pinned when customer.pinned_remark_ids column is absent
+  // (avoids ghost re-pins if an unpin occurs while remarks.is_pinned update is in flight).
+  if (customer.pinnedRemarkIds === undefined && ordered.length === 0) {
+    for (const r of remarks || []) {
+      if (r.customerId === customer.id && r.isPinned) push(r.id)
+    }
+  }
+  return ordered
+}
+
+export function replacePinnedRemarkTags(
+  tags: string[] | undefined,
+  pinnedIds: string[],
+): string[] {
+  const cleaned = (tags || []).filter((t) => !t.toLowerCase().startsWith('pinnedremark:'))
+  const valid = Array.from(new Set(pinnedIds.map((x) => x.trim()).filter(Boolean))).slice(
+    0,
+    MAX_PINNED_REMARKS,
+  )
+  for (const id of valid) {
+    cleaned.push(`PinnedRemark:${id}`)
+  }
+  return cleaned
+}
+
+export function upsertTransportDispatchTags(
+  tags: string[] | undefined,
+  payload: {
+    preferredTransport?: string | null
+    transportRemark?: string | null
+    deliveryDiffFromDl?: boolean
+    deliveryAddress?: string | null
+    deliveryPincode?: string | null
+  },
+): string[] {
+  let next = upsertStructuredTag(tags, 'Transport:', payload.preferredTransport?.trim() || null)
+  const cleanNote = payload.transportRemark ? sanitizeTwoLineRemark(payload.transportRemark).trim() : ''
+  next = upsertStructuredTag(
+    next,
+    'TransportNote:',
+    cleanNote ? encodeTagMultiline(cleanNote) : null,
+  )
+  const isDiff = Boolean(payload.deliveryDiffFromDl)
+  next = upsertStructuredTag(next, 'DelivDiff:', isDiff ? '1' : null)
+  const cleanAddr = isDiff ? (payload.deliveryAddress || '').replace(/\s+/g, ' ').trim().slice(0, 220) : ''
+  next = upsertStructuredTag(next, 'DelivAddr:', cleanAddr || null)
+  const cleanPin = isDiff ? (payload.deliveryPincode || '').replace(/\D/g, '').slice(0, 6) : ''
+  next = upsertStructuredTag(next, 'DelivPin:', cleanPin || null)
+  return next
 }
 
 function parseDivisionList(raw: string, fallbackTags: string[]): string[] {
@@ -180,7 +361,26 @@ export function extractPartnerMeta(customer: Customer): ParsedPartnerMeta {
   const creditLimitOverride = Number.isFinite(creditRaw) && creditRaw > 0 ? Math.round(creditRaw) : null
   const creditDaysRaw = Number(findTagValue(tags, 'CreditDays:'))
   const creditDays = Number.isFinite(creditDaysRaw) && creditDaysRaw > 0 ? Math.round(creditDaysRaw) : 30
-  const preferredTransport = findTagValue(tags, 'Transport:').trim()
+  const preferredTransport = (customer.preferredTransport || findTagValue(tags, 'Transport:')).trim()
+  const rawTransportRemark =
+    customer.transportRemark !== undefined && customer.transportRemark !== null
+      ? customer.transportRemark
+      : decodeTagMultiline(findTagValue(tags, 'TransportNote:'))
+  const transportRemark = sanitizeTwoLineRemark(rawTransportRemark).trim()
+  const delivDiffTag = findTagValue(tags, 'DelivDiff:')
+  const deliveryDiffFromDl =
+    customer.deliveryDiffFromDl === true ||
+    delivDiffTag === '1' ||
+    delivDiffTag.toLowerCase() === 'true'
+  const deliveryAddress = (
+    customer.deliveryAddress || findTagValue(tags, 'DelivAddr:')
+  ).trim()
+  const deliveryPincode = (
+    customer.deliveryPincode || findTagValue(tags, 'DelivPin:')
+  )
+    .replace(/\D/g, '')
+    .slice(0, 6)
+  const pinnedRemarkIds = resolvePinnedRemarkIds(customer)
 
   const owner = findTagValue(tags, 'Owner:') || null
 
@@ -247,6 +447,11 @@ export function extractPartnerMeta(customer: Customer): ParsedPartnerMeta {
     creditLimitOverride,
     creditDays,
     preferredTransport,
+    transportRemark,
+    deliveryDiffFromDl,
+    deliveryAddress,
+    deliveryPincode,
+    pinnedRemarkIds,
     buyingCommittee,
     owner,
     monopolyStatus: normalizeMonopolyStatus(customer.monopolyStatus),
@@ -254,7 +459,7 @@ export function extractPartnerMeta(customer: Customer): ParsedPartnerMeta {
 }
 
 const STRUCTURED_TAG_PREFIX_RE =
-  /^(owner|city|pin|gstin|dlexp|dl20b|dl21b|dl20bno|dl21bno|agreement|monoexp|lockedpins|divs|potential|fieldmrs|promoytd|paymode|chqret|creditlimit|creditdays|transport|contact|gapreason):/i
+  /^(owner|city|pin|gstin|dlexp|dl20b|dl21b|dl20bno|dl21bno|agreement|monoexp|lockedpins|divs|potential|fieldmrs|promoytd|paymode|chqret|creditlimit|creditdays|transport|transportnote|delivdiff|delivaddr|delivpin|pinnedremark|contact|gapreason):/i
 
 export function isStructuredPartnerTag(tag: string): boolean {
   return STRUCTURED_TAG_PREFIX_RE.test(tag.trim())

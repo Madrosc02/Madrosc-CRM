@@ -45,6 +45,7 @@ import {
 } from '../../lib/partnerMetadata';
 import { computePartnerTrajectory } from '../../lib/partnerTrajectory';
 import { parseTaskMetadata } from '../../lib/taskMetadata';
+import { TransportDispatchCard } from '../customer/TransportDispatchCard';
 import { buildWhatsAppUrl } from '../../utils';
 import { formatDisplayDate, formatINR, formatLakh } from '../crm-dashboard/format';
 import type {
@@ -69,6 +70,7 @@ interface CallModeLeftColumnProps {
     onOpenInvoiceScan: () => void;
     onQuickPitchDivision?: (division: string) => void;
     onRemindUnpaidBill?: (bill: UnpaidBillDetail) => void;
+    transportEditTrigger?: number;
 }
 
 type EditSection = 'none' | 'dossier' | 'territory' | 'commercial';
@@ -94,6 +96,7 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
     onOpenInvoiceScan,
     onQuickPitchDivision,
     onRemindUnpaidBill,
+    transportEditTrigger = 0,
 }) => {
     const {
         products,
@@ -987,6 +990,16 @@ export const CallModeLeftColumn: React.FC<CallModeLeftColumnProps> = ({
                 )}
                 </div>
             </section>
+
+            {/* 1B. Preferred Transport, 2-Line Dispatch Remark & Smart DL vs Delivery Address */}
+            <TransportDispatchCard
+                id="call-mode-transport-card"
+                customer={customer}
+                partnerMeta={partnerMeta}
+                onSave={updateCustomer}
+                openEditorTrigger={transportEditTrigger}
+                variant="call-mode"
+            />
 
             {/* 2. Territory & Division Lock Matrix (Reconciled against Invoice Division Mix!) */}
             <section className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">

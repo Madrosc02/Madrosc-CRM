@@ -51,6 +51,12 @@ const mapCustomer = (data: any): Customer => ({
     promoSpendYtd: data.promo_spend_ytd !== null && data.promo_spend_ytd !== undefined ? Number(data.promo_spend_ytd) : undefined,
     preferredPaymentMode: data.preferred_payment_mode || undefined,
     chequeReturnCount: data.cheque_return_count !== null && data.cheque_return_count !== undefined ? Number(data.cheque_return_count) : undefined,
+    preferredTransport: data.preferred_transport || undefined,
+    transportRemark: data.transport_remark || undefined,
+    deliveryDiffFromDl: data.delivery_diff_from_dl === true ? true : data.delivery_diff_from_dl === false ? false : undefined,
+    deliveryAddress: data.delivery_address || undefined,
+    deliveryPincode: data.delivery_pincode || undefined,
+    pinnedRemarkIds: Array.isArray(data.pinned_remark_ids) ? data.pinned_remark_ids : undefined,
     latitude: data.latitude !== null && data.latitude !== undefined ? Number(data.latitude) : undefined,
     longitude: data.longitude !== null && data.longitude !== undefined ? Number(data.longitude) : undefined,
     salesThisMonth: Number(data.sales_this_month) || 0,
@@ -135,6 +141,9 @@ const mapRemark = (data: any): Remark => ({
     timestamp: data.timestamp,
     user: data.user || 'Sales Team',
     sentiment: data.sentiment,
+    isPinned: data.is_pinned === true,
+    pinnedAt: data.pinned_at || null,
+    pinnedBy: data.pinned_by || null,
 });
 
 const mapTask = (data: any): Task => ({
@@ -310,6 +319,12 @@ export const addCustomer = async (formData: CustomerFormData): Promise<Customer>
     if (formData.agreementStatus !== undefined) extendedRow.agreement_status = formData.agreementStatus;
     if (formData.coveredDivisions !== undefined) extendedRow.covered_divisions = formData.coveredDivisions;
     if (formData.preferredPaymentMode !== undefined) extendedRow.preferred_payment_mode = formData.preferredPaymentMode;
+    if (formData.preferredTransport !== undefined) extendedRow.preferred_transport = formData.preferredTransport || null;
+    if (formData.transportRemark !== undefined) extendedRow.transport_remark = formData.transportRemark || null;
+    if (formData.deliveryDiffFromDl !== undefined) extendedRow.delivery_diff_from_dl = Boolean(formData.deliveryDiffFromDl);
+    if (formData.deliveryAddress !== undefined) extendedRow.delivery_address = formData.deliveryAddress || null;
+    if (formData.deliveryPincode !== undefined) extendedRow.delivery_pincode = formData.deliveryPincode || null;
+    if (formData.pinnedRemarkIds !== undefined) extendedRow.pinned_remark_ids = formData.pinnedRemarkIds;
 
     const { data, error } = await supabase
         .from('customers')
@@ -366,6 +381,12 @@ export const updateCustomer = async (customerId: string, updateData: Partial<Cus
     if (updateData.promoSpendYtd !== undefined) extendedUpdateData.promo_spend_ytd = updateData.promoSpendYtd;
     if (updateData.preferredPaymentMode !== undefined) extendedUpdateData.preferred_payment_mode = updateData.preferredPaymentMode;
     if (updateData.chequeReturnCount !== undefined) extendedUpdateData.cheque_return_count = updateData.chequeReturnCount;
+    if (updateData.preferredTransport !== undefined) extendedUpdateData.preferred_transport = updateData.preferredTransport || null;
+    if (updateData.transportRemark !== undefined) extendedUpdateData.transport_remark = updateData.transportRemark || null;
+    if (updateData.deliveryDiffFromDl !== undefined) extendedUpdateData.delivery_diff_from_dl = Boolean(updateData.deliveryDiffFromDl);
+    if (updateData.deliveryAddress !== undefined) extendedUpdateData.delivery_address = updateData.deliveryAddress || null;
+    if (updateData.deliveryPincode !== undefined) extendedUpdateData.delivery_pincode = updateData.deliveryPincode || null;
+    if (updateData.pinnedRemarkIds !== undefined) extendedUpdateData.pinned_remark_ids = updateData.pinnedRemarkIds;
 
     const { data, error } = await supabase
         .from('customers')
@@ -597,6 +618,52 @@ export const fetchRemarksForCustomer = async (customerId: string): Promise<Remar
 
     if (error) throw error;
     return (data || []).map(mapRemark);
+};
+
+export const fetchRemarksByIds = async (ids: string[]): Promise<Remark[]> => {
+    const clean = Array.from(new Set(ids.map((x) => x.trim()).filter(Boolean)));
+    if (clean.length === 0) return [];
+    const { data, error } = await supabase
+        .from('remarks')
+        .select('*')
+        .in('id', clean);
+    if (error) {
+        if (/invalid input syntax|PGRST/i.test(error.message || '')) return [];
+        throw error;
+    }
+    return (data || []).map(mapRemark);
+};
+
+/**
+ * Best-effort sync of remarks.is_pinned / pinned_at / pinned_by (Phase 25).
+ * Returns false gracefully if migration_phase25_pinned_remarks_and_transport.sql
+ * has not been pasted yet (tag-backed pin list on customers still persists atomically).
+ */
+export const setRemarkPinnedStatus = async (
+    remarkId: string,
+    isPinned: boolean,
+    pinnedBy?: string | null,
+): Promise<boolean> => {
+    try {
+        const { error } = await supabase
+            .from('remarks')
+            .update({
+                is_pinned: isPinned,
+                pinned_at: isPinned ? new Date().toISOString() : null,
+                pinned_by: isPinned ? (pinnedBy || 'Sales Team') : null,
+            })
+            .eq('id', remarkId);
+        if (error) {
+            if (/column .* does not exist|schema cache|permission denied|row-level security|PGRST204|42703|42501/i.test(error.message || '')) {
+                return false;
+            }
+            console.warn('setRemarkPinnedStatus warning:', error.message);
+            return false;
+        }
+        return true;
+    } catch {
+        return false;
+    }
 };
 
 export const fetchRemarks = async (): Promise<Remark[]> => {
