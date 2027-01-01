@@ -13,9 +13,14 @@ import {
   TrendingUp,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { normalizeTerritoryName } from '@/lib/commercialCockpitHelpers'
 import { formatOrderRecency } from '@/lib/orderRecency'
 import { getOverdueFollowUpDays } from '@/lib/workspace'
+import {
+  formatCleanTerritoryLabel,
+  type ZeroBilledSegment,
+  type ZeroBilledSortPreset,
+  type ZeroBilledSummary,
+} from '@/lib/zeroBilledHelpers'
 import { buildWhatsAppUrl } from '../../utils'
 import { formatDisplayDate, formatINR, formatLakh } from './format'
 import { Panel, StatusPill, type StatusTone } from './panel'
@@ -68,6 +73,14 @@ interface FranchiseTableProps {
   isRouting?: boolean
   embedded?: boolean
   assignableOwners?: string[]
+  zeroBilledSummary?: ZeroBilledSummary
+  zeroBilledSegment?: ZeroBilledSegment
+  onZeroBilledSegmentChange?: (seg: ZeroBilledSegment) => void
+  zeroBilledSort?: ZeroBilledSortPreset
+  onZeroBilledSortChange?: (sort: ZeroBilledSortPreset) => void
+  currentMonthLabel?: string
+  prevMonthLabel?: string
+  dayOfMonth?: number
   onBulkAssignOwner?: (partnerIds: string[], ownerName: string) => Promise<void>
   onTabChange: (tab: WorklistTab) => void
   onRowClick: (partner: FranchisePartner) => void
@@ -88,6 +101,14 @@ export function FranchiseTable({
   isRouting = false,
   embedded = false,
   assignableOwners = [],
+  zeroBilledSummary,
+  zeroBilledSegment = 'all',
+  onZeroBilledSegmentChange,
+  zeroBilledSort = 'risk',
+  onZeroBilledSortChange,
+  currentMonthLabel = 'This Month',
+  prevMonthLabel = 'Last Month',
+  dayOfMonth = 15,
   onBulkAssignOwner,
   onTabChange,
   onRowClick,
@@ -252,6 +273,120 @@ export function FranchiseTable({
         )}
       </div>
 
+      {/* Smart Zero-billed MTD Intelligence & Sub-Filter Strip */}
+      {activeTab === 'zero-billed' && zeroBilledSummary && onZeroBilledSegmentChange && (
+        <div className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/50 px-4 py-2.5 space-y-2 md:px-5">
+          {/* Actionable Executive Summary Line */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
+              <span className="font-semibold text-slate-800 dark:text-slate-100">
+                ₹0 Billed in {currentMonthLabel}
+              </span>
+              <span className="text-slate-500 dark:text-slate-400">
+                At-risk baseline:{' '}
+                <strong className="text-amber-700 dark:text-amber-300">
+                  {formatLakh(zeroBilledSummary.baselineAtRiskMonthly)}/mo
+                </strong>
+              </span>
+              <span className="text-slate-500 dark:text-slate-400">
+                Overdue blocked:{' '}
+                <strong className="text-rose-700 dark:text-rose-300">
+                  {zeroBilledSummary.counts['overdue-blocked']} ({formatINR(zeroBilledSummary.overdueBlockedValue)})
+                </strong>
+              </span>
+              {dayOfMonth <= 7 && (
+                <span className="inline-flex items-center rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-800 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-200">
+                  Early month (Day {dayOfMonth}) · {zeroBilledSummary.counts['active-prev-month']} bought in {prevMonthLabel}
+                </span>
+              )}
+              {zeroBilledSummary.staleCachedMtdCount > 0 && (
+                <span
+                  title="Some customers still hold older cached sales_this_month values in Supabase; live MTD uses reconciled dated sales & invoices."
+                  className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200"
+                >
+                  <AlertTriangle className="size-2.5 shrink-0" />
+                  Synced from live dated orders ({zeroBilledSummary.staleCachedMtdCount} stale cache ignored)
+                </span>
+              )}
+            </div>
+
+            {onZeroBilledSortChange && (
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Sort:
+                </span>
+                <select
+                  aria-label="Sort zero-billed partners"
+                  value={zeroBilledSort}
+                  onChange={(e) => {
+                    setPage(1)
+                    onZeroBilledSortChange(e.target.value as ZeroBilledSortPreset)
+                  }}
+                  className="h-6 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  <option value="risk">Highest Avg ₹/mo</option>
+                  <option value="overdue">Highest Overdue ₹</option>
+                  <option value="silent">Longest Silent</option>
+                  <option value="followup">Callback Due First</option>
+                </select>
+              </div>
+            )}
+          </div>
+
+          {/* 1-Click Smart Segmentation Pills */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'all', label: 'All ₹0 MTD', count: zeroBilledSummary.counts.all, tone: 'slate' },
+                { id: 'silent-30-89', label: '30–89d Silent', count: zeroBilledSummary.counts['silent-30-89'], tone: 'amber' },
+                { id: 'overdue-blocked', label: 'Overdue Blocked', count: zeroBilledSummary.counts['overdue-blocked'], tone: 'rose' },
+                { id: 'active-prev-month', label: `Bought ${prevMonthLabel}`, count: zeroBilledSummary.counts['active-prev-month'], tone: 'sky' },
+                { id: 'due-soon', label: 'Active <30d', count: zeroBilledSummary.counts['due-soon'], tone: 'emerald' },
+                { id: 'dormant-90', label: '90d+ Dormant', count: zeroBilledSummary.counts['dormant-90'], tone: 'rose' },
+                { id: 'never-ordered', label: 'Never Ordered', count: zeroBilledSummary.counts['never-ordered'], tone: 'slate' },
+              ] as const
+            ).map((pill) => {
+              const selected = zeroBilledSegment === pill.id
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => {
+                    setPage(1)
+                    setSelectedIds([])
+                    onZeroBilledSegmentChange(pill.id)
+                  }}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold transition-colors cursor-pointer tabular-nums',
+                    selected
+                      ? pill.tone === 'rose'
+                        ? 'border-rose-600 bg-rose-600 text-white'
+                        : pill.tone === 'amber'
+                          ? 'border-amber-600 bg-amber-600 text-white'
+                          : pill.tone === 'sky'
+                            ? 'border-sky-600 bg-sky-600 text-white'
+                            : pill.tone === 'emerald'
+                              ? 'border-emerald-600 bg-emerald-600 text-white'
+                              : 'border-[#0F1E3D] bg-[#0F1E3D] text-white dark:border-blue-600 dark:bg-blue-600'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700',
+                  )}
+                >
+                  <span>{pill.label}</span>
+                  <span
+                    className={cn(
+                      'rounded px-1 py-0.2 text-[9.5px] font-bold',
+                      selected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300',
+                    )}
+                  >
+                    {pill.count}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Bulk Assign Floating Action Bar */}
       {selectedIds.length > 0 && onBulkAssignOwner && (
         <div className="mx-4 my-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#0F1E3D] px-3.5 py-2 text-xs text-white shadow-md md:mx-5">
@@ -338,11 +473,13 @@ export function FranchiseTable({
                   const followUpOverdueDays = getOverdueFollowUpDays(partner.nextDueDate)
                   const isFollowUpBreached = followUpOverdueDays > 0
                   const isChecked = selectedIds.includes(partner.id)
-                  const cleanTerritory = normalizeTerritoryName(partner.territory)
+                  const cleanTerritory = formatCleanTerritoryLabel(partner.territory, partner.district)
                   const waUrl = partner.phone
                     ? buildWhatsAppUrl(
                         partner.phone,
-                        `Namaste ${partner.name}, checking in from Madrosc Pharma regarding your orders and latest Rate List.`,
+                        partner.overdueAmount > 0 && partner.billedThisMonth <= 0
+                          ? `Namaste ${partner.name}, checking in from Madrosc Pharma. Pending balance is ${formatINR(partner.overdueAmount)}. Please share UTR so we can dispatch your ${currentMonthLabel} order.`
+                          : `Namaste ${partner.name}, checking in from Madrosc Pharma regarding your ${currentMonthLabel} order and latest Rate List.`,
                       )
                     : null
 
@@ -687,8 +824,10 @@ function TrajectorySparkline({ partner }: { partner: FranchisePartner }) {
           {partner.daysSinceLastOrder === null
             ? 'No orders'
             : partner.isSilentChurnRisk
-              ? 'Silent churn'
-              : `Avg ${formatLakh(partner.avg6MoSales)}`}
+              ? `Avg ${formatLakh(partner.avg6MoSales)} · Silent churn`
+              : partner.billedThisMonth <= 0 && partner.lastOrderMonthLabel
+                ? `Last: ${partner.lastOrderMonthLabel} · Avg ${formatLakh(partner.avg6MoSales)}`
+                : `Avg ${formatLakh(partner.avg6MoSales)}`}
         </span>
       </div>
     </div>

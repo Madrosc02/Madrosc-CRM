@@ -103,6 +103,17 @@ import {
 } from '../lib/partnerTrajectory';
 import { extractPartnerMeta } from '../lib/partnerMetadata';
 import {
+  computeZeroBilledSummary,
+  formatCleanTerritoryLabel,
+  formatShortMonthYear,
+  isPartnerSilentChurnRisk,
+  matchesZeroBilledSegment,
+  resolvePartnerCurrentMtd,
+  sortZeroBilledPartners,
+  type ZeroBilledSegment,
+  type ZeroBilledSortPreset,
+} from '../lib/zeroBilledHelpers';
+import {
   type ExecutiveRole,
   getExecutiveQuotas,
   getExecutiveRoles,
@@ -542,6 +553,8 @@ const Dashboard: React.FC = () => {
   const [activePreset, setActivePreset] = useState<string>('default');
   // Default worklist tab to 'needs-action' so urgent work surfaces first
   const [worklistTab, setWorklistTab] = useState<WorklistTab>('needs-action');
+  const [zeroBilledSegment, setZeroBilledSegment] = useState<ZeroBilledSegment>('all');
+  const [zeroBilledSort, setZeroBilledSort] = useState<ZeroBilledSortPreset>('risk');
   const [trendRange, setTrendRange] = useState<TrendRange>('1y');
   const [activeSelection, setActiveSelection] = useState<DashboardSelection | null>(null);
   const [matrixViewMode, setMatrixViewMode] = useState<MatrixViewMode>('territory');
@@ -860,12 +873,15 @@ const Dashboard: React.FC = () => {
     [scopedCustomers],
   );
 
+  // Use reconciled dated orders as authoritative MTD whenever dated sales/invoices exist,
+  // preventing stale cached customers.sales_this_month from leaking last month into a new month.
+  const hasAnyDatedOrders = sales.length > 0 || invoices.length > 0;
   const authoritativeSales = useMemo(() => {
     if (filters.period === 'this-month') {
-      return customerMtdTotal > 0 ? customerMtdTotal : periodLedgerStats.sum;
+      return hasAnyDatedOrders ? periodLedgerStats.sum : customerMtdTotal;
     }
     return periodLedgerStats.sum;
-  }, [filters.period, customerMtdTotal, periodLedgerStats.sum]);
+  }, [filters.period, hasAnyDatedOrders, customerMtdTotal, periodLedgerStats.sum]);
 
   const monthlyTarget = userSettings?.monthlyRevenueTarget || 5000000;
   const fullPortfolioBaseline = useMemo(
@@ -923,7 +939,7 @@ const Dashboard: React.FC = () => {
     [reconciledScopedSales, scopedMonthlyTarget, dayOfMonth],
   );
   const targetToDate = seasonalPacing.targetToDate;
-  const currentMtdBilled = customerMtdTotal > 0 ? customerMtdTotal : periodLedgerStats.sum;
+  const currentMtdBilled = hasAnyDatedOrders ? periodLedgerStats.sum : customerMtdTotal;
   const remainingToTarget = Math.max(0, scopedMonthlyTarget - currentMtdBilled);
   const paceDivisorDays = remainingDaysAfterToday > 0 ? remainingDaysAfterToday : 1;
   const requiredDailyRunRate = remainingToTarget / paceDivisorDays;
@@ -968,6 +984,19 @@ const Dashboard: React.FC = () => {
       });
 
     const salesByCustomer = new Map<string, Sale[]>();
+    const territoryIds = new Set(territoryDivisionCustomers.map((c) => c.id));
+    const reconciledTerritoryOrders = buildReconciledOrders(sales, invoices, territoryIds);
+    const reconciledOrdersByCustomer = new Map<string, Sale[]>();
+    reconciledTerritoryOrders.forEach((o) => {
+      if (Number.isNaN(o.dateObj.getTime()) || o.dateObj > cutoffEnd) return;
+      const list = reconciledOrdersByCustomer.get(o.customerId) || [];
+      list.push({ id: o.id, customerId: o.customerId, amount: o.amount, date: o.date });
+      reconciledOrdersByCustomer.set(o.customerId, list);
+    });
+    const currentMonthStart = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), 1, 0, 0, 0, 0);
+    const prevMonthStart = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth() - 1, 1, 0, 0, 0, 0);
+    const prevMonthEnd = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth(), 0, 23, 59, 59, 999);
+
     sales.forEach((s) => {
       const list = salesByCustomer.get(s.customerId) || [];
       list.push(s);
@@ -1012,17 +1041,24 @@ const Dashboard: React.FC = () => {
           }
         }
 
-        const custSales = salesByCustomer.get(c.id) || [];
-        // Derive TRUE order recency BEFORE overdueAmount so real 30+ day unpaid balances NEVER hide as "—"!
+        const custSales = reconciledOrdersByCustomer.get(c.id) || [];
+        // Derive TRUE order recency & current-month MTD from reconciled dated orders (zero stale Dec->Jan leak!)
         let latestRealOrderDate: string | null = null;
         let latestRealOrderMs = -Infinity;
+        let ledgerCurrentMtd = 0;
+        let prevMonthBilled = 0;
         for (const s of custSales) {
-          if ((Number(s.amount) || 0) <= 0 || !s.date) continue;
-          const ms = parseLocalDate(s.date).getTime();
-          if (!Number.isNaN(ms) && ms > latestRealOrderMs) {
+          const amt = Number(s.amount) || 0;
+          if (amt <= 0 || !s.date) continue;
+          const sd = parseLocalDate(s.date);
+          const ms = sd.getTime();
+          if (Number.isNaN(ms)) continue;
+          if (ms > latestRealOrderMs) {
             latestRealOrderMs = ms;
             latestRealOrderDate = s.date;
           }
+          if (sd >= currentMonthStart && sd <= cutoffEnd) ledgerCurrentMtd += amt;
+          if (sd >= prevMonthStart && sd <= prevMonthEnd) prevMonthBilled += amt;
         }
         for (const inv of custInvoices) {
           if ((Number(inv.totalAmount) || 0) <= 0 || !inv.date) continue;
@@ -1032,13 +1068,23 @@ const Dashboard: React.FC = () => {
             latestRealOrderDate = inv.date;
           }
         }
+        const mtdResolved = resolvePartnerCurrentMtd({
+          cachedSalesThisMonth: Number(c.salesThisMonth) || 0,
+          cachedLastOrderDate: c.lastOrderDate,
+          reconciledOrdersCount: custSales.length,
+          ledgerCurrentMtd,
+          monthStart: currentMonthStart,
+          cutoffEnd,
+        });
+        const billedThisMonth = mtdResolved.billedThisMonth;
         const computedRecencyDays = latestRealOrderDate
           ? computeDaysSinceOrderDate(latestRealOrderDate, cutoffEnd)
-          : (Number(c.salesThisMonth) || 0) > 0
+          : billedThisMonth > 0
             ? (c.daysSinceLastOrder ?? null)
             : null;
         const customerForTrajectory: Customer = {
           ...c,
+          salesThisMonth: billedThisMonth,
           daysSinceLastOrder: computedRecencyDays,
         };
 
@@ -1052,16 +1098,20 @@ const Dashboard: React.FC = () => {
                 : 0;
 
         const traj = computePartnerTrajectory(customerForTrajectory, custSales, cutoffEnd, tierThresholds);
-        const billedThisMonth = Number(c.salesThisMonth) || 0;
         const avg6MoSales = Number(c.avg6MoSales) || 0;
         const monthlyTrajectory: PartnerMonthlyPoint[] = traj.monthlyTrajectory6m.map((m) => ({
           label: m.label,
           amount: m.amount,
           isPartial: m.isPartial,
         }));
-        const isSilentChurnRisk =
-          c.tier !== 'Dead' &&
-          (traj.cohort === 'Slipping' || (traj.cohort === 'At-Risk' && avg6MoSales >= 50000));
+        const isSilentChurnRisk = isPartnerSilentChurnRisk({
+          tier: c.tier,
+          cohort: traj.cohort,
+          daysSinceLastOrder: computedRecencyDays,
+          rolling3mAvg: traj.rolling3mAvg,
+          avg6MoSales,
+          hasAnyDatedOrder: latestRealOrderDate !== null,
+        });
 
         const hasCreditHold =
           c.flag === 'Red' || (c.tags || []).some((t) => String(t ?? '').toLowerCase().includes('credit hold'));
@@ -1074,7 +1124,7 @@ const Dashboard: React.FC = () => {
           Boolean(taskInfo) ||
           !owner ||
           isSilentChurnRisk ||
-          (c.salesThisMonth === 0 && computedRecencyDays !== null && computedRecencyDays >= 30);
+          (billedThisMonth <= 0 && computedRecencyDays !== null && computedRecencyDays >= 30);
 
         const cls = classifyCustomerAccount(customerForTrajectory, overdueAmount, owner, traj.cohort, isSilentChurnRisk);
 
@@ -1087,6 +1137,9 @@ const Dashboard: React.FC = () => {
           district: c.district,
           division: c.monopolyStatus || 'Non-Monopoly',
           billedThisMonth,
+          prevMonthBilled: Math.round(prevMonthBilled),
+          staleCachedMtdAmount: mtdResolved.staleCachedDiffers ? Number(c.salesThisMonth) || 0 : undefined,
+          lastOrderMonthLabel: formatShortMonthYear(latestRealOrderDate),
           avg6MoSales,
           daysSinceLastOrder: computedRecencyDays,
           lastOrderDate: latestRealOrderDate,
@@ -1351,15 +1404,18 @@ const Dashboard: React.FC = () => {
     dayOfMonth,
   ]);
 
-  const partnerActivityDots = useMemo(
-    () => computePartnerActivityDots(scopedCustomers),
-    [scopedCustomers],
-  );
+  const partnerActivityDots = useMemo(() => {
+    const mtdMap = new Map(allPartners.map((p) => [p.id, p.billedThisMonth]));
+    const liveCustomers = scopedCustomers.map((c) =>
+      mtdMap.has(c.id) ? { ...c, salesThisMonth: mtdMap.get(c.id) ?? 0 } : c,
+    );
+    return computePartnerActivityDots(liveCustomers);
+  }, [scopedCustomers, allPartners]);
 
   const kpis: KpiMetric[] = useMemo(() => {
     const receivablesCount = allPartners.filter((p) => p.outstanding > 0).length;
     const overdueCount = allPartners.filter((p) => p.overdueAmount > 0).length;
-    const activeCount = scopedCustomers.filter((c) => (c.salesThisMonth || 0) > 0).length;
+    const activeCount = allPartners.filter((p) => p.billedThisMonth > 0).length;
     const targetPct = scopedMonthlyTarget > 0 ? (authoritativeSales / scopedMonthlyTarget) * 100 : 0;
 
     const ledgerNote =
@@ -1451,27 +1507,33 @@ const Dashboard: React.FC = () => {
     );
   };
 
-  const worklistCounts: WorklistCounts = useMemo(() => {
+  const searchedPartners = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const searched = allPartners.filter((p) => matchesSearch(p, q));
+    return allPartners.filter((p) => matchesSearch(p, q));
+  }, [allPartners, searchQuery]);
+
+  const zeroBilledSummary = useMemo(
+    () => computeZeroBilledSummary(searchedPartners),
+    [searchedPartners],
+  );
+
+  const worklistCounts: WorklistCounts = useMemo(() => {
     return {
-      'needs-action': searched.filter((p) => p.needsAction).length,
-      'my-work': searched.filter(
+      'needs-action': searchedPartners.filter((p) => p.needsAction).length,
+      'my-work': searchedPartners.filter(
         (p) => Boolean(p.owner && currentUserName && p.owner.toLowerCase().includes(currentUserName)),
       ).length,
-      unassigned: searched.filter((p) => !p.owner).length,
-      'overdue-ar': searched.filter((p) => p.overdueAmount > 0).length,
-      'past-due': searched.filter((p) => Boolean(p.hasLateCallback)).length,
-      cooling: searched.filter((p) => p.isSilentChurnRisk).length,
-      'zero-billed': searched.filter((p) => p.billedThisMonth <= 0).length,
-      all: searched.length,
+      unassigned: searchedPartners.filter((p) => !p.owner).length,
+      'overdue-ar': searchedPartners.filter((p) => p.overdueAmount > 0).length,
+      'past-due': searchedPartners.filter((p) => Boolean(p.hasLateCallback)).length,
+      cooling: searchedPartners.filter((p) => p.isSilentChurnRisk).length,
+      'zero-billed': searchedPartners.filter((p) => p.billedThisMonth <= 0).length,
+      all: searchedPartners.length,
     };
-  }, [allPartners, searchQuery, currentUserName]);
+  }, [searchedPartners, currentUserName]);
 
   const visiblePartners = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return allPartners.filter((p) => {
-      if (!matchesSearch(p, q)) return false;
+    const base = searchedPartners.filter((p) => {
       // P1 FIX: Use the exact same FIFO aging bucket assignment map as ReceivablesAgingCard!
       if (activeAgingBucket) {
         if (p.outstanding <= 0) return false;
@@ -1484,10 +1546,22 @@ const Dashboard: React.FC = () => {
       if (worklistTab === 'overdue-ar') return p.overdueAmount > 0;
       if (worklistTab === 'past-due') return Boolean(p.hasLateCallback);
       if (worklistTab === 'cooling') return p.isSilentChurnRisk;
-      if (worklistTab === 'zero-billed') return p.billedThisMonth <= 0;
+      if (worklistTab === 'zero-billed') return matchesZeroBilledSegment(p, zeroBilledSegment);
       return true;
     });
-  }, [allPartners, worklistTab, searchQuery, currentUserName, activeAgingBucket, receivablesAging.bucketKeyByCustomerId]);
+    if (worklistTab === 'zero-billed') {
+      return sortZeroBilledPartners(base, zeroBilledSort);
+    }
+    return base;
+  }, [
+    searchedPartners,
+    worklistTab,
+    zeroBilledSegment,
+    zeroBilledSort,
+    currentUserName,
+    activeAgingBucket,
+    receivablesAging.bucketKeyByCustomerId,
+  ]);
 
   const attentionItems: AttentionItem[] = useMemo(() => {
     const customerById = new Map<string, Customer>();
@@ -2624,7 +2698,9 @@ const Dashboard: React.FC = () => {
     (filters.dlStatus !== 'all' ? 1 : 0);
 
   const prevMonthShort = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth() - 1, 1).toLocaleDateString('en-US', { month: 'short' });
-  const activePartnersCount = scopedCustomers.filter((c) => (c.salesThisMonth || 0) > 0).length;
+  const prevMonthFullLabel = new Date(cutoffEnd.getFullYear(), cutoffEnd.getMonth() - 1, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+  const currentMonthFullLabel = cutoffEnd.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+  const activePartnersCount = allPartners.filter((p) => p.billedThisMonth > 0).length;
   const overduePartnersCount = allPartners.filter((p) => p.overdueAmount > 0).length;
   const receivablesPartnersCount = allPartners.filter((p) => p.outstanding > 0).length;
   const silentChurnPartnersCount = allPartners.filter((p) => p.isSilentChurnRisk).length;
@@ -3671,6 +3747,14 @@ const Dashboard: React.FC = () => {
                 searchQuery={searchQuery}
                 isRouting={isRoutingUnassigned}
                 assignableOwners={assignableOwners}
+                zeroBilledSummary={zeroBilledSummary}
+                zeroBilledSegment={zeroBilledSegment}
+                onZeroBilledSegmentChange={setZeroBilledSegment}
+                zeroBilledSort={zeroBilledSort}
+                onZeroBilledSortChange={setZeroBilledSort}
+                currentMonthLabel={currentMonthFullLabel}
+                prevMonthLabel={prevMonthFullLabel}
+                dayOfMonth={dayOfMonth}
                 onBulkAssignOwner={handleBulkAssignOwner}
                 onTabChange={setWorklistTab}
                 onRowClick={(partner) => openPartnerSidePanel(partner.id, 'overview')}

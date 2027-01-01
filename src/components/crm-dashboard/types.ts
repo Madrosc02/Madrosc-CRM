@@ -261,6 +261,9 @@ export interface FranchisePartner {
   district?: string
   division: string
   billedThisMonth: number
+  prevMonthBilled?: number
+  staleCachedMtdAmount?: number
+  lastOrderMonthLabel?: string | null
   avg6MoSales: number
   daysSinceLastOrder: number | null
   overdueAmount: number
