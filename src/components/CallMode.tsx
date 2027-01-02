@@ -1,9 +1,11 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { LayoutGrid, MapPin, Package, PhoneCall, RotateCcw, X } from 'lucide-react';
+import { FileSpreadsheet, LayoutGrid, MapPin, Package, PhoneCall, RotateCcw, X } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { useAuth } from '../contexts/AuthContext';
+import { useLeads } from '../contexts/LeadsContext';
 import { useToast } from '../contexts/ToastContext';
+import { useUserPermissions } from '../hooks/useUserPermissions';
 import { useNotifications } from './notifications/GlobalNotificationCenter';
 import { resolveResumeQueueIndex, useCallModeSession } from '../hooks/useCallModeSession';
 import {
@@ -49,16 +51,35 @@ import {
     upsertStructuredTag,
 } from '../lib/partnerMetadata';
 import { fetchRemarksByIds, setRemarkPinnedStatus } from '../services/api';
+import { logCrmActivity } from '../services/activityLogger';
+import { openProformaPrintWindow } from '../lib/proformaPrint';
+import { getEnterpriseSettings } from '../lib/workspace';
+import {
+    buildPartnerWhatsAppText,
+    exportPartnerProformaXlsx,
+    filterProformasByWorkspace,
+} from '../lib/partnerProforma';
+import { computeEntityProformaMetrics } from '../lib/callModeProformaHelpers';
+import { getProformaTerritoryFromRecord } from '../lib/proformaCommandHub';
+import {
+    CallModeProformasPanel,
+    PendingProformaCalloutBar,
+} from './proforma/CallModeProformasPanel';
+import {
+    ProformaAlterationModal,
+    type ProformaAlterationSubPane,
+} from './proforma/ProformaAlterationModal';
+import { ConvertPiToSaleModal } from './proforma/ConvertPiToSaleModal';
 import { buildWhatsAppUrl } from '../utils';
 import { formatDisplayDate, formatINR } from './crm-dashboard/format';
-import type { Product, Quote, QuoteItem, Remark } from '../types';
+import type { LeadProforma, Product, Quote, QuoteItem, Remark } from '../types';
 import {
     buildStateFilterOptions,
     indianStatesAndDistricts,
     resolveMasterStateName,
 } from '../data/indianStatesAndDistricts';
 
-type CallWorkspaceTab = 'overview' | 'billing-history' | 'activity' | 'territory';
+type CallWorkspaceTab = 'overview' | 'billing-history' | 'activity' | 'proformas' | 'territory';
 
 const QUEUE_LABELS: Record<string, string> = {
     All: 'Overdue & Reorder Queue',
@@ -82,6 +103,8 @@ const CallMode: React.FC = () => {
         tasks,
         quotes,
         healthSummaries,
+        userSettings,
+        isDemoMode,
         loading,
         addRemark,
         updateCustomer,
@@ -91,9 +114,25 @@ const CallMode: React.FC = () => {
         openDetailModal,
         openCommandPalette,
     } = useApp();
-    const { user, userRole } = useAuth();
+    const { user, userRole, userDisplayName } = useAuth();
+    const { isSuperAdmin } = useUserPermissions();
+    const {
+        leadProformas,
+        cancelLeadProforma,
+        markLeadProformaConverted,
+        convertPartnerProformaToSale,
+        purgeLeadProforma,
+    } = useLeads();
     const { addToast } = useToast();
     const { openSmartTaskModal } = useNotifications();
+    const actorName = userDisplayName || user?.email?.split('@')[0] || 'Executive';
+    const company = useMemo(
+        () => ({
+            ...getEnterpriseSettings().company,
+            ...(userSettings?.enterpriseSettings?.company || {}),
+        }),
+        [userSettings],
+    );
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
     const requestedCustomerId = searchParams.get('customerId');
@@ -138,6 +177,16 @@ const CallMode: React.FC = () => {
     const [isSendingQuoteWa, setIsSendingQuoteWa] = useState(false);
     const [extraPinnedRemarks, setExtraPinnedRemarks] = useState<Record<string, Remark>>({});
     const attemptedPinnedIdsRef = useRef<Set<string>>(new Set());
+    const [alterationState, setAlterationState] = useState<{
+        proforma: LeadProforma;
+        subPane: ProformaAlterationSubPane;
+    } | null>(null);
+    const [convertPiTarget, setConvertPiTarget] = useState<LeadProforma | null>(null);
+
+    const partnerProformasAll = useMemo(
+        () => filterProformasByWorkspace(leadProformas, 'partner_crm'),
+        [leadProformas],
+    );
     const [transportEditTrigger, setTransportEditTrigger] = useState(0);
 
     const availableOwners = useMemo(() => getAvailableExecutives(customers), [customers]);
@@ -328,6 +377,46 @@ const CallMode: React.FC = () => {
     }, [activeCustomerId, filteredCustomers, customers]);
 
     const currentCustomer = directDetourCustomer || filteredCustomers[resolvedIndex];
+
+    const customerProformas = useMemo(
+        () =>
+            currentCustomer
+                ? partnerProformasAll
+                      .filter((p) => p.customerId === currentCustomer.id)
+                      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+                : [],
+        [partnerProformasAll, currentCustomer],
+    );
+
+    const customerProformaMetrics = useMemo(
+        () => computeEntityProformaMetrics(customerProformas),
+        [customerProformas],
+    );
+
+    const handleDownloadProformaPdf = useCallback(
+        (pf: LeadProforma) => {
+            const opened = openProformaPrintWindow({
+                proforma: pf,
+                company,
+                isPendingApprovalWatermark: pf.status === 'Pending Approval',
+                generatedBy: actorName,
+                generatedByEmail: user?.email || '',
+                generatedByRole: userRole || 'executive',
+            });
+            if (!opened) {
+                addToast('Popup blocked — allow popups for this site to download PDF.', 'error');
+            }
+        },
+        [company, actorName, user?.email, userRole, addToast],
+    );
+
+    const handleModifyProforma = useCallback(
+        (pf: LeadProforma) => {
+            setAlterationState(null);
+            navigate(`/proforma?customerId=${pf.customerId || currentCustomer?.id || ''}&proformaId=${pf.id}`);
+        },
+        [navigate, currentCustomer?.id],
+    );
     const activeDetour = useMemo(() => {
         const ctx = readCallDetourContext();
         if (!ctx || ctx.targetEntityType !== 'customer') return null;
@@ -1100,6 +1189,7 @@ const CallMode: React.FC = () => {
                             onGenerateProforma={() =>
                                 navigate(`/proforma?customerId=${currentCustomer.id}`)
                             }
+                            pendingProformaCount={customerProformaMetrics.openCount}
                             onOpenLedger={() =>
                                 navigate(`/ledger/${currentCustomer.id}`)
                             }
@@ -1168,6 +1258,42 @@ const CallMode: React.FC = () => {
                         <button
                             type="button"
                             role="tab"
+                            aria-selected={activeTab === 'proformas'}
+                            onClick={() => setActiveTab('proformas')}
+                            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                                activeTab === 'proformas'
+                                    ? 'bg-primary text-primary-foreground shadow-xs'
+                                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                            }`}
+                        >
+                            <FileSpreadsheet className="h-3.5 w-3.5" />
+                            Proformas
+                            {(customerProformaMetrics.openCount > 0 || customerProformas.length > 0) && (
+                                <span
+                                    title={
+                                        customerProformaMetrics.openCount > 0
+                                            ? `${customerProformaMetrics.openCount} pending proforma(s)`
+                                            : `${customerProformas.length} proforma(s)`
+                                    }
+                                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums ${
+                                        customerProformaMetrics.openCount > 0
+                                            ? activeTab === 'proformas'
+                                                ? 'bg-amber-400 text-slate-950'
+                                                : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                            : activeTab === 'proformas'
+                                                ? 'bg-white/20 text-white'
+                                                : 'bg-muted text-foreground'
+                                    }`}
+                                >
+                                    {customerProformaMetrics.openCount > 0
+                                        ? `${customerProformaMetrics.openCount} pending`
+                                        : customerProformas.length}
+                                </span>
+                            )}
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
                             aria-selected={activeTab === 'territory'}
                             onClick={() => setActiveTab('territory')}
                             className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
@@ -1194,11 +1320,23 @@ const CallMode: React.FC = () => {
                 </div>
 
                 {activeTab === 'overview' && (
-                    <div
-                        className={`mx-auto grid w-full max-w-[1680px] grid-cols-1 gap-4 xl:grid-cols-[minmax(310px,31%)_minmax(0,1fr)] items-start transition-all duration-200 pb-6 ${
-                            isAnimating ? 'opacity-0 translate-x-3' : 'opacity-100 translate-x-0'
-                        }`}
-                    >
+                    <div className="mx-auto w-full max-w-[1680px] space-y-3.5 pb-6">
+                        {currentCustomer && customerProformaMetrics.openCount > 0 && (
+                            <PendingProformaCalloutBar
+                                workspaceMode="partner_crm"
+                                proformas={customerProformas}
+                                onView={(pf) => setAlterationState({ proforma: pf, subPane: 'preview' })}
+                                onModify={handleModifyProforma}
+                                onDownloadPdf={handleDownloadProformaPdf}
+                                onCancel={(pf) => setAlterationState({ proforma: pf, subPane: 'cancel' })}
+                                onOpenAllTab={() => setActiveTab('proformas')}
+                            />
+                        )}
+                        <div
+                            className={`grid w-full grid-cols-1 gap-4 xl:grid-cols-[minmax(310px,31%)_minmax(0,1fr)] items-start transition-all duration-200 ${
+                                isAnimating ? 'opacity-0 translate-x-3' : 'opacity-100 translate-x-0'
+                            }`}
+                        >
                         {/* Left Column (31%): Natural Flowing Dossier (No Trapped Inner Scrollbars) */}
                         <div ref={leftScrollRef} className="min-w-0">
                             <CallModeLeftColumn
@@ -1270,6 +1408,23 @@ const CallMode: React.FC = () => {
                                 />
                             </div>
                         </div>
+                    </div>
+                    </div>
+                )}
+
+                {activeTab === 'proformas' && currentCustomer && (
+                    <div className="mx-auto w-full max-w-[1680px] pb-6">
+                        <CallModeProformasPanel
+                            workspaceMode="partner_crm"
+                            entityName={currentCustomer.firmName || currentCustomer.name}
+                            proformas={customerProformas}
+                            onCreateNew={() => navigate(`/proforma?customerId=${currentCustomer.id}`)}
+                            onView={(pf) => setAlterationState({ proforma: pf, subPane: 'preview' })}
+                            onModify={handleModifyProforma}
+                            onDownloadPdf={handleDownloadProformaPdf}
+                            onCancel={(pf) => setAlterationState({ proforma: pf, subPane: 'cancel' })}
+                            onOpenHub={(pf) => setAlterationState({ proforma: pf, subPane: 'hub' })}
+                        />
                     </div>
                 )}
 
@@ -1408,6 +1563,100 @@ const CallMode: React.FC = () => {
                     }}
                 />
             )}
+
+            {/* Proforma View / Modify / Export / Cancel / Convert Hub */}
+            <ProformaAlterationModal
+                workspaceMode="partner_crm"
+                proforma={alterationState?.proforma || null}
+                initialSubPane={alterationState?.subPane || 'hub'}
+                company={company}
+                isSuperAdmin={isSuperAdmin}
+                onClose={() => setAlterationState(null)}
+                onModify={handleModifyProforma}
+                onDuplicateSameParty={(pf) => {
+                    setAlterationState(null);
+                    navigate(
+                        `/proforma?customerId=${pf.customerId || currentCustomer?.id || ''}&proformaId=${pf.id}&clone=1`,
+                    );
+                }}
+                onDuplicateDifferentParty={(pf) => {
+                    setAlterationState(null);
+                    navigate(`/proforma?proformaId=${pf.id}&clone=1`);
+                    addToast('Proforma cloned — click the party header to pick a different client.', 'info');
+                }}
+                onDownloadPdf={handleDownloadProformaPdf}
+                onExportExcel={async (pf) => {
+                    try {
+                        await exportPartnerProformaXlsx(pf, company);
+                        addToast('Excel proforma downloaded.', 'success');
+                    } catch {
+                        addToast('Could not generate Excel file.', 'error');
+                    }
+                }}
+                onShareWhatsApp={async (pf) => {
+                    try {
+                        const text = buildPartnerWhatsAppText(pf, company);
+                        await navigator.clipboard.writeText(text);
+                        addToast('WhatsApp quote copied (Rate & MRP only).', 'success');
+                    } catch {
+                        addToast('Clipboard permission denied.', 'error');
+                    }
+                }}
+                onOpenConvertToSale={(pf) => {
+                    setAlterationState(null);
+                    setConvertPiTarget(pf);
+                }}
+                onOpenPartyLedger={(customerId) => {
+                    setAlterationState(null);
+                    navigate(`/ledger/${customerId}`);
+                }}
+                onMarkConverted={async (pf, billNo) => {
+                    const updated = await markLeadProformaConverted(pf.id, billNo);
+                    setAlterationState({ proforma: updated, subPane: 'hub' });
+                    if (!isDemoMode) {
+                        void logCrmActivity({
+                            workspace: 'partner_crm',
+                            actionType: 'proforma_generated',
+                            entityType: 'proforma',
+                            entityId: updated.id,
+                            entityName: updated.billToFirm,
+                            districtState: getProformaTerritoryFromRecord(updated),
+                            outcome: `Converted (${billNo})`,
+                            summaryText: `${updated.proformaNumber} converted to Marg Bill ${billNo}`,
+                            metadata: { amount_inr: updated.grandTotal, marg_bill_no: billNo },
+                        }).catch(() => {});
+                    }
+                    addToast(`Marked ${updated.proformaNumber} converted (#${billNo})`, 'success');
+                }}
+                onCancelProforma={async (pf, reason) => {
+                    const updated = await cancelLeadProforma(pf.id, reason);
+                    setAlterationState({ proforma: updated, subPane: 'hub' });
+                    addToast(`Cancelled ${updated.proformaNumber} (number preserved for audit)`, 'info');
+                }}
+                onDeletePermanent={async (pf) => {
+                    await purgeLeadProforma(pf.id);
+                    setAlterationState(null);
+                    addToast(`Permanently deleted ${pf.proformaNumber}`, 'success');
+                }}
+            />
+
+            <ConvertPiToSaleModal
+                isOpen={Boolean(convertPiTarget)}
+                proforma={convertPiTarget}
+                onClose={() => setConvertPiTarget(null)}
+                onConfirm={async (params) => {
+                    const res = await convertPartnerProformaToSale(params);
+                    addToast(
+                        `Converted ${res.proformaNo || 'PI'} to Sale · Booked to Party Ledger`,
+                        'success',
+                    );
+                    return res;
+                }}
+                onOpenPartyLedger={(customerId) => {
+                    setConvertPiTarget(null);
+                    navigate(`/ledger/${customerId}`);
+                }}
+            />
         </div>
     );
 };

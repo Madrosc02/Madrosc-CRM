@@ -1,14 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BellOff,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   ExternalLink,
+  History,
   MessageCircle,
   Phone,
   PhoneCall,
+  Pin,
   X,
   Zap,
 } from 'lucide-react';
@@ -18,10 +22,16 @@ import { useLeads } from '../../contexts/LeadsContext';
 import { useToast } from '../../contexts/ToastContext';
 import { UNIFIED_CALL_OUTCOMES } from '../../lib/leadsEngine';
 import { formatActivityRemark, type ActivityOutcome } from '../../lib/activityTelemetry';
+import {
+  buildCustomerRemarkHistory,
+  buildLeadRemarkHistory,
+  type CallbackHistoryTone,
+} from '../../lib/callbackRemarkHistory';
 import { extractOwnerTag } from '../../lib/pacingAndRouting';
 import { buildWhatsAppUrl } from '../../utils';
 import { updateCustomerNextFollowUp } from '../../services/api';
-import { updateLeadFollowupMeta } from '../../services/leadsApi';
+import { fetchLeadActivitiesForLead, updateLeadFollowupMeta } from '../../services/leadsApi';
+import type { LeadActivity, Remark } from '../../types';
 import {
   closeSupersededCallbackTasks,
   completeSmartTask,
@@ -73,6 +83,17 @@ const PARTNER_OUTCOMES: { value: ActivityOutcome; label: string; suggestFollowUp
   { value: 'NoAnswer', label: 'No Answer', suggestFollowUp: true, days: 1 },
 ];
 
+const OUTCOME_TONE_CLASSES: Record<CallbackHistoryTone, string> = {
+  emerald:
+    'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70',
+  blue:
+    'bg-blue-50 text-blue-700 border-blue-200/80 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800/70',
+  amber:
+    'bg-amber-50 text-amber-800 border-amber-200/80 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/70',
+  neutral:
+    'bg-slate-100 text-slate-700 border-slate-200/80 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+};
+
 export const QuickCallbackHandlerModal: React.FC<QuickCallbackHandlerModalProps> = ({
   target,
   nearbyCountForSlot,
@@ -82,8 +103,8 @@ export const QuickCallbackHandlerModal: React.FC<QuickCallbackHandlerModalProps>
   onDismissed,
   onOpenFullScreen,
 }) => {
-  const { customers, addRemark } = useApp();
-  const { leads, logLeadCall, rescheduleLeadFollowup } = useLeads();
+  const { customers, remarks, getRemarksForCustomer, addRemark, isDemoMode } = useApp();
+  const { leads, leadActivities, logLeadCall, rescheduleLeadFollowup } = useLeads();
   const { user, userDisplayName } = useAuth();
   const { addToast } = useToast();
 
@@ -100,6 +121,17 @@ export const QuickCallbackHandlerModal: React.FC<QuickCallbackHandlerModalProps>
   );
   const [saving, setSaving] = useState(false);
   const [copiedPhone, setCopiedPhone] = useState(false);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [fetchedCustomerRemarks, setFetchedCustomerRemarks] = useState<{
+    entityId: string;
+    rows: Remark[];
+  } | null>(null);
+  const [fetchedLeadActivities, setFetchedLeadActivities] = useState<{
+    entityId: string;
+    rows: LeadActivity[];
+  } | null>(null);
+  const historyScrollRef = useRef<HTMLDivElement | null>(null);
 
   const isLead = target?.entityType === 'lead';
   const isCustomer = target?.entityType === 'customer';
@@ -125,7 +157,81 @@ export const QuickCallbackHandlerModal: React.FC<QuickCallbackHandlerModalProps>
     setNextDateTime(buildFutureLocalDateTime({ daysFromToday: 1, hour: 11, minute: 0 }));
     setSaving(false);
     setCopiedPhone(false);
+    setHistoryExpanded(false);
+    if (historyScrollRef.current) {
+      historyScrollRef.current.scrollTop = 0;
+    }
   }, [target?.dedupeKey, target?.entityId]);
+
+  // Fetch full remark/activity history for the active party (bypasses global 500-row cap on Partner CRM remarks)
+  useEffect(() => {
+    if (!target || isDemoMode || (!isCustomer && !isLead) || !target.entityId) {
+      setLoadingHistory(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingHistory(true);
+
+    const run = async () => {
+      try {
+        if (isCustomer) {
+          const rows = await getRemarksForCustomer(target.entityId);
+          if (!cancelled) {
+            setFetchedCustomerRemarks({ entityId: target.entityId, rows });
+          }
+        } else if (isLead) {
+          const rows = await fetchLeadActivitiesForLead(target.entityId);
+          if (!cancelled) {
+            setFetchedLeadActivities({ entityId: target.entityId, rows });
+          }
+        }
+      } catch {
+        // Keep in-memory history visible silently if offline or transiently failing
+      } finally {
+        if (!cancelled) {
+          setLoadingHistory(false);
+        }
+      }
+    };
+
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [target?.dedupeKey, target?.entityType, target?.entityId, isCustomer, isLead, isDemoMode, getRemarksForCustomer]);
+
+  const historyItems = useMemo(() => {
+    if (!target || !target.entityId) return [];
+    if (isCustomer) {
+      const freshRows =
+        fetchedCustomerRemarks?.entityId === target.entityId ? fetchedCustomerRemarks.rows : [];
+      return buildCustomerRemarkHistory({
+        inMemoryRemarks: remarks,
+        fetchedRemarks: freshRows,
+        customerId: target.entityId,
+        pinnedRemarkIds: customerObj?.pinnedRemarkIds,
+      });
+    }
+    if (isLead) {
+      const freshRows =
+        fetchedLeadActivities?.entityId === target.entityId ? fetchedLeadActivities.rows : [];
+      return buildLeadRemarkHistory({
+        inMemoryActivities: leadActivities,
+        fetchedActivities: freshRows,
+        leadId: target.entityId,
+      });
+    }
+    return [];
+  }, [
+    target,
+    isCustomer,
+    isLead,
+    remarks,
+    leadActivities,
+    fetchedCustomerRemarks,
+    fetchedLeadActivities,
+    customerObj?.pinnedRemarkIds,
+  ]);
 
   useEffect(() => {
     if (!target) return;
@@ -640,6 +746,124 @@ export const QuickCallbackHandlerModal: React.FC<QuickCallbackHandlerModalProps>
             </span>
             <span>{lastNote}</span>
           </div>
+
+          {/* Scrollable Remark History (shows ~2 remarks clearly, scroll for all) */}
+          {(isLead || isCustomer) && (
+            <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 overflow-hidden">
+              <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-200/80 dark:border-slate-700/80 bg-white/85 dark:bg-slate-900/65">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <History className="size-3 text-slate-500 dark:text-slate-400 shrink-0" />
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 truncate">
+                    Remark History
+                  </span>
+                  <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300 tabular-nums shrink-0">
+                    {historyItems.length}
+                  </span>
+                  {loadingHistory && historyItems.length > 0 && (
+                    <span className="text-[9.5px] font-medium text-slate-400 dark:text-slate-500">
+                      Syncing…
+                    </span>
+                  )}
+                </div>
+                {historyItems.length > 2 && (
+                  <button
+                    type="button"
+                    onClick={() => setHistoryExpanded((prev) => !prev)}
+                    className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                  >
+                    {historyExpanded ? (
+                      <>
+                        Collapse <ChevronUp className="size-3" />
+                      </>
+                    ) : (
+                      <>
+                        Expand <ChevronDown className="size-3" />
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              {historyItems.length === 0 ? (
+                <div className="px-3 py-2.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  {loadingHistory
+                    ? 'Loading previous remarks…'
+                    : 'No previous remarks logged yet for this party.'}
+                </div>
+              ) : (
+                <div
+                  ref={historyScrollRef}
+                  aria-label="Recent remark history"
+                  className={`overflow-y-auto divide-y divide-slate-200/75 dark:divide-slate-700/70 transition-[max-height] duration-150 ${
+                    historyExpanded ? 'max-h-[268px]' : 'max-h-[132px]'
+                  }`}
+                >
+                  {historyItems.map((item, idx) => (
+                    <div
+                      key={item.id}
+                      className={`px-3 py-2 space-y-1 ${
+                        item.isPinned
+                          ? 'bg-amber-50/55 dark:bg-amber-950/20'
+                          : idx === 0
+                            ? 'bg-white dark:bg-slate-900/70'
+                            : 'bg-slate-50/50 dark:bg-slate-800/30'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center flex-wrap gap-1 min-w-0">
+                          {idx === 0 && (
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${
+                                isGrowth
+                                  ? 'bg-[#0F6B54]/10 text-[#0F6B54] dark:bg-emerald-900/50 dark:text-emerald-300'
+                                  : 'bg-[#1D4ED8]/10 text-[#1D4ED8] dark:bg-blue-900/50 dark:text-blue-300'
+                              }`}
+                            >
+                              Latest
+                            </span>
+                          )}
+                          <span className="rounded border border-slate-200/80 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-600 dark:text-slate-300">
+                            {item.channelLabel}
+                          </span>
+                          {item.outcomeLabel && (
+                            <span
+                              className={`rounded border px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                                OUTCOME_TONE_CLASSES[item.outcomeTone]
+                              }`}
+                            >
+                              {item.outcomeLabel}
+                            </span>
+                          )}
+                          {item.durationLabel && (
+                            <span className="text-[9.5px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                              {item.durationLabel}
+                            </span>
+                          )}
+                          {item.isPinned && (
+                            <span className="inline-flex items-center gap-0.5 rounded border border-amber-300/70 dark:border-amber-700/60 bg-amber-100/80 dark:bg-amber-950/60 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-800 dark:text-amber-200">
+                              <Pin className="size-2.5" />
+                              Pinned
+                            </span>
+                          )}
+                          {item.author && (
+                            <span className="text-[9.5px] font-medium text-slate-500 dark:text-slate-400 truncate max-w-[115px]">
+                              · {item.author}
+                            </span>
+                          )}
+                        </div>
+                        <span className="shrink-0 text-[9.5px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                          {formatCallbackIst(item.timestamp)}
+                        </span>
+                      </div>
+                      <p className="text-[11px] leading-[1.45] text-slate-800 dark:text-slate-100 whitespace-pre-wrap break-words">
+                        {item.body}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 1-Click Fast Retry Strip */}
           <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-2.5 py-2">

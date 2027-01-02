@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity,
@@ -90,7 +90,13 @@ import {
   matchesNewLeadsWindow,
   type NewLeadsWindowId,
 } from '../../lib/leadQueueRules';
-import { filterProformasByWorkspace } from '../../lib/partnerProforma';
+import {
+  buildPartnerWhatsAppText,
+  exportPartnerProformaXlsx,
+  filterProformasByWorkspace,
+} from '../../lib/partnerProforma';
+import { computeEntityProformaMetrics } from '../../lib/callModeProformaHelpers';
+import { getProformaTerritoryFromRecord } from '../../lib/proformaCommandHub';
 import { canConvertProformaRecord } from '../../lib/proformaConversion';
 import type {
   DeadReasonCategory,
@@ -114,7 +120,6 @@ import {
 } from '../../lib/superAdminIntelligenceEngine';
 import { buildWhatsAppUrl } from '../../utils';
 import { TerritoryStatusPill } from '../../components/leads/TerritoryStatusPill';
-import { AdminPiDeleteButton } from '../../components/leads/AdminPiDeleteControls';
 import { QuickConfirmLeadBar } from '../../components/leads/QuickConfirmLeadBar';
 import { LeadDossierDrawer } from '../../components/leads/LeadDossierDrawer';
 import {
@@ -147,6 +152,15 @@ import {
 import { LiveSelfScorecardPill } from '../../components/call-mode/LiveSelfScorecardPill';
 import type { PolishOutcomeHint } from '../../utils/localRemarkCleaner';
 import { LeadToPartnerOnboardingModal } from '../../components/proforma/LeadToPartnerOnboardingModal';
+import {
+  CallModeProformasPanel,
+  PendingProformaCalloutBar,
+} from '../../components/proforma/CallModeProformasPanel';
+import {
+  ProformaAlterationModal,
+  type AcquisitionLeadAdvanceStage,
+  type ProformaAlterationSubPane,
+} from '../../components/proforma/ProformaAlterationModal';
 import { EditLeadModal } from '../../components/leads/EditLeadModal';
 import { SaltProductQuickSearch } from '../../components/leads/SaltProductQuickSearch';
 import { MarginSimulatorModal } from '../../components/leads/MarginSimulatorModal';
@@ -237,7 +251,7 @@ const QUEUE_SHORT_LABELS: Record<QueueFilterId, string> = {
 export const AcquisitionCallModePage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { userSettings } = useApp();
+  const { userSettings, isDemoMode } = useApp();
   const { userDisplayName, user, enterpriseRole, selectWorkspace } = useAuth();
   const { isSuperAdmin: isOwnerSuperAdmin, hasAuthority } = useUserPermissions();
   const {
@@ -264,6 +278,12 @@ export const AcquisitionCallModePage: React.FC = () => {
     dispatchSampleKit,
     toggleLeadDndOptOut,
     onboardLeadAndConvertProforma,
+    cancelLeadProforma,
+    markLeadProformaConverted,
+    updateLeadProformaStatus,
+    purgeLeadProforma,
+    recordAcquisitionProformaActivity,
+    updateLeadStage,
     refreshLeads,
   } = useLeads();
   const { addToast } = useToast();
@@ -402,6 +422,10 @@ export const AcquisitionCallModePage: React.FC = () => {
   const [onboardState, setOnboardState] = useState<{
     lead: Lead;
     initialProforma: LeadProforma | null;
+  } | null>(null);
+  const [alterationState, setAlterationState] = useState<{
+    proforma: LeadProforma;
+    subPane: ProformaAlterationSubPane;
   } | null>(null);
   const [sampleModalOpen, setSampleModalOpen] = useState(false);
   const [marginModalOpen, setMarginModalOpen] = useState(false);
@@ -847,6 +871,37 @@ export const AcquisitionCallModePage: React.FC = () => {
             .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
         : [],
     [acquisitionProformas, currentLead],
+  );
+
+  const leadProformaMetrics = useMemo(
+    () => computeEntityProformaMetrics(leadSavedProformas),
+    [leadSavedProformas],
+  );
+
+  const handleDownloadLeadProformaPdf = useCallback(
+    (pf: LeadProforma) => {
+      const opened = openProformaPrintWindow({
+        proforma: pf,
+        company,
+        isPendingApprovalWatermark:
+          pf.status === 'Pending Approval' || pf.items.some((it) => it.requiresApproval),
+        generatedBy: execName,
+        generatedByEmail: user?.email || '',
+        generatedByRole: enterpriseRole || 'executive',
+      });
+      if (!opened) {
+        addToast('Popup blocked — allow popups for this site to download PDF.', 'error');
+      }
+    },
+    [company, execName, user?.email, enterpriseRole, addToast],
+  );
+
+  const handleModifyLeadProforma = useCallback(
+    (pf: LeadProforma) => {
+      setAlterationState(null);
+      navigate(`/leads/proforma?leadId=${pf.leadId || currentLead?.id || ''}&proformaId=${pf.id}`);
+    },
+    [navigate, currentLead?.id],
   );
 
   const leadApprovalHistory = useMemo(
@@ -1467,7 +1522,7 @@ export const AcquisitionCallModePage: React.FC = () => {
     { id: 'all_my_leads', label: 'All', count: queues.all_my_leads.length },
   ];
 
-  const mainTabs: { id: CallModeTabId; label: string; badge?: number }[] = [
+  const mainTabs: { id: CallModeTabId; label: string; badge?: number; pendingCount?: number }[] = [
     { id: 'activity', label: 'Activity & call log', badge: leadActivitiesFiltered.length || undefined },
     { id: 'overview', label: 'Overview & pitch', badge: currentCart.length || undefined },
     { id: 'territory', label: 'Territory context' },
@@ -1475,6 +1530,7 @@ export const AcquisitionCallModePage: React.FC = () => {
       id: 'proformas',
       label: 'Proforma invoices & approvals',
       badge: leadSavedProformas.length + leadApprovalHistory.length || undefined,
+      pendingCount: leadProformaMetrics.openCount || undefined,
     },
   ];
 
@@ -1907,11 +1963,18 @@ export const AcquisitionCallModePage: React.FC = () => {
                   >
                     <FileSpreadsheet className="size-3.5" />
                     <span className="hidden sm:inline">Proforma</span>
-                    {currentCart.length > 0 && (
+                    {leadProformaMetrics.openCount > 0 ? (
+                      <span
+                        title={`${leadProformaMetrics.openCount} pending proforma(s)`}
+                        className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-black leading-none text-slate-950 tabular-nums"
+                      >
+                        {leadProformaMetrics.openCount}
+                      </span>
+                    ) : currentCart.length > 0 ? (
                       <span className="rounded bg-white/25 px-1.5 text-[10px] font-mono font-bold text-white tabular-nums">
                         {currentCart.length}
                       </span>
-                    )}
+                    ) : null}
                   </button>
 
                   <button
@@ -2092,16 +2155,29 @@ export const AcquisitionCallModePage: React.FC = () => {
                   }`}
                 >
                   <span>{t.label}</span>
-                  {t.badge !== undefined && (
+                  {t.pendingCount ? (
                     <span
-                      className={`rounded-full px-1.5 py-0 font-mono text-[10px] font-semibold tabular-nums ${
+                      title={`${t.pendingCount} pending proforma(s)`}
+                      className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none tabular-nums ${
                         active
-                          ? 'bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-sky-300'
-                          : 'bg-slate-100 dark:bg-slate-800/70 text-slate-500 dark:text-slate-400'
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
                       }`}
                     >
-                      {t.badge}
+                      {t.pendingCount} pending
                     </span>
+                  ) : (
+                    t.badge !== undefined && (
+                      <span
+                        className={`rounded-full px-1.5 py-0 font-mono text-[10px] font-semibold tabular-nums ${
+                          active
+                            ? 'bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-sky-300'
+                            : 'bg-slate-100 dark:bg-slate-800/70 text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {t.badge}
+                      </span>
+                    )
                   )}
                 </button>
               );
@@ -2111,6 +2187,19 @@ export const AcquisitionCallModePage: React.FC = () => {
 
           {/* Inline Quick Confirm Bar sits cleanly below sticky header (scrolls away naturally) */}
           <QuickConfirmLeadBar lead={currentLead} />
+
+          {/* Compact Pending Proforma Alert Strip (visible on all non-proforma tabs when open quote exists) */}
+          {activeTab !== 'proformas' && leadProformaMetrics.openCount > 0 && (
+            <PendingProformaCalloutBar
+              workspaceMode="acquisition"
+              proformas={leadSavedProformas}
+              onView={(pf) => setAlterationState({ proforma: pf, subPane: 'preview' })}
+              onModify={handleModifyLeadProforma}
+              onDownloadPdf={handleDownloadLeadProformaPdf}
+              onCancel={(pf) => setAlterationState({ proforma: pf, subPane: 'cancel' })}
+              onOpenAllTab={() => setActiveTab('proformas')}
+            />
+          )}
 
           {/* TAB 1: OVERVIEW & PITCH (100% FULL WIDTH — NO RIGHT RAIL) */}
           {activeTab === 'overview' && (
@@ -3135,121 +3224,35 @@ export const AcquisitionCallModePage: React.FC = () => {
           {/* TAB 4: PROFORMA INVOICES & APPROVALS */}
           {activeTab === 'proformas' && (
             <div className="space-y-4">
-              {/* Saved Proformas Table */}
-              <div className="card-base overflow-hidden">
-                <div className="border-b border-border px-4 py-3 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <FileSpreadsheet className="size-4 text-primary" />
-                    <h2 className="text-sm font-bold text-foreground">
-                      Saved Proforma Invoices ({leadSavedProformas.length})
-                    </h2>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/leads/proforma?leadId=${currentLead.id}`)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-primary-foreground hover:bg-primary-hover cursor-pointer"
-                  >
-                    <Plus className="size-3.5" />
-                    New Lead Quote
-                  </button>
-                </div>
-
-                {leadSavedProformas.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-muted-foreground">
-                    No Proforma Invoices created for {currentLead.firmName} yet. Click &quot;New Proforma&quot; or queue SKUs from Overview &amp; Pitch.
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs">
-                      <thead className="bg-muted/50 text-muted-foreground border-b border-border">
-                        <tr>
-                          <th className="px-4 py-2.5 text-left font-bold">Proforma No.</th>
-                          <th className="px-3 py-2.5 text-left font-bold">Date</th>
-                          <th className="px-3 py-2.5 text-left font-bold">SKUs</th>
-                          <th className="px-3 py-2.5 text-right font-bold">Grand Total ₹</th>
-                          <th className="px-3 py-2.5 text-left font-bold">Status</th>
-                          <th className="px-4 py-2.5 text-right font-bold">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border">
-                        {leadSavedProformas.map((pf) => (
-                          <tr key={pf.id} className="hover:bg-muted/30">
-                            <td className="px-4 py-2.5 font-mono font-bold text-foreground">
-                              {pf.proformaNumber}
-                            </td>
-                            <td className="px-3 py-2.5 text-muted-foreground">
-                              {new Date(pf.createdAt).toLocaleDateString('en-IN', {
-                                day: '2-digit',
-                                month: 'short',
-                                year: 'numeric',
-                              })}
-                            </td>
-                            <td className="px-3 py-2.5">
-                              {pf.items.length} SKU(s)
-                            </td>
-                            <td className="px-3 py-2.5 text-right font-mono font-bold text-foreground">
-                              {formatINR(pf.grandTotal)}
-                            </td>
-                            <td className="px-3 py-2.5">
-                              <span className="inline-flex rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-[11px] font-bold">
-                                {pf.status}
-                              </span>
-                            </td>
-                            <td className="px-4 py-2.5 text-right space-x-2 whitespace-nowrap">
-                              {canConvertProformaRecord(pf) && currentLead.stage !== 'Converted' && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setOnboardState({
-                                      lead: currentLead,
-                                      initialProforma: pf,
-                                    })
-                                  }
-                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1 text-xs font-bold text-white cursor-pointer"
-                                >
-                                  <UserCheck className="size-3" />
-                                  Convert &amp; Onboard
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  navigate(
-                                    `/leads/proforma?leadId=${currentLead.id}&proformaId=${pf.id}`,
-                                  )
-                                }
-                                className="rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-semibold hover:bg-muted cursor-pointer"
-                              >
-                                Edit / View
-                              </button>
-                              <AdminPiDeleteButton
-                                proforma={pf}
-                                onChanged={() => void refreshLeads()}
-                              />
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openProformaPrintWindow({
-                                    proforma: pf,
-                                    company,
-                                    isPendingApprovalWatermark:
-                                      pf.status === 'Pending Approval' ||
-                                      pf.items.some((it) => it.requiresApproval),
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-xs font-bold text-primary-foreground hover:bg-primary-hover cursor-pointer"
-                              >
-                                <Download className="size-3" />
-                                PDF
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
+              <CallModeProformasPanel
+                workspaceMode="acquisition"
+                entityName={currentLead.firmName}
+                proformas={leadSavedProformas}
+                cartCount={currentCart.length}
+                onCreateNew={() => navigate(`/leads/proforma?leadId=${currentLead.id}`)}
+                onView={(pf) => setAlterationState({ proforma: pf, subPane: 'preview' })}
+                onModify={handleModifyLeadProforma}
+                onDownloadPdf={handleDownloadLeadProformaPdf}
+                onCancel={(pf) => setAlterationState({ proforma: pf, subPane: 'cancel' })}
+                onOpenHub={(pf) => setAlterationState({ proforma: pf, subPane: 'hub' })}
+                renderPrimaryConvertAction={(pf) =>
+                  canConvertProformaRecord(pf) && currentLead.stage !== 'Converted' ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOnboardState({
+                          lead: currentLead,
+                          initialProforma: pf,
+                        })
+                      }
+                      className="inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2 text-[11px] font-bold text-white cursor-pointer whitespace-nowrap"
+                    >
+                      <UserCheck className="size-3" />
+                      Convert
+                    </button>
+                  ) : null
+                }
+              />
 
               {/* Approval Requests History Table */}
               <div className="card-base overflow-hidden">
@@ -3597,6 +3600,153 @@ export const AcquisitionCallModePage: React.FC = () => {
         isOpen={transferModalOpen}
         leadsToTransfer={currentLead ? [currentLead] : []}
         onClose={() => setTransferModalOpen(false)}
+      />
+
+      <ProformaAlterationModal
+        workspaceMode="acquisition"
+        proforma={alterationState?.proforma || null}
+        initialSubPane={alterationState?.subPane || 'hub'}
+        linkedLead={
+          alterationState?.proforma?.leadId
+            ? leads.find((l) => l.id === alterationState.proforma.leadId) || null
+            : currentLead
+        }
+        company={company}
+        isSuperAdmin={isSuperAdmin || isOwnerSuperAdmin}
+        onClose={() => setAlterationState(null)}
+        onModify={handleModifyLeadProforma}
+        onDuplicateSameParty={(pf) => {
+          setAlterationState(null);
+          navigate(
+            `/leads/proforma?leadId=${pf.leadId || currentLead?.id || ''}&proformaId=${pf.id}&clone=1`,
+          );
+        }}
+        onDuplicateDifferentParty={(pf) => {
+          setAlterationState(null);
+          navigate(`/leads/proforma?proformaId=${pf.id}&clone=1`);
+          addToast('Quote cloned — click the lead header to switch prospect.', 'info');
+        }}
+        onDownloadPdf={handleDownloadLeadProformaPdf}
+        onExportExcel={async (pf) => {
+          try {
+            await exportPartnerProformaXlsx(pf, company);
+            addToast('Excel proforma downloaded.', 'success');
+          } catch {
+            addToast('Could not generate Excel file.', 'error');
+          }
+        }}
+        onShareWhatsApp={async (pf) => {
+          try {
+            const text = buildPartnerWhatsAppText(pf, company);
+            await navigator.clipboard.writeText(text);
+            if (pf.leadId) {
+              void recordAcquisitionProformaActivity({
+                leadId: pf.leadId,
+                proformaNumber: pf.proformaNumber,
+                status: pf.status,
+                grandTotal: pf.grandTotal,
+                actionLabel: 'quote_sent',
+              });
+              if (!isDemoMode) {
+                void logCrmActivity({
+                  workspace: 'leads_acquisition',
+                  actionType: 'whatsapp_sent',
+                  entityType: 'proforma',
+                  entityId: pf.id,
+                  entityName: pf.billToFirm,
+                  districtState: getProformaTerritoryFromRecord(pf),
+                  outcome: 'WhatsApp Quote Copied',
+                  summaryText: `Shared ${pf.proformaNumber} (${formatINR(pf.grandTotal)}) on WhatsApp`,
+                  metadata: {
+                    amount_inr: pf.grandTotal,
+                    lead_id: pf.leadId,
+                    proforma_number: pf.proformaNumber,
+                    event: 'quote_sent',
+                  },
+                }).catch(() => {});
+              }
+            }
+            addToast('WhatsApp quote copied (Rate & MRP only).', 'success');
+          } catch {
+            addToast('Clipboard permission denied.', 'error');
+          }
+        }}
+        onOpenOnboardAndConvert={(pf) => {
+          const targetLead = pf.leadId
+            ? leads.find((l) => l.id === pf.leadId) || currentLead
+            : currentLead;
+          if (!targetLead) {
+            addToast('Link this quote to an Acquisition Lead first to onboard.', 'error');
+            return;
+          }
+          setAlterationState(null);
+          setOnboardState({ lead: targetLead, initialProforma: pf });
+        }}
+        onOpenPartyLedger={(customerId) => {
+          setAlterationState(null);
+          selectWorkspace('partner_crm');
+          navigate(`/ledger/${customerId}`);
+        }}
+        onMarkConverted={async (pf, billNo) => {
+          const updated = await markLeadProformaConverted(pf.id, billNo);
+          setAlterationState({ proforma: updated, subPane: 'hub' });
+          addToast(`Marked ${updated.proformaNumber} converted (#${billNo})`, 'success');
+        }}
+        onMarkSentAccepted={async (
+          pf: LeadProforma,
+          nextStatus: 'Sent' | 'Accepted',
+          advanceStage?: AcquisitionLeadAdvanceStage | null,
+        ) => {
+          const updated = await updateLeadProformaStatus(pf.id, nextStatus);
+          setAlterationState({ proforma: updated, subPane: 'hub' });
+          if (updated.leadId) {
+            void recordAcquisitionProformaActivity({
+              leadId: updated.leadId,
+              proformaNumber: updated.proformaNumber,
+              status: updated.status,
+              grandTotal: updated.grandTotal,
+              actionLabel: nextStatus === 'Sent' ? 'quote_sent' : 'proforma_created',
+              notes: `${updated.proformaNumber} marked ${nextStatus} (${formatINR(updated.grandTotal)}).`,
+            });
+            if (!isDemoMode) {
+              void logCrmActivity({
+                workspace: 'leads_acquisition',
+                actionType: 'proforma_generated',
+                entityType: 'proforma',
+                entityId: updated.id,
+                entityName: updated.billToFirm,
+                districtState: getProformaTerritoryFromRecord(updated),
+                outcome: updated.status,
+                summaryText: `${updated.proformaNumber} marked ${updated.status}`,
+                metadata: {
+                  amount_inr: updated.grandTotal,
+                  lead_id: updated.leadId,
+                  proforma_number: updated.proformaNumber,
+                },
+              }).catch(() => {});
+            }
+            if (advanceStage) {
+              await updateLeadStage(updated.leadId, advanceStage);
+            }
+          }
+          addToast(
+            advanceStage
+              ? `${updated.proformaNumber} marked ${updated.status} · Lead → ${advanceStage}`
+              : `${updated.proformaNumber} marked ${updated.status}`,
+            'success',
+          );
+        }}
+        onCancelProforma={async (pf, reason) => {
+          const updated = await cancelLeadProforma(pf.id, reason);
+          setAlterationState({ proforma: updated, subPane: 'hub' });
+          addToast(`Cancelled ${updated.proformaNumber} (number preserved for audit)`, 'info');
+        }}
+        onDeletePermanent={async (pf) => {
+          await purgeLeadProforma(pf.id);
+          setAlterationState(null);
+          void refreshLeads();
+          addToast(`Permanently deleted ${pf.proformaNumber}`, 'success');
+        }}
       />
 
       <ReactivateDeadLeadModal

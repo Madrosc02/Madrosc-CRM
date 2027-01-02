@@ -298,6 +298,27 @@ export async function fetchLeadActivitiesFromDb(isDemo: boolean): Promise<LeadAc
   }
 }
 
+export async function fetchLeadActivitiesForLead(leadId: string): Promise<LeadActivity[]> {
+  if (!leadId) return [];
+  await ensureAuthenticatedSession();
+  try {
+    const { data, error } = await supabase
+      .from('lead_activities')
+      .select('*')
+      .eq('lead_id', leadId)
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (error) {
+      if (/does not exist|schema cache|42P01|PGRST/i.test(error.message || '')) return [];
+      throw error;
+    }
+    return (data || []).map(mapLeadActivity);
+  } catch (error: any) {
+    if (/does not exist|schema cache|42P01|PGRST/i.test(error?.message || '')) return [];
+    throw error;
+  }
+}
+
 export async function fetchSampleDispatchesFromDb(isDemo: boolean): Promise<LeadSampleDispatch[]> {
   await ensureAuthenticatedSession();
   try {

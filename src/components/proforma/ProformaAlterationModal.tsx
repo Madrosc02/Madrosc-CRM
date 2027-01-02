@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -52,9 +53,19 @@ const STATUS_BADGE_MAP: Record<ProformaStatus, string> = {
 
 export type AcquisitionLeadAdvanceStage = 'Price List / Sample Kit Sent' | 'Pitching & Negotiation';
 
+export type ProformaAlterationSubPane =
+  | 'hub'
+  | 'preview'
+  | 'duplicate'
+  | 'convert'
+  | 'sent_accepted'
+  | 'cancel'
+  | 'delete';
+
 interface ProformaAlterationModalProps {
   workspaceMode: ProformaWorkspaceMode;
   proforma: LeadProforma | null;
+  initialSubPane?: ProformaAlterationSubPane;
   linkedLead?: Lead | null;
   company: EnterpriseSettings['company'];
   isSuperAdmin: boolean;
@@ -78,11 +89,12 @@ interface ProformaAlterationModalProps {
   onDeletePermanent: (proforma: LeadProforma) => Promise<void>;
 }
 
-type ActiveSubPane = 'hub' | 'preview' | 'duplicate' | 'convert' | 'sent_accepted' | 'cancel' | 'delete';
+type ActiveSubPane = ProformaAlterationSubPane;
 
 export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = ({
   workspaceMode,
   proforma,
+  initialSubPane = 'hub',
   linkedLead,
   company,
   isSuperAdmin,
@@ -111,13 +123,13 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
 
   useEffect(() => {
     if (!proforma) return;
-    setSubPane('hub');
+    setSubPane(initialSubPane || 'hub');
     setMargBillNo(proforma.margBillNo || '');
     setAdvanceStage('');
     setCancelReason('');
     setActionError('');
     setBusy(false);
-  }, [proforma]);
+  }, [proforma, initialSubPane]);
 
   // Esc closes modal cleanly; Ctrl+T jumps to Duplicate / Re-Quote choice
   useEffect(() => {
@@ -142,7 +154,7 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [proforma, subPane, onClose]);
 
-  if (!proforma) return null;
+  if (!proforma || typeof document === 'undefined') return null;
 
   const territory = getProformaTerritoryFromRecord(proforma);
   const totalQty = (proforma.items || []).reduce((acc, it) => acc + (Number(it.qty) || 0), 0);
@@ -217,9 +229,9 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
     }
   };
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[85] flex justify-end bg-slate-950/55 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[110] flex justify-end bg-slate-950/55 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label={`Alteration Hub for ${proforma.proformaNumber}`}
@@ -902,6 +914,7 @@ export const ProformaAlterationModal: React.FC<ProformaAlterationModalProps> = (
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };

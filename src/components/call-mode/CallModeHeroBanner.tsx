@@ -46,6 +46,7 @@ interface CallModeHeroBannerProps {
     onWhatsApp: () => void;
     onCallNow: () => void;
     onGenerateProforma?: () => void;
+    pendingProformaCount?: number;
     onOpenLedger?: () => void;
 }
 
@@ -82,6 +83,7 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
     onWhatsApp,
     onCallNow,
     onGenerateProforma,
+    pendingProformaCount = 0,
     onOpenLedger,
 }) => {
     const { addToast } = useToast();
@@ -571,6 +573,14 @@ export const CallModeHeroBanner: React.FC<CallModeHeroBannerProps> = ({
                             <FileSpreadsheet className="h-3.5 w-3.5" />
                             <span className="hidden xl:inline">Generate Proforma</span>
                             <span className="xl:hidden">Proforma</span>
+                            {pendingProformaCount > 0 && (
+                                <span
+                                    title={`${pendingProformaCount} pending proforma(s)`}
+                                    className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-black leading-none text-slate-950 tabular-nums"
+                                >
+                                    {pendingProformaCount}
+                                </span>
+                            )}
                         </button>
                     )}
                     <button

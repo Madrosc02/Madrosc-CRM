@@ -419,6 +419,8 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
   const paramCustomerId = isPartnerCrm ? searchParams.get('customerId') || '' : '';
   const paramLeadId = isAcquisition ? searchParams.get('leadId') || '' : '';
   const paramProformaId = searchParams.get('proformaId') || '';
+  const paramClone = searchParams.get('clone') === '1';
+  const hydratedParamProformaKeyRef = useRef<string>('');
 
   const [viewMode, setViewMode] = useState<'register' | 'sheet'>(() =>
     paramCustomerId || paramLeadId || paramProformaId ? 'sheet' : 'register',
@@ -1179,16 +1181,23 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
     [isAcquisition, workspaceProformas, workspaceMode, isDemoMode],
   );
 
-  // Hydrate once on URL change (strictly workspace-isolated)
+  // Hydrate once on URL change (strictly workspace-isolated; waits for async proformas load)
   useEffect(() => {
     if (paramProformaId) {
+      const targetKey = `${workspaceMode}:${paramProformaId}:${paramClone ? 'clone' : 'edit'}`;
+      if (hydratedParamProformaKeyRef.current === targetKey) return;
       const found = workspaceProformas.find((p) => p.id === paramProformaId);
       if (found) {
-        loadExistingProforma(found, false);
+        hydratedParamProformaKeyRef.current = targetKey;
+        loadExistingProforma(found, paramClone);
         setViewMode('sheet');
-        return;
+        if (paramClone) {
+          window.setTimeout(() => addInputRef.current?.focus(), 100);
+        }
       }
+      return;
     }
+    hydratedParamProformaKeyRef.current = '';
     if (isPartnerCrm && paramCustomerId && customers.length > 0) {
       const cust = customers.find((c) => c.id === paramCustomerId) || null;
       if (cust) {
@@ -1211,7 +1220,7 @@ const PartnerProformaPage: React.FC<PartnerProformaPageProps> = ({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paramProformaId, paramCustomerId, paramLeadId, customers.length > 0, leads.length > 0, workspaceMode]);
+  }, [paramProformaId, paramClone, paramCustomerId, paramLeadId, customers.length > 0, leads.length > 0, workspaceProformas, workspaceMode]);
 
   // Auto-save working draft to workspace-scoped localStorage key
   const activeEntityId = isAcquisition ? selectedLeadId : selectedCustomerId;
